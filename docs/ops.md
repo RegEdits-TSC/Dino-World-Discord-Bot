@@ -187,15 +187,17 @@ node dist/recover-db.js backup /opt/dino-world/dino-world.db "/var/backups/dino-
 
 The last argument must be a **new directory**. The command refuses an existing destination, including a previous snapshot with the same name. On success it prints the path to `park.db` and the player count. Only that final file is ready for archiving. A failed or interrupted command can leave a private directory with `incomplete.db` and SQLite sidecars. Investigate the failure, then retry with a fresh destination. An unexpectedly low or zero player count warrants checking the configured source against the last known park count.
 
-### Nightly cron backup
+### Scheduled backups and recovery targets
 
-Use the same command for cron. This example runs at 03:00 in the scheduler's timezone. Substitute the service's absolute Node executable and paths. Arrange an alert for a nonzero exit or a missed backup.
+The production recovery point objective is at most one hour of lost committed player progress. The recovery time objective is four hours from the start of an outage until players can use the game again. Time detection, off-host retrieval, candidate validation, reconciliation and reopening during a drill.
+
+This example takes a local snapshot every 30 minutes to leave time for transfer and retries. Pair it with verified off-host transfers. Monitor the snapshot time of the newest usable off-host copy and alert early enough to act before it reaches 60 minutes old. Substitute the service's Node executable and paths.
 
 ```cron
-0 3 * * * /usr/bin/node /opt/dino-world/dist/recover-db.js backup /opt/dino-world/dino-world.db "/var/backups/dino-world/dino-$(date -u +\%Y\%m\%dT\%H\%M\%SZ)"
+*/30 * * * * /usr/bin/node /opt/dino-world/dist/recover-db.js backup /opt/dino-world/dino-world.db "/var/backups/dino-world/dino-$(date -u +\%Y\%m\%dT\%H\%M\%SZ)"
 ```
 
-Store completed snapshots in an access-controlled backup location off the host. Copy only a completed directory's `park.db`. Retain a previously verified generation while testing its replacement. Agree the backup interval, retention, access and expiry of off-host copies with the owner. Record the application revision alongside each snapshot.
+Store completed snapshots in an access-controlled backup location off the host. Copy only a completed directory's `park.db`. Retain a previously verified generation while testing its replacement. Agree retention, access and expiry of off-host copies with the owner. Record the application revision alongside each snapshot.
 
 ### Restore and verify
 
