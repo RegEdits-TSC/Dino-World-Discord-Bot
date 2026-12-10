@@ -78,6 +78,7 @@ it('rolls back the wallet, inventory and receipt together when the purchase stat
   const ctx = makeCtx({ nowMs });
   try {
     const original = getOrCreateUser(ctx, 'u1', 'Reg');
+    const initialLedger = ctx.db.select().from(schema.txLog).all();
     const quote = { messageId: 'retry-card', price: eggPriceAt('common', nowMs) };
     ctx.db.$client.exec("CREATE TRIGGER fail_stat BEFORE INSERT ON user_stats BEGIN SELECT RAISE(ABORT, 'synthetic stat failure'); END");
     let cause: unknown;
@@ -86,7 +87,7 @@ it('rolls back the wallet, inventory and receipt together when the purchase stat
     expect(cause).toMatchObject({ message: expect.stringContaining('synthetic stat failure') });
     expect(ctx.db.select().from(schema.users).get()?.cash).toBe(original.cash);
     expect(ctx.db.select().from(schema.eggs).all()).toEqual([]);
-    expect(ctx.db.select().from(schema.txLog).where(eq(schema.txLog.purchaseMessageId, quote.messageId)).all()).toEqual([]);
+    expect(ctx.db.select().from(schema.txLog).all()).toEqual(initialLedger);
     expect(readStat(ctx, 'u1', 'shop_purchases')).toBe(0);
     ctx.db.$client.exec('DROP TRIGGER fail_stat');
     expect(buyEgg(ctx, 'u1', 'common', quote).rarity).toBe('common');
