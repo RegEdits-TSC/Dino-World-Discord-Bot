@@ -18,6 +18,23 @@ let ctx: ReturnType<typeof makeCtx>;
 beforeEach(() => { ctx = makeCtx(); getOrCreateUser(ctx, 'u1', 'Reg'); ctx.economy.apply('u1', { cash: 200_000 }, 'seed', 0); });
 const bal = () => ctx.db.select().from(schema.users).where(eq(schema.users.discordId, 'u1')).get()!;
 
+function saleButtonId(payload: unknown): string {
+  const card = payload as { components: Array<{ toJSON(): { components: Array<{ custom_id: string }> } }> };
+  return card.components[0].toJSON().components[0].custom_id;
+}
+
+async function openSale(ctx: ReturnType<typeof makeCtx>, dinoId: number) {
+  const i = fakeCommand({ name: 'sell', user: 'u1', options: { dino: dinoId } });
+  await shopModule.commands[1].execute(ctx, i.asChatInput());
+  return i.replies[0];
+}
+
+async function clickSale(id: string, user = 'u1') {
+  const b = fakeButton({ customId: id, user });
+  await shopModule.components[0].execute(ctx, b.asInteraction() as unknown as ButtonInteraction);
+  return b.replies[0];
+}
+
 describe('shop', () => {
   it('offers are deterministic per day and never exceed the ceiling', () => {
     const a = dailyEggOffers(0, 3 * DAY);           // high-water 0 → ceiling uncommon
@@ -209,13 +226,98 @@ describe('shop module', () => {
   });
   it('/sell confirm button sells the dino', async () => {
     const d = ctx.db.insert(schema.dinos).values({ userId: 'u1', speciesId: 'velociraptor', hunger: 100, lastFedAt: 0, hatchedAt: 0 }).returning().get();
-    const b = fakeButton({ customId: `sell:confirm:${d.id}`, user: 'u1', guild: 'g1' });
+    const b = fakeButton({ customId: saleButtonId(await openSale(ctx, d.id)), user: 'u1', guild: 'g1' });
     await shopModule.components[0].execute(ctx, b.asInteraction() as never);
     expect(ctx.db.select().from(schema.dinos).where(eq(schema.dinos.id, d.id)).get()).toBeUndefined();
   });
 });
 
 describe('sell confirm button', () => {
+  const addDino = (speciesId: string) => ctx.db.insert(schema.dinos)
+    .values({ userId: 'u1', speciesId, hunger: 100, lastFedAt: 0, hatchedAt: 0 }).returning().get();
+  const description = (payload: unknown) =>
+    (payload as { embeds: Array<{ toJSON(): { description: string } }> }).embeds[0].toJSON().description;
+
+  it('quotes and pays the one remaining shard and refuses a repeat click', async () => {
+    ctx.setNow(3_600_000);
+    ctx.db.update(schema.users).set({ shardsWindowStart: 0, shardsWindowEarned: 59 }).run();
+    const dino = addDino('tyrannosaurus');
+    const card = await openSale(ctx, dino.id);
+    expect(description(card)).toContain('+ 1 shard?');
+    const initial = bal();
+    const id = saleButtonId(card);
+    expect(replyText(await clickSale(id, 'u2'))).toContain('do not own');
+    expect(replyText(await clickSale(id))).toContain('**1** shard');
+    const after = bal();
+    expect(after.shards - initial.shards).toBe(1);
+    expect(after.shardsWindowEarned).toBe(60);
+    expect(replyText(await clickSale(id))).toContain('do not own');
+    expect(bal()).toEqual(after);
+  });
+
+  it('refreshes an old button and requires a new confirmation after a Market Panic transition', async () => {
+    let day = 1;
+    while (day < 1000 && !(eventMods(day * DAY - 1).sellCash === 1 && eventMods(day * DAY).sellCash === 0.8)) day++;
+    expect(day).toBeLessThan(1000);
+    ctx.setNow(day * DAY - 1);
+    const dino = addDino('gallimimus');
+    const initial = bal();
+    const legacy = await clickSale(`sell:confirm:${dino.id}`);
+    expect(description(legacy)).toContain('50 cash');
+    ctx.setNow(day * DAY);
+    const refreshed = await clickSale(saleButtonId(legacy));
+    expect(description(refreshed)).toContain('40 cash');
+    expect(bal()).toEqual(initial);
+    expect(ctx.db.select().from(schema.dinos).where(eq(schema.dinos.id, dino.id)).get()).toBeDefined();
+    expect(replyText(await clickSale(saleButtonId(refreshed)))).toContain('**40** cash');
+    expect(bal().cash - initial.cash).toBe(40);
+  });
+
+  it('reconfirms when only the upper shard estimate falls', async () => {
+    const dino = addDino('tyrannosaurus');
+    const card = await openSale(ctx, dino.id);
+    expect(description(card)).toContain('50–60 shards');
+    ctx.db.update(schema.users).set({ shardsWindowEarned: 1 }).run();
+    const before = bal();
+    const refreshed = await clickSale(saleButtonId(card));
+    expect(description(refreshed)).toContain('50–59 shards');
+    expect(bal()).toEqual(before);
+    expect(ctx.db.select().from(schema.dinos).where(eq(schema.dinos.id, dino.id)).get()).toEqual(dino);
+  });
+
+  it('rolls back the entire sale if updating the park rating fails', async () => {
+    const dino = addDino('tyrannosaurus');
+    const id = saleButtonId(await openSale(ctx, dino.id));
+    const before = bal();
+    const ledger = ctx.db.select().from(schema.txLog).all();
+    const stats = ctx.db.select().from(schema.userStats).all();
+    ctx.db.$client.exec(`CREATE TEMP TRIGGER fail_rating BEFORE UPDATE OF park_rating ON users
+      BEGIN SELECT RAISE(ABORT, 'synthetic rating failure'); END`);
+    await expect(clickSale(id)).rejects.toThrow();
+    expect(bal()).toEqual(before);
+    expect(ctx.db.select().from(schema.dinos).where(eq(schema.dinos.id, dino.id)).get()).toEqual(dino);
+    expect(ctx.db.select().from(schema.txLog).all()).toEqual(ledger);
+    expect(ctx.db.select().from(schema.userStats).all()).toEqual(stats);
+  });
+
+  it('reconfirms after another sale exhausts the allowance and again when it resets', async () => {
+    ctx.db.update(schema.users).set({ shardsWindowStart: 0, shardsWindowEarned: 59 }).run();
+    const first = addDino('tyrannosaurus');
+    const second = addDino('tyrannosaurus');
+    const card = await openSale(ctx, first.id);
+    await clickSale(saleButtonId(await openSale(ctx, second.id)));
+    const exhausted = await clickSale(saleButtonId(card));
+    expect(description(exhausted)).toContain('0 shards (daily cap reached)');
+    ctx.setNow(DAY);
+    const before = bal();
+    const reset = await clickSale(saleButtonId(exhausted));
+    expect(description(reset)).toContain('50–60 shards');
+    expect(bal()).toEqual(before);
+    await clickSale(saleButtonId(reset));
+    expect(bal().shards - before.shards).toBeGreaterThanOrEqual(50);
+    expect(bal().shards - before.shards).toBeLessThanOrEqual(60);
+  });
+
   it('/sell shows a Confirm sale button with the cash emoji, not text', async () => {
     const d = ctx.db.insert(schema.dinos).values({ userId: 'u1', speciesId: 'velociraptor', hunger: 100, lastFedAt: 0, hatchedAt: 0 }).returning().get();
     const i = fakeCommand({ name: 'sell', user: 'u1', options: { dino: d.id } });
@@ -246,7 +348,7 @@ describe('sell confirm button', () => {
     expect(prompt.flags).toBe(MessageFlags.Ephemeral);
     // The confirm edits that same message: without embeds:[]/attachments:[] the
     // stale "Sell dino #N?" embed and its banner would outlive the sale.
-    const b = fakeButton({ customId: `sell:confirm:${d.id}`, user: 'u1' });
+    const b = fakeButton({ customId: saleButtonId(prompt), user: 'u1' });
     await shopModule.components[0].execute(ctx, b.asInteraction() as never);
     const done = b.replies[0] as { content: string; embeds: unknown[]; attachments: unknown[] };
     expect(done.content).toContain('Sold for');
@@ -317,6 +419,7 @@ describe('shop food and sell error branches', () => {
     const dino = ctx.db.insert(schema.dinos).values({
       userId: 'u1', speciesId: 'triceratops', hunger: 100, lastFedAt: 0, hatchedAt: 0,
     }).returning().get();
+    const id = saleButtonId(await openSale(ctx, dino.id));
     createTrade(ctx, 'u1', 'u2', { dinoIds: [dino.id], eggIds: [], cash: 0, foods: {} },
       { dinoIds: [], eggIds: [], cash: 0, foods: {} });
     const sell = shopModule.commands.find((c) => c.data.name === 'sell')!;
@@ -324,7 +427,7 @@ describe('shop food and sell error branches', () => {
     await sell.execute(ctx, i.asChatInput());
     expect(replyText(i.replies[0])).toContain('cannot be sold');
     const comp = shopModule.components.find((c) => c.prefix === 'sell')!;
-    const b = fakeButton({ customId: `sell:confirm:${dino.id}`, user: 'u1' });
+    const b = fakeButton({ customId: id, user: 'u1' });
     await comp.execute(ctx, b.asInteraction() as unknown as ButtonInteraction);
     expect(replyText(b.replies[0])).toContain('locked');
   });
@@ -358,7 +461,7 @@ describe('shop food and sell error branches', () => {
       { dinoIds: [], eggIds: [], cash: 0, foods: {} });
     ctx.setNow(ctx.now() + 25 * 3_600_000);          // TRADE_EXPIRY_MS is 24h
     const comp = shopModule.components.find((c) => c.prefix === 'sell')!;
-    const b = fakeButton({ customId: `sell:confirm:${dino.id}`, user: 'u1' });
+    const b = fakeButton({ customId: saleButtonId(await openSale(ctx, dino.id)), user: 'u1' });
     await comp.execute(ctx, b.asInteraction() as unknown as ButtonInteraction);
     expect(replyText(b.replies[0])).toContain('Sold for');
     expect(ctx.db.select().from(schema.dinos).where(eq(schema.dinos.id, dino.id)).get()).toBeUndefined();

@@ -6,7 +6,7 @@ import { getOrCreateUser } from '../park/service.js';
 import { dailyEggOffers, buyEgg, buyFood, eggPriceAt, foodPriceAt, todaysDeal, roundCharge, ShopError } from './service.js';
 import { eventMods } from '../../core/world.js';
 import { eventHeaderLine } from '../world/embeds.js';
-import { sellDino, previewSell, sellCashAt, ShardError } from './shards.js';
+import { sellDino, previewSell, sellCashAt, SaleQuoteChanged, ShardError } from './shards.js';
 import { locksFor } from '../../core/locks.js';
 import { schema } from '../../core/db/index.js';
 import { getSpecies } from '../../data/species/index.js';
@@ -20,6 +20,21 @@ import { RARITY } from '../../data/rarity.js';
 import type { AttachmentBuilder } from 'discord.js';
 import { emojiTag, rarityEmoji, foodEmoji } from '../../core/emojis.js';
 import { FOODS, foodsForDiet, getFood } from '../../data/foods.js';
+
+function saleCard(dinoId: number, userId: string, quote: Omit<ReturnType<typeof previewSell>, 'sellable'>) {
+  const { minShards, maxShards, cashValue } = quote;
+  const amount = minShards === maxShards ? String(maxShards) : `${minShards}–${maxShards}`;
+  const shardText = `${amount} ${maxShards === 1 && minShards === 1 ? 'shard' : 'shards'}`;
+  const row = new ActionRowBuilder<ButtonBuilder>().addComponents(
+    new ButtonBuilder().setCustomId(`sell:quoted:${dinoId}:${cashValue}:${minShards}:${maxShards}`)
+      .setEmoji(emojiTag('dw_cash')).setLabel('Confirm sale').setStyle(ButtonStyle.Danger));
+  const embed = new EmbedBuilder().setColor(0xe67e22).setTitle(`${emojiTag('dw_cash')} Confirm sale`)
+    .setDescription(`Sell dino #${dinoId} for ${cashValue.toLocaleString('en-US')} cash + ${shardText}${quote.capReached ? ' (daily cap reached)' : ''}?`);
+  const payload: { embeds: EmbedBuilder[]; components: ActionRowBuilder<ButtonBuilder>[]; files?: AttachmentBuilder[] } =
+    { embeds: [embed], components: [row] };
+  attach(embed, payload, 'image', assetImage('banners', 'sell', userId));
+  return payload;
+}
 
 const eggRarityChoices = (['common', 'uncommon', 'rare', 'epic', 'legendary'] as const).map((r) => ({ name: r, value: r }));
 
@@ -205,18 +220,7 @@ export const shopModule: ModuleManifest = {
         try {
           const p = previewSell(ctx, i.user.id, dinoId);
           if (!p.sellable) { await i.reply({ content: 'That dino cannot be sold (Mythic or locked).', flags: MessageFlags.Ephemeral }); return; }
-          const shardText = p.capReached ? '0 shards (daily cap reached)' : `${p.minShards}–${p.maxShards} shards`;
-          const row = new ActionRowBuilder<ButtonBuilder>().addComponents(
-            new ButtonBuilder().setCustomId(`sell:confirm:${dinoId}`).setEmoji(emojiTag('dw_cash')).setLabel('Confirm sale').setStyle(ButtonStyle.Danger));
-          const sellEmbed = new EmbedBuilder().setColor(0xe67e22)
-            .setTitle(`${emojiTag('dw_cash')} Confirm sale`)
-            .setDescription(`Sell dino #${dinoId} for ${p.cashValue.toLocaleString()} cash + ${shardText}?`);
-          const sellPayload: {
-            embeds: EmbedBuilder[]; components: ActionRowBuilder<ButtonBuilder>[];
-            files?: AttachmentBuilder[]; flags: MessageFlags.Ephemeral;
-          } = { embeds: [sellEmbed], components: [row], flags: MessageFlags.Ephemeral };
-          attach(sellEmbed, sellPayload, 'image', assetImage('banners', 'sell', i.user.id));
-          await i.reply(sellPayload);
+          await i.reply({ ...saleCard(dinoId, i.user.id, p), flags: MessageFlags.Ephemeral });
         } catch (e) { if (e instanceof ShardError) await i.reply({ content: e.message, flags: MessageFlags.Ephemeral }); else throw e; }
       },
       async autocomplete(ctx, i) {
@@ -239,16 +243,29 @@ export const shopModule: ModuleManifest = {
   ],
   components: [
     { prefix: 'sell', async execute(ctx, i) {
-        const [, action, idStr] = i.customId.split(':');
-        // deferUpdate, never a bare return: a bare return paints "This interaction failed"
-        // after three seconds, and a stale id from an older deploy lands exactly here.
-        if (action !== 'confirm') { await i.deferUpdate(); return; }
+        const [, action, idStr, ...terms] = i.customId.split(':');
+        const dinoId = Number(idStr);
+        if (action !== 'quoted' && action !== 'confirm') { await i.deferUpdate(); return; }
         try {
-          const res = sellDino(ctx, i.user.id, Number(idStr));
+          // Cards from the previous release have no quote. Refresh without selling.
+          if (action === 'confirm') {
+            const current = previewSell(ctx, i.user.id, dinoId);
+            if (!current.sellable) throw new ShardError('That dino cannot be sold (Mythic or locked).');
+            await i.update({ ...saleCard(dinoId, i.user.id, current), content: 'Review the current payout before confirming.', attachments: [] });
+            return;
+          }
+          if (terms.length !== 3 || !terms.every(term => /^\d+$/.test(term))) { await i.deferUpdate(); return; }
+          const [cashValue, minShards, maxShards] = terms.map(Number);
+          const res = sellDino(ctx, i.user.id, dinoId, { cashValue, minShards, maxShards });
           const cap = res.capped ? ' (shard cap reached)' : '';
-          await i.update({ content: `${emojiTag('dw_cash')} Sold for **${res.cash.toLocaleString()}** cash and **${res.shards}** shards${cap}.`,
+          await i.update({ content: `${emojiTag('dw_cash')} Sold for **${res.cash.toLocaleString('en-US')}** cash and **${res.shards}** ${res.shards === 1 ? 'shard' : 'shards'}${cap}.`,
             embeds: [], components: [], attachments: [] });
-        } catch (e) { if (e instanceof ShardError) await i.reply({ content: e.message, flags: MessageFlags.Ephemeral }); else throw e; }
+        } catch (e) {
+          if (e instanceof SaleQuoteChanged) {
+            await i.update({ ...saleCard(dinoId, i.user.id, e.quote), content: e.message, attachments: [] });
+          } else if (e instanceof ShardError) await i.reply({ content: e.message, flags: MessageFlags.Ephemeral });
+          else throw e;
+        }
       } },
     { prefix: 'shop', async execute(ctx, i) {
         const parts = i.customId.split(':');
