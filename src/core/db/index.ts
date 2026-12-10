@@ -15,8 +15,9 @@ export function createDb(path: string): Db {
   return drizzle(sqlite, { schema });
 }
 
+export const migrationsFolder = fileURLToPath(new URL('../../../drizzle', import.meta.url));
+
 export function migrateDb(db: Db): void {
-  const folder = fileURLToPath(new URL('../../../drizzle', import.meta.url));
   // drizzle runs each migration inside a transaction, and `PRAGMA foreign_keys`
   // is a no-op mid-transaction — so a table-recreate migration's own OFF/ON
   // pragmas never take effect and `DROP TABLE` fails against child rows on a
@@ -24,7 +25,7 @@ export function migrateDb(db: Db): void {
   // it (the runtime relies on foreign_keys = ON, set in createDb).
   db.$client.pragma('foreign_keys = OFF');
   try {
-    migrate(db, { migrationsFolder: folder });
+    migrate(db, { migrationsFolder });
   } finally {
     db.$client.pragma('foreign_keys = ON');
   }

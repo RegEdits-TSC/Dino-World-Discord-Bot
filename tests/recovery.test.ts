@@ -1,0 +1,127 @@
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import Database from 'better-sqlite3';
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { readMigrationFiles } from 'drizzle-orm/migrator';
+import { createDb, migrateDb, migrationsFolder, schema, type Db } from '../src/core/db/index.js';
+import { prepareDatabase } from '../src/core/db/recovery.js';
+import { EconomyService } from '../src/core/economy.js';
+import { Scheduler } from '../src/core/scheduler.js';
+import { getOrCreateUser } from '../src/modules/park/service.js';
+import { incubateEgg, hatchEgg } from '../src/modules/hatchery/service.js';
+import { buyFood } from '../src/modules/shop/service.js';
+import { makeCtx } from './harness.js';
+
+let root: string;
+let db: Db;
+const source = () => join(root, 'source.db');
+beforeEach(() => {
+  root = mkdtempSync(join(tmpdir(), 'dw-recovery-'));
+  db = createDb(source());
+  migrateDb(db);
+});
+afterEach(() => {
+  db.$client.close();
+  rmSync(root, { recursive: true, force: true });
+});
+
+function contextFor(db: Db) {
+  const base = makeCtx();
+  base.db.$client.close();
+  return { ...base, db, economy: new EconomyService(db), scheduler: new Scheduler(db) };
+}
+
+function snapshotRows(db: Db) {
+  return [schema.users, schema.foodInventory, schema.lots, schema.dinos, schema.eggs,
+    schema.trades, schema.seasonClaims, schema.timers, schema.txLog]
+    .map(table => db.select().from(table).all());
+}
+
+describe('database recovery', () => {
+  it('captures committed WAL state and resumes a pending hatch on an isolated restore', async () => {
+    const ctx = contextFor(db);
+    getOrCreateUser(ctx, 'keeper', 'Keeper');
+    getOrCreateUser(ctx, 'neighbor', 'Neighbor');
+    db.$client.exec("UPDATE users SET alerts_enabled = 0 WHERE discord_id = 'keeper'");
+    const lot = db.insert(schema.lots).values({ userId: 'keeper', type: 'paddock', kind: 'herbivore_paddock', name: 'West' }).returning().get();
+    db.insert(schema.dinos).values({ userId: 'keeper', lotId: lot.id, speciesId: 'triceratops', lastFedAt: 0, hatchedAt: 0 }).run();
+    const egg = db.insert(schema.eggs).values({ userId: 'keeper', speciesId: 'gallimimus', rarity: 'common', source: 'shop', obtainedAt: 0 }).returning().get();
+    const incubating = incubateEgg(ctx, 'keeper', egg.id, null);
+    const side = { dinoIds: [], eggIds: [], foods: {}, cash: 0 };
+    db.insert(schema.trades).values({ fromUser: 'keeper', toUser: 'neighbor', offer: { ...side, cash: 10 }, request: side, createdAt: 0 }).run();
+    db.insert(schema.seasonClaims).values({ userId: 'keeper', seasonIndex: 0, rung: 0, claimedAt: 0 }).run();
+    buyFood(ctx, 'keeper', 'ferns', 2);
+    const before = snapshotRows(db);
+    expect(existsSync(source() + '-wal')).toBe(true);
+
+    const backup = await prepareDatabase('backup', source(), join(root, 'backup'));
+    expect(backup.players).toBe(2);
+    const snapshotBytes = readFileSync(backup.path);
+    buyFood(ctx, 'keeper', 'ferns', 3);
+    const restored = await prepareDatabase('restore', backup.path, join(root, 'restored'));
+    const candidate = createDb(restored.path);
+    try {
+      expect(snapshotRows(candidate)).toEqual(before);
+      const resumed = contextFor(candidate);
+      resumed.setNow(incubating.hatchesAt!);
+      expect(hatchEgg(resumed, 'keeper', egg.id).species.id).toBe('gallimimus');
+      expect(candidate.select().from(schema.dinos).all()).toHaveLength(2);
+    } finally { candidate.$client.close(); }
+    expect(db.select().from(schema.eggs).all()).toHaveLength(1);
+    expect(readFileSync(backup.path)).toEqual(snapshotBytes);
+  });
+
+  it.each([
+    ['orphaned dino', "PRAGMA foreign_keys=OFF; UPDATE dinos SET user_id='absent'", /foreign key/i],
+    ['other owner', "UPDATE lots SET user_id='other'", /different owners/i],
+    ['incomplete schema', 'DROP TABLE season_claims', /game table/i],
+    ['unknown migration', "UPDATE __drizzle_migrations SET hash='different'", /migration history/i],
+  ] as const)('rejects %s and never publishes a candidate', async (_name, damage, expected) => {
+    const ctx = contextFor(db);
+    getOrCreateUser(ctx, 'keeper', 'Keeper');
+    getOrCreateUser(ctx, 'other', 'Other');
+    const lot = db.insert(schema.lots).values({ userId: 'keeper', type: 'paddock', kind: 'herbivore_paddock', name: 'West' }).returning().get();
+    db.insert(schema.dinos).values({ userId: 'keeper', speciesId: 'triceratops', lotId: lot.id, lastFedAt: 0, hatchedAt: 0 }).run();
+    db.$client.exec(damage);
+    expect(db.$client.pragma('integrity_check', { simple: true })).toBe('ok');
+    const out = join(root, 'candidate');
+    await expect(prepareDatabase('restore', source(), out)).rejects.toThrow(expected);
+    expect(existsSync(join(out, 'park.db'))).toBe(false);
+  });
+
+  it('refuses a missing source, damaged file and occupied destination', async () => {
+    const missing = join(root, 'missing.db');
+    await expect(prepareDatabase('backup', missing, join(root, 'absent'))).rejects.toThrow();
+    expect(existsSync(missing)).toBe(false);
+    const invalid = join(root, 'damaged.db');
+    writeFileSync(invalid, 'not a database');
+    await expect(prepareDatabase('restore', invalid, join(root, 'invalid'))).rejects.toThrow();
+    expect(existsSync(join(root, 'invalid', 'park.db'))).toBe(false);
+    const target = join(root, 'backup');
+    const first = await prepareDatabase('backup', source(), target);
+    const bytes = readFileSync(first.path);
+    await expect(prepareDatabase('backup', source(), target)).rejects.toThrow(/exist/i);
+    expect(readFileSync(first.path)).toEqual(bytes);
+  });
+
+  it('migrates a populated earliest-release snapshot only in the restored copy', async () => {
+    const oldPath = join(root, 'original.db');
+    const old = new Database(oldPath);
+    try {
+      const first = readMigrationFiles({ migrationsFolder })[0];
+      for (const statement of first.sql) old.exec(statement);
+      old.exec('CREATE TABLE __drizzle_migrations (id SERIAL PRIMARY KEY, hash text NOT NULL, created_at numeric)');
+      old.prepare('INSERT INTO __drizzle_migrations(hash, created_at) VALUES (?, ?)').run(first.hash, first.folderMillis);
+      old.exec("INSERT INTO users(discord_id, food, cash, last_collect_at_ms, created_at_ms) VALUES ('keeper', 30, 500, 0, 0)");
+    } finally { old.close(); }
+    const bytes = readFileSync(oldPath);
+    const restored = await prepareDatabase('restore', oldPath, join(root, 'candidate'));
+    const candidate = new Database(restored.path, { readonly: true });
+    try {
+      expect(candidate.prepare('SELECT cash FROM users').pluck().get()).toBe(800);
+      expect(candidate.pragma('foreign_key_check')).toEqual([]);
+    } finally { candidate.close(); }
+    expect(readFileSync(oldPath)).toEqual(bytes);
+  });
+});

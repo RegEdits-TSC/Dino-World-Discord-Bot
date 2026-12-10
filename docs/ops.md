@@ -166,39 +166,46 @@ pm2 logs dino-world
 
 ## Database Backups
 
-The entire game state lives in a single SQLite database file (the file at `DATABASE_PATH`). SQLite's [online backup API](https://www.sqlite.org/backup.html) allows safe backups while the bot is running without stopping the service.
+Dino World runs SQLite in WAL mode. A committed hatch or purchase can still be in the WAL while the service is running. Use the recovery CLI for scheduled snapshots and before updating. It opens the source read-only and uses SQLite's online backup API to copy committed state while the bot keeps playing. It runs independently of Discord and does not load the bot's credentials.
 
-### Nightly Cron Backup
+### Create a snapshot
 
-Add this line to your crontab (`crontab -e`):
-
-```
-0 3 * * * sqlite3 /opt/dino-world/dino-world.db ".backup '/opt/dino-world/backups/dino-$(date +\%F).db'"
-```
-
-This runs at 3 AM UTC daily, creating a backup named `dino-YYYY-MM-DD.db` (e.g., `dino-2025-03-15.db`). The `.backup` command is crash-safe and consistent; it does not require stopping the bot.
-
-### Backup Retention
-
-Implement a retention policy to avoid filling disk:
+Build the checkout with `npm run build`. The compiled CLI needs the repository's `drizzle/` migrations and installed Node dependencies. Use the actual absolute file path configured as `DATABASE_PATH`. Run as the database service account and provision a private backup parent directory outside the repository. On Windows, restrict that directory's ACL to the operator and service account.
 
 ```bash
-find /opt/dino-world/backups -name "dino-*.db" -mtime +30 -delete
+cd /opt/dino-world
+node dist/recover-db.js backup /opt/dino-world/dino-world.db "/var/backups/dino-world/dino-$(date -u +%Y%m%dT%H%M%SZ)"
 ```
 
-Add this to crontab to delete backups older than 30 days:
+The last argument must be a **new directory**. The command refuses an existing destination, including a previous snapshot with the same name. On success it prints the path to `park.db` and the player count. Only that final file is ready for archiving. A failed or interrupted command can leave a private directory with `incomplete.db` and SQLite sidecars. Investigate the failure, then retry with a fresh destination. An unexpectedly low or zero player count warrants checking the configured source against the last known park count.
 
+### Nightly cron backup
+
+Use the same command for cron. This example runs at 03:00 in the scheduler's timezone. Substitute the service's absolute Node executable and paths. Arrange an alert for a nonzero exit or a missed backup.
+
+```cron
+0 3 * * * /usr/bin/node /opt/dino-world/dist/recover-db.js backup /opt/dino-world/dino-world.db "/var/backups/dino-world/dino-$(date -u +\%Y\%m\%dT\%H\%M\%SZ)"
 ```
-0 4 * * * find /opt/dino-world/backups -name "dino-*.db" -mtime +30 -delete
-```
 
-### Off-Box Backups
+Store completed snapshots in an access-controlled backup location off the host. Copy only a completed directory's `park.db`. Retain a previously verified generation while testing its replacement. Agree the backup interval, retention, access and expiry of off-host copies with the owner. Record the application revision alongside each snapshot.
 
-For disaster recovery, copy backups to a remote location (cloud storage, another server, etc.). For example, with rsync:
+### Restore and verify
+
+Run the following in the checkout built for the intended recovery release. Substitute the selected snapshot and a new, private destination under an existing parent. This prepares a candidate while the current service and original snapshot remain available.
 
 ```bash
-0 5 * * * rsync -az /opt/dino-world/backups/ backup-server:/remote/dino-backups/
+node dist/recover-db.js restore /var/backups/dino-world/dino-20261210T030000Z/park.db /var/lib/dino-world/recovery-01
 ```
+
+The tool checks SQLite integrity, foreign keys, dinosaur-to-lot ownership and migration history. It applies recognized pending migrations only to the candidate, checks its application tables and columns, and publishes a standalone file after the checks pass. A newer or unrecognized migration history requires a matching build. The offline regression suite exercises a current snapshot and a populated first-migration snapshot. Other historical revisions need a rehearsal with the intended build.
+
+Before cutover, use an operator-controlled snapshot and a protected candidate directory. The bot can accept interactions and process overdue timers as soon as it starts.
+
+1. Verify the source revision, expected player count, snapshot time, recent purchases and claims. Compare a known park's assets, outstanding trades and timers using authorized operator access. Record the restore duration and which writes happened after the snapshot. Reconcile account deletions, disputed transactions and already-sent notifications before enabling affected operations.
+2. For an authorized cutover, stop the writer and scheduled senders. Preserve the former database together with its SQLite sidecars. Point `DATABASE_PATH` at the verified candidate in its own directory. Keep the service stopped during reconciliation. Sidecars from another database can invalidate a restored file.
+3. Reconcile affected Discord buttons and timers before starting one service instance. A snapshot rewinds local state while old messages and delivered rewards can survive. Escalate unresolved deliveries or player entitlements to the owner. Check one ordinary park action and record the revision and recovery point. For a rollback, stop the service before switching paths and reconcile any writes made since cutover.
+
+For an offline drill with synthetic players, run `npm test -- tests/recovery.test.ts`. It compares the snapshot with the active WAL database, resumes a pending hatch on the restored copy, and exercises incompatible or inconsistent data.
 
 ## Enabling / Disabling Modules
 
@@ -327,6 +334,8 @@ command whose exit status you are checking** — `npm ci 2>&1 | tail -4` reports
 
 ### 4. Restart
 
+For a persistent player database, [create a verified snapshot](#create-a-snapshot) before restarting with a build that applies migrations. Use a compatible checkout for the active schema.
+
 Find the process. PowerShell shows full command lines, which `tasklist` does not:
 
 ```powershell
@@ -381,11 +390,7 @@ bot is a foreground `npm start` and Windows file locking changes the safe
 ordering, see [After a PR Merges](#after-a-pr-merges-local-development-machine)
 above.
 
-Before deploying a new version, **back up the database**:
-
-```bash
-cp /opt/dino-world/dino-world.db /opt/dino-world/dino-world.db.backup-$(date +%F)
-```
+Before changing the checkout or restarting the service, [create a verified snapshot](#create-a-snapshot) using the current release. Confirm that the command succeeded and that the player count matches expectations. When adopting the CLI for the first time, build it in a separate checkout compatible with the current database and run it there.
 
 Then:
 
