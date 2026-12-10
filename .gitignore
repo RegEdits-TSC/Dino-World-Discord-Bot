@@ -8,6 +8,8 @@ node_modules/
 *.db
 *.db-wal
 *.db-shm
+*.db-journal
+*.db.backup-*
 
 # Build output
 dist/

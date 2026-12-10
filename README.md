@@ -57,7 +57,7 @@ cp .env.example .env
 | --- | --- | --- |
 | `DISCORD_TOKEN` | yes | Your bot's token, from the Discord Developer Portal |
 | `DISCORD_CLIENT_ID` | yes | Your application's client id |
-| `DATABASE_PATH` | yes | Where the SQLite database file is created |
+| `DATABASE_PATH` | yes | Path to the initialized SQLite database |
 | `OWNER_ID` | yes | The Discord user id allowed to run owner-only `/admin` commands |
 | `DEV_GUILD_ID` | no | Deploy commands to one guild instantly instead of globally. Leave unset in production |
 | `TEST_CHANNEL_ID` | no | Channel the live test sweep posts to |
@@ -101,6 +101,15 @@ that produces `assets/branding/*.gif` from source clips; see
 `docs/assets/prompts.md` for the full pipeline. There is no automated check
 for how the result looks in a client — verify it by eye in Discord after
 deploying.
+
+For a **new installation**, initialize the database once. Substitute the exact path configured as `DATABASE_PATH` and run from the same working directory as the bot:
+
+```bash
+npm run build
+node dist/recover-db.js init ./dino-world.db
+```
+
+For an existing park, keep its initialized database. If it goes missing, check the path and storage mount or [restore a verified backup](docs/ops.md#restore-and-verify).
 
 Start the bot, restarting on file changes:
 

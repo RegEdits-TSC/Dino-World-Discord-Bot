@@ -33,6 +33,8 @@ Setting `DEV_GUILD_ID` deploys commands to that one guild instantly. Leaving it
 unset deploys globally, which Discord can take up to an hour to propagate — use a
 dev guild while you work.
 
+For a new local game, follow the [one-time database initialization in Quick Start](README.md#-quick-start) before running the bot. Established parks use their existing database.
+
 ## Repository conventions
 
 These are not style preferences. Breaking them causes real bugs.
