@@ -135,7 +135,8 @@ export function buyEgg(ctx: Ctx, userId: string, rarity: Rarity, confirmation?: 
         throw new ShopError(`A ${rarity} egg costs ${price.toLocaleString('en-US')} cash now, not ${confirmation.price.toLocaleString('en-US')} — open the Buy another card for the current price.`);
       }
     }
-    return { rarity, speciesId: null, debit: { cash: -price }, reason: `shop-egg:${rarity}` };
+    const chargeId = ctx.economy.apply(userId, { cash: -price }, `shop-egg:${rarity}`, now);
+    return { rarity, speciesId: null, chargeId };
   });
 }
 

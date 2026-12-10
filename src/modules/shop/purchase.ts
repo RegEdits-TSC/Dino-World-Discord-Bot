@@ -10,14 +10,13 @@ export class EggReceiptError extends Error {}
 interface EggOrder {
   rarity: Rarity;
   speciesId: string | null;
-  debit: { cash: number } | { shards: number };
-  reason: string;
+  chargeId: number;
 }
 
 // A Discord reply has one stable message ID across clicks and restarts. Each new
 // confirmation gets its own message, even when two cards quote identical terms.
 export function purchaseEgg(ctx: Ctx, userId: string, confirmation: EggConfirmation | undefined,
-  getOrder: (now: number) => EggOrder) {
+  chargeForOrder: (now: number) => EggOrder) {
   return ctx.db.transaction(tx => {
     if (confirmation) {
       if (!confirmation.messageId) throw new EggReceiptError('Open a fresh purchase confirmation.');
@@ -29,14 +28,13 @@ export function purchaseEgg(ctx: Ctx, userId: string, confirmation: EggConfirmat
       }
     }
     const now = ctx.now();
-    const order = getOrder(now);
-    const chargeId = ctx.economy.apply(userId, order.debit, order.reason, now);
+    const order = chargeForOrder(now);
     const egg = tx.insert(schema.eggs).values({
       userId, rarity: order.rarity, speciesId: order.speciesId, source: 'shop', obtainedAt: now,
     }).returning().get();
     if (confirmation) {
       tx.update(schema.txLog).set({ purchaseMessageId: confirmation.messageId, purchasedEggId: egg.id })
-        .where(eq(schema.txLog.id, chargeId)).run();
+        .where(eq(schema.txLog.id, order.chargeId)).run();
     }
     track(ctx, userId, 'shop_purchases', 1);
     return egg;
