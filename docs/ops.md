@@ -213,7 +213,7 @@ Before cutover, use an operator-controlled snapshot and a protected candidate di
 2. Check that incubating eggs have their expected hatch timers and identify overdue or already delivered reminders. For an authorized cutover, stop the writer and scheduled senders. Preserve the former database together with its SQLite sidecars. Point `DATABASE_PATH` at the verified candidate in its own directory. Keep the service stopped during reconciliation. Sidecars from another database can invalidate a restored file.
 3. Reconcile affected Discord buttons and timers before starting one service instance. A snapshot rewinds local state while old messages and delivered rewards can survive. Escalate unresolved deliveries or player entitlements to the owner. Check one ordinary park action and record the revision and recovery point. For a rollback, stop the service before switching paths and reconcile any writes made since cutover.
 
-For an offline drill with synthetic players, run `npm test -- tests/recovery.test.ts`. After `npm run build`, run `node scripts/smoke-recovery.mjs` to exercise the compiled commands with an active WAL writer. It compares the snapshot with the active WAL database, resumes a pending hatch on the restored copy, and exercises incompatible or inconsistent data.
+Run `npm test -- tests/recovery.test.ts` for the synthetic park drill. It checks pending hatch notification and collection on the restored copy, and rejection of incompatible or inconsistent data. After `npm run build`, run `node scripts/smoke-recovery.mjs` to verify the compiled commands capture a committed WAL balance and exclude later writes.
 
 ## Enabling / Disabling Modules
 

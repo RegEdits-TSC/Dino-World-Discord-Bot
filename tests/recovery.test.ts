@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import Database from 'better-sqlite3';
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { readMigrationFiles } from 'drizzle-orm/migrator';
@@ -154,6 +154,8 @@ describe('database recovery', () => {
       old.exec("INSERT INTO users(discord_id, food, cash, last_collect_at_ms, created_at_ms) VALUES ('keeper', 30, 500, 0, 0)");
       expect(() => initializeDb(' ' + oldPath)).toThrow(/whitespace/i);
       expect(() => initializeDb('file:' + oldPath)).toThrow(/filesystem path/i);
+      expect(() => initializeDb(oldPath + ' /.')).toThrow(/whitespace/i);
+      expect(readdirSync(root)).not.toContain('original.db ');
       expect(old.prepare('SELECT COUNT(*) FROM __drizzle_migrations').pluck().get()).toBe(1);
       const archived = await prepareDatabase('backup', oldPath, archive);
       const originalSchema = new Database(archived.path, { readonly: true });

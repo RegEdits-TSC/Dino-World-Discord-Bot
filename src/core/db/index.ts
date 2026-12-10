@@ -27,7 +27,9 @@ export function databaseFile(path: string): string {
   if (!path || path.trim() !== path || path === ':memory:' || /^file:/i.test(path)) {
     throw new Error('Use a filesystem path with no surrounding whitespace for a persistent game database.');
   }
-  return resolve(path);
+  const resolved = resolve(path);
+  if (resolved.trimEnd() !== resolved) throw new Error('The resolved database filename ends in whitespace.');
+  return resolved;
 }
 
 export function initializeDb(input: string): void {
