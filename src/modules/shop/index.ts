@@ -4,8 +4,8 @@ import type { ModuleManifest } from '../../core/modules.js';
 import type { Rarity } from '../../data/types.js';
 import { getOrCreateUser } from '../park/service.js';
 import { dailyEggOffers, buyEgg, buyFood, eggPriceAt, foodPriceAt, todaysDeal, roundCharge, notInRotation, ShopError } from './service.js';
-import { updateEggReceipt } from './receipt.js';
-import { EggReceiptError } from './purchase.js';
+import { deliverEggReceipt } from './receipt.js';
+import { EggReceiptError, UsedEggConfirmation } from './purchase.js';
 import { eventMods } from '../../core/world.js';
 import { eventHeaderLine } from '../world/embeds.js';
 import { sellDino, previewSell, sellCashAt, ShardError } from './shards.js';
@@ -288,21 +288,24 @@ export const shopModule: ModuleManifest = {
         if (parts.length !== 5 || !/^\d+$/.test(parts[4]!) || !Number.isSafeInteger(quoted)) { await i.deferUpdate(); return; }
         try {
           const egg = buyEgg(ctx, i.user.id, rarity, { messageId: i.message.id, price: quoted });
-          // One named local, pushed into. Cross-module mint: hatch:inc is handled in the
-          // HATCHERY module and ModuleRegistry.findComponent searches only ENABLED modules
-          // (src/core/modules.ts), so with "hatchery": false this button would answer nothing.
-          const rows: ActionRowBuilder<ButtonBuilder>[] = [];
-          if (ctx.config.modules.hatchery) rows.push(incubateRow(i.user.id, egg.id));
-          await updateEggReceipt(i, egg.id, {
-            // `/incubate egg:<id>`, never `/incubate <id>`: the option is NAMED
-            // (o.setName('egg') in src/modules/hatchery/index.ts). The sentence names only the
-            // TYPED path — "below" would be a lie in exactly the configuration the gate above
-            // exists for, and nothing would catch it.
-            content: `🥚 Bought another **${egg.rarity}** egg (#${egg.id}) for **${quoted.toLocaleString('en-US')}** cash. Incubate it with \`/incubate egg:${egg.id}\`.`,
-            embeds: [], components: rows, attachments: [],
+          await deliverEggReceipt(i, egg.id, async () => {
+            // One named local, pushed into. Cross-module mint: hatch:inc is handled in the
+            // HATCHERY module and ModuleRegistry.findComponent searches only ENABLED modules
+            // (src/core/modules.ts), so with "hatchery": false this button would answer nothing.
+            const rows: ActionRowBuilder<ButtonBuilder>[] = [];
+            if (ctx.config.modules.hatchery) rows.push(incubateRow(i.user.id, egg.id));
+            await i.update({
+              // `/incubate egg:<id>`, never `/incubate <id>`: the option is NAMED
+              // (o.setName('egg') in src/modules/hatchery/index.ts). The sentence names only the
+              // TYPED path — "below" would be a lie in exactly the configuration the gate above
+              // exists for, and nothing would catch it.
+              content: `🥚 Bought another **${egg.rarity}** egg (#${egg.id}) for **${quoted.toLocaleString('en-US')}** cash. Incubate it with \`/incubate egg:${egg.id}\`.`,
+              embeds: [], components: rows, attachments: [],
+            });
           });
         } catch (e) {
-          if (e instanceof ShopError || e instanceof EggReceiptError) await i.reply({ content: e.message, flags: MessageFlags.Ephemeral });
+          if (e instanceof UsedEggConfirmation) await deliverEggReceipt(i, e.eggId, () => i.reply({ content: e.message, flags: MessageFlags.Ephemeral }));
+          else if (e instanceof ShopError || e instanceof EggReceiptError) await i.reply({ content: e.message, flags: MessageFlags.Ephemeral });
           else if (e instanceof InsufficientFundsError) {
             await i.reply({
               content: `Not enough cash — a ${rarity} egg ${shortfallLine(e)}.`,

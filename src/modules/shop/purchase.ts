@@ -6,6 +6,11 @@ import type { Rarity } from '../../data/types.js';
 
 export interface EggConfirmation { messageId: string; price: number }
 export class EggReceiptError extends Error {}
+export class UsedEggConfirmation extends EggReceiptError {
+  constructor(readonly eggId: number) {
+    super(`This confirmation was already used for egg #${eggId}. No additional charge.`);
+  }
+}
 
 interface EggOrder {
   rarity: Rarity;
@@ -24,7 +29,8 @@ export function purchaseEgg(ctx: Ctx, userId: string, confirmation: EggConfirmat
         .where(eq(schema.txLog.purchaseMessageId, confirmation.messageId)).get();
       if (receipt) {
         if (receipt.userId !== userId) throw new EggReceiptError('That is not your purchase.');
-        throw new EggReceiptError(`This confirmation was already used for egg #${receipt.purchasedEggId}. No additional charge.`);
+        if (receipt.purchasedEggId === null) throw new EggReceiptError('This purchase has already been recorded.');
+        throw new UsedEggConfirmation(receipt.purchasedEggId);
       }
     }
     const now = ctx.now();

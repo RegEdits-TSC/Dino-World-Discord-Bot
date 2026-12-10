@@ -118,6 +118,8 @@ open message still holds a stale control.
 
 Shop and Mythic egg confirmations also record Discord's confirmation message ID and the new egg ID on the debit in `tx_log`. A retry of that message returns the original receipt even after the egg leaves inventory. A second intentional purchase needs a fresh confirmation message. The wallet, egg, receipt and purchase statistic commit together. Cards issued before the receipt migration ask the player to open a fresh quote. See `tests/egg-purchase-receipts.test.ts`.
 
+Retain a verified pre-migration backup for release 0021. Use a receipt-aware build for application rollback. The previous handlers can spend legacy cards again, and a recovery build that knows only 0020 rejects a 0021 database. After restoring an older snapshot, keep purchasing offline until the operator reconciles purchases and outstanding cards from the lost interval. A snapshot can only remember receipts committed before its recovery point.
+
 `pageRow` (`src/core/paginate.ts`) carries `<prefix>:<action>:<userId>:<page>` and
 nothing else, which is why the two filtered lists above mint their own row instead —
 see §filtered-lists-need-their-own-page-row in

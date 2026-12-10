@@ -5,8 +5,8 @@ import { schema } from '../../core/db/index.js';
 import { getOrCreateUser } from '../park/service.js';
 import { incubateEgg, hatchEgg, HatcheryError } from './service.js';
 import { MYTHIC_SHARD_COST } from '../../data/sell.js';
-import { updateEggReceipt } from '../shop/receipt.js';
-import { EggReceiptError } from '../shop/purchase.js';
+import { deliverEggReceipt } from '../shop/receipt.js';
+import { EggReceiptError, UsedEggConfirmation } from '../shop/purchase.js';
 import { buyMythicEgg, mythicSpeciesChoices, ShardError } from '../shop/shards.js';
 import { locksFor } from '../../core/locks.js';
 import { getSpecies } from '../../data/species/index.js';
@@ -212,7 +212,7 @@ export const hatcheryModule: ModuleManifest = {
         getOrCreateUser(ctx, i.user.id, i.user.displayName);
         try {
           const egg = buyMythicEgg(ctx, uid, speciesId, { messageId: i.message.id, price: Number(price) });
-          await updateEggReceipt(i, egg.id, {
+          await deliverEggReceipt(i, egg.id, () => i.update({
             // `/incubate egg:<id>`, never `/incubate <id>`: the option is NAMED, so the old
             // text was not valid Discord syntax.
             content: `🌟 A Mythic **${getSpecies(egg.speciesId!).name}** egg is yours (#${egg.id})! Incubate it with \`/incubate egg:${egg.id}\`.`,
@@ -221,9 +221,10 @@ export const hatcheryModule: ModuleManifest = {
             // disabled hatchery module means this handler never ran either. A gate would be
             // a condition that cannot be false.
             components: [incubateRow(i.user.id, egg.id)],
-          });
+          }));
         } catch (e) {
-          if (e instanceof ShardError || e instanceof EggReceiptError) await i.reply({ content: e.message, flags: MessageFlags.Ephemeral });
+          if (e instanceof UsedEggConfirmation) await deliverEggReceipt(i, e.eggId, () => i.reply({ content: e.message, flags: MessageFlags.Ephemeral }));
+          else if (e instanceof ShardError || e instanceof EggReceiptError) await i.reply({ content: e.message, flags: MessageFlags.Ephemeral });
           else if (e instanceof InsufficientFundsError) await i.reply({ content: `Not enough shards — a Mythic egg ${shortfallLine(e)}.`, flags: MessageFlags.Ephemeral });
           else throw e;
         }
