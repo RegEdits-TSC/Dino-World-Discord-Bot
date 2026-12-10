@@ -55,8 +55,9 @@ describe.each(['shop', 'mythic'] as const)('%s durable egg purchase', kind => {
       ctx.db.$client.close();
       ctx = makeCtx({ nowMs: nowMs + 86_400_000, db: createDb(file) });
       const retry = fakeButton({ customId, messageId, user: 'u1' });
+      vi.spyOn(retry.asInteraction() as ButtonInteraction, 'reply').mockRejectedValueOnce(new Error('duplicate receipt unavailable'));
       await routeInteraction(ctx, testRegistry, retry.asInteraction());
-      expect(retry.replies[0]).toMatchObject(alreadyUsed);
+      expect(retry.replies[0]).toMatchObject({ content: expect.stringContaining(`Purchase recorded for egg #${eggId}`), flags: MessageFlags.Ephemeral });
       expect(ctx.db.select().from(schema.users).get()).toMatchObject(wallet);
       expect(ctx.db.select().from(schema.eggs).all()).toHaveLength(0);
       expect(readStat(ctx, 'u1', 'shop_purchases')).toBe(1);

@@ -1,14 +1,14 @@
-import { MessageFlags, type ButtonInteraction, type InteractionUpdateOptions } from 'discord.js';
+import { MessageFlags, type ButtonInteraction } from 'discord.js';
 import { logger } from '../../core/logger.js';
 
 /** The purchase has already committed when Discord receives the receipt. */
-export async function updateEggReceipt(i: ButtonInteraction, eggId: number, payload: InteractionUpdateOptions) {
+export async function deliverEggReceipt(i: ButtonInteraction, eggId: number, send: () => Promise<unknown>) {
   try {
-    await i.update(payload);
+    await send();
   } catch {
-    logger.warn({ eggId }, 'egg purchase receipt update failed');
+    logger.warn({ eggId }, 'egg purchase receipt delivery failed');
     const notice = {
-      content: `Purchase recorded for egg #${eggId}. The purchase is complete.`,
+      content: `Purchase recorded for egg #${eggId}. This confirmation can only be charged once.`,
       flags: MessageFlags.Ephemeral as const,
     };
     try {
