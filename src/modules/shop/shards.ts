@@ -36,48 +36,60 @@ export function sellCashAt(rarity: Rarity, now: number): number {
   return roundPayout(SELL_CASH[rarity], eventMods(now).sellCash);
 }
 
-export function sellDino(ctx: Ctx, userId: string, dinoId: number): { cash: number; shards: number; capped: boolean } {
+type SaleQuote = { cashValue: number; minShards: number; maxShards: number };
+
+export class SaleQuoteChanged extends ShardError {
+  constructor(readonly quote: SaleQuote & { capReached: boolean }) {
+    super('Sale terms changed. Review the new payout before confirming.');
+  }
+}
+
+function saleState(ctx: Ctx, userId: string, dinoId: number, now: number) {
   const dino = ctx.db.select().from(schema.dinos)
     .where(and(eq(schema.dinos.id, dinoId), eq(schema.dinos.userId, userId))).get();
   if (!dino) throw new ShardError('You do not own that dino.');
-  if (locksFor(ctx, userId).dinos.has(dinoId)) throw new ShardError('That dino is locked (pending trade or breeding).');
   const species = getSpecies(dino.speciesId);
-  if (species.rarity === 'mythic') throw new ShardError('Mythics cannot be sold.');
   const user = ctx.db.select().from(schema.users).where(eq(schema.users.discordId, userId)).get()!;
-  const now = ctx.now();
-  let windowStart = user.shardsWindowStart; let windowEarned = user.shardsWindowEarned;
-  if (now - windowStart >= SHARD_WINDOW_MS) { windowStart = now; windowEarned = 0; }
-  const rolled = dino.viaTrade ? 0 : rollSellShards(species.rarity, ctx.rng);
-  const allowed = Math.max(0, SHARD_DAILY_CAP - windowEarned);
-  const shards = Math.min(rolled, allowed);
-  const cash = sellCashAt(species.rarity, now);
-  ctx.db.transaction(() => {
-    ctx.economy.apply(userId, { cash, shards }, `sell:${species.id}`, now);
-    ctx.db.update(schema.users)
-      .set({ shardsWindowStart: windowStart, shardsWindowEarned: windowEarned + shards })
-      .where(eq(schema.users.discordId, userId)).run();
-    ctx.db.delete(schema.dinos).where(eq(schema.dinos.id, dinoId)).run();
-    track(ctx, userId, 'dinos_sold', 1);
-  });
-  recomputeRating(ctx, userId);
-  return { cash, shards, capped: shards < rolled };
+  const reset = now - user.shardsWindowStart >= SHARD_WINDOW_MS;
+  const windowStart = reset ? now : user.shardsWindowStart;
+  const earned = reset ? 0 : user.shardsWindowEarned;
+  const remaining = Math.max(0, SHARD_DAILY_CAP - earned);
+  const [lo, hi] = RARITY[species.rarity].sellShards;
+  const quote = {
+    minShards: dino.viaTrade ? 0 : Math.min(lo, remaining),
+    maxShards: dino.viaTrade ? 0 : Math.min(hi, remaining),
+    cashValue: sellCashAt(species.rarity, now),
+    capReached: remaining === 0,
+  };
+  return { species, viaTrade: dino.viaTrade, quote, remaining, windowStart, earned };
 }
 
 export function previewSell(ctx: Ctx, userId: string, dinoId: number) {
-  const dino = ctx.db.select().from(schema.dinos)
-    .where(and(eq(schema.dinos.id, dinoId), eq(schema.dinos.userId, userId))).get();
-  if (!dino) throw new ShardError('You do not own that dino.');
-  const species = getSpecies(dino.speciesId);
-  const user = ctx.db.select().from(schema.users).where(eq(schema.users.discordId, userId)).get()!;
-  const inWindow = ctx.now() - user.shardsWindowStart < SHARD_WINDOW_MS;
-  const earned = inWindow ? user.shardsWindowEarned : 0;
-  const [lo, hi] = RARITY[species.rarity].sellShards;
-  return {
-    minShards: dino.viaTrade ? 0 : lo, maxShards: dino.viaTrade ? 0 : hi,
-    cashValue: sellCashAt(species.rarity, ctx.now()),
-    sellable: species.rarity !== 'mythic' && !locksFor(ctx, userId).dinos.has(dinoId),
-    capReached: earned >= SHARD_DAILY_CAP,
-  };
+  const { species, quote } = saleState(ctx, userId, dinoId, ctx.now());
+  return { ...quote, sellable: species.rarity !== 'mythic' && !locksFor(ctx, userId).dinos.has(dinoId) };
+}
+
+export function sellDino(ctx: Ctx, userId: string, dinoId: number, expected?: SaleQuote) {
+  return ctx.db.transaction(() => {
+    const now = ctx.now();
+    const { species, viaTrade, quote, remaining, windowStart, earned } = saleState(ctx, userId, dinoId, now);
+    if (species.rarity === 'mythic') throw new ShardError('Mythics cannot be sold.');
+    if (locksFor(ctx, userId).dinos.has(dinoId)) throw new ShardError('That dino is locked (pending trade or breeding).');
+    if (expected && (expected.cashValue !== quote.cashValue || expected.minShards !== quote.minShards || expected.maxShards !== quote.maxShards)) {
+      throw new SaleQuoteChanged(quote);
+    }
+    const rolled = viaTrade ? 0 : rollSellShards(species.rarity, ctx.rng);
+    const shards = Math.min(rolled, remaining);
+    const cash = quote.cashValue;
+    ctx.economy.apply(userId, { cash, shards }, `sell:${species.id}`, now);
+    ctx.db.update(schema.users)
+      .set({ shardsWindowStart: windowStart, shardsWindowEarned: earned + shards })
+      .where(eq(schema.users.discordId, userId)).run();
+    ctx.db.delete(schema.dinos).where(eq(schema.dinos.id, dinoId)).run();
+    track(ctx, userId, 'dinos_sold', 1);
+    recomputeRating(ctx, userId);
+    return { cash, shards, capped: shards < rolled };
+  });
 }
 
 export function buyMythicEgg(ctx: Ctx, userId: string, speciesId: string): Egg {
