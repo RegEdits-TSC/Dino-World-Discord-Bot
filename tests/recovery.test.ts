@@ -4,9 +4,10 @@ import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'no
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { readMigrationFiles } from 'drizzle-orm/migrator';
-import { createDb, migrateDb, migrationsFolder, schema, type Db } from '../src/core/db/index.js';
+import { createDb, initializeDb, openGameDb, migrateDb, migrationsFolder, schema, type Db } from '../src/core/db/index.js';
 import { prepareDatabase } from '../src/core/db/recovery.js';
 import { EconomyService } from '../src/core/economy.js';
+import { eggHatchHandler } from '../src/core/notify.js';
 import { Scheduler } from '../src/core/scheduler.js';
 import { getOrCreateUser } from '../src/modules/park/service.js';
 import { incubateEgg, hatchEgg } from '../src/modules/hatchery/service.js';
@@ -65,6 +66,14 @@ describe('database recovery', () => {
       expect(snapshotRows(candidate)).toEqual(before);
       const resumed = contextFor(candidate);
       resumed.setNow(incubating.hatchesAt!);
+      const delivered: string[] = [];
+      resumed.scheduler.register('egg_hatch', eggHatchHandler({
+        dmSend: async (userId) => { delivered.push(userId); },
+        channelSend: async () => { throw new Error('No channel configured for this fixture'); },
+      }, resumed));
+      expect(await resumed.scheduler.tick(resumed.now())).toBe(1);
+      expect(await resumed.scheduler.tick(resumed.now())).toBe(0);
+      expect(delivered).toEqual(['keeper']);
       expect(hatchEgg(resumed, 'keeper', egg.id).species.id).toBe('gallimimus');
       expect(candidate.select().from(schema.dinos).all()).toHaveLength(2);
     } finally { candidate.$client.close(); }
@@ -75,6 +84,9 @@ describe('database recovery', () => {
   it.each([
     ['orphaned dino', "PRAGMA foreign_keys=OFF; UPDATE dinos SET user_id='absent'", /foreign key/i],
     ['other owner', "UPDATE lots SET user_id='other'", /different owners/i],
+    ['missing unique index', 'DROP INDEX daily_quests_user_day_slot', /game index/i],
+    ['claims without keys', `CREATE TABLE replacement AS SELECT * FROM season_claims;
+      DROP TABLE season_claims; ALTER TABLE replacement RENAME TO season_claims`, /game table/i],
     ['incomplete schema', 'DROP TABLE season_claims', /game table/i],
     ['unknown migration', "UPDATE __drizzle_migrations SET hash='different'", /migration history/i],
   ] as const)('rejects %s and never publishes a candidate', async (_name, damage, expected) => {
@@ -88,6 +100,28 @@ describe('database recovery', () => {
     const out = join(root, 'candidate');
     await expect(prepareDatabase('restore', source(), out)).rejects.toThrow(expected);
     expect(existsSync(join(out, 'park.db'))).toBe(false);
+  });
+
+  it('opens established parks, and requires explicit initialization for new persistent parks', () => {
+    const path = join(root, 'new.db');
+    expect(() => openGameDb(path)).toThrow(/missing/i);
+    expect(existsSync(path)).toBe(false);
+    writeFileSync(path + '-wal', 'fixture');
+    expect(() => initializeDb(path)).toThrow(/sidecars/i);
+    expect(existsSync(path)).toBe(false);
+    rmSync(path + '-wal');
+    initializeDb(path);
+    expect(() => initializeDb(path)).toThrow(/exist/i);
+    const game = openGameDb(path);
+    try { expect(game.select().from(schema.users).all()).toEqual([]); }
+    finally { game.$client.close(); }
+    const unrelated = join(root, 'unrelated.db');
+    const other = new Database(unrelated);
+    other.exec('CREATE TABLE unrelated(id INTEGER PRIMARY KEY)');
+    other.close();
+    const original = readFileSync(unrelated);
+    expect(() => openGameDb(unrelated)).toThrow(/uninitialized/i);
+    expect(readFileSync(unrelated)).toEqual(original);
   });
 
   it('refuses a missing source, damaged file and occupied destination', async () => {
@@ -108,20 +142,33 @@ describe('database recovery', () => {
   it('migrates a populated earliest-release snapshot only in the restored copy', async () => {
     const oldPath = join(root, 'original.db');
     const old = new Database(oldPath);
+    const archive = join(root, 'old-backup');
     try {
+      old.pragma('journal_mode = WAL');
       const first = readMigrationFiles({ migrationsFolder })[0];
       for (const statement of first.sql) old.exec(statement);
       old.exec('CREATE TABLE __drizzle_migrations (id SERIAL PRIMARY KEY, hash text NOT NULL, created_at numeric)');
       old.prepare('INSERT INTO __drizzle_migrations(hash, created_at) VALUES (?, ?)').run(first.hash, first.folderMillis);
       old.exec("INSERT INTO users(discord_id, food, cash, last_collect_at_ms, created_at_ms) VALUES ('keeper', 30, 500, 0, 0)");
+      const archived = await prepareDatabase('backup', oldPath, archive);
+      const originalSchema = new Database(archived.path, { readonly: true });
+      try {
+        expect(originalSchema.prepare('SELECT food FROM users').pluck().get()).toBe(30);
+        expect(originalSchema.prepare('SELECT COUNT(*) FROM __drizzle_migrations').pluck().get()).toBe(1);
+      } finally { originalSchema.close(); }
+      old.exec("UPDATE users SET cash = 501 WHERE discord_id = 'keeper'");
     } finally { old.close(); }
-    const bytes = readFileSync(oldPath);
-    const restored = await prepareDatabase('restore', oldPath, join(root, 'candidate'));
+    const archivedPath = join(archive, 'park.db');
+    const bytes = readFileSync(archivedPath);
+    const restored = await prepareDatabase('restore', archivedPath, join(root, 'candidate'));
     const candidate = new Database(restored.path, { readonly: true });
     try {
       expect(candidate.prepare('SELECT cash FROM users').pluck().get()).toBe(800);
       expect(candidate.pragma('foreign_key_check')).toEqual([]);
     } finally { candidate.close(); }
-    expect(readFileSync(oldPath)).toEqual(bytes);
+    expect(readFileSync(archivedPath)).toEqual(bytes);
+    const upgraded = openGameDb(oldPath);
+    try { expect(upgraded.select().from(schema.users).get()?.cash).toBe(801); }
+    finally { upgraded.$client.close(); }
   });
 });

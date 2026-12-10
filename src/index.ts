@@ -1,7 +1,7 @@
 import 'dotenv/config';
 import { Client, GatewayIntentBits, Events } from 'discord.js';
 import { loadConfig } from './core/config.js';
-import { createDb, migrateDb } from './core/db/index.js';
+import { openGameDb } from './core/db/index.js';
 import { EconomyService } from './core/economy.js';
 import { loadAppEmojis } from './core/emojis.js';
 import { logger } from './core/logger.js';
@@ -38,8 +38,7 @@ process.on('unhandledRejection', (reason) => {
 });
 
 const config = loadConfig();
-const db = createDb(config.databasePath);
-migrateDb(db);
+const db = openGameDb(config.databasePath);
 const scheduler = new Scheduler(db);
 const ctx: Ctx = {
   db, economy: new EconomyService(db), config, scheduler,

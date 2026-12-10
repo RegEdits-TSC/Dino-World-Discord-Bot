@@ -63,7 +63,15 @@ This guide covers deploying Dino World to production, running it as a system ser
    ```
    This uploads the 57 custom emojis to the bot's Discord application and writes `assets/emojis/manifest.json` (emoji name → sha256 of the uploaded PNG). **Commit that file right away.** If it goes missing, the next `deploy-emojis` run sees every hash as changed and deletes + recreates all 57 emojis with new snowflake IDs — every message already posted with an old `<:dw_cash:ID>` tag then renders as a broken emoji, silently and with no way to recover it by rerunning. This is the only irreversible live write in the deploy; run it once, after the code is built, before starting the bot.
 
-7. **Start the bot**:
+7. **Initialize a new installation and start the bot.** For a new park service, create the database once using the absolute path configured as `DATABASE_PATH`. The parent directory must already exist and be writable by the service account.
+
+   ```bash
+   node dist/recover-db.js init /opt/dino-world/dino-world.db
+   ```
+
+   Existing installations start with their current initialized file. If an established service reports a missing or uninitialized database, check its configured path, working directory and storage mount. Use the [restore procedure](#restore-and-verify) if the file is gone. Initializing a fresh file starts a new empty game.
+
+   Start the bot:
    - **Direct**: `node dist/index.js`
    - **With systemd** (recommended): See the section below.
 
@@ -197,12 +205,12 @@ Run the following in the checkout built for the intended recovery release. Subst
 node dist/recover-db.js restore /var/backups/dino-world/dino-20261210T030000Z/park.db /var/lib/dino-world/recovery-01
 ```
 
-The tool checks SQLite integrity, foreign keys, dinosaur-to-lot ownership and migration history. It applies recognized pending migrations only to the candidate, checks its application tables and columns, and publishes a standalone file after the checks pass. A newer or unrecognized migration history requires a matching build. The offline regression suite exercises a current snapshot and a populated first-migration snapshot. Other historical revisions need a rehearsal with the intended build.
+Both modes check SQLite integrity, foreign keys, dinosaur-to-lot ownership, migration history and the release's table and index definitions, including keys and constraints. Backup preserves a recognized earlier schema. Restore applies pending migrations only to the candidate and repeats the checks before publishing it. A manually rebuilt schema with different DDL requires operator review. A newer or unrecognized migration history requires a matching build. The offline regression suite exercises a current park and a populated first-migration snapshot. A Windows rehearsal also backed up and restored a one-player fixture from each of the 21 shipped migration versions through 0020. Rehearse the intended release with representative park state before a production cutover.
 
 Before cutover, use an operator-controlled snapshot and a protected candidate directory. The bot can accept interactions and process overdue timers as soon as it starts.
 
 1. Verify the source revision, expected player count, snapshot time, recent purchases and claims. Compare a known park's assets, outstanding trades and timers using authorized operator access. Record the restore duration and which writes happened after the snapshot. Reconcile account deletions, disputed transactions and already-sent notifications before enabling affected operations.
-2. For an authorized cutover, stop the writer and scheduled senders. Preserve the former database together with its SQLite sidecars. Point `DATABASE_PATH` at the verified candidate in its own directory. Keep the service stopped during reconciliation. Sidecars from another database can invalidate a restored file.
+2. Check that incubating eggs have their expected hatch timers and identify overdue or already delivered reminders. For an authorized cutover, stop the writer and scheduled senders. Preserve the former database together with its SQLite sidecars. Point `DATABASE_PATH` at the verified candidate in its own directory. Keep the service stopped during reconciliation. Sidecars from another database can invalidate a restored file.
 3. Reconcile affected Discord buttons and timers before starting one service instance. A snapshot rewinds local state while old messages and delivered rewards can survive. Escalate unresolved deliveries or player entitlements to the owner. Check one ordinary park action and record the revision and recovery point. For a rollback, stop the service before switching paths and reconcile any writes made since cutover.
 
 For an offline drill with synthetic players, run `npm test -- tests/recovery.test.ts`. It compares the snapshot with the active WAL database, resumes a pending hatch on the restored copy, and exercises incompatible or inconsistent data.
@@ -390,7 +398,7 @@ bot is a foreground `npm start` and Windows file locking changes the safe
 ordering, see [After a PR Merges](#after-a-pr-merges-local-development-machine)
 above.
 
-Before changing the checkout or restarting the service, [create a verified snapshot](#create-a-snapshot) using the current release. Confirm that the command succeeded and that the player count matches expectations. When adopting the CLI for the first time, build it in a separate checkout compatible with the current database and run it there.
+Before changing the checkout or restarting the service, [create a verified snapshot](#create-a-snapshot) using the current release. Confirm that the command succeeded and that the player count matches expectations. When adopting the CLI for the first time, build it in a separate checkout whose migration history includes the source version. Run its backup command to preserve the original schema, then rehearse restore with the intended release.
 
 Then:
 

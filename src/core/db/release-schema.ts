@@ -1,0 +1,50 @@
+import Database from 'better-sqlite3';
+import { createHash } from 'node:crypto';
+import { fileURLToPath } from 'node:url';
+import { readMigrationFiles } from 'drizzle-orm/migrator';
+
+export const migrationsFolder = fileURLToPath(new URL('../../../drizzle', import.meta.url));
+
+export function releaseHistory(db: Database.Database) {
+  const known = readMigrationFiles({ migrationsFolder });
+  if (!db.prepare("SELECT 1 FROM sqlite_schema WHERE type='table' AND name='__drizzle_migrations'").get()) {
+    throw new Error('Uninitialized game database. Check DATABASE_PATH. Restore existing parks or use init for a new game.');
+  }
+  const applied = db.prepare('SELECT created_at, hash FROM __drizzle_migrations ORDER BY created_at').all() as Array<{ created_at: number; hash: string }>;
+  if (!applied.length || applied.length > known.length) throw new Error('Missing or newer migration history.');
+  for (const [index, row] of applied.entries()) {
+    const migration = known[index];
+    // Git checkouts can use either LF or CRLF. Drizzle hashes the bytes it reads.
+    const normalized = migration.sql.join('--> statement-breakpoint').replace(/\r\n/g, '\n');
+    const digest = (sql: string) => createHash('sha256').update(sql).digest('hex');
+    if (row.created_at !== migration.folderMillis ||
+        ![migration.hash, digest(normalized), digest(normalized.replace(/\n/g, '\r\n'))].includes(row.hash)) {
+      throw new Error('Unrecognized migration history. Check the database and application version.');
+    }
+  }
+  return { applied: known.slice(0, applied.length), current: applied.length === known.length };
+}
+
+// Rebuild the reference in memory, never on the source. The journal alone would
+// survive a dropped index or a claims table rebuilt without its uniqueness constraint.
+export function verifyReleaseSchema(db: Database.Database, history: ReturnType<typeof releaseHistory>): void {
+  const reference = new Database(':memory:');
+  try {
+    reference.pragma('foreign_keys = OFF');
+    reference.transaction(() => {
+      for (const migration of history.applied) {
+        for (const statement of migration.sql) reference.exec(statement);
+      }
+    })();
+    const required = reference.prepare(`SELECT name, type, sql FROM sqlite_schema
+      WHERE sql IS NOT NULL AND name NOT GLOB 'sqlite_*'`).all() as Array<{name: string; type: string; sql: string}>;
+    const definition = db.prepare('SELECT sql FROM sqlite_schema WHERE type = ? AND name = ?').pluck();
+    const normalize = (sql: string) => sql.replace(/\r\n/g, '\n').trim();
+    for (const object of required) {
+      const actual = definition.get(object.type, object.name);
+      if (typeof actual !== 'string' || normalize(actual) !== normalize(object.sql)) {
+        throw new Error(`Missing or incompatible game ${object.type}: ${object.name}.`);
+      }
+    }
+  } finally { reference.close(); }
+}
