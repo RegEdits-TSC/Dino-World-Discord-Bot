@@ -273,6 +273,33 @@ describe('sell confirm button', () => {
     expect(bal().cash - initial.cash).toBe(40);
   });
 
+  it('reconfirms when only the upper shard estimate falls', async () => {
+    const dino = addDino('tyrannosaurus');
+    const card = await openSale(ctx, dino.id);
+    expect(description(card)).toContain('50–60 shards');
+    ctx.db.update(schema.users).set({ shardsWindowEarned: 1 }).run();
+    const before = bal();
+    const refreshed = await clickSale(saleButtonId(card));
+    expect(description(refreshed)).toContain('50–59 shards');
+    expect(bal()).toEqual(before);
+    expect(ctx.db.select().from(schema.dinos).where(eq(schema.dinos.id, dino.id)).get()).toEqual(dino);
+  });
+
+  it('rolls back the entire sale if updating the park rating fails', async () => {
+    const dino = addDino('tyrannosaurus');
+    const id = saleButtonId(await openSale(ctx, dino.id));
+    const before = bal();
+    const ledger = ctx.db.select().from(schema.txLog).all();
+    const stats = ctx.db.select().from(schema.userStats).all();
+    ctx.db.$client.exec(`CREATE TEMP TRIGGER fail_rating BEFORE UPDATE OF park_rating ON users
+      BEGIN SELECT RAISE(ABORT, 'synthetic rating failure'); END`);
+    await expect(clickSale(id)).rejects.toThrow();
+    expect(bal()).toEqual(before);
+    expect(ctx.db.select().from(schema.dinos).where(eq(schema.dinos.id, dino.id)).get()).toEqual(dino);
+    expect(ctx.db.select().from(schema.txLog).all()).toEqual(ledger);
+    expect(ctx.db.select().from(schema.userStats).all()).toEqual(stats);
+  });
+
   it('reconfirms after another sale exhausts the allowance and again when it resets', async () => {
     ctx.db.update(schema.users).set({ shardsWindowStart: 0, shardsWindowEarned: 59 }).run();
     const first = addDino('tyrannosaurus');
