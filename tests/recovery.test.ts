@@ -84,6 +84,8 @@ describe('database recovery', () => {
   it.each([
     ['orphaned dino', "PRAGMA foreign_keys=OFF; UPDATE dinos SET user_id='absent'", /foreign key/i],
     ['other owner', "UPDATE lots SET user_id='other'", /different owners/i],
+    ['extra unique index', 'CREATE UNIQUE INDEX one_egg ON eggs(user_id)', /unexpected uniqueness/i],
+    ['extra trigger', 'CREATE TRIGGER drift AFTER INSERT ON eggs BEGIN SELECT 1; END', /unexpected database trigger/i],
     ['missing unique index', 'DROP INDEX daily_quests_user_day_slot', /game index/i],
     ['claims without keys', `CREATE TABLE replacement AS SELECT * FROM season_claims;
       DROP TABLE season_claims; ALTER TABLE replacement RENAME TO season_claims`, /game table/i],
@@ -150,6 +152,9 @@ describe('database recovery', () => {
       old.exec('CREATE TABLE __drizzle_migrations (id SERIAL PRIMARY KEY, hash text NOT NULL, created_at numeric)');
       old.prepare('INSERT INTO __drizzle_migrations(hash, created_at) VALUES (?, ?)').run(first.hash, first.folderMillis);
       old.exec("INSERT INTO users(discord_id, food, cash, last_collect_at_ms, created_at_ms) VALUES ('keeper', 30, 500, 0, 0)");
+      expect(() => initializeDb(' ' + oldPath)).toThrow(/whitespace/i);
+      expect(() => initializeDb('file:' + oldPath)).toThrow(/filesystem path/i);
+      expect(old.prepare('SELECT COUNT(*) FROM __drizzle_migrations').pluck().get()).toBe(1);
       const archived = await prepareDatabase('backup', oldPath, archive);
       const originalSchema = new Database(archived.path, { readonly: true });
       try {

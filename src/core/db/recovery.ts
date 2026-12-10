@@ -1,7 +1,7 @@
 import Database from 'better-sqlite3';
 import { chmodSync, mkdirSync, renameSync } from 'node:fs';
 import { join, resolve } from 'node:path';
-import { createDb, migrateDb } from './index.js';
+import { createDb, databaseFile, migrateDb } from './index.js';
 import { releaseHistory, verifyReleaseSchema } from './release-schema.js';
 
 type Sqlite = Database.Database;
@@ -17,7 +17,7 @@ export async function prepareDatabase(mode: 'backup' | 'restore', source: string
   const directory = resolve(newDirectory);
   const staged = join(directory, 'incomplete.db');
   const published = join(directory, 'park.db');
-  const original = new Database(source, { readonly: true, fileMustExist: true });
+  const original = new Database(databaseFile(source), { readonly: true, fileMustExist: true });
   try {
     // Exclusive directory creation reserves the namespace, including SQLite sidecars.
     mkdirSync(directory, { mode: 0o700 });

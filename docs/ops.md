@@ -69,7 +69,7 @@ This guide covers deploying Dino World to production, running it as a system ser
    node dist/recover-db.js init /opt/dino-world/dino-world.db
    ```
 
-   Existing installations start with their current initialized file. If an established service reports a missing or uninitialized database, check its configured path, working directory and storage mount. Use the [restore procedure](#restore-and-verify) if the file is gone. Initializing a fresh file starts a new empty game.
+   Use ordinary filesystem paths for persistent games. The explicit `:memory:` setting is for disposable development sessions and loses all progress on exit. Existing installations start with their current initialized file. If an established service reports a missing or uninitialized database, check its configured path, working directory and storage mount. Use the [restore procedure](#restore-and-verify) if the file is gone. Initializing a fresh file starts a new empty game.
 
    Start the bot:
    - **Direct**: `node dist/index.js`
@@ -205,7 +205,7 @@ Run the following in the checkout built for the intended recovery release. Subst
 node dist/recover-db.js restore /var/backups/dino-world/dino-20261210T030000Z/park.db /var/lib/dino-world/recovery-01
 ```
 
-Both modes check SQLite integrity, foreign keys, dinosaur-to-lot ownership, migration history and the release's table and index definitions, including keys and constraints. Backup preserves a recognized earlier schema. Restore applies pending migrations only to the candidate and repeats the checks before publishing it. A manually rebuilt schema with different DDL requires operator review. A newer or unrecognized migration history requires a matching build. The offline regression suite exercises a current park and a populated first-migration snapshot. A Windows rehearsal also backed up and restored a one-player fixture from each of the 21 shipped migration versions through 0020. Rehearse the intended release with representative park state before a production cutover.
+Both modes check SQLite integrity, foreign keys, dinosaur-to-lot ownership, migration history and the release's table and index definitions, including keys and constraints. Backup preserves a recognized earlier schema. Restore applies pending migrations only to the candidate and repeats the checks before publishing it. Unexpected triggers, additional uniqueness constraints on game tables, and a manually rebuilt schema with different DDL require operator review. A newer or unrecognized migration history requires a matching build. The offline regression suite exercises a current park and a populated first-migration snapshot. A Windows rehearsal also backed up and restored a one-player fixture from each of the 21 shipped migration versions through 0020. Rehearse the intended release with representative park state before a production cutover.
 
 Before cutover, use an operator-controlled snapshot and a protected candidate directory. The bot can accept interactions and process overdue timers as soon as it starts.
 
@@ -213,7 +213,7 @@ Before cutover, use an operator-controlled snapshot and a protected candidate di
 2. Check that incubating eggs have their expected hatch timers and identify overdue or already delivered reminders. For an authorized cutover, stop the writer and scheduled senders. Preserve the former database together with its SQLite sidecars. Point `DATABASE_PATH` at the verified candidate in its own directory. Keep the service stopped during reconciliation. Sidecars from another database can invalidate a restored file.
 3. Reconcile affected Discord buttons and timers before starting one service instance. A snapshot rewinds local state while old messages and delivered rewards can survive. Escalate unresolved deliveries or player entitlements to the owner. Check one ordinary park action and record the revision and recovery point. For a rollback, stop the service before switching paths and reconcile any writes made since cutover.
 
-For an offline drill with synthetic players, run `npm test -- tests/recovery.test.ts`. It compares the snapshot with the active WAL database, resumes a pending hatch on the restored copy, and exercises incompatible or inconsistent data.
+For an offline drill with synthetic players, run `npm test -- tests/recovery.test.ts`. After `npm run build`, run `node scripts/smoke-recovery.mjs` to exercise the compiled commands with an active WAL writer. It compares the snapshot with the active WAL database, resumes a pending hatch on the restored copy, and exercises incompatible or inconsistent data.
 
 ## Enabling / Disabling Modules
 

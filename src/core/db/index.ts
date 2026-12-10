@@ -2,6 +2,7 @@ import Database from 'better-sqlite3';
 import { drizzle, type BetterSQLite3Database } from 'drizzle-orm/better-sqlite3';
 import { migrate } from 'drizzle-orm/better-sqlite3/migrator';
 import type { Database as DatabaseType } from 'better-sqlite3';
+import { resolve } from 'node:path';
 import { closeSync, lstatSync, openSync } from 'node:fs';
 import { migrationsFolder, releaseHistory } from './release-schema.js';
 import * as schema from './schema.js';
@@ -20,19 +21,29 @@ export function createDb(path: string): Db {
   return connect(new Database(path));
 }
 
-export function initializeDb(path: string): void {
-  if (!path || path === ':memory:') throw new Error('Initialization requires a persistent database path.');
+export function databaseFile(path: string): string {
+  // better-sqlite3 trims filenames and interprets URI names. Filesystem reservation
+  // and the driver must address exactly the same ordinary file.
+  if (!path || path.trim() !== path || path === ':memory:' || /^file:/i.test(path)) {
+    throw new Error('Use a filesystem path with no surrounding whitespace for a persistent game database.');
+  }
+  return resolve(path);
+}
+
+export function initializeDb(input: string): void {
+  const path = databaseFile(input);
   if (['-wal', '-shm', '-journal'].some(suffix => lstatSync(path + suffix, { throwIfNoEntry: false }))) {
     throw new Error('SQLite sidecars already exist here. Preserve them and check the database path.');
   }
   // Reserve the filename before SQLite opens it. Never initialize an existing file.
   closeSync(openSync(path, 'wx', 0o600));
-  const db = createDb(path);
+  const db = connect(new Database(path, { fileMustExist: true }));
   try { migrateDb(db); } finally { db.$client.close(); }
 }
 
-export function openGameDb(path: string): Db {
-  const temporary = path === ':memory:';
+export function openGameDb(input: string): Db {
+  const temporary = input === ':memory:';
+  const path = temporary ? input : databaseFile(input);
   if (!temporary && !lstatSync(path, { throwIfNoEntry: false })) {
     throw new Error('Game database missing. Check DATABASE_PATH, restore the existing park, or use init for a new game.');
   }

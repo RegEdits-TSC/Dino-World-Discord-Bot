@@ -40,10 +40,22 @@ export function verifyReleaseSchema(db: Database.Database, history: ReturnType<t
       WHERE sql IS NOT NULL AND name NOT GLOB 'sqlite_*'`).all() as Array<{name: string; type: string; sql: string}>;
     const definition = db.prepare('SELECT sql FROM sqlite_schema WHERE type = ? AND name = ?').pluck();
     const normalize = (sql: string) => sql.replace(/\r\n/g, '\n').trim();
+    const expectedTriggers = new Set(required.filter(object => object.type === 'trigger').map(object => object.name));
+    const triggers = db.prepare("SELECT name FROM sqlite_schema WHERE type = 'trigger'").pluck().all();
+    if (triggers.some(name => !expectedTriggers.has(String(name)))) throw new Error('Unexpected database trigger.');
+    const uniqueIndexes = 'SELECT name FROM pragma_index_list(?) WHERE "unique" = 1';
+    const referenceUnique = reference.prepare(uniqueIndexes).pluck();
+    const actualUnique = db.prepare(uniqueIndexes).pluck();
     for (const object of required) {
       const actual = definition.get(object.type, object.name);
       if (typeof actual !== 'string' || normalize(actual) !== normalize(object.sql)) {
         throw new Error(`Missing or incompatible game ${object.type}: ${object.name}.`);
+      }
+      if (object.type === 'table') {
+        const expected = new Set(referenceUnique.all(object.name));
+        if (actualUnique.all(object.name).some(name => !expected.has(name))) {
+          throw new Error(`Unexpected uniqueness constraint on ${object.name}.`);
+        }
       }
     }
   } finally { reference.close(); }
