@@ -3,7 +3,9 @@ import { eq } from 'drizzle-orm';
 import type { ModuleManifest } from '../../core/modules.js';
 import type { Rarity } from '../../data/types.js';
 import { getOrCreateUser } from '../park/service.js';
-import { dailyEggOffers, buyEgg, buyFood, eggPriceAt, foodPriceAt, todaysDeal, roundCharge, ShopError } from './service.js';
+import { dailyEggOffers, buyEgg, buyFood, eggPriceAt, foodPriceAt, todaysDeal, roundCharge, notInRotation, ShopError } from './service.js';
+import { deliverEggReceipt } from './receipt.js';
+import { EggReceiptError, UsedEggConfirmation } from './purchase.js';
 import { eventMods } from '../../core/world.js';
 import { eventHeaderLine } from '../world/embeds.js';
 import { sellDino, previewSell, sellCashAt, ShardError } from './shards.js';
@@ -37,14 +39,6 @@ export function buyAnotherRow(userId: string, rarity: Rarity): ActionRowBuilder<
   return new ActionRowBuilder<ButtonBuilder>().addComponents(
     new ButtonBuilder().setCustomId(`shop:again:${userId}:${rarity}`)
       .setLabel('🥚 Buy another').setStyle(ButtonStyle.Primary));
-}
-
-/**
- * One sentence, two surfaces: /shop egg's own gate below and shop:againyes's recheck. Two
- * literals would drift silently, because nothing ever renders both at once.
- */
-function notInRotation(rarity: string): string {
-  return `A ${rarity} egg isn't in today's rotation — see /shop view.`;
 }
 
 // Single source of truth for /shop view's header key list: exported so
@@ -256,7 +250,11 @@ export const shopModule: ModuleManifest = {
         // Unknown action first, and it must acknowledge: a bare return paints "This
         // interaction failed" after three seconds, and a stale id from an older deploy lands
         // here. Any future shop action needs its own arm below.
-        if (action !== 'again' && action !== 'againyes') { await i.deferUpdate(); return; }
+        if (action === 'againyes') {
+          await i.reply({ content: 'This older confirmation has expired. Use Buy another for a fresh quote.', flags: MessageFlags.Ephemeral });
+          return;
+        }
+        if (action !== 'again' && action !== 'buy') { await i.deferUpdate(); return; }
         // buyEgg resolves against the CALLER, so without this a bystander clicking the public
         // /shop egg reply would buy THEMSELVES an egg rather than be refused.
         if (i.user.id !== uid) {
@@ -269,20 +267,15 @@ export const shopModule: ModuleManifest = {
         const rarity = eggRarityChoices.map((c) => c.value).find((r) => r === rarityRaw);
         if (!rarity) { await i.deferUpdate(); return; }
         const user = getOrCreateUser(ctx, i.user.id, i.user.displayName);
-        const now = ctx.now();
-        // Rotation BEFORE price. eggPriceAt happily prices a rarity that is no longer on
-        // offer, so a price-first order would sometimes report a moved price for an egg that
-        // cannot be bought at any price today.
-        if (!dailyEggOffers(user.ratingHighWater, now).includes(rarity)) {
-          await i.reply({ content: notInRotation(rarity), flags: MessageFlags.Ephemeral });
-          return;
-        }
-        // ONE expression, both arms: the price the card QUOTES and the price the confirm
-        // RECHECKS are the same call, so they cannot drift apart.
-        const price = eggPriceAt(rarity, now);
         if (action === 'again') {
+          const now = ctx.now();
+          if (!dailyEggOffers(user.ratingHighWater, now).includes(rarity)) {
+            await i.reply({ content: notInRotation(rarity), flags: MessageFlags.Ephemeral });
+            return;
+          }
+          const price = eggPriceAt(rarity, now);
           const row = new ActionRowBuilder<ButtonBuilder>().addComponents(
-            new ButtonBuilder().setCustomId(`shop:againyes:${i.user.id}:${rarity}:${price}`)
+            new ButtonBuilder().setCustomId(`shop:buy:${i.user.id}:${rarity}:${price}`)
               .setLabel(`Buy — ${price.toLocaleString('en-US')} cash`).setStyle(ButtonStyle.Success));
           await i.reply({
             content: `Buy another **${rarity}** egg for **${price.toLocaleString('en-US')}** cash?`,
@@ -292,37 +285,27 @@ export const shopModule: ModuleManifest = {
           return;
         }
         const quoted = Number(parts[4]);
-        if (!Number.isInteger(quoted)) { await i.deferUpdate(); return; }
-        // The whole point of the segment. An egg price rolls at every UTC midnight — the world
-        // event moves eggPrice and the daily deal moves which rarity is discounted — so a
-        // confirm card left open across one would charge today's price under yesterday's
-        // label. Refusing is the PURPOSE of the segment, not a nicety; the repaint below is a
-        // second layer only, because any OTHER open card still holds a button minted at the
-        // old price.
-        if (price !== quoted) {
-          await i.reply({
-            content: `A ${rarity} egg costs ${price.toLocaleString('en-US')} cash now, not ${quoted.toLocaleString('en-US')} — open the Buy another card for the current price.`,
-            flags: MessageFlags.Ephemeral,
-          });
-          return;
-        }
+        if (parts.length !== 5 || !/^\d+$/.test(parts[4]!) || !Number.isSafeInteger(quoted)) { await i.deferUpdate(); return; }
         try {
-          const egg = buyEgg(ctx, i.user.id, rarity);
-          // One named local, pushed into. Cross-module mint: hatch:inc is handled in the
-          // HATCHERY module and ModuleRegistry.findComponent searches only ENABLED modules
-          // (src/core/modules.ts), so with "hatchery": false this button would answer nothing.
-          const rows: ActionRowBuilder<ButtonBuilder>[] = [];
-          if (ctx.config.modules.hatchery) rows.push(incubateRow(i.user.id, egg.id));
-          await i.update({
-            // `/incubate egg:<id>`, never `/incubate <id>`: the option is NAMED
-            // (o.setName('egg') in src/modules/hatchery/index.ts). The sentence names only the
-            // TYPED path — "below" would be a lie in exactly the configuration the gate above
-            // exists for, and nothing would catch it.
-            content: `🥚 Bought another **${egg.rarity}** egg (#${egg.id}) for **${price.toLocaleString('en-US')}** cash. Incubate it with \`/incubate egg:${egg.id}\`.`,
-            embeds: [], components: rows, attachments: [],
+          const egg = buyEgg(ctx, i.user.id, rarity, { messageId: i.message.id, price: quoted });
+          await deliverEggReceipt(i, egg.id, async () => {
+            // One named local, pushed into. Cross-module mint: hatch:inc is handled in the
+            // HATCHERY module and ModuleRegistry.findComponent searches only ENABLED modules
+            // (src/core/modules.ts), so with "hatchery": false this button would answer nothing.
+            const rows: ActionRowBuilder<ButtonBuilder>[] = [];
+            if (ctx.config.modules.hatchery) rows.push(incubateRow(i.user.id, egg.id));
+            await i.update({
+              // `/incubate egg:<id>`, never `/incubate <id>`: the option is NAMED
+              // (o.setName('egg') in src/modules/hatchery/index.ts). The sentence names only the
+              // TYPED path — "below" would be a lie in exactly the configuration the gate above
+              // exists for, and nothing would catch it.
+              content: `🥚 Bought another **${egg.rarity}** egg (#${egg.id}) for **${quoted.toLocaleString('en-US')}** cash. Incubate it with \`/incubate egg:${egg.id}\`.`,
+              embeds: [], components: rows, attachments: [],
+            });
           });
         } catch (e) {
-          if (e instanceof ShopError) await i.reply({ content: e.message, flags: MessageFlags.Ephemeral });
+          if (e instanceof UsedEggConfirmation) await deliverEggReceipt(i, e.eggId, () => i.reply({ content: e.message, flags: MessageFlags.Ephemeral }));
+          else if (e instanceof ShopError || e instanceof EggReceiptError) await i.reply({ content: e.message, flags: MessageFlags.Ephemeral });
           else if (e instanceof InsufficientFundsError) {
             await i.reply({
               content: `Not enough cash — a ${rarity} egg ${shortfallLine(e)}.`,

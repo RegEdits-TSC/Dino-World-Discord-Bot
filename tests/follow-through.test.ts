@@ -443,7 +443,7 @@ const GRAPH: GraphRow[] = [
     },
   },
   {
-    surface: 'the mythic:confirm button',
+    surface: 'the mythic:buy button',
     async run(ctx) {
       seedOwner(ctx);
       // The gate reads ratingHighWater, which is monotone, so writing it directly is the
@@ -453,7 +453,7 @@ const GRAPH: GraphRow[] = [
       // Derived, never a species id typed in here: the roster is data and this row has no
       // opinion about which mythic exists.
       const speciesId = mythicSpeciesChoices()[0]!.id;
-      const b = await clickSurface(ctx, `mythic:confirm:${speciesId}`, 'the mythic:confirm button');
+      const b = await clickSurface(ctx, `mythic:buy:${OWNER}:${speciesId}:500`, 'the mythic:buy button');
       const egg = onlyEgg(ctx);
       return {
         payload: b.replies[0],
@@ -703,9 +703,9 @@ const GRAPH: GraphRow[] = [
       expect(cashOf(ctx), 'opening the Buy another card charged the player').toBe(cashAtOpen);
       return {
         payload: b.replies[0],
-        required: [`shop:againyes:${OWNER}:common:${price}`],
-        exactly: [`shop:againyes:${OWNER}:common:${price}`],
-        follow: `shop:againyes:${OWNER}:common:${price}`,
+        required: [`shop:buy:${OWNER}:common:${price}`],
+        exactly: [`shop:buy:${OWNER}:common:${price}`],
+        follow: `shop:buy:${OWNER}:common:${price}`,
         async effect() {
           expect(cashOf(ctx), 'the confirmed purchase did not charge exactly the price it quoted')
             .toBe(cashAtOpen - price);
@@ -827,7 +827,7 @@ describe('a spend confirm refuses a price that moved under it', () => {
     const card = fakeButton({ customId: open, user: OWNER, componentIds: [open] });
     await routeInteraction(ctx, testRegistry, card.asInteraction());
     const minted = controlsOf(card.replies[0], open).map((c) => c.custom_id);
-    const stale = `shop:againyes:${OWNER}:common:${quoted}`;
+    const stale = `shop:buy:${OWNER}:common:${quoted}`;
     expect(minted, `the card did not quote ${quoted}`).toContain(stale);
 
     ctx.setNow(after * DAY_MS);
@@ -848,23 +848,10 @@ describe('a spend confirm refuses a price that moved under it', () => {
 });
 
 // ---------------------------------------------------------------------------
-// This pins an ACCEPTED risk, not a bug to fix — design doc §8
-// (docs/superpowers/specs/2026-08-31-follow-through-design.md): stale
-// same-message replay is narrowed by the two-step confirm and the price
-// recheck, not closed. A STILL-VALID shop:againyes confirm — same price,
-// same rotation, no clock movement, nothing stale about it — clicked twice
-// charges twice and delivers two eggs, because buyEgg charges and inserts
-// in one transaction and nothing dedupes the click itself. That was a
-// deliberate call: closing it systemically is the separate queued
-// stale-replay-hardening work, not this branch, and the charge stays 1:1
-// with what the player receives on each click — nothing is lost, only
-// doubled. This test exists so a future idempotency key or second confirm
-// on this arm is a conscious decision made against a red test, not a
-// silent behaviour change nobody notices because nothing here pinned the
-// shape that was chosen.
-// ---------------------------------------------------------------------------
-describe('a still-valid spend confirm clicked twice (accepted risk, design doc §8)', () => {
-  it('shop:againyes clicked twice with no clock movement charges twice and delivers two eggs', async () => {
+// The earlier follow-through contract allowed repeat charges on one card. DW-004
+// now requires one paid egg per confirmation, including while its old button is visible.
+describe('one purchase per confirmation', () => {
+  it('deduplicates a repeated click and accepts another confirmation message', async () => {
     const ctx = ctxOn(DAY0);
     seedOwner(ctx);
     expect(dailyEggOffers(0, ctx.now()),
@@ -876,24 +863,22 @@ describe('a still-valid spend confirm clicked twice (accepted risk, design doc �
     const minted = controlsOf(card.replies[0], 'the Buy another card').map((c) => c.custom_id);
     // Read off the real minted id rather than hand-typing it: hand-typing would only prove
     // two strings someone wrote match, not that this id came from the real confirm card.
-    const confirmId = minted.find((id) => id.startsWith(`shop:againyes:${OWNER}:common:`));
-    expect(confirmId, 'the Buy another card did not mint a shop:againyes confirm').toBeDefined();
+    const confirmId = minted.find((id) => id.startsWith(`shop:buy:${OWNER}:common:`));
+    expect(confirmId, 'the Buy another card did not mint a shop:buy confirm').toBeDefined();
 
     const first = fakeButton({ customId: confirmId!, user: OWNER, componentIds: [confirmId!] });
     await routeInteraction(ctx, testRegistry, first.asInteraction());
-    expectDispatched(first, 'the first click of the still-valid shop:againyes confirm');
+    expectDispatched(first, 'the first click of the still-valid shop:buy confirm');
 
-    // The SAME id, dispatched again, with no clock movement in between — this is the
-    // still-valid replay §8 accepts, not the stale-price replay the block above covers.
     const second = fakeButton({ customId: confirmId!, user: OWNER, componentIds: [confirmId!] });
     await routeInteraction(ctx, testRegistry, second.asInteraction());
-    expectDispatched(second, 'the second click of the same still-valid shop:againyes confirm');
+    expect(replyText(second.replies[0])).toContain('already used for egg #');
+    expect(cashOf(ctx)).toBe(cashBefore - price);
+    expect(eggsOf(ctx)).toHaveLength(1);
 
-    expect(cashOf(ctx),
-      'two clicks of one still-valid confirm did not charge exactly twice the quoted price')
-      .toBe(cashBefore - 2 * price);
-    expect(eggsOf(ctx),
-      'two clicks of one still-valid confirm did not deliver exactly two eggs')
-      .toHaveLength(2);
+    const fresh = fakeButton({ customId: confirmId!, user: OWNER, messageId: 'another-confirmation' });
+    await routeInteraction(ctx, testRegistry, fresh.asInteraction());
+    expect(cashOf(ctx)).toBe(cashBefore - 2 * price);
+    expect(eggsOf(ctx)).toHaveLength(2);
   });
 });

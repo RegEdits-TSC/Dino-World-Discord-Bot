@@ -203,13 +203,19 @@ export const txLog = sqliteTable('tx_log', {
   // src/ ever deletes a ledger row, and a self-reference costs drizzle type inference for
   // nothing. A reversal is a compensating ENTRY — the target row is never edited.
   reversesId: integer('reverses_id'),
+  // A spent confirmation survives egg hatching, refunds and park resets with its original charge.
+  purchaseMessageId: text('purchase_message_id'),
+  purchasedEggId: integer('purchased_egg_id'),
   // Operator's free-text reason for a reversal. Kept out of `reason`, which is structured
   // (build:<kind>, landmark:<tier>) and is what the side-effect table keys on.
   note: text('note'),
   // PARTIAL: only reversal rows carry a reverses_id, so an ordinary charge — on what will
   // become the largest table in the schema — pays essentially nothing, while the
   // double-reversal guard stays logarithmic. Same shape as timers_due.
-}, (t) => [index('tx_log_reverses').on(t.reversesId).where(sql`${t.reversesId} is not null`)]);
+}, (t) => [
+  index('tx_log_reverses').on(t.reversesId).where(sql`${t.reversesId} is not null`),
+  uniqueIndex('tx_log_purchase_message').on(t.purchaseMessageId).where(sql`${t.purchaseMessageId} is not null`),
+]);
 
 export const timers = sqliteTable('timers', {
   id: integer('id').primaryKey({ autoIncrement: true }),

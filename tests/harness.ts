@@ -13,7 +13,7 @@ import { validateMessagePayload, validateAutocompleteChoices } from './lib/disco
 export { mulberry32 } from '../src/core/rolls.js';
 
 export function makeCtx(overrides: Partial<Ctx> & { nowMs?: number } = {}): Ctx & { setNow(ms: number): void; notifications: Array<{ userId: string; originGuildId: string | null; message: string }> } {
-  const db = createDb(':memory:'); migrateDb(db);
+  const db = overrides.db ?? createDb(':memory:'); migrateDb(db);
   let nowMs = overrides.nowMs ?? 0;
   const notifications: Array<{ userId: string; originGuildId: string | null; message: string }> = [];
   return {
@@ -212,7 +212,7 @@ export function fakeAutocomplete(opts: {
 }
 
 export function fakeButton(opts: {
-  customId: string; user: string; guild?: string; posterId?: string; componentIds?: string[];
+  customId: string; user: string; guild?: string; posterId?: string; componentIds?: string[]; messageId?: string;
 }): FakeInteraction {
   const replies: unknown[] = [];
   // Parallel to `replies`, one entry per recorded payload. `replies` cannot tell reply from
@@ -243,7 +243,7 @@ export function fakeButton(opts: {
     // forged id on a message genuinely authored by the player it names, which is
     // exactly the shape the exploit used.
     message: {
-      id: 'fake-message',
+      id: opts.messageId ?? 'fake-message',
       interactionMetadata: opts.posterId ? { user: { id: opts.posterId } } : null,
       components: (opts.componentIds ?? [opts.customId])
         .map((id) => ({ type: 1, components: [{ type: 2, customId: id }] })),

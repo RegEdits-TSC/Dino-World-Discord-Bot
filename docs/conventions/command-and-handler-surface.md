@@ -520,7 +520,7 @@ behind. A stale label on a free
 action is cosmetic; the same staleness on a control that spends money is the exact defect this repo
 already paid for once — §money-button-carries-its-rung's landmark incident is what a stale PRICE
 looks like, not a stale count. A future hub row must not mint one of the two-step cash-confirm ids
-(`park:landmark:buy:<userId>:<tier>`, `shop:againyes:<userId>:<rarity>:<price>`,
+(`park:landmark:buy:<userId>:<tier>`, `shop:buy:<userId>:<rarity>:<price>`,
 `exp:againyes:<userId>:<siteId>:<price>`-shaped controls) without re-litigating this trade first —
 and if it lands in the stale-standing-card group, it inherits that group's staleness with none of
 its "worst case is cosmetic" excuse.

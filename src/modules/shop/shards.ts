@@ -8,6 +8,7 @@ import { rollSellShards } from '../../core/rolls.js';
 import { locksFor } from '../../core/locks.js';
 import { mythicUnlocked, recomputeRating } from '../park/rating.js';
 import { SHARD_DAILY_CAP, SHARD_WINDOW_MS, MYTHIC_SHARD_COST, SELL_CASH } from '../../data/sell.js';
+import { purchaseEgg, type EggConfirmation } from './purchase.js';
 import { track } from '../../core/stats.js';
 import { eventMods } from '../../core/world.js';
 export { SHARD_DAILY_CAP } from '../../data/sell.js';
@@ -80,18 +81,15 @@ export function previewSell(ctx: Ctx, userId: string, dinoId: number) {
   };
 }
 
-export function buyMythicEgg(ctx: Ctx, userId: string, speciesId: string): Egg {
-  const user = ctx.db.select().from(schema.users).where(eq(schema.users.discordId, userId)).get()!;
-  if (!mythicUnlocked(user.ratingHighWater)) throw new ShardError('Reach 8★ park rating to unlock Mythic purchases.');
-  const species = getSpecies(speciesId);
-  if (species.rarity !== 'mythic') throw new ShardError('That is not a Mythic species.');
-  return ctx.db.transaction(() => {
-    ctx.economy.apply(userId, { shards: -MYTHIC_SHARD_COST }, `mythic:${speciesId}`, ctx.now());
-    const egg = ctx.db.insert(schema.eggs).values({
-      userId, rarity: 'mythic', speciesId, source: 'shop', obtainedAt: ctx.now(),
-    }).returning().get();
-    track(ctx, userId, 'shop_purchases', 1);
-    return egg;
+export function buyMythicEgg(ctx: Ctx, userId: string, speciesId: string, confirmation?: EggConfirmation): Egg {
+  return purchaseEgg(ctx, userId, confirmation, now => {
+    const user = ctx.db.select().from(schema.users).where(eq(schema.users.discordId, userId)).get()!;
+    if (!mythicUnlocked(user.ratingHighWater)) throw new ShardError('Reach 8★ park rating to unlock Mythic purchases.');
+    const species = getSpecies(speciesId);
+    if (species.rarity !== 'mythic') throw new ShardError('That is not a Mythic species.');
+    if (confirmation && confirmation.price !== MYTHIC_SHARD_COST) throw new ShardError('The price changed. Open /mythic for the current price.');
+    const chargeId = ctx.economy.apply(userId, { shards: -MYTHIC_SHARD_COST }, `mythic:${speciesId}`, now);
+    return { rarity: 'mythic', speciesId, chargeId };
   });
 }
 
