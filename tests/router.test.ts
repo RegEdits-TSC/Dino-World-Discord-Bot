@@ -1,6 +1,7 @@
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, vi } from 'vitest';
 import { SlashCommandBuilder, MessageFlags } from 'discord.js';
 import type { Interaction } from 'discord.js';
+import { shopModule } from '../src/modules/shop/index.js';
 import { routeInteraction } from '../src/core/router.js';
 import { ModuleRegistry } from '../src/core/modules.js';
 import type { ComponentDef } from '../src/core/modules.js';
@@ -66,6 +67,21 @@ describe('routeInteraction', () => {
     await routeInteraction(ctx, registry, i.asInteraction());
     const payload = i.replies[0] as { flags?: unknown };
     expect(payload.flags).toBe(MessageFlags.Ephemeral);
+  });
+
+  it('gives accurate recovery guidance when the shop commits and Discord loses the receipt', async () => {
+    const ctx = makeCtx();
+    const user = getOrCreateUser(ctx, 'u1', 'u1');
+    const before = ctx.economy.getFoodInventory('u1').ferns ?? 0;
+    const i = fakeCommand({ name: 'shop', sub: 'food', user: 'u1', options: { item: 'ferns', units: 1 } });
+    vi.spyOn(i.asChatInput(), 'reply').mockRejectedValueOnce(new Error('synthetic delivery failure'));
+    await routeInteraction(ctx, new ModuleRegistry([shopModule], { shop: true }), i.asInteraction());
+    const after = ctx.db.select().from(schema.users).where(eq(schema.users.discordId, 'u1')).get()!;
+    expect(after.cash).toBeLessThan(user.cash);
+    expect(ctx.economy.getFoodInventory('u1').ferns).toBe(before + 1);
+    expect(i.replies).toHaveLength(1);
+    expect(replyText(i.replies[0])).toContain('Check your park and balance');
+    expect(replyText(i.replies[0])).not.toContain('nothing was charged');
   });
 
   it('upserts user_guilds on repeated interactions from the same user+guild (update path)', async () => {

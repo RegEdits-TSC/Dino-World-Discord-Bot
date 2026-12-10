@@ -2,7 +2,7 @@ import 'dotenv/config';
 import { sql } from 'drizzle-orm';
 import { pathToFileURL } from 'node:url';
 import { loadConfig } from '../src/core/config.js';
-import { createDb, migrateDb, type Db } from '../src/core/db/index.js';
+import { openGameDb, type Db } from '../src/core/db/index.js';
 
 /**
  * One-shot backfill: credit every player for every species currently in their
@@ -29,8 +29,7 @@ export function backfillSpeciesSeen(db: Db): number {
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   const config = loadConfig();
-  const db = createDb(config.databasePath);
-  migrateDb(db);
+  const db = openGameDb(config.databasePath);
   const n = backfillSpeciesSeen(db);
   console.log(`species_seen: ${n} rows credited`);
 }
