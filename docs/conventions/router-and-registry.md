@@ -114,7 +114,9 @@ open message still holds a stale control.
 | `admin:ledger:<targetId>:<page>:<all\|->` | the show-all flag | the same silent unfiltered page, on a financial history |
 | `hatch:crack:<eggId>` | the egg | the wrong egg |
 | `exp:againyes:<uid>:<siteId>:<price>` | the expedition fee the card quoted | a card left open across a UTC midnight charging an Amber Storm's doubled fee under yesterday's label |
-| `shop:againyes:<uid>:<rarity>:<price>` | the egg price the card quoted | the same, plus buying a rarity that has since left the day's rotation |
+| `shop:buy:<uid>:<rarity>:<price>` | the egg price the card quoted | the same, plus buying a rarity that has since left the day's rotation |
+
+Shop and Mythic egg confirmations also record Discord's confirmation message ID and the new egg ID on the debit in `tx_log`. A retry of that message returns the original receipt even after the egg leaves inventory. A second intentional purchase needs a fresh confirmation message. The wallet, egg, receipt and purchase statistic commit together. Cards issued before the receipt migration ask the player to open a fresh quote. See `tests/egg-purchase-receipts.test.ts`.
 
 `pageRow` (`src/core/paginate.ts`) carries `<prefix>:<action>:<userId>:<page>` and
 nothing else, which is why the two filtered lists above mint their own row instead —

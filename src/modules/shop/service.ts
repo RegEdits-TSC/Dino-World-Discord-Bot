@@ -1,3 +1,5 @@
+import { eq } from 'drizzle-orm';
+import { purchaseEgg, type EggConfirmation } from './purchase.js';
 import { schema } from '../../core/db/index.js';
 import type { Ctx } from '../../core/context.js';
 import type { Rarity } from '../../data/types.js';
@@ -118,16 +120,22 @@ export function foodPriceAt(food: FoodDef, now: number): number {
   return roundCharge(food.unitCost, eventMods(now).foodPrice * dealMult);
 }
 
-export function buyEgg(ctx: Ctx, userId: string, rarity: Rarity): Egg {
-  if (rarity === 'mythic') throw new ShopError('Mythic eggs are not sold in the shop.');
-  const price = eggPriceAt(rarity, ctx.now());
-  return ctx.db.transaction(() => {
-    ctx.economy.apply(userId, { cash: -price }, `shop-egg:${rarity}`, ctx.now());
-    const egg = ctx.db.insert(schema.eggs).values({
-      userId, rarity, speciesId: null, source: 'shop', obtainedAt: ctx.now(),
-    }).returning().get();
-    track(ctx, userId, 'shop_purchases', 1);
-    return egg;
+export function notInRotation(rarity: string): string {
+  return `A ${rarity} egg isn't in today's rotation — see /shop view.`;
+}
+
+export function buyEgg(ctx: Ctx, userId: string, rarity: Rarity, confirmation?: EggConfirmation): Egg {
+  return purchaseEgg(ctx, userId, confirmation, now => {
+    if (rarity === 'mythic') throw new ShopError('Mythic eggs are not sold in the shop.');
+    const price = eggPriceAt(rarity, now);
+    if (confirmation) {
+      const user = ctx.db.select().from(schema.users).where(eq(schema.users.discordId, userId)).get()!;
+      if (!dailyEggOffers(user.ratingHighWater, now).includes(rarity)) throw new ShopError(notInRotation(rarity));
+      if (price !== confirmation.price) {
+        throw new ShopError(`A ${rarity} egg costs ${price.toLocaleString('en-US')} cash now, not ${confirmation.price.toLocaleString('en-US')} — open the Buy another card for the current price.`);
+      }
+    }
+    return { rarity, speciesId: null, debit: { cash: -price }, reason: `shop-egg:${rarity}` };
   });
 }
 

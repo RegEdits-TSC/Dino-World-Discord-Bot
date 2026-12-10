@@ -456,7 +456,7 @@ describe('/mythic confirm flow', () => {
     expect(user.shards).toBe(500); // nothing charged yet
   });
   it('confirm button buys the egg', async () => {
-    const b = fakeButton({ customId: `mythic:confirm:${mythicId}`, user: 'u1', guild: 'g1' });
+    const b = fakeButton({ customId: `mythic:buy:u1:${mythicId}:500`, user: 'u1', guild: 'g1' });
     const mythicComponent = hatcheryModule.components.find((c) => c.prefix === 'mythic')!;
     await mythicComponent.execute(ctx, b.asInteraction() as never);
     const eggs = ctx.db.select().from(schema.eggs).where(eq(schema.eggs.userId, 'u1')).all();
@@ -596,15 +596,15 @@ describe('/hatch execute', () => {
   });
 });
 
-describe('mythic:confirm and hatch:crack error branches', () => {
-  it('mythic:confirm blocks below the rating gate and on a wallet that is short', async () => {
+describe('mythic:buy and hatch:crack error branches', () => {
+  it('mythic:buy blocks below the rating gate and on a wallet that is short', async () => {
     const ctx = makeCtx(); getOrCreateUser(ctx, 'u1', 'u1');
     const comp = hatcheryModule.components.find((c) => c.prefix === 'mythic')!;
-    const gated = fakeButton({ customId: 'mythic:confirm:indominus', user: 'u1' });
+    const gated = fakeButton({ customId: 'mythic:buy:u1:indominus:500', user: 'u1' });
     await comp.execute(ctx, gated.asInteraction() as unknown as ButtonInteraction);
     expect(replyText(gated.replies[0])).toContain('8★');
     ctx.db.update(schema.users).set({ ratingHighWater: MYTHIC_UNLOCK_RATING, shards: 340 }).run();
-    const broke = fakeButton({ customId: 'mythic:confirm:indominus', user: 'u1' });
+    const broke = fakeButton({ customId: 'mythic:buy:u1:indominus:500', user: 'u1' });
     await comp.execute(ctx, broke.asInteraction() as unknown as ButtonInteraction);
     // Class 1: MYTHIC_SHARD_COST is the flat literal 500 in src/data/sell.ts. It is read off
     // the error now, not the literal '500' this reply used to hardcode while the constant

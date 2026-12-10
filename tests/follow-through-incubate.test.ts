@@ -481,7 +481,7 @@ describe('/breed claim offers Incubate', () => {
   });
 });
 
-describe('mythic:confirm offers Incubate', () => {
+describe('mythic:buy offers Incubate', () => {
   it('mints hatch:inc for the Mythic egg, and that id routes', async () => {
     const ctx = makeCtx({ nowMs: 0 });
     getOrCreateUser(ctx, 'u1', 'One');
@@ -490,7 +490,7 @@ describe('mythic:confirm offers Incubate', () => {
       .where(eq(schema.users.discordId, 'u1')).run();
     const speciesId = mythicSpeciesChoices()[0].id;
 
-    const confirmId = `mythic:confirm:${speciesId}`;
+    const confirmId = `mythic:buy:u1:${speciesId}:500`;
     const confirm = fakeButton({ customId: confirmId, user: 'u1', guild: 'g1', componentIds: [confirmId] });
     await routeInteraction(ctx, testRegistry, confirm.asInteraction());
 

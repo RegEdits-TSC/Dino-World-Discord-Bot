@@ -45,8 +45,8 @@ type Tx = Parameters<Parameters<Db['transaction']>[0]>[0];
 export class EconomyService {
   constructor(private db: Db) {}
 
-  apply(userId: string, delta: WalletDelta, reason: string, now: number): void {
-    this.db.transaction((tx) => { this.post(tx, userId, delta, reason, now, null, null, false); });
+  apply(userId: string, delta: WalletDelta, reason: string, now: number): number {
+    return this.db.transaction(tx => this.post(tx, userId, delta, reason, now, null, null, false));
   }
 
   // The single writer for every wallet movement. Called inside an open transaction by both
