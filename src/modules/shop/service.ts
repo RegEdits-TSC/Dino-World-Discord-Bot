@@ -182,7 +182,7 @@ export function buyFood(ctx: Ctx, userId: string, foodId: string, units: number,
     if (!Number.isSafeInteger(total)) throw new ShopError('That food order is too large.');
     const receiptId = ctx.economy.apply(userId, { cash: -total, foods: { [food.id]: units } }, `shop-food:${food.id}:${units}`, now);
     if (key !== null) ctx.db.update(log).set({ purchaseMessageId: key }).where(eq(log.id, receiptId)).run();
-    track(ctx, userId, 'shop_purchases', 1);
+    track({ ...ctx, now: () => now }, userId, 'shop_purchases', 1);
     return { food, total, receiptId, replay: false as const };
   }, { behavior: 'immediate' });
 }

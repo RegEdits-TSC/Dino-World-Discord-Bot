@@ -164,9 +164,10 @@ export function runFight(ctx: Ctx, userId: string, stageId: string, dinoIds: num
         userId, stageId, stars, firstClearedAt: won ? now : null, attempts: 1,
       }).run();
     }
-    track(ctx, userId, 'battles_fought', 1);
-    if (won) track(ctx, userId, 'battles_won', 1);
-    if (firstClear) track(ctx, userId, 'stages_first_cleared', 1);
+    const award = { ...ctx, now: () => now };
+    track(award, userId, 'battles_fought', 1);
+    if (won) track(award, userId, 'battles_won', 1);
+    if (firstClear) track(award, userId, 'stages_first_cleared', 1);
     squadRows.forEach((d, k) => {
       ctx.db.update(schema.dinos).set({ battleXp: d.battleXp + xpPerDino[k] })
         .where(eq(schema.dinos.id, d.id)).run();

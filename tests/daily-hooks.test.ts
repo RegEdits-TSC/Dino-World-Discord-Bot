@@ -7,6 +7,7 @@ import type { CommandDef, ComponentDef } from '../src/core/modules.js';
 import { makeCtx, fakeCommand, fakeButton, fakeAutocomplete, replyText, testRegistry } from './harness.js';
 import { schema } from '../src/core/db/index.js';
 import { dayKeyUTC } from '../src/core/clock.js';
+import { buyFood } from '../src/modules/shop/service.js';
 import { track } from '../src/core/stats.js';
 import { getOrCreateUser } from '../src/modules/park/service.js';
 import { rollDailyQuests, questProgress } from '../src/modules/daily/service.js';
@@ -144,6 +145,7 @@ describe('dailyRouterHooks', () => {
     const ctx = makeCtx();
     const visit = fakeCommand({ name, sub, user: 'viewer', options: { [option]: 'missing' } });
     await routeInteraction(ctx, testRegistry, visit.asInteraction(), dailyRouterHooks);
+    expect(replyText(visit.replies[0])).toContain('That player has no park yet.');
     expect(ctx.db.select().from(schema.users).all()).toHaveLength(0);
     expect(ctx.db.select().from(schema.dailyQuests).all()).toHaveLength(0);
     expect(ctx.db.select().from(schema.seasonProgress).all()).toHaveLength(0);
@@ -168,12 +170,27 @@ describe('dailyRouterHooks', () => {
     expect(rows.every(r => r.baselines.shop_purchases === 0)).toBe(true);
   });
 
+  it('dates the purchase and its progress to the same instant across season rollover', () => {
+    const boundary = 30 * 86_400_000;
+    const ctx = makeCtx({ nowMs: boundary - 1 });
+    getOrCreateUser(ctx, 'buyer', 'Buyer');
+    const operation = dailyRouterHooks.preDispatch!(ctx, 'buyer')!;
+    const apply = ctx.economy.apply.bind(ctx.economy);
+    ctx.economy.apply = (...args) => { ctx.setNow(boundary); return apply(...args); };
+    buyFood(operation, 'buyer', 'ferns', 2);
+    expect(seasonPoints({ ...ctx, now: () => boundary - 1 }, 'buyer')).toBe(1);
+    expect(ctx.db.select().from(schema.seasonProgress).all().map(r => r.seasonIndex)).toEqual([0]);
+  });
+
   it('protects the first order in a pre-existing park if its season write fails', async () => {
     const ctx = makeCtx();
     const user = getOrCreateUser(ctx, 'buyer', 'Buyer');
     const run = () => routeInteraction(ctx, testRegistry, fakeCommand({ name: 'shop', sub: 'food', user: 'buyer',
       options: { item: 'ferns', units: 2 } }).asInteraction(), dailyRouterHooks);
     ctx.db.$client.exec("CREATE TRIGGER fail_season BEFORE INSERT ON season_progress BEGIN SELECT RAISE(ABORT, 'fixture'); END");
+    const view = fakeCommand({ name: 'shop', sub: 'view', user: 'buyer' });
+    await routeInteraction(ctx, testRegistry, view.asInteraction(), dailyRouterHooks);
+    expect(JSON.stringify(view.replies[0])).toContain('Shop — today');
     await run();
     expect(ctx.db.select().from(schema.users).get()?.cash).toBe(user.cash);
     expect(ctx.db.select().from(schema.userStats).all()).toHaveLength(0);

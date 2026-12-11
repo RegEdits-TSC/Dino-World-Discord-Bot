@@ -104,9 +104,10 @@ export function feedDino(ctx: Ctx, userId: string, dinoId: number, foodId?: stri
   });
 }
 
-export function feedAll(ctx: Ctx, userId: string):
+export function feedAll(context: Ctx, userId: string):
     { fed: number[]; skipped: FeedSkip[]; spent: Partial<Record<FoodId, number>> } {
-  return withIncomeChange(ctx, [userId], now => {
+  return withIncomeChange(context, [userId], now => {
+    const ctx = { ...context, now: () => now };
     const { clockDinos, dinos } = toClockDinos(ctx, userId);
     const candidates = dinos
       .map((d, i) => ({
@@ -185,7 +186,7 @@ export function rescueDino(ctx: Ctx, userId: string, dinoId: number): { fee: num
     ctx.economy.apply(userId, { cash: -fee }, `rescue:${species.id}`, ctx.now());
     ctx.db.update(schema.dinos).set({ hunger: newHunger, lastFedAt: now, escapedAt: null })
       .where(eq(schema.dinos.id, dinoId)).run();
-    track(ctx, userId, 'dinos_rescued', 1);
+    track({ ...ctx, now: () => now }, userId, 'dinos_rescued', 1);
     recomputeRating(ctx, userId);
     return { fee, species };
   });

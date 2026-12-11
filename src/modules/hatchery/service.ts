@@ -42,7 +42,7 @@ export function incubateEgg(ctx: Ctx, userId: string, eggId: number, guildId: st
     const hatchesAt = now + RARITY[egg.rarity].incubationMs;
     ctx.db.update(schema.eggs).set({ incubationStartedAt: now, hatchesAt })
       .where(eq(schema.eggs.id, eggId)).run();
-    track(ctx, userId, 'eggs_incubated', 1);
+    track({ ...ctx, now: () => now }, userId, 'eggs_incubated', 1);
     ctx.scheduler.enqueue({ kind: 'egg_hatch', userId, refId: eggId, originGuildId: guildId, firesAt: hatchesAt });
     return { ...egg, incubationStartedAt: now, hatchesAt };
   }, { behavior: 'immediate' });
