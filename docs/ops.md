@@ -598,6 +598,12 @@ the ruleset survives the switch.
 To re-check all of this, run the assertion script in the final task of
 `docs/superpowers/plans/2026-07-26-private-repo-setup.md`.
 
+## Daily world news after an upgrade or restore
+
+Stop old workers before applying migration 0028. A due legacy world-news timer may have posted to some servers before a shutdown. If that timer is still due, or an earlier broadcast finished today, the migration reserves the current UTC day for existing opted-in destinations. The next day resumes normally. Members can use `/world` throughout.
+
+A restored database can predate a post that Discord already accepted. When that day’s delivery is uncertain, keep world broadcasts offline until the next UTC day or reconcile the affected servers’ day markers before restarting. Keep guild opt-ins and channel choices intact.
+
 ## Trade listings after a restore or rollback
 
 Before running a version older than migration 0027, disable trading. An older version can disclose unlisted items or transfer an item with its old owner's listing still attached. After restoring a snapshot or running any older version that could change inventory, keep trading disabled until an operator reconciles each listing with its owner's current consent. If that consent is unavailable, clear only the `dinos.trade_listed`, `eggs.trade_listed` and `food_inventory.listed_qty` values to zero in one transaction on the upgraded database. Verify all three counts of nonzero values are zero before inviting players to list again. Preserve holdings, quantities, balances and pending offers with their original deadlines. Enable trading on the version that enforces opt-in listings and sync its slash commands.
