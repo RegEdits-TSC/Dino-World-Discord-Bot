@@ -7,6 +7,7 @@ import { schema } from '../src/core/db/index.js';
 import { locksFor } from '../src/core/locks.js';
 import { eq } from 'drizzle-orm';
 import { tradingModule } from '../src/modules/trading/index.js';
+import { dailyRouterHooks } from '../src/modules/daily/hooks.js';
 import { rollDailyQuests, questProgress } from '../src/modules/daily/service.js';
 import { DAY_MS } from '../src/core/clock.js';
 import { SEASON_DAYS } from '../src/core/world.js';
@@ -219,6 +220,22 @@ describe('acceptTrade', () => {
     }
     expect(ctx.db.select().from(schema.dailyQuests).all()).toHaveLength(0);
     expect(ctx.db.select().from(schema.seasonProgress).all()).toHaveLength(0);
+  });
+
+  it('keeps the recipient capstone if their post-dispatch hook runs in the next season', async () => {
+    ctx.config.modules.daily = true;
+    ctx.setNow(SEASON_DAYS * DAY_MS - 1);
+    rollSeason(ctx, 'b');
+    track(ctx, 'b', 'battles_fought', 1000);
+    track(ctx, 'b', 'expeditions_claimed', 50);
+    track(ctx, 'b', 'eggs_hatched', 75);
+    track(ctx, 'b', 'breedings_claimed', 12);
+    const t = createTrade(ctx, 'a', 'b', { ...empty, cash: 1 }, empty);
+    acceptTrade(ctx, 'b', t.id);
+    ctx.setNow(SEASON_DAYS * DAY_MS);
+    const command = fakeCommand({ user: 'b', name: 'trade', sub: 'accept' }).asChatInput();
+    await dailyRouterHooks.postDispatch!(ctx, command, { command: 'trade' });
+    expect(seasonBadges(ctx, 'b')).toEqual({ count: 1, latest: 0 });
   });
 
   // trade.fromUser is not the one dispatching /trade accept — trade.toUser is. Without a
