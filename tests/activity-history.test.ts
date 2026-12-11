@@ -7,6 +7,7 @@ import { eq } from 'drizzle-orm';
 import { fakeCommand, makeCtx, replyText } from './harness.js';
 import { createDb, migrateDb, schema } from '../src/core/db/index.js';
 import { DAY_MS } from '../src/core/clock.js';
+import { logger } from '../src/core/logger.js';
 import { Scheduler } from '../src/core/scheduler.js';
 import { activityHistory, HISTORY_TTL, pruneActivityHistory } from '../src/core/activity-history.js';
 import { clientSender, eggHatchHandler } from '../src/core/notify.js';
@@ -105,6 +106,59 @@ describe('activity reminder support history', () => {
       expect(activityHistory(ctx, 'player', 1)[0]).toMatchObject({
         outcome: hours === 1 ? 'delivered' : 'expired', attempts: hours === 1 ? 2 : 1,
       });
+    } finally { await client.destroy(); }
+  });
+
+  it('reserves the live egg deadline when it changes just before the writer transaction', async () => {
+    const ctx = makeCtx({ nowMs: 20 });
+    const t = readyEgg(ctx);
+    const transaction = ctx.db.transaction.bind(ctx.db);
+    vi.spyOn(ctx.db, 'transaction').mockImplementationOnce((callback, options) => {
+      ctx.db.update(schema.eggs).set({ hatchesAt: 5 }).run();
+      return transaction(callback, options);
+    });
+    const send = vi.fn();
+    await eggHatchHandler({ channelSend: vi.fn(), dmSend: send }, ctx)(t);
+    expect(send).toHaveBeenCalledOnce();
+    expect(ctx.db.select().from(schema.alertsSent).get()).toMatchObject({ firedForMs: 5, deliveryState: 'delivered' });
+  });
+
+  it('keeps private error payloads out of the support and timer error paths', async () => {
+    const ctx = makeCtx({ nowMs: 20 });
+    const t = readyEgg(ctx);
+    const error = Object.assign(new Error('fixture'), { requestBody: { content: 'fixture private history' } });
+    const cmd = fakeCommand({ user: 'owner', name: 'admin', sub: 'reminders', options: { user: 'player' } });
+    const command = cmd.asChatInput();
+    vi.spyOn(command, 'reply').mockRejectedValueOnce(error);
+    await expect(adminModule.commands[0].execute(ctx, command)).rejects.toThrow('Activity reminder lookup failed');
+    const log = vi.spyOn(logger, 'error').mockImplementation(() => {});
+    try {
+      ctx.scheduler.enqueue({ ...t, kind: 'egg_hatch', firesAt: 10 });
+      ctx.scheduler.register('egg_hatch', async () => { throw error; });
+      await ctx.scheduler.tick(20);
+      expect(log).toHaveBeenCalledExactlyOnceWith({ timerId: expect.any(Number), kind: 'egg_hatch' }, 'timer failed');
+    } finally { log.mockRestore(); }
+  });
+
+  it('gives a postponed occurrence its own setup retry and preserves the total attempt count', async () => {
+    const ctx = makeCtx({ nowMs: 20 });
+    const t = readyEgg(ctx);
+    const client = new Client({ intents: [] });
+    const open = vi.spyOn(client.users, 'createDM').mockRejectedValue(Object.assign(new Error('setup'), { status: 503 }));
+    const handler = eggHatchHandler(clientSender(client), ctx);
+    ctx.scheduler.register('egg_hatch', handler);
+    try {
+      await handler(t);
+      ctx.db.update(schema.eggs).set({ hatchesAt: 30 }).run();
+      ctx.setNow(30);
+      await handler(t);
+      expect(activityHistory(ctx, 'player', 1)[0]).toMatchObject({ outcome: 'retryable', attempts: 2 });
+      const send = vi.fn();
+      open.mockResolvedValue({ client, send } as never);
+      ctx.setNow(30 + 15 * 60_000);
+      await ctx.scheduler.tick(ctx.now());
+      expect(send).toHaveBeenCalledOnce();
+      expect(activityHistory(ctx, 'player', 1)[0]).toMatchObject({ outcome: 'delivered', attempts: 3 });
     } finally { await client.destroy(); }
   });
 

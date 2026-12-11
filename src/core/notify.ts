@@ -233,9 +233,8 @@ export function eggHatchHandler(sender: Sender, ctx: Ctx) {
     )).get();
     const egg = find();
     if (!egg || egg.hatchesAt === null) { closeMissingRetry(ctx, t, 'egg_hatch'); return; }
-    const readyAt = egg.hatchesAt;
     const currentReadyAt = () => find()?.hatchesAt;
-    await recordActivityDelivery(ctx, t, 'egg_hatch', readyAt, currentReadyAt, () => {
+    await recordActivityDelivery(ctx, t, 'egg_hatch', currentReadyAt, readyAt => {
       const embed = new EmbedBuilder().setColor(0xf1c40f)
         .setTitle('🥚 Egg ready')
         .setDescription(`Your ${egg.rarity} egg is ready to hatch! Use \`/hatch egg:${egg.id}\`.`);
@@ -257,7 +256,7 @@ export function breedingReadyHandler(sender: Sender, ctx: Ctx) {
     const b = find();
     if (!b) { closeMissingRetry(ctx, t, 'breeding_ready'); return; }
     const currentReadyAt = () => find()?.readyAt;
-    await recordActivityDelivery(ctx, t, 'breeding_ready', b.readyAt, currentReadyAt, () => {
+    await recordActivityDelivery(ctx, t, 'breeding_ready', currentReadyAt, readyAt => {
       const embed = new EmbedBuilder().setColor(0x9b59b6)
         .setTitle('🧬 Breeding complete')
         .setDescription('Your pairing has produced an egg! Use `/breed claim` to collect it.');
@@ -269,7 +268,7 @@ export function breedingReadyHandler(sender: Sender, ctx: Ctx) {
         new ButtonBuilder().setCustomId(`breed:claim:${b.id}`)
           .setLabel('🧬 Claim').setStyle(ButtonStyle.Primary))];
       return routeNotification(sender, ctx, t.userId, t.originGuildId, payload,
-        () => inReminderWindow(currentReadyAt(), ctx.now(), b.readyAt));
+        () => inReminderWindow(currentReadyAt(), ctx.now(), readyAt));
     });
   };
 }
@@ -281,7 +280,7 @@ export function expeditionReturnHandler(sender: Sender, ctx: Ctx) {
     const exp = find();
     if (!exp) { closeMissingRetry(ctx, t, 'expedition_return'); return; }
     const currentReadyAt = () => find()?.returnsAt;
-    await recordActivityDelivery(ctx, t, 'expedition_return', exp.returnsAt, currentReadyAt, () => {
+    await recordActivityDelivery(ctx, t, 'expedition_return', currentReadyAt, readyAt => {
       const site = EXPEDITION_SITES[exp.siteId];
       const embed = new EmbedBuilder().setColor(0xe8590c)
         .setTitle(`🧭 ${site.name} — your expedition has returned!`)
@@ -294,7 +293,7 @@ export function expeditionReturnHandler(sender: Sender, ctx: Ctx) {
         new ButtonBuilder().setCustomId(`exp:claim:${t.userId}`)
           .setLabel('🧭 Claim').setStyle(ButtonStyle.Primary))];
       return routeNotification(sender, ctx, t.userId, t.originGuildId, payload,
-        () => inReminderWindow(currentReadyAt(), ctx.now(), exp.returnsAt));
+        () => inReminderWindow(currentReadyAt(), ctx.now(), readyAt));
     });
   };
 }
