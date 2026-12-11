@@ -489,7 +489,7 @@ describe('owner fast-forward previews', () => {
     } finally { vi.useRealTimers(); }
   });
 
-  it.each(['page', 'apply'])('rechecks a queued %s when its Discord edit starts', async action => {
+  it.each(['page', 'apply', 'expiry'])('rechecks a queued %s when its Discord edit starts', async action => {
     seed();
     const p = await open();
     const id = p.id('0');
@@ -501,7 +501,7 @@ describe('owner fast-forward previews', () => {
     earlier.editReply = async payload => { await held; return original(payload); };
     const first = routeInteraction(ctx, testRegistry, earlier);
     await new Promise<void>(resolve => setImmediate(resolve));
-    const nextId = p.id(action === 'page' ? '1' : 'apply');
+    const nextId = p.id(action === 'apply' ? 'apply' : '1');
     const next = fakeButton({ customId: nextId, user: 'owner', componentIds: [nextId], messageId: 'queue' });
     const queued = routeInteraction(ctx, testRegistry, next.asInteraction());
     await new Promise<void>(resolve => setImmediate(resolve));
@@ -509,7 +509,7 @@ describe('owner fast-forward previews', () => {
       if (action === 'page') {
         expect(resolveDeletion(ctx, 'peer', beginDeletion(ctx, 'peer')!, true)).toBe('deleted');
       } else {
-        expect(clock()).toBe(-DAY_MS);
+        expect(clock()).toBe(action === 'apply' ? -DAY_MS : 0);
         ctx.setNow(300_001);
       }
     } finally {
@@ -517,7 +517,12 @@ describe('owner fast-forward previews', () => {
       await Promise.all([first, queued]);
     }
     const result = replyText(next.replies[0]);
-    expect(result).toContain(action === 'page' ? 'page changed' : 'Fast-forwarded');
+    expect(result).toContain(action === 'page' ? 'page changed' : action === 'apply' ? 'Fast-forwarded' : 'expired');
+    if (action === 'expiry') {
+      ctx.setNow(0);
+      expect(await click(p.id('apply'))).toContain('preview is closed');
+      expect(clock()).toBe(0);
+    }
     expect(result).not.toContain('<@peer>');
   });
 
