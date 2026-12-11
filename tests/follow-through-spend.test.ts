@@ -52,9 +52,10 @@ function seedDigger(c: ReturnType<typeof makeCtx>, id = 'u1'): void {
  *  returned — the same idiom tests/alert-buttons.test.ts already uses. 15 minutes never
  *  crosses a UTC midnight from the day starts these tests use, so the world event cannot
  *  move underneath a fixture. */
-function digAndReturn(c: ReturnType<typeof makeCtx>, id = 'u1'): void {
-  startExpedition(c, id, 'coastal_dig', null);
-  c.setNow(c.now() + 15 * 60_000);
+function digAndReturn(c: ReturnType<typeof makeCtx>, id = 'u1') {
+  const dig = startExpedition(c, id, 'coastal_dig', null);
+  c.setNow(dig.returnsAt);
+  return dig;
 }
 
 describe('Dig again — the button', () => {
@@ -74,8 +75,8 @@ describe('Dig again — the button', () => {
   it("the exp:claim button's own update mints it too, so both claim surfaces agree", async () => {
     const ctx = makeCtx();
     seedDigger(ctx);
-    digAndReturn(ctx);
-    const b = fakeButton({ customId: 'exp:claim:u1', user: 'u1' });
+    const dig = digAndReturn(ctx);
+    const b = fakeButton({ customId: `exp:claim:u1:${dig.id}`, user: 'u1' });
     await routeInteraction(ctx, testRegistry, b.asInteraction());
     expect(mintedIds(b.replies[0])).toContain('exp:again:u1:coastal_dig');
     expect(labelOf(b.replies[0], 'exp:again:u1:coastal_dig')).toBe('🧭 Dig again');
@@ -131,10 +132,10 @@ describe('the exp:claim update carries both follow-through controls', () => {
     // the gate suppress the very button this case is here to see.
     const ctx = ctxWithModules({}, 9 * DAY);
     seedDigger(ctx);
-    digAndReturn(ctx);
+    const dig = digAndReturn(ctx);
     const claimedAt = ctx.now();
 
-    const b = fakeButton({ customId: 'exp:claim:u1', user: 'u1' });
+    const b = fakeButton({ customId: `exp:claim:u1:${dig.id}`, user: 'u1' });
     await routeInteraction(ctx, testRegistry, b.asInteraction());
     const egg = eggsOf(ctx, 'u1')[0]!;
     expect(mintedIds(b.replies[0])).toContain('exp:again:u1:coastal_dig');
@@ -154,8 +155,8 @@ describe('the exp:claim update carries both follow-through controls', () => {
   it('mints no Incubate row when the hatchery module is disabled', async () => {
     const ctx = ctxWithModules({ hatchery: false }, 9 * DAY);
     seedDigger(ctx);
-    digAndReturn(ctx);
-    const b = fakeButton({ customId: 'exp:claim:u1', user: 'u1' });
+    const dig = digAndReturn(ctx);
+    const b = fakeButton({ customId: `exp:claim:u1:${dig.id}`, user: 'u1' });
     await routeInteraction(ctx, testRegistry, b.asInteraction());
     const egg = eggsOf(ctx, 'u1')[0]!;
     expect(mintedIds(b.replies[0])).not.toContain(`hatch:inc:u1:${egg.id}`);
@@ -253,6 +254,21 @@ describe('Dig again — the confirm click', () => {
   }
   const digRows = (c: ReturnType<typeof makeCtx>) =>
     c.db.select().from(schema.txLog).all().filter((r) => r.reason === 'expedition:coastal_dig');
+
+  it('honors the displayed fee if the event changes while the purchase waits for its transaction', async () => {
+    const ctx = makeCtx({ nowMs: 9 * DAY });
+    seedDigger(ctx);
+    const confirmId = await openCard(ctx);
+    const before = cashOf(ctx, 'u1');
+    const beforeRows = digRows(ctx).length;
+    ctx.now = () => (ctx.db.$client.inTransaction ? 10 : 9) * DAY;
+    const click = fakeButton({ customId: confirmId, user: 'u1' });
+    await routeInteraction(ctx, testRegistry, click.asInteraction());
+    expect(replyText(click.replies[0])).toContain('costs 400 cash now, not 200');
+    expect(cashOf(ctx, 'u1')).toBe(before);
+    expect(digRows(ctx)).toHaveLength(beforeRows);
+    expect(activeExpedition(ctx, 'u1')).toBeUndefined();
+  });
 
   it('REFUSES the confirm when one UTC rollover has moved the fee under it', async () => {
     // Minted on day 9 (Heat Wave, fee x1 -> 200). Clicked on day 10 (Amber Storm, fee x2 ->

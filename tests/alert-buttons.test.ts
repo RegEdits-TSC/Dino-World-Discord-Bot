@@ -6,7 +6,7 @@ import { routeInteraction } from '../src/core/router.js';
 import { schema } from '../src/core/db/index.js';
 import { parkModule } from '../src/modules/park/index.js';
 import { expeditionsModule } from '../src/modules/expeditions/index.js';
-import { startExpedition } from '../src/modules/expeditions/service.js';
+import { startExpedition, claimExpedition } from '../src/modules/expeditions/service.js';
 
 const alertComp = () => parkModule.components.find((c) => c.prefix === 'alert')!;
 const expComp = () => expeditionsModule.components.find((c) => c.prefix === 'exp')!;
@@ -107,33 +107,63 @@ describe('alert buttons', () => {
     const ctx = makeCtx();
     ctx.db.insert(schema.users).values({ discordId: 'u1', lastCollectAt: 0, createdAt: 0 }).run();
     const comp = expeditionsModule.components.find((c) => c.prefix === 'exp')!;
-    const b = fakeButton({ customId: 'exp:claim:u1', user: 'nope' });
+    const b = fakeButton({ customId: 'exp:claim:u1:1', user: 'nope' });
     await comp.execute(ctx, b.asInteraction() as unknown as ButtonInteraction);
     expect(JSON.stringify(b.replies[0])).toContain('not your');
   });
 
   it('exp:claim succeeds for the owner and updates the message with the loot', async () => {
     const ctx = makeCtx(); seed(ctx);
-    startExpedition(ctx, 'u1', 'coastal_dig', null);
+    const dig = startExpedition(ctx, 'u1', 'coastal_dig', null);
     ctx.setNow(ctx.now() + 15 * 60_000);   // coastal_dig's duration — now returned
-    const b = fakeButton({ customId: 'exp:claim:u1', user: 'u1' });
+    const b = fakeButton({ customId: `exp:claim:u1:${dig.id}`, user: 'u1' });
     await expComp().execute(ctx, b.asInteraction() as unknown as ButtonInteraction);
     expect(JSON.stringify(b.replies[0])).toContain('Coastal Dig');
     expect(JSON.stringify(b.replies[0])).toContain('claimed');
     expect(ctx.db.select().from(schema.eggs).where(eq(schema.eggs.userId, 'u1')).all()).toHaveLength(1);
   });
 
-  it('exp:claim surfaces "not returned yet" on a stale click — the button carries no expedition id, so it always resolves the caller\'s CURRENT dig', async () => {
+  it('rejects an anchored claim while its dig is still out', async () => {
     const ctx = makeCtx(); seed(ctx);
-    startExpedition(ctx, 'u1', 'coastal_dig', null);
-    // ctx.now() is still before returnsAt: the exact shape of clicking an old
-    // notification's button after re-departing on a trip that has not landed yet —
-    // claimExpedition always resolves the CALLER's own active dig, never the one the
-    // notification was originally about, since the button carries no expedition id.
-    const b = fakeButton({ customId: 'exp:claim:u1', user: 'u1' });
+    const dig = startExpedition(ctx, 'u1', 'coastal_dig', null);
+    const b = fakeButton({ customId: `exp:claim:u1:${dig.id}`, user: 'u1' });
     await expComp().execute(ctx, b.asInteraction() as unknown as ButtonInteraction);
     expect(JSON.stringify(b.replies[0])).toContain('not returned yet');
     expect(ctx.db.select().from(schema.eggs).where(eq(schema.eggs.userId, 'u1')).all()).toHaveLength(0);
+  });
+
+  it('an earlier claim card leaves the replacement expedition and its rewards untouched', async () => {
+    const ctx = makeCtx(); seed(ctx);
+    const first = startExpedition(ctx, 'u1', 'coastal_dig', null);
+    ctx.setNow(first.returnsAt);
+    claimExpedition(ctx, 'u1');
+    const next = startExpedition(ctx, 'u1', 'coastal_dig', null);
+    ctx.setNow(next.returnsAt);
+
+    const progress = () => ({
+      wallet: ctx.db.select().from(schema.users).get()!.cash,
+      ledger: ctx.db.select().from(schema.txLog).all(),
+      stats: ctx.db.select().from(schema.userStats).all(),
+      eggs: ctx.db.select().from(schema.eggs).all(),
+      food: ctx.db.select().from(schema.foodInventory).all(),
+      dig: ctx.db.select().from(schema.expeditions).where(eq(schema.expeditions.id, next.id)).get(),
+    });
+    const before = progress();
+    for (const id of ['exp:claim:u1', `exp:claim:u1:${first.id}`, 'exp:claim:u1:bad', `exp:claim:u1:${next.id}:extra`]) {
+      const button = fakeButton({ customId: id, user: 'u1' });
+      await routeInteraction(ctx, testRegistry, button.asInteraction());
+      expect(progress()).toEqual(before);
+      expect(button.replyKinds).toEqual(['reply']);
+      expect(JSON.stringify(button.replies[0])).toContain('/expedition');
+    }
+    const fresh = fakeButton({ customId: `exp:claim:u1:${next.id}`, user: 'u1' });
+    await routeInteraction(ctx, testRegistry, fresh.asInteraction());
+    expect(fresh.replyKinds).toEqual(['update']);
+    expect(progress().eggs).toHaveLength(before.eggs.length + 1);
+    const paid = progress();
+    const repeated = fakeButton({ customId: `exp:claim:u1:${next.id}`, user: 'u1' });
+    await routeInteraction(ctx, testRegistry, repeated.asInteraction());
+    expect(progress()).toEqual(paid);
   });
 
   it('exp defers before the owner check on an unknown action, even with a mismatched uid', async () => {
