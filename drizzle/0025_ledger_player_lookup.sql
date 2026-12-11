@@ -1,0 +1,1 @@
+CREATE INDEX `tx_log_user` ON `tx_log` (`user_id`);

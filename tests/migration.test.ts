@@ -779,6 +779,7 @@ describe('0018 read indexes via the real drizzle migrator (production path)', ()
         'trades_status_to',
         'tx_log_purchase_message',
         'tx_log_reverses',
+        'tx_log_user',
         'user_guilds_guild',
       ]);
 
@@ -820,6 +821,13 @@ describe('0018 read indexes via the real drizzle migrator (production path)', ()
          WHERE handled_at_ms IS NULL AND fires_at_ms <= ? ORDER BY fires_at_ms`,
       ).all(100) as Array<{ detail: string }>).map((r) => r.detail).join(' | ');
       expect(tickPlan).toContain('timers_due');
+      const receiptPlan = sqlite.prepare(
+        `EXPLAIN QUERY PLAN SELECT id, reason, cash_delta, created_at_ms FROM tx_log WHERE user_id = ?
+          AND (reason = 'admin:reset' OR (reason LIKE 'shop-food:%' AND cash_delta < 0))
+          ORDER BY id DESC LIMIT 1`,
+      ).all('u1') as Array<{ detail: string }>;
+      expect(receiptPlan.map(row => row.detail).join(' ')).toContain('SEARCH tx_log USING INDEX tx_log_user');
+      expect(receiptPlan.map(row => row.detail).join(' ')).not.toContain('TEMP B-TREE');
       expect(tickPlan).not.toContain('SCAN timers');
 
       const dinoPlan = (sqlite.prepare(
