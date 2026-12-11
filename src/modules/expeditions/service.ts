@@ -77,34 +77,35 @@ export function shiftOdds(
     .filter((r) => merged.has(r))
     .map((r) => ({ rarity: r, weight: merged.get(r)! }));
 }
-export function activeExpedition(ctx: Ctx, userId: string): Expedition | undefined {
+export function activeExpedition(ctx: Ctx, userId: string, expeditionId?: number): Expedition | undefined {
   return ctx.db.select().from(schema.expeditions)
-    .where(and(eq(schema.expeditions.userId, userId), isNull(schema.expeditions.claimedAt))).get();
+    .where(and(eq(schema.expeditions.userId, userId), isNull(schema.expeditions.claimedAt),
+      expeditionId === undefined ? undefined : eq(schema.expeditions.id, expeditionId))).get();
 }
 export function startExpedition(ctx: Ctx, userId: string, siteId: string, guildId: string | null): Expedition {
   const site = EXPEDITION_SITES[siteId];
   if (!site) throw new ExpeditionError('Unknown site.');
-  if (!siteUnlocked(site.unlockRating, highWater(ctx, userId))) throw new ExpeditionError('That site is not unlocked yet.');
-  if (activeExpedition(ctx, userId)) throw new ExpeditionError('You already have an expedition out — claim it first.');
-  const now = ctx.now();
-  // Duration and fee are captured HERE, at start — not re-derived at claim.
-  // returnsAt is written to the row and drives the scheduler timer; an event
-  // ending (or starting) mid-flight must never retroactively move it.
-  const mods = eventMods(now);
-  const returnsAt = now + Math.round(site.durationMs * mods.expeditionMs);
   return ctx.db.transaction(() => {
+    if (!siteUnlocked(site.unlockRating, highWater(ctx, userId))) throw new ExpeditionError('That site is not unlocked yet.');
+    if (activeExpedition(ctx, userId)) throw new ExpeditionError('You already have an expedition out — claim it first.');
+    const now = ctx.now();
+    // Duration and fee are captured HERE, at start — not re-derived at claim.
+    // returnsAt is written to the row and drives the scheduler timer; an event
+    // ending (or starting) mid-flight must never retroactively move it.
+    const mods = eventMods(now);
+    const returnsAt = now + Math.round(site.durationMs * mods.expeditionMs);
     ctx.economy.apply(userId, { cash: -expeditionFeeFor(site.cost, mods.expeditionFee) }, `expedition:${siteId}`, now);
     const exp = ctx.db.insert(schema.expeditions).values({
       userId, siteId, departedAt: now, returnsAt, loot: null, claimedAt: null,
     }).returning().get();
     ctx.scheduler.enqueue({ kind: 'expedition_return', userId, refId: exp.id, originGuildId: guildId, firesAt: returnsAt });
     return exp;
-  });
+  }, { behavior: 'immediate' });
 }
 export function claimExpedition(ctx: Ctx, userId: string, expectedExpeditionId?: number): { loot: Loot; site: SiteDef; egg: Egg } {
   return ctx.db.transaction(() => {
-    const exp = activeExpedition(ctx, userId);
-    if (expectedExpeditionId !== undefined && exp?.id !== expectedExpeditionId) {
+    const exp = activeExpedition(ctx, userId, expectedExpeditionId);
+    if (!exp && expectedExpeditionId !== undefined) {
       throw new ExpeditionError('This card is out of date. Use `/expedition status` to check your current dig.');
     }
     if (!exp) throw new ExpeditionError('You have no expedition to claim.');

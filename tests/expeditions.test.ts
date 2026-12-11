@@ -3,7 +3,12 @@ import { MessageFlags } from 'discord.js';
 import { makeCtx, fakeCommand, replyText } from './harness.js';
 import { getOrCreateUser } from '../src/modules/park/service.js';
 import { startExpedition, activeExpedition, claimExpedition, listSites, ExpeditionError } from '../src/modules/expeditions/service.js';
-import { schema } from '../src/core/db/index.js';
+import { createDb, migrateDb, schema } from '../src/core/db/index.js';
+import { EconomyService } from '../src/core/economy.js';
+import { Scheduler } from '../src/core/scheduler.js';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { STARTER_FOOD } from '../src/data/foods.js';
 import { eq } from 'drizzle-orm';
 import { assetImage } from '../src/core/images.js';
@@ -33,9 +38,68 @@ describe('expeditions', () => {
     expect(ctx.db.select().from(schema.timers).all()).toHaveLength(1);
     expect(() => startExpedition(ctx, 'u1', 'coastal_dig', 'g1')).toThrow(ExpeditionError);
   });
+  it('reserves the active slot before a second connection can pay for a dig', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'dino-expedition-'));
+    const path = join(dir, 'fixture.db');
+    const first = createDb(path);
+    const second = createDb(path);
+    try {
+      migrateDb(first);
+      second.$client.pragma('busy_timeout = 0');
+      const player = 'fixture-player';
+      const contender = { ...ctx, db: second, economy: new EconomyService(second), scheduler: new Scheduler(second) };
+      const initiating = { ...ctx, db: first, economy: new EconomyService(first), scheduler: new Scheduler(first) };
+      getOrCreateUser(initiating, player, 'Fixture');
+      const startAgain = () => startExpedition(contender, player, 'coastal_dig', null);
+      // Interleave a second connection after the first checks the active slot.
+      const now = vi.fn(() => {
+        expect(startAgain).toThrow(/database is locked/i);
+        return 0;
+      });
+      startExpedition({ ...initiating, now }, player, 'coastal_dig', null);
+      expect(now).toHaveBeenCalledOnce();
+      expect(startAgain).toThrow('already have an expedition');
+      expect(first.select().from(schema.expeditions).all()).toHaveLength(1);
+      expect(first.select().from(schema.timers).all()).toHaveLength(1);
+      expect(first.select().from(schema.users).get()!.cash).toBe(300);
+    } finally {
+      second.$client.close();
+      first.$client.close();
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
   it('rejects a locked site', () => {
     expect(() => startExpedition(ctx, 'u1', 'volcano_core', 'g1')).toThrow(ExpeditionError);
   });
+  it('an anchored claim selects its own ready row if older data has two active digs', () => {
+    const first = startExpedition(ctx, 'u1', 'coastal_dig', 'g1');
+    const second = ctx.db.insert(schema.expeditions).values({
+      userId: 'u1', siteId: 'coastal_dig', departedAt: ctx.now(), returnsAt: first.returnsAt,
+    }).returning().get();
+    ctx.setNow(second.returnsAt);
+    claimExpedition(ctx, 'u1', second.id);
+    expect(activeExpedition(ctx, 'u1')?.id).toBe(first.id);
+    expect(() => claimExpedition(ctx, 'u1', second.id)).toThrow('out of date');
+    expect(ctx.db.select().from(schema.eggs).all()).toHaveLength(1);
+  });
+
+  it('rolls back the claim and all its rewards when the final stat write fails', () => {
+    const dig = startExpedition(ctx, 'u1', 'coastal_dig', 'g1');
+    ctx.setNow(dig.returnsAt);
+    const snapshot = () => ({
+      users: ctx.db.select().from(schema.users).all(), food: ctx.db.select().from(schema.foodInventory).all(),
+      eggs: ctx.db.select().from(schema.eggs).all(), ledger: ctx.db.select().from(schema.txLog).all(),
+      expedition: activeExpedition(ctx, 'u1'), stats: ctx.db.select().from(schema.userStats).all(),
+    });
+    const before = snapshot();
+    ctx.db.$client.exec("CREATE TRIGGER fail_claim BEFORE INSERT ON user_stats BEGIN SELECT RAISE(ABORT,'stat unavailable'); END");
+    expect(() => claimExpedition(ctx, 'u1', dig.id)).toThrow('stat unavailable');
+    expect(snapshot()).toEqual(before);
+    ctx.db.$client.exec('DROP TRIGGER fail_claim');
+    claimExpedition(ctx, 'u1', dig.id);
+    expect(snapshot().eggs).toHaveLength(1);
+  });
+
   it('claim before return fails; claim after return yields an egg + bonuses and unblocks the next start', () => {
     startExpedition(ctx, 'u1', 'coastal_dig', 'g1');
     expect(() => claimExpedition(ctx, 'u1')).toThrow(ExpeditionError);
