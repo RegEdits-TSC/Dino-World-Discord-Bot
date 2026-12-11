@@ -1,7 +1,7 @@
 import { and, eq, isNotNull } from 'drizzle-orm';
 import { schema } from '../../core/db/index.js';
 import type { Ctx } from '../../core/context.js';
-import type { Species } from '../../data/types.js';
+import { PADDOCKS } from '../../data/paddocks.js';
 import { RARITY } from '../../data/rarity.js';
 import { FACILITIES } from '../../data/facilities.js';
 import { getSpecies } from '../../data/species/index.js';
@@ -10,7 +10,7 @@ import { rollTraits } from '../../data/traits.js';
 import { locksFor } from '../../core/locks.js';
 import { eventMods } from '../../core/world.js';
 import { recomputeRating } from '../park/rating.js';
-import { facilityLevel, levelValue, type Lot } from '../park/service.js';
+import { buildLot, LotLimitError, facilityLevel, levelValue, type Lot } from '../park/service.js';
 import { track } from '../../core/stats.js';
 import { recordSpeciesSeen } from '../../core/species-seen.js';
 
@@ -46,27 +46,27 @@ export function incubateEgg(ctx: Ctx, userId: string, eggId: number, guildId: st
   return { ...egg, incubationStartedAt: now, hatchesAt };
 }
 
-export function hatchEgg(ctx: Ctx, userId: string, eggId: number): { species: Species; dinoId: number; traits: string[] } {
-  const egg = ctx.db.select().from(schema.eggs)
-    .where(and(eq(schema.eggs.id, eggId), eq(schema.eggs.userId, userId))).get();
-  if (!egg) throw new HatcheryError('You do not own that egg.');
-  if (locksFor(ctx, userId).eggs.has(eggId)) throw new HatcheryError('That egg is locked in a pending trade.');
-  if (egg.incubationStartedAt === null || egg.hatchesAt === null) throw new HatcheryError('That egg is not incubating.');
-  if (egg.hatchesAt > ctx.now()) throw new HatcheryError('That egg is not ready to hatch yet.');
-  const species = egg.speciesId ? getSpecies(egg.speciesId) : rollSpeciesInRarity(egg.rarity, ctx.rng);
-  // A bred egg's inheritance was rolled at /breed claim and is authoritative,
-  // INCLUDING when it came out empty — BRED_SLOT_ODDS gives 0 traits 25% of the
-  // time, and re-rolling those on wild odds would silently replace the bred
-  // distribution with [13.75%, 53.75%, 32.5%]. `source` is the discriminator, not
-  // `traits.length`: breeding is the only writer of eggs.traits, and a trade moves
-  // an egg without touching either column, so it survives changing hands.
-  // Migration Season only ever touches a WILD roll: passing `undefined` on every
-  // other day keeps rollTraits' own WILD_SLOT_ODDS default, so rng consumption on
-  // a calm day is byte-identical to before this event existed (tests/hatchery.test.ts's
-  // seeded ['fleet', 'prodigy'] replay pins this).
-  const traits = egg.source === 'breeding' ? egg.traits
-    : rollTraits(ctx.rng, eventMods(ctx.now()).hatchTraitOdds ?? undefined);
-  const dinoId = ctx.db.transaction(() => {
+export function hatchEgg(ctx: Ctx, userId: string, eggId: number) {
+  return ctx.db.transaction(() => {
+    const egg = ctx.db.select().from(schema.eggs)
+      .where(and(eq(schema.eggs.id, eggId), eq(schema.eggs.userId, userId))).get();
+    if (!egg) throw new HatcheryError('You do not own that egg.');
+    if (locksFor(ctx, userId).eggs.has(eggId)) throw new HatcheryError('That egg is locked in a pending trade.');
+    if (egg.incubationStartedAt === null || egg.hatchesAt === null) throw new HatcheryError('That egg is not incubating.');
+    if (egg.hatchesAt > ctx.now()) throw new HatcheryError('That egg is not ready to hatch yet.');
+    const species = egg.speciesId ? getSpecies(egg.speciesId) : rollSpeciesInRarity(egg.rarity, ctx.rng);
+    // A bred egg's inheritance was rolled at /breed claim and is authoritative,
+    // INCLUDING when it came out empty — BRED_SLOT_ODDS gives 0 traits 25% of the
+    // time, and re-rolling those on wild odds would silently replace the bred
+    // distribution with [13.75%, 53.75%, 32.5%]. `source` is the discriminator, not
+    // `traits.length`: breeding is the only writer of eggs.traits, and a trade moves
+    // an egg without touching either column, so it survives changing hands.
+    // Migration Season only ever touches a WILD roll: passing `undefined` on every
+    // other day keeps rollTraits' own WILD_SLOT_ODDS default, so rng consumption on
+    // a calm day is byte-identical to before this event existed (tests/hatchery.test.ts's
+    // seeded ['fleet', 'prodigy'] replay pins this).
+    const traits = egg.source === 'breeding' ? egg.traits
+      : rollTraits(ctx.rng, eventMods(ctx.now()).hatchTraitOdds ?? undefined);
     const dino = ctx.db.insert(schema.dinos).values({
       userId, lotId: null, speciesId: species.id, hunger: 100, lastFedAt: ctx.now(), hatchedAt: ctx.now(),
       // Provenance survives the hatch: without this the dino takes the column default and a
@@ -79,8 +79,16 @@ export function hatchEgg(ctx: Ctx, userId: string, eggId: number): { species: Sp
     track(ctx, userId, 'eggs_hatched', 1);
     // Inside the transaction on purpose: a rolled-back hatch must not credit the dex.
     recordSpeciesSeen(ctx, userId, species.id);
-    return dino.id;
-  });
-  recomputeRating(ctx, userId);
-  return { species, dinoId, traits };
+    recomputeRating(ctx, userId);
+    const kind = species.diet === 'herbivore' ? 'herbivore_paddock' : 'carnivore_paddock';
+    const reserved = ctx.db.update(schema.users).set({ starterPaddock: kind })
+      .where(and(eq(schema.users.discordId, userId), eq(schema.users.starterPaddock, 'awaiting_hatch'))).run();
+    let starterLot: Lot | undefined;
+    if (reserved.changes && ctx.config.modules.park) {
+      try { starterLot = buildLot(ctx, userId, kind, { requireFree: true }); }
+      catch (error) { if (!(error instanceof LotLimitError)) throw error; }
+    }
+    return { species, dinoId: dino.id, traits, starterLot,
+      reservedPaddock: reserved.changes && !starterLot ? PADDOCKS[kind].name : undefined };
+  }, { behavior: 'immediate' });
 }

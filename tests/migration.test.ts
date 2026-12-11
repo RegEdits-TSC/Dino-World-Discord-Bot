@@ -19,6 +19,19 @@ function execFile(db: InstanceType<typeof Database>, file: string): void {
   }
 }
 
+describe('0031 first-hatch eligibility', () => {
+  it('leaves existing parks outside the new-player grant', () => {
+    const db = new Database(':memory:');
+    try {
+      for (const file of sqlFiles.filter(f => f < '0031')) execFile(db, file);
+      db.exec("INSERT INTO users(discord_id,last_collect_at_ms,created_at_ms) VALUES ('existing',0,0)");
+      execFile(db, '0031_first_hatch_paddock.sql');
+      expect(db.prepare("SELECT starter_paddock, cash FROM users WHERE discord_id='existing'").get())
+        .toEqual({ starter_paddock: null, cash: 500 });
+    } finally { db.close(); }
+  });
+});
+
 describe('0029 UTC trade credit cutover', () => {
   it('carries over only real movements on both retained UTC days and preserves earned stats', () => {
     const db = new Database(':memory:');

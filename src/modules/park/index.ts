@@ -2,7 +2,7 @@ import { SlashCommandBuilder, MessageFlags, EmbedBuilder, ActionRowBuilder, Butt
 import { eq, and } from 'drizzle-orm';
 import type { ModuleManifest } from '../../core/modules.js';
 import { schema } from '../../core/db/index.js';
-import { getOrCreateUser, buildLot, upgradeLot, upgradeCostFor, maxLevelFor, collectIncome, pendingIncome, LotLimitError, UnknownKindError, DuplicateFacilityError, StaleLevelError, toClockDinos, needsAttentionCount, type User, type Lot } from './service.js';
+import { getOrCreateUser, buildLot, upgradeLot, upgradeCostFor, maxLevelFor, collectIncome, pendingIncome, LotLimitError, NoStarterPaddockError, UnknownKindError, DuplicateFacilityError, StaleLevelError, toClockDinos, needsAttentionCount, type User, type Lot } from './service.js';
 import { incomeCapAt } from './income.js';
 import { feedAll, feedSkipReport } from '../care/service.js';
 import { settleEscapes } from './escapes.js';
@@ -237,6 +237,7 @@ export const parkModule: ModuleManifest = {
         .addSubcommand((s) => s.setName('alerts').setDescription('Turn proactive park alerts on or off')
           .addStringOption((o) => o.setName('state').setDescription('On or off').setRequired(true)
             .addChoices({ name: 'on', value: 'on' }, { name: 'off', value: 'off' })))
+        .addSubcommand((s) => s.setName('claim-paddock').setDescription('Claim your saved first-hatch paddock in an open lot'))
         .addSubcommand((s) => s.setName('landmark').setDescription('Your park landmark — the prestige ladder'))
         .addSubcommand((s) => s.setName('motto').setDescription('The line visitors see on your park card')
           .addStringOption((o) => o.setName('text').setDescription('Up to 80 characters — leave blank to clear').setRequired(false).setMaxLength(80)))
@@ -248,6 +249,23 @@ export const parkModule: ModuleManifest = {
         // fallthrough: /park previously reported success for any subcommand nobody had
         // implemented, because the last branch WAS the dashboard.
         switch (i.options.getSubcommand()) {
+          case 'claim-paddock': {
+            const kind = user.starterPaddock;
+            if (!kind || kind === 'awaiting_hatch') {
+              await i.reply({ content: 'You have no saved first-hatch paddock to claim.', flags: MessageFlags.Ephemeral });
+              return;
+            }
+            try {
+              const lot = buildLot(ctx, i.user.id, kind, { requireFree: true });
+              await i.reply({ content: `Your free **${lot.name}** is ready in lot #${lot.id}.`,
+                components: [buildDinoRow(i.user.id, lot.id)], flags: MessageFlags.Ephemeral });
+            } catch (e) {
+              if (e instanceof LotLimitError) await i.reply({ content: `Your free paddock is saved. ${lotSlotCapLine(ctx, i.user.id)}`, flags: MessageFlags.Ephemeral });
+              else if (e instanceof NoStarterPaddockError) await i.reply({ content: 'This free paddock has already been claimed.', flags: MessageFlags.Ephemeral });
+              else throw e;
+            }
+            return;
+          }
           case 'rename': {
             // Defanged before it is stored, the same way setMotto/renameDino are: parkName
             // reaches landmarkPayload's public embed DESCRIPTION (`/park landmark`), where
@@ -609,6 +627,7 @@ export const parkModule: ModuleManifest = {
             return;
           }
           const def = PADDOCKS[value] ?? FACILITIES[value]!;
+          const free = user.starterPaddock === value;
           // The confirm carries the lot COUNT it was minted against, the same way
           // park:upgyes carries the level it was minted against. Build has no level to
           // anchor on and its price never moves, so the count is what makes the id
@@ -622,8 +641,8 @@ export const parkModule: ModuleManifest = {
             .where(eq(schema.lots.userId, i.user.id)).all().length;
           await i.update(confirmPayload(
             user,
-            `Build **${def.name}** for **${def.buildCost.toLocaleString('en-US')}** cash?`,
-            `park:buildyes:${i.user.id}:${value}:${lotCount}`, `park:buildno:${i.user.id}`,
+            `Build **${def.name}** for **${(free ? 0 : def.buildCost).toLocaleString('en-US')}** cash?`,
+            `park:buildyes:${i.user.id}:${value}:${lotCount}${free ? ':free' : ''}`, `park:buildno:${i.user.id}`,
             `Build ${def.name}`,
           ));
           return;
@@ -1069,7 +1088,7 @@ export const parkModule: ModuleManifest = {
               return;
             }
             try {
-              const lot = buildLot(ctx, i.user.id, kind);
+              const lot = buildLot(ctx, i.user.id, kind, { requireFree: parts[5] === 'free' });
               await renderTab(ctx, i, i.user.id, 'lots', false, `🏗️ Built **${lot.name}** (lot #${lot.id}).`);
               // The Lots tab's Build… dropdown is the path /park view actively pushes players
               // toward, so this confirm owes the same follow-through the /build slash reply
@@ -1092,7 +1111,9 @@ export const parkModule: ModuleManifest = {
               // and "already max level" in upgradeLot, and UnknownKindError is likewise
               // overloaded. Reusing /upgrade's mapping would tell a player "already max
               // level" when they meant "all lots full".
-              if (e instanceof DuplicateFacilityError) {
+              if (e instanceof NoStarterPaddockError) {
+                await i.reply({ content: 'This free paddock is no longer available.', flags: MessageFlags.Ephemeral });
+              } else if (e instanceof DuplicateFacilityError) {
                 await i.reply({ content: `You already have a ${e.message} — upgrade it instead.`, flags: MessageFlags.Ephemeral });
               } else if (e instanceof LotLimitError) {
                 await i.reply({ content: lotSlotCapLine(ctx, i.user.id), flags: MessageFlags.Ephemeral });
@@ -1245,7 +1266,7 @@ function lotsTab(user: User, lots: Lot[], visit: boolean) {
   // the capacity progression. Filtering here keeps the menu honest, but it is NOT the
   // guard: buildLot re-checks both, and a stale menu is rejected there.
   const buildable = full ? [] : [
-    ...Object.entries(PADDOCKS).map(([kind, d]) => ({ kind, name: d.name, cost: d.buildCost })),
+    ...Object.entries(PADDOCKS).map(([kind, d]) => ({ kind, name: d.name, cost: user.starterPaddock === kind ? 0 : d.buildCost })),
     ...Object.entries(FACILITIES)
       .filter(([kind]) => !owned.has(kind))
       .map(([kind, d]) => ({ kind, name: d.name, cost: d.buildCost })),

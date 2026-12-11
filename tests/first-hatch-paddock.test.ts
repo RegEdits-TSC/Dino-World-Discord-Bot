@@ -1,0 +1,110 @@
+import { describe, expect, it } from 'vitest';
+import { eq } from 'drizzle-orm';
+import { schema } from '../src/core/db/index.js';
+import { readStat } from '../src/core/stats.js';
+import { routeInteraction } from '../src/core/router.js';
+import { LOT_SLOT_THRESHOLDS } from '../src/data/progression.js';
+import { hatchEgg } from '../src/modules/hatchery/service.js';
+import { adminReset } from '../src/modules/admin/service.js';
+import { getOrCreateUser } from '../src/modules/park/service.js';
+import { fakeButton, fakeCommand, makeCtx, testRegistry } from './harness.js';
+
+function setup() {
+  const ctx = makeCtx();
+  ctx.config.modules.park = true;
+  getOrCreateUser(ctx, 'player', 'Player');
+  return ctx;
+}
+
+function egg(ctx: ReturnType<typeof makeCtx>, speciesId: string) {
+  return ctx.db.insert(schema.eggs).values({ userId: 'player', source: 'expedition', speciesId,
+    rarity: 'common', obtainedAt: 0, incubationStartedAt: 0, hatchesAt: 0 }).returning().get().id;
+}
+
+describe('first-hatch paddock', () => {
+  it.each([['triceratops','herbivore_paddock'], ['velociraptor','carnivore_paddock']])(
+    'gives %s an appropriate lot and a real assignment control', async (species, kind) => {
+      const ctx = setup();
+      const id = egg(ctx, species);
+      const click = fakeButton({ customId: `hatch:crack:${id}`, user: 'player' });
+      await routeInteraction(ctx, testRegistry, click.asInteraction());
+      const lot = ctx.db.select().from(schema.lots).get()!;
+      expect(lot).toMatchObject({ kind, level: 1, userId: 'player' });
+      expect(JSON.stringify(click.replies[0])).toContain('Your free');
+      const dino = ctx.db.select().from(schema.dinos).get()!;
+      expect(dino.lotId).toBeNull();
+      const payload = JSON.stringify(click.replies[0]);
+      const assign = payload.match(/park:assign[^"]+/)?.[0];
+      expect(assign).toBeDefined();
+      const move = fakeButton({ customId: assign!, user: 'player' });
+      await routeInteraction(ctx, testRegistry, move.asInteraction());
+      expect(ctx.db.select().from(schema.dinos).get()?.lotId).toBe(lot.id);
+      expect(() => hatchEgg(ctx, 'player', id)).toThrow(/own that egg/);
+      hatchEgg(ctx, 'player', egg(ctx, species));
+      expect(ctx.db.select().from(schema.lots).all()).toHaveLength(1);
+      expect(ctx.db.select().from(schema.users).get()?.cash).toBe(500);
+      expect(readStat(ctx, 'player', 'lots_built')).toBe(0);
+      expect(readStat(ctx, 'player', 'eggs_hatched')).toBe(2);
+    });
+
+  it('keeps the first diet when full, and repeated claims in another guild spend nothing', async () => {
+    const ctx = setup();
+    for (let i = 0; i < 3; i++) ctx.db.insert(schema.lots).values({
+      userId: 'player', type: 'paddock', kind: 'herbivore_paddock', name: 'Herbivore Paddock',
+    }).run();
+    const claim = async (guildId: string) => {
+      const cmd = fakeCommand({ name: 'park', sub: 'claim-paddock', user: 'player', guild: guildId });
+      await routeInteraction(ctx, testRegistry, cmd.asInteraction());
+      return JSON.stringify(cmd.replies);
+    };
+    expect(hatchEgg(ctx, 'player', egg(ctx, 'velociraptor')).reservedPaddock).toBe('Carnivore Paddock');
+    hatchEgg(ctx, 'player', egg(ctx, 'triceratops'));
+    expect(await claim('a')).toContain('saved');
+    expect(ctx.db.select().from(schema.lots).all()).toHaveLength(3);
+    ctx.db.update(schema.users).set({ ratingHighWater: LOT_SLOT_THRESHOLDS[0] }).run();
+    expect(await claim('b')).toContain('Your free');
+    expect(await claim('a')).toContain('no saved');
+    expect(ctx.db.select().from(schema.lots).all().map(l => l.kind)).toEqual([
+      'herbivore_paddock','herbivore_paddock','herbivore_paddock','carnivore_paddock',
+    ]);
+    expect(ctx.db.select().from(schema.users).get()?.cash).toBe(500);
+  });
+
+  it('refuses a stale free construction quote without falling back to a paid build', async () => {
+    const ctx = setup();
+    ctx.economy.apply('player', { cash: 5000 }, 'fixture', 0);
+    const quote = 'park:buildyes:player:herbivore_paddock:0:free';
+    const button = fakeButton({ customId: quote, user: 'player', componentIds: [quote] });
+    await routeInteraction(ctx, testRegistry, button.asInteraction());
+    expect(JSON.stringify(button.replies)).toContain('free paddock is no longer available');
+    expect(ctx.db.select().from(schema.users).get()?.cash).toBe(5500);
+    expect(ctx.db.select().from(schema.lots).all()).toHaveLength(0);
+  });
+
+  it('rolls the entire hatch back when creating the free lot fails and retries once', () => {
+    const ctx = setup();
+    const id = egg(ctx, 'triceratops');
+    ctx.db.$client.exec("CREATE TRIGGER deny_lot BEFORE INSERT ON lots BEGIN SELECT RAISE(ABORT, 'fixture'); END");
+    expect(() => hatchEgg(ctx, 'player', id)).toThrow(/fixture/);
+    expect(ctx.db.select().from(schema.eggs).get()?.id).toBe(id);
+    expect(ctx.db.select().from(schema.dinos).all()).toEqual([]);
+    expect(ctx.db.select().from(schema.speciesSeen).all()).toEqual([]);
+    expect(ctx.db.select().from(schema.users).get()?.starterPaddock).toBe('awaiting_hatch');
+    expect(readStat(ctx, 'player', 'eggs_hatched')).toBe(0);
+    ctx.db.$client.exec('DROP TRIGGER deny_lot');
+    expect(hatchEgg(ctx, 'player', id).starterLot?.kind).toBe('herbivore_paddock');
+    adminReset(ctx, 'player');
+    expect(hatchEgg(ctx, 'player', egg(ctx, 'triceratops')).starterLot).toBeUndefined();
+    expect(ctx.db.select().from(schema.lots).all()).toEqual([]);
+  });
+
+  it('remembers the diet while park building is disabled; migrated players get ordinary hatches', () => {
+    const ctx = setup();
+    ctx.config.modules.park = false;
+    expect(hatchEgg(ctx, 'player', egg(ctx, 'velociraptor')).reservedPaddock).toBe('Carnivore Paddock');
+    expect(ctx.db.select().from(schema.lots).all()).toHaveLength(0);
+    ctx.config.modules.park = true;
+    ctx.db.update(schema.users).set({ starterPaddock: null }).where(eq(schema.users.discordId, 'player')).run();
+    expect(hatchEgg(ctx, 'player', egg(ctx, 'triceratops')).starterLot).toBeUndefined();
+  });
+});
