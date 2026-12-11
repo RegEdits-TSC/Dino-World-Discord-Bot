@@ -1,0 +1,78 @@
+import { and, desc, eq, gt, inArray, lte } from 'drizzle-orm';
+import type { Ctx } from './context.js';
+import { DAY_MS } from './clock.js';
+import { schema } from './db/index.js';
+
+export const ACTIVITY_KINDS = ['egg_hatch', 'expedition_return', 'breeding_ready'] as const;
+export type ActivityKind = typeof ACTIVITY_KINDS[number];
+export type ActivityOutcome = 'delivered' | 'blocked' | 'uncertain' | 'retryable' | 'obsolete' | 'expired';
+export const HISTORY_TTL = 30 * DAY_MS;
+const RETRY_DELAY = 15 * 60_000;
+const records = schema.alertsSent;
+
+export interface ActivityTimer {
+  userId: string;
+  refId: number;
+  originGuildId: string | null;
+}
+
+function recordKey(t: ActivityTimer, kind: ActivityKind) {
+  return and(eq(records.userId, t.userId), eq(records.kind, kind), eq(records.refId, t.refId), eq(records.tier, ''));
+}
+
+export function closeMissingRetry(ctx: Ctx, t: ActivityTimer, kind: ActivityKind): void {
+  ctx.db.update(records).set({ deliveryState: 'obsolete', sentAt: ctx.now() })
+    .where(and(recordKey(t, kind), eq(records.deliveryState, 'retryable'))).run();
+}
+
+// One row per owned activity, even if two timers were enqueued for it.
+// An interrupted reservation stays uncertain and therefore cannot send again.
+export async function recordActivityDelivery(
+  ctx: Ctx, t: ActivityTimer, kind: ActivityKind, readyAt: number,
+  currentReadyAt: () => number | null | undefined, send: () => Promise<ActivityOutcome>,
+): Promise<void> {
+  const key = recordKey(t, kind);
+  const reservation = ctx.db.transaction(() => {
+    const now = ctx.now();
+    if (currentReadyAt() !== readyAt || now < readyAt) return;
+    const prior = ctx.db.select().from(records).where(key).get();
+    const expired = now - readyAt > DAY_MS;
+    if (prior) {
+      const postponed = (prior.deliveryState === 'obsolete' || prior.deliveryState === 'expired') && readyAt !== prior.firedForMs;
+      const retryDue = prior.deliveryState === 'retryable' && prior.attempts === 1 && now - prior.sentAt >= RETRY_DELAY;
+      if (!postponed && !retryDue) return;
+    }
+    const previousAttempts = prior?.deliveryState === 'retryable' ? prior.attempts : 0;
+    const attempts = previousAttempts + (expired ? 0 : 1);
+    const deliveryState: ActivityOutcome = expired ? 'expired' : 'uncertain';
+    const update = { firedForMs: readyAt, deliveryState, attempts, sentAt: now };
+    ctx.db.insert(records).values({ userId: t.userId, refId: t.refId, kind, tier: '', ...update })
+      .onConflictDoUpdate({ target: [records.userId, records.kind, records.refId, records.tier], set: update }).run();
+    if (!expired) return { attempts, started: now };
+  }, { behavior: 'immediate' });
+  if (!reservation) return;
+  const outcome = await send();
+  ctx.db.transaction(() => {
+    const now = ctx.now();
+    const retryAt = now + RETRY_DELAY;
+    const retry = outcome === 'retryable' && reservation.attempts === 1 && retryAt <= readyAt + DAY_MS;
+    let state: ActivityOutcome | 'exhausted' = outcome;
+    if (outcome === 'retryable' && !retry) state = 'exhausted';
+    if (outcome === 'obsolete' && now - readyAt > DAY_MS) state = 'expired';
+    const result = ctx.db.update(records).set({
+      deliveryState: state, sentAt: now,
+    }).where(and(key, eq(records.deliveryState, 'uncertain'), eq(records.attempts, reservation.attempts),
+      eq(records.sentAt, reservation.started), eq(records.firedForMs, readyAt))).run();
+    if (result.changes && retry) ctx.scheduler.enqueue({ kind, userId: t.userId, refId: t.refId, originGuildId: t.originGuildId, firesAt: retryAt });
+  }, { behavior: 'immediate' });
+}
+
+export function pruneActivityHistory(ctx: Ctx): void {
+  ctx.db.delete(records).where(and(inArray(records.kind, ACTIVITY_KINDS), lte(records.sentAt, ctx.now() - HISTORY_TTL))).run();
+}
+
+export function activityHistory(ctx: Ctx, userId: string, page: number) {
+  return ctx.db.select({ kind: records.kind, at: records.sentAt, outcome: records.deliveryState, attempts: records.attempts })
+    .from(records).where(and(eq(records.userId, userId), inArray(records.kind, ACTIVITY_KINDS), gt(records.sentAt, ctx.now() - HISTORY_TTL)))
+    .orderBy(desc(records.sentAt), records.kind, desc(records.refId)).limit(10).offset((page - 1) * 10).all();
+}
