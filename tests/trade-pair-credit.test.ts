@@ -1,11 +1,11 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { eq } from 'drizzle-orm';
 import { makeCtx } from './harness.js';
 import { schema } from '../src/core/db/index.js';
 import { readStat } from '../src/core/stats.js';
 import { DAY_MS } from '../src/core/clock.js';
 import { getOrCreateUser } from '../src/modules/park/service.js';
-import { createTrade, acceptTrade } from '../src/modules/trading/service.js';
+import { createTrade, acceptTrade, declineTrade, cancelTrade } from '../src/modules/trading/service.js';
 import { setAvailability } from '../src/modules/trading/listings.js';
 import { adminReset } from '../src/modules/admin/service.js';
 import type { TradeSide } from '../src/core/db/schema.js';
@@ -39,7 +39,30 @@ describe('daily trade credit for a pair', () => {
     ctx.setNow(DAY_MS);
     deal('a', 'b', gift);
     expect([credit('a'), credit('b')]).toEqual([3, 1]);
-    expect(ctx.db.select().from(schema.tradeCreditPairs).all()).toEqual([{ day: 1, firstUser: 'a', secondUser: 'b' }]);
+    ctx.setNow(DAY_MS - 1);
+    deal('b', 'a', gift);
+    expect([credit('a'), credit('b')]).toEqual([3, 1]);
+    ctx.setNow(3 * DAY_MS);
+    deal('a', 'b', gift);
+    expect(ctx.db.select().from(schema.tradeCreditPairs).all()).toEqual([{ day: 3, firstUser: 'a', secondUser: 'b' }]);
+  });
+
+  it.each(['cancel', 'decline'])('keeps the settled transfer if acceptance wins a concurrent %s', action => {
+    const ctx = makeCtx();
+    for (const user of ['a', 'b']) getOrCreateUser(ctx, user, user);
+    ctx.db.update(schema.users).set({ parkRating: 410 }).run();
+    const trade = createTrade(ctx, 'a', 'b', { ...empty, cash: 2 }, empty);
+    const update = ctx.db.update.bind(ctx.db);
+    // Interleave the acceptance after the close read the pending state and before its write.
+    const spy = vi.spyOn(ctx.db, 'update').mockImplementationOnce(table => {
+      acceptTrade(ctx, 'b', trade.id);
+      return update(table);
+    });
+    try {
+      expect(() => action === 'cancel' ? cancelTrade(ctx, 'a', trade.id) : declineTrade(ctx, 'b', trade.id)).toThrow(/no longer open/);
+      expect(ctx.db.select().from(schema.trades).get()?.status).toBe('accepted');
+      expect(readStat(ctx, 'a', 'trades_completed')).toBe(1);
+    } finally { spy.mockRestore(); }
   });
 
   it('rolls back the daily allowance if a later transfer write fails', () => {

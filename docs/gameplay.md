@@ -923,8 +923,8 @@ cancelling, or letting an offer expire closes it and unlocks everything —
 nothing changes hands. Cash and food always net out exactly between the two
 players, so a trade never creates currency out of nothing.
 
-The first accepted deal between the same two players each UTC day gives both players
-quest, achievement and season credit if it changes their holdings. Gifts count. Matching
+Each UTC day, the first accepted deal between two players that changes their holdings
+gives both players quest, achievement and season credit. Gifts count. Matching
 cash or identical food on both sides earns no credit by itself. Additional deals still
 transfer the agreed assets. Switching servers or swapping who sends the offer keeps the
 same daily allowance.
