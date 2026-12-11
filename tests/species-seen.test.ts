@@ -61,7 +61,7 @@ describe('write sites', () => {
   });
 
   it('admin give credits the species', () => {
-    adminGive(ctx, 'u1', 'Reg', { dinoSpecies: 'triceratops' });
+    adminGive(ctx, 'u1', { dinoSpecies: 'triceratops' });
     expect(seenSpecies(ctx, 'u1').has('triceratops')).toBe(true);
   });
 

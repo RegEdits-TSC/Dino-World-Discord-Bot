@@ -4,12 +4,12 @@ import type { ModuleManifest } from '../../core/modules.js';
 import type { Ctx } from '../../core/context.js';
 import type { Rarity } from '../../data/types.js';
 import { schema } from '../../core/db/index.js';
-import { getOrCreateUser } from '../park/service.js';
+import { fastForwardButton, previewFastForward } from './fast-forward.js';
 import { settleEscapes } from '../park/escapes.js';
 import { allSpecies } from '../../data/species/index.js';
 import { matches, respondRanked, emptyRow } from '../../core/autocomplete.js';
 import { requireOwner } from './guard.js';
-import { adminGive, adminReset, adminFastForward, adminReverse, AdminError, NOTE_MAX } from './service.js';
+import { adminGive, adminReset, adminReverse, AdminError, NOTE_MAX } from './service.js';
 import { FOODS, type FoodId } from '../../data/foods.js';
 import { emojiTag } from '../../core/emojis.js';
 import { ledgerPayload, parseShowAll } from './ledger.js';
@@ -86,7 +86,7 @@ export const adminModule: ModuleManifest = {
               await i.reply({ content: 'Set both food-item and food-qty, or neither.', flags: MessageFlags.Ephemeral });
               return;
             }
-            adminGive(ctx, target.id, target.displayName, {
+            adminGive(ctx, target.id, {
               cash: i.options.getInteger('cash') ?? 0,
               food: foodItem && foodQty ? { foodId: foodItem, qty: foodQty } : undefined,
               shards: i.options.getInteger('shards') ?? 0,
@@ -136,14 +136,18 @@ export const adminModule: ModuleManifest = {
               flags: MessageFlags.Ephemeral,
             });
           } else if (sub === 'fast-forward') {
-            getOrCreateUser(ctx, target.id, target.displayName);
-            const escaped = adminFastForward(ctx, target.id, i.options.getInteger('hours', true));
-            await i.reply({ content: `⏩ Fast-forwarded <@${target.id}>. ${escaped} dino(s) escaped.`, flags: MessageFlags.Ephemeral });
+            await i.deferReply({ flags: MessageFlags.Ephemeral });
+            const preview = previewFastForward(ctx, target.id, i.options.getInteger('hours', true));
+            await i.editReply(preview);
           } else {
             throw new AdminError('Unknown subcommand.');
           }
         } catch (e) {
-          if (e instanceof AdminError) await i.reply({ content: e.message, flags: MessageFlags.Ephemeral });
+          if (e instanceof AdminError) {
+            if (i.deferred) await i.editReply({ content: e.message, components: [] });
+            else await i.reply({ content: e.message, flags: MessageFlags.Ephemeral });
+          }
+          else if (sub === 'fast-forward') throw new Error('Private fast-forward preview failed');
           else throw e;
         }
       },
@@ -171,6 +175,11 @@ export const adminModule: ModuleManifest = {
       prefix: 'admin',
       async execute(ctx, i) {
         const [, action, targetId, pageStr, showAllSlug] = i.customId.split(':');
+        if (action === 'time') {
+          try { await fastForwardButton(ctx, i); }
+          catch { throw new Error('Private fast-forward interaction failed'); }
+          return;
+        }
         if (action !== 'ledger') { await i.deferUpdate(); return; }
         // The id segment is the TARGET, not the clicker — the park:tour precedent — so the
         // gate is ownership of the BOT, never a match against the segment.

@@ -1,7 +1,9 @@
-import { describe, it, expect, beforeEach } from 'vitest';
+import { beginDeletion, resolveDeletion } from '../src/modules/account/service.js';
+import { describe, it, expect, beforeEach, vi } from 'vitest';
 import { MessageFlags } from 'discord.js';
 import { eq, and } from 'drizzle-orm';
 import { makeCtx, fakeCommand, fakeButton, replyText, testRegistry } from './harness.js';
+import { logger } from '../src/core/logger.js';
 import { routeInteraction } from '../src/core/router.js';
 import { schema } from '../src/core/db/index.js';
 import { getOrCreateUser, pendingIncome, collectIncome, buildLot } from '../src/modules/park/service.js';
@@ -46,7 +48,7 @@ describe('requireOwner', () => {
 describe('adminGive', () => {
   it('grants cash + a dino atomically and recomputes rating', () => {
     getOrCreateUser(ctx, 'p', 'P');   // starts with 500 cash
-    adminGive(ctx, 'p', 'P', { cash: 1000, dinoSpecies: 'triceratops' });
+    adminGive(ctx, 'p', { cash: 1000, dinoSpecies: 'triceratops' });
     const u = ctx.db.select().from(schema.users).where(eq(schema.users.discordId, 'p')).get()!;
     expect(u.cash).toBe(1500);
     const dinos = ctx.db.select().from(schema.dinos).where(eq(schema.dinos.userId, 'p')).all();
@@ -55,18 +57,20 @@ describe('adminGive', () => {
     expect(u.parkRating).toBeGreaterThan(0);   // recomputed with the new dino
   });
   it('grants an egg with the admin source and null species', () => {
-    adminGive(ctx, 'p', 'P', { eggRarity: 'legendary' });   // getOrCreateUser seeds p
+    getOrCreateUser(ctx, 'p', 'P');
+    adminGive(ctx, 'p', { eggRarity: 'legendary' });
     const egg = ctx.db.select().from(schema.eggs).where(eq(schema.eggs.userId, 'p')).get()!;
     expect(egg.rarity).toBe('legendary');
     expect(egg.source).toBe('admin');
     expect(egg.speciesId).toBeNull();
   });
   it('rejects an empty give and an unknown species', () => {
-    expect(() => adminGive(ctx, 'p', 'P', {})).toThrow(AdminError);
-    expect(() => adminGive(ctx, 'p', 'P', { dinoSpecies: 'godzilla' })).toThrow(AdminError);
+    expect(() => adminGive(ctx, 'p', {})).toThrow(AdminError);
+    expect(() => adminGive(ctx, 'p', { dinoSpecies: 'godzilla' })).toThrow(AdminError);
   });
   it('grants a typed food stack', () => {
-    adminGive(ctx, 'p', 'P', { food: { foodId: 'goat', qty: 5 } });   // getOrCreateUser seeds p
+    getOrCreateUser(ctx, 'p', 'P');
+    adminGive(ctx, 'p', { food: { foodId: 'goat', qty: 5 } });
     expect(ctx.economy.getFoodInventory('p').goat).toBe(5);
   });
 });
@@ -74,7 +78,7 @@ describe('adminGive', () => {
 describe('adminReset', () => {
   it('wipes a player’s stuff and restores new-player defaults', () => {
     getOrCreateUser(ctx, 'p', 'P');
-    adminGive(ctx, 'p', 'P', { cash: 9000, shards: 50, dinoSpecies: 'triceratops', eggRarity: 'rare' });
+    adminGive(ctx, 'p', { cash: 9000, shards: 50, dinoSpecies: 'triceratops', eggRarity: 'rare' });
     ctx.db.insert(schema.lots).values({ userId: 'p', type: 'paddock', kind: 'carnivore_paddock', name: 'Pen' }).run();
     adminReset(ctx, 'p');
     const u = ctx.db.select().from(schema.users).where(eq(schema.users.discordId, 'p')).get()!;
@@ -291,12 +295,17 @@ describe('admin module', () => {
     expect(ctx.db.select().from(schema.users).where(eq(schema.users.discordId, 't')).get()!.cash).toBe(500);
   });
   it('owner give adds the cash', async () => {
+    const absent = await run('owner', 'give', { user: 't', cash: 250 });
+    expect(absent.replies[0]).toMatchObject({ flags: MessageFlags.Ephemeral, content: expect.stringContaining('open their own park') });
+    expect(ctx.db.select().from(schema.users).all()).toEqual([]);
+    expect(ctx.db.select().from(schema.txLog).all()).toEqual([]);
+    getOrCreateUser(ctx, 't', 'T');
     await run('owner', 'give', { user: 't', cash: 250 });
     expect(ctx.db.select().from(schema.users).where(eq(schema.users.discordId, 't')).get()!.cash).toBe(750);
   });
   it('inspect returns an ephemeral embed with the player state', async () => {
     getOrCreateUser(ctx, 't', 'T');           // 500 cash by default
-    adminGive(ctx, 't', 'T', { cash: 777 });  // -> 1277
+    adminGive(ctx, 't', { cash: 777 });  // -> 1277
     const cmd = await run('owner', 'inspect', { user: 't' });
     const reply = cmd.replies[0] as { embeds: Array<{ data: { fields: Array<{ value: string }> } }>; flags?: number };
     expect(reply.embeds).toHaveLength(1);
@@ -306,7 +315,7 @@ describe('admin module', () => {
   });
   it('reset requires the confirm to equal the target id', async () => {
     getOrCreateUser(ctx, 't', 'T');
-    adminGive(ctx, 't', 'T', { cash: 9000 });
+    adminGive(ctx, 't', { cash: 9000 });
     const bad = await run('owner', 'reset', { user: 't', confirm: 'wrong' });
     expect((bad.replies[0] as { content: string }).content).toContain('confirm');
     expect(ctx.db.select().from(schema.users).where(eq(schema.users.discordId, 't')).get()!.cash).toBe(9500);
@@ -317,20 +326,289 @@ describe('admin module', () => {
     const cmd = await run('owner', 'reset', { user: 'ghost', confirm: 'ghost' });
     expect((cmd.replies[0] as { content: string }).content).toContain('no park to reset');
   });
-  it('/admin fast-forward shifts time through the command layer', async () => {
-    const ctx = makeCtx();
-    getOrCreateUser(ctx, 'target', 'target');
-    const cmd = adminModule.commands[0];
-    const i = fakeCommand({ name: 'admin', sub: 'fast-forward', user: 'owner', options: { user: 'target', hours: 24 } });
-    await cmd.execute(ctx, i.asChatInput());
-    expect(replyText(i.replies[0])).toContain('Fast-forwarded');
-  });
   it('/admin give rejects half-set food pairing', async () => {
     const ctx = makeCtx();
     const cmd = adminModule.commands[0];
     const i = fakeCommand({ name: 'admin', sub: 'give', user: 'owner', options: { user: 'target', 'food-item': 'ferns' } });
     await cmd.execute(ctx, i.asChatInput());
     expect(replyText(i.replies[0])).toContain('Set both food-item and food-qty');
+  });
+});
+
+describe('owner fast-forward previews', () => {
+  async function open() {
+    const i = fakeCommand({ name: 'admin', sub: 'fast-forward', user: 'owner', options: { user: 'target', hours: 24 } });
+    await routeInteraction(ctx, testRegistry, i.asInteraction());
+    const payload = i.replies[0] as { flags: number };
+    expect(i.deferOpts).toContainEqual({ flags: MessageFlags.Ephemeral });
+    const token = JSON.stringify(payload).match(/admin:time:([a-f0-9-]+):apply/)![1];
+    return { text: replyText(payload), id: (action: string) => `admin:time:${token}:${action}` };
+  }
+  async function click(id: string, user = 'owner') {
+    const b = fakeButton({ customId: id, user, componentIds: [id] });
+    await routeInteraction(ctx, testRegistry, b.asInteraction());
+    return replyText(b.replies[0]);
+  }
+  function seed() {
+    for (const id of ['target', 'peer']) getOrCreateUser(ctx, id, id);
+    ctx.db.insert(schema.trades).values({ fromUser: 'peer', toUser: 'target', createdAt: 0,
+      offer: { dinoIds: [], eggIds: [], foods: {}, cash: 1 }, request: { dinoIds: [], eggIds: [], foods: {}, cash: 2 } }).run();
+    for (let n = 0; n < 7; n++) ctx.db.insert(schema.duels).values({ challengerId: 'target', defenderId: 'peer',
+      mode: 'ghost', result: 'draw', eloDelta: 0, createdAt: n }).run();
+  }
+  const clock = () => ctx.db.select().from(schema.users).where(eq(schema.users.discordId, 'target')).get()?.lastCollectAt;
+
+  it('pages through both parties’ changes privately and applies once even on a repeated click', async () => {
+    seed();
+    const p = await open();
+    expect(p.text).toContain('Trade #1 with <@peer> expires <t:86400:f> → <t:0:f>');
+    expect(p.text).toContain('7 duel records');
+    expect(p.text).toContain('free daily offer slots for their senders');
+    expect(await click(p.id('1'))).toContain('Duel #7 with <@peer>');
+    await click(p.id('apply'), 'peer');
+    expect(clock()).toBe(0);
+    expect(ctx.db.select().from(schema.trades).get()?.createdAt).toBe(0);
+    const result = await click(p.id('apply'));
+    expect(result).toContain('Fast-forwarded');
+    expect(await click(p.id('apply'))).toBe(result);
+    expect(clock()).toBe(-DAY_MS);
+    expect(ctx.db.select().from(schema.trades).get()?.createdAt).toBe(-DAY_MS);
+    expect(ctx.db.select().from(schema.duels).all().map(d => d.createdAt)).toEqual(Array.from({ length: 7 }, (_, n) => n - DAY_MS));
+  });
+
+  it('shows a private explanation and creates no park or preview for an absent player', async () => {
+    const i = fakeCommand({ name: 'admin', sub: 'fast-forward', user: 'owner', options: { user: 'target', hours: 1 } });
+    await routeInteraction(ctx, testRegistry, i.asInteraction());
+    expect(i.deferOpts).toContainEqual({ flags: MessageFlags.Ephemeral });
+    expect(i.replies[0]).toMatchObject({ content: expect.stringContaining('open their own park'), components: [] });
+    expect(() => adminFastForward(ctx, 'target', 1)).toThrow(/open their own park/);
+    expect(clock()).toBeUndefined();
+    expect(ctx.db.select().from(schema.foodInventory).all()).toEqual([]);
+  });
+
+  it.each([false, true])('a preview cannot advance a deleted or reopened park (reopened: %s)', async reopened => {
+    getOrCreateUser(ctx, 'target', 'Target');
+    const preview = await open();
+    expect(resolveDeletion(ctx, 'target', beginDeletion(ctx, 'target')!, true)).toBe('deleted');
+    if (reopened) getOrCreateUser(ctx, 'target', 'New park');
+    const result = await click(preview.id('apply'));
+    expect(result).toMatch(reopened ? /fresh preview/ : /open their own park/);
+    expect(clock()).toBe(reopened ? 0 : undefined);
+  });
+
+  it('keeps clock preview failures and stale controls out of persistent logs', async () => {
+    const error = vi.spyOn(logger, 'error').mockImplementation(() => {});
+    const warn = vi.spyOn(logger, 'warn').mockImplementation(() => {});
+    try {
+      const cmd = fakeCommand({ name: 'admin', sub: 'fast-forward', user: 'owner', options: { user: 'missing', hours: 1 } }).asChatInput();
+      cmd.editReply = async () => { throw new Error('private-response-marker'); };
+      await routeInteraction(ctx, testRegistry, cmd);
+      expect(error).toHaveBeenCalledWith({ operation: 'admin.fast-forward' }, 'interaction handling failed');
+      const stale = fakeButton({ customId: 'admin:time:private-control-marker:apply', user: 'owner', componentIds: [] });
+      await routeInteraction(ctx, testRegistry, stale.asInteraction());
+      expect(warn).toHaveBeenCalledWith({ operation: 'admin.fast-forward', stage: 'stale-control' }, 'component id not present on its message');
+    } finally {
+      error.mockRestore();
+      warn.mockRestore();
+    }
+  });
+
+  it('closes page navigation after a same-instant park replacement', async () => {
+    getOrCreateUser(ctx, 'target', 'Original');
+    const p = await open();
+    expect(resolveDeletion(ctx, 'target', beginDeletion(ctx, 'target')!, true)).toBe('deleted');
+    getOrCreateUser(ctx, 'target', 'Replacement');
+    expect(await click(p.id('0'))).toContain('fresh preview');
+    expect(clock()).toBe(0);
+  });
+
+  it('requires another preview after a same-instant reset of an empty park', async () => {
+    getOrCreateUser(ctx, 'target', 'Target');
+    const p = await open();
+    adminReset(ctx, 'target');
+    expect(await click(p.id('apply'))).toContain('fresh preview');
+    expect(clock()).toBe(0);
+  });
+
+  it('leaves owner gameplay hooks and stored name untouched when opening and cancelling a preview', async () => {
+    getOrCreateUser(ctx, 'owner', 'Stored name');
+    const i = fakeCommand({ name: 'admin', sub: 'fast-forward', user: 'owner', options: { user: 'owner', hours: 1 } });
+    let hookCalls = 0;
+    const hooks = { preDispatch: () => { hookCalls++; }, postDispatch: async () => { hookCalls++; } };
+    await routeInteraction(ctx, testRegistry, i.asInteraction(), hooks);
+    const id = JSON.stringify(i.replies[0]).match(/admin:time:[a-f0-9-]+:cancel/)![0];
+    const b = fakeButton({ customId: id, user: 'owner', componentIds: [id] });
+    await routeInteraction(ctx, testRegistry, b.asInteraction(), hooks);
+    expect(replyText(b.replies[0])).toContain('Cancelled');
+    expect(ctx.db.select().from(schema.users).get()?.displayName).toBe('Stored name');
+    expect(hookCalls).toBe(0);
+  });
+
+  it.each(['trade', 'duel'])('rejects a changed %s before moving personal timers', async kind => {
+    seed();
+    const p = await open();
+    if (kind === 'trade') ctx.db.update(schema.trades).set({ status: 'accepted' }).run();
+    else ctx.db.update(schema.duels).set({ createdAt: 99 }).run();
+    expect(await click(p.id('apply'))).toContain('fresh preview');
+    expect(clock()).toBe(0);
+  });
+
+  it('invalidates a replaced, cancelled or expired confirmation for an existing park', async () => {
+    getOrCreateUser(ctx, 'target', 'Target');
+    const replaced = await open();
+    const cancelled = await open();
+    expect(await click(replaced.id('apply'))).toContain('closed');
+    await click(cancelled.id('cancel'));
+    expect(await click(cancelled.id('apply'))).toContain('Cancelled');
+    const expired = await open();
+    ctx.setNow(300_000);
+    expect(await click(expired.id('apply'))).toContain('expired');
+    expect(clock()).toBe(0);
+    const current = await open();
+    expect(await click(current.id('apply'))).toContain('Fast-forwarded');
+    expect(clock()).toBe(-DAY_MS);
+  });
+
+  it('closes a changed history page before revealing or applying it', async () => {
+    seed();
+    const p = await open();
+    ctx.db.update(schema.duels).set({ createdAt: 99 }).where(eq(schema.duels.id, 7)).run();
+    expect(await click(p.id('1'))).toContain('page changed');
+    expect(await click(p.id('apply'))).toContain('fresh preview');
+    expect(clock()).toBe(0);
+  });
+
+  it('expires after five elapsed minutes even when the park clock stands still', async () => {
+    getOrCreateUser(ctx, 'target', 'Target');
+    vi.useFakeTimers();
+    try {
+      const p = await open();
+      vi.advanceTimersByTime(300_000);
+      expect(await click(p.id('apply'))).toContain('expired');
+      expect(clock()).toBe(0);
+    } finally { vi.useRealTimers(); }
+  });
+
+  it.each(['page', 'apply', 'expiry'])('rechecks a queued %s when its Discord edit starts', async action => {
+    seed();
+    const p = await open();
+    const id = p.id('0');
+    const earlier = fakeButton({ customId: id, user: 'owner', componentIds: [id], messageId: 'queue' }).asInteraction();
+    if (!earlier.isButton()) throw new Error('button fixture');
+    let release!: () => void;
+    const held = new Promise<void>(resolve => { release = resolve; });
+    const original = earlier.editReply.bind(earlier);
+    earlier.editReply = async payload => { await held; return original(payload); };
+    const first = routeInteraction(ctx, testRegistry, earlier);
+    await new Promise<void>(resolve => setImmediate(resolve));
+    const nextId = p.id(action === 'apply' ? 'apply' : '1');
+    const next = fakeButton({ customId: nextId, user: 'owner', componentIds: [nextId], messageId: 'queue' });
+    const queued = routeInteraction(ctx, testRegistry, next.asInteraction());
+    await new Promise<void>(resolve => setImmediate(resolve));
+    try {
+      if (action === 'page') {
+        expect(resolveDeletion(ctx, 'peer', beginDeletion(ctx, 'peer')!, true)).toBe('deleted');
+      } else {
+        expect(clock()).toBe(action === 'apply' ? -DAY_MS : 0);
+        ctx.setNow(300_001);
+      }
+    } finally {
+      release();
+      await Promise.all([first, queued]);
+    }
+    const result = replyText(next.replies[0]);
+    expect(result).toContain(action === 'page' ? 'page changed' : action === 'apply' ? 'Fast-forwarded' : 'expired');
+    if (action === 'expiry') {
+      ctx.setNow(0);
+      expect(await click(p.id('apply'))).toContain('preview is closed');
+      expect(clock()).toBe(0);
+    }
+    expect(result).not.toContain('<@peer>');
+  });
+
+  it('closes a replaced message after its in-flight page edit completes', async () => {
+    seed();
+    const a = await open();
+    const id = a.id('1');
+    const button = fakeButton({ customId: id, user: 'owner', componentIds: [id], messageId: 'old-preview' }).asInteraction();
+    if (!button.isButton()) throw new Error('button fixture');
+    let release!: () => void;
+    let started!: () => void;
+    const start = new Promise<void>(resolve => { started = resolve; });
+    const hold = new Promise<void>(resolve => { release = resolve; });
+    const order: string[] = [];
+    const originalEdit = button.editReply.bind(button);
+    button.editReply = async payload => {
+      started(); await hold;
+      const msg = await originalEdit(payload); order.push('page'); return msg;
+    };
+    const paging = routeInteraction(ctx, testRegistry, button);
+    await start;
+    const b = await open();
+    const stale = a.id('apply');
+    const oldClick = fakeButton({ customId: stale, user: 'owner', componentIds: [stale], messageId: 'old-preview' });
+    const oldInteraction = oldClick.asInteraction();
+    if (!oldInteraction.isButton()) throw new Error('button fixture');
+    const close = oldInteraction.editReply.bind(oldInteraction);
+    oldInteraction.editReply = payload => { order.push('closed'); return close(payload); };
+    const closing = routeInteraction(ctx, testRegistry, oldInteraction);
+    await new Promise<void>(resolve => setImmediate(resolve));
+    expect(oldInteraction.deferred).toBe(true);
+    expect(order).toEqual([]);
+    release();
+    await Promise.all([paging, closing]);
+    expect(order).toEqual(['page', 'closed']);
+    expect(oldClick.replies[0]).toMatchObject({ content: expect.stringContaining('preview is closed'), components: [] });
+    expect(clock()).toBe(0);
+    expect(await click(b.id('apply'))).toContain('Fast-forwarded');
+  });
+
+  it('checks monotonic elapsed time before writing even if the wall clock rolled back', async () => {
+    const elapsed = vi.spyOn(performance, 'now').mockReturnValue(0);
+    try {
+      seed();
+      const p = await open();
+      ctx.setNow(-100);
+      elapsed.mockReturnValueOnce(299_999).mockReturnValueOnce(299_999).mockReturnValue(300_000);
+      expect(await click(p.id('apply'))).toContain('expired');
+      expect(clock()).toBe(0);
+    } finally { elapsed.mockRestore(); }
+  });
+
+  it('checks expiry again immediately before writing after validation', async () => {
+    seed();
+    const p = await open();
+    let reads = 0;
+    ctx.now = () => ++reads >= 3 ? 300_000 : 299_999;
+    expect(await click(p.id('apply'))).toContain('expired');
+    expect(clock()).toBe(0);
+  });
+
+  it('rolls the entire change back on a failed duel update', async () => {
+    seed();
+    const p = await open();
+    ctx.db.$client.exec("CREATE TRIGGER reject_clock BEFORE UPDATE ON duels BEGIN SELECT RAISE(ABORT, 'fixture'); END");
+    expect(await click(p.id('apply'))).toContain('rolled back');
+    expect(clock()).toBe(0);
+    expect(ctx.db.select().from(schema.trades).get()?.createdAt).toBe(0);
+  });
+
+  it('keeps the committed outcome available after Discord loses the confirmation edit', async () => {
+    seed();
+    const p = await open();
+    const id = p.id('apply');
+    const b = fakeButton({ customId: id, user: 'owner', componentIds: [id] }).asInteraction();
+    if (!b.isButton()) throw new Error('button fixture');
+    b.editReply = async () => { throw new Error('fixture'); };
+    await routeInteraction(ctx, testRegistry, b);
+    expect(await click(id)).toContain('Fast-forwarded');
+    expect(clock()).toBe(-DAY_MS);
+    expect(resolveDeletion(ctx, 'target', beginDeletion(ctx, 'target')!, true)).toBe('deleted');
+    expect(await click(id)).not.toContain('<@target>');
+    getOrCreateUser(ctx, 'target', 'Reopened');
+    expect(await click(id)).toContain('fresh preview');
+    ctx.setNow(300_001);
+    expect(await click(id)).toContain('expired');
   });
 });
 
@@ -1382,7 +1660,7 @@ describe('/admin reverse', () => {
     // row was hit — two reversals in a row produced identical text.
     const ctx = makeCtx();
     getOrCreateUser(ctx, 'u1', 'One');
-    adminGive(ctx, 'u1', 'One', { cash: 9_000_000 });                      // -> 9,000,500
+    adminGive(ctx, 'u1', { cash: 9_000_000 });                      // -> 9,000,500
     ctx.economy.apply('u1', { cash: -5_000_000 }, 'landmark:1', 100);      // -> 4,000,500
     const charge = ctx.db.select().from(schema.txLog).all().at(-1)!;
     const i = fakeCommand({ name: 'admin', sub: 'reverse', user: 'owner',

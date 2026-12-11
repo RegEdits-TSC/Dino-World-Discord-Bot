@@ -149,9 +149,9 @@ Run `/account delete` for a private review. Choose **Permanently delete my accou
 | --- | --- | --- |
 | `/settings channel` | Set where the bot posts hatch, expedition, breeding, trade, and world-bulletin notifications | **Requires the Manage Server permission**. Doesn't cover the three proactive park alerts (escape warning, income cap, season ending) — those are always a DM, toggled per-player with `/park alerts` |
 | `/settings world-news` | Turn the daily world bulletin on or off for this server | **Requires the Manage Server permission**. Posts to the channel set by `/settings channel` — needs one configured to actually post |
-| `/admin give` | Grant resources to a player | Autocomplete: dino-species. **Bot owner only** |
+| `/admin give` | Grant resources after the player opens their own park | Autocomplete: dino-species. **Bot owner only** |
 | `/admin inspect` | Dump a player's raw state | **Bot owner only** |
 | `/admin ledger` | Read a player's transaction ledger | Rows that moved nothing — every feed writes one alongside its food row — are hidden by default and the footer says how many; `show-all: true` lists them. Hiding is display only: `/admin reverse` still takes a hidden row's id. **Bot owner only** |
 | `/admin reverse` | Reverse one ledger transaction | Names the player as a confirmation, and moves money only — whatever the charge bought stays. Refuses a charge from before a reset, and reversing a credit takes the cash back. **Bot owner only** |
 | `/admin reset` | Reset a player to a fresh start | **Bot owner only** |
-| `/admin fast-forward` | Advance a player's clock, for testing | **Bot owner only** |
+| `/admin fast-forward` | After the player opens their own park, privately preview their pending trades and duel history, then confirm to advance the park clock. A preview expires after five minutes or when replaced. | **Bot owner only** |
