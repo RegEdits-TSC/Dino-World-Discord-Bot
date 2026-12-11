@@ -36,8 +36,10 @@ export class Scheduler {
       this.attempted.add(id);
       try {
         await handler(t);
-        this.db.update(schema.timers).set({ handledAt: now })
-          .where(eq(schema.timers.id, t.id)).run();
+        // A future reschedule during delivery still needs a turn. A timer moved
+        // earlier (admin fast-forward) is still due and must not run twice.
+        this.db.update(timers).set({ handledAt: now })
+          .where(and(eq(timers.id, id), isDue)).run();
         this.attempted.delete(t.id);
         fired++;
       } catch (err) {

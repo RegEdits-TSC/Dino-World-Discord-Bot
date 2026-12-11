@@ -1,5 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import { Scheduler } from '../src/core/scheduler.js';
+import { schema } from '../src/core/db/index.js';
 import { makeCtx } from './harness.js';
 
 describe('Scheduler', () => {
@@ -81,6 +82,21 @@ describe('Scheduler', () => {
     expect(await first).toBe(1);
     expect(visits).toEqual([1, 2]);
   });
+
+  it.each([{ rescheduled: 5, next: 0 }, { rescheduled: 50, next: 1 }])(
+    'preserves the next dispatch if an in-flight timer moves to $rescheduled', async ({ rescheduled, next }) => {
+      const { db, scheduler } = makeCtx();
+      let release!: () => void;
+      const gate = new Promise<void>(resolve => { release = resolve; });
+      scheduler.register('paused', async () => { await gate; });
+      scheduler.enqueue({ kind: 'paused', userId: 'u1', refId: 1, originGuildId: null, firesAt: 10 });
+      const first = scheduler.tick(20);
+      db.update(schema.timers).set({ firesAt: rescheduled }).run();
+      release();
+      expect(await first).toBe(1);
+      expect(await scheduler.tick(21)).toBe(0);
+      expect(await scheduler.tick(50)).toBe(next);
+    });
 
   it('an in-flight timer is not double-fired by an overlapping tick', async () => {
     const ctx = makeCtx();

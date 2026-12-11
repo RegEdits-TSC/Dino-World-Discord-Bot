@@ -86,6 +86,30 @@ describe('24-hour reminder window', () => {
     expect(claimBreeding(ctx, 'u1', pairing.id).egg.userId).toBe('u1');
   });
 
+  it('skips a mismatched recipient and a finished egg hatched while the DM was opening', async () => {
+    const ctx = park();
+    const { egg, dig, pairing } = readyActivities(ctx, 10);
+    const sender = { channelSend: vi.fn(), dmSend: vi.fn() };
+    const wrong = { userId: 'other-player', originGuildId: null };
+    await eggHatchHandler(sender, ctx)({ ...wrong, refId: egg.id });
+    await expeditionReturnHandler(sender, ctx)({ ...wrong, refId: dig.id });
+    await breedingReadyHandler(sender, ctx)({ ...wrong, refId: pairing.id });
+    expect(sender.dmSend).not.toHaveBeenCalled();
+    const client = new Client({ intents: [] });
+    const post = vi.fn();
+    const open = vi.spyOn(client.users, 'createDM').mockImplementation(async () => {
+      hatchEgg(ctx, 'u1', egg.id);
+      return { client, send: post } as never;
+    });
+    try {
+      await eggHatchHandler(clientSender(client), ctx)({ userId: 'u1', refId: egg.id, originGuildId: null });
+      expect(open).toHaveBeenCalledOnce();
+      expect(post).not.toHaveBeenCalled();
+    } finally {
+      await client.destroy();
+    }
+  });
+
   it.each(['channel', 'dm', 'fallback'] as const)('rechecks expiry after %s destination setup', async (route) => {
     const ctx = park();
     const { egg } = readyActivities(ctx, 10);
