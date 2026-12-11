@@ -1,5 +1,6 @@
+import { dayIndex } from '../../core/world.js';
 import { withIncomeChange } from '../park/income.js';
-import { and, eq, gt, inArray } from 'drizzle-orm';
+import { and, eq, gt, inArray, lt, lte, or } from 'drizzle-orm';
 import { schema } from '../../core/db/index.js';
 import type { TradeSide } from '../../core/db/schema.js';
 import type { Ctx } from '../../core/context.js';
@@ -111,8 +112,25 @@ function moveItems(ctx: Ctx, side: TradeSide, toUser: string): void {
     .where(inArray(schema.eggs.id, side.eggIds)).run();
 }
 
-export function acceptTrade(ctx: Ctx, userId: string, tradeId: number): Trade {
-  return ctx.db.transaction(() => {
+// Called inside the acceptance transaction. Both directions and all guilds share one allowance.
+function claimTradeCredit(ctx: Ctx, trade: Trade): boolean {
+  const { offer, request } = trade;
+  const foods = new Set([...Object.keys(offer.foods), ...Object.keys(request.foods)]);
+  const moves = offer.dinoIds.length || request.dinoIds.length || offer.eggIds.length || request.eggIds.length
+    || offer.cash !== request.cash || [...foods].some(id => (offer.foods[id] ?? 0) !== (request.foods[id] ?? 0));
+  if (!moves) return false;
+  const day = dayIndex(ctx.now());
+  const [firstUser, secondUser] = [trade.fromUser, trade.toUser].sort();
+  const pairs = schema.tradeCreditPairs;
+  // Keep yesterday too so a clock correction across midnight cannot reopen its allowance.
+  ctx.db.delete(pairs).where(lt(pairs.day, day - 1)).run();
+  return ctx.db.insert(pairs).values({ day, firstUser, secondUser }).onConflictDoNothing().run().changes === 1;
+}
+
+export function acceptTrade(context: Ctx, userId: string, tradeId: number): Trade {
+  return context.db.transaction(() => {
+    const acceptedAt = context.now();
+    const ctx = { ...context, now: () => acceptedAt };
     const trade = ctx.db.select().from(schema.trades).where(eq(schema.trades.id, tradeId)).get();
     if (!trade) throw new TradeError('No such trade.');
     if (trade.status !== 'pending') throw new TradeError('That trade is no longer open.');
@@ -126,11 +144,7 @@ export function acceptTrade(ctx: Ctx, userId: string, tradeId: number): Trade {
     verifySide(ctx, trade.toUser, trade.request);
     if (liveRating(ctx, trade.fromUser) < TRADE_MIN_RATING || liveRating(ctx, trade.toUser) < TRADE_MIN_RATING)
       throw new TradeError('Both players must be at 4★ to complete the trade.');
-    // An empty-for-empty trade is legal at creation (no minimum content is enforced), so
-    // credit trades_completed only when something real actually moves — otherwise two
-    // players could farm the daily quest with no-op trades.
-    const moves = sideItemCount(trade.offer) + sideItemCount(trade.request)
-      + trade.offer.cash + trade.request.cash > 0;
+    const earnsCredit = claimTradeCredit(ctx, trade);
     const owners = trade.offer.dinoIds.length || trade.request.dinoIds.length ? [trade.fromUser, trade.toUser] : [];
     const done = withIncomeChange(ctx, owners, () => {
       moveItems(ctx, trade.offer, trade.toUser);      // offer → recipient
@@ -147,7 +161,7 @@ export function acceptTrade(ctx: Ctx, userId: string, tradeId: number): Trade {
       consumeFoodListings(ctx, trade.toUser, trade.request);
       ctx.economy.apply(trade.fromUser, { cash: trade.request.cash - trade.offer.cash, foods: foodNet(trade.request, trade.offer) }, `trade:${trade.id}`, ctx.now());
       ctx.economy.apply(trade.toUser, { cash: trade.offer.cash - trade.request.cash, foods: foodNet(trade.offer, trade.request) }, `trade:${trade.id}`, ctx.now());
-      if (moves) {
+      if (earnsCredit) {
         track(ctx, trade.fromUser, 'trades_completed', 1);
         track(ctx, trade.toUser, 'trades_completed', 1);
         // trade.fromUser is not the dispatching user (trade.toUser is, by calling
@@ -169,8 +183,11 @@ export function acceptTrade(ctx: Ctx, userId: string, tradeId: number): Trade {
 }
 
 // Closing the trade IS the unlock: locksFor only counts pending, unexpired rows.
-function closeTrade(ctx: Ctx, trade: Trade, status: 'declined' | 'cancelled' | 'expired'): void {
-  ctx.db.update(schema.trades).set({ status, resolvedAt: ctx.now() }).where(eq(schema.trades.id, trade.id)).run();
+function closeTrade(ctx: Ctx, trade: Trade, status: 'declined' | 'cancelled'): void {
+  const t = schema.trades;
+  const result = ctx.db.update(t).set({ status, resolvedAt: ctx.now() })
+    .where(and(eq(t.id, trade.id), eq(t.status, 'pending'))).run();
+  if (!result.changes) throw new TradeError('That trade is no longer open.');
 }
 
 export function declineTrade(ctx: Ctx, userId: string, tradeId: number): void {
@@ -191,13 +208,14 @@ export function cancelTrade(ctx: Ctx, userId: string, tradeId: number): void {
 // at read time, so a stale lock cannot exist. This only flips status for /trade list
 // and history, and callers no longer have to sweep before reading a lock.
 export function expireStale(ctx: Ctx, userId: string): void {
-  const cutoff = ctx.now() - TRADE_EXPIRY_MS;
-  const stale = ctx.db.select().from(schema.trades).where(eq(schema.trades.status, 'pending')).all()
-    .filter((t) => (t.fromUser === userId || t.toUser === userId) && t.createdAt <= cutoff);
-  for (const t of stale) closeTrade(ctx, t, 'expired');
+  const now = ctx.now();
+  const t = schema.trades;
+  ctx.db.update(t).set({ status: 'expired', resolvedAt: now }).where(and(
+    eq(t.status, 'pending'), lte(t.createdAt, now - TRADE_EXPIRY_MS), or(eq(t.fromUser, userId), eq(t.toUser, userId)),
+  )).run();
 }
 
 export function listTrades(ctx: Ctx, userId: string): Trade[] {
-  return ctx.db.select().from(schema.trades).where(eq(schema.trades.status, 'pending')).all()
-    .filter((t) => t.fromUser === userId || t.toUser === userId);
+  const t = schema.trades;
+  return ctx.db.select().from(t).where(and(eq(t.status, 'pending'), or(eq(t.fromUser, userId), eq(t.toUser, userId)))).all();
 }
