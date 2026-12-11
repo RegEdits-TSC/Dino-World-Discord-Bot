@@ -1,12 +1,13 @@
+import { createHash } from 'node:crypto';
 import { and, eq, isNull, ne } from 'drizzle-orm';
 import { schema } from '../../core/db/index.js';
 import { logger } from '../../core/logger.js';
 import type { Ctx } from '../../core/context.js';
 import type { Timer } from '../../core/scheduler.js';
-import { type Sender, deliverNotification } from '../../core/notify.js';
+import { type Sender, sendCareDm } from '../../core/notify.js';
 import { toClockDinos } from './service.js';
 import { escapeAlertsFor, incomeCapAlertFor, seasonEndAlertFor } from './alert-detect.js';
-import { alreadySent, recordSent, recordEscapeSent, pruneAlertRecords } from './alert-record.js';
+import { alreadySent, reserveCareDm, finishCareDm, pruneAlertRecords, type CareAlertKey } from './alert-record.js';
 import { alertPayload } from './alert-embeds.js';
 import { seasonView } from '../daily/season.js';
 
@@ -22,6 +23,7 @@ const SENTINEL_USER = '0';
 /** Seed the first timer. Idempotent: `timers` has NO unique index, so an unguarded
  *  boot-time enqueue accumulates duplicate rows and, with them, duplicate sweeps. */
 export function armAlertSweep(ctx: Ctx): void {
+  if (!ctx.config.modules.park) return;
   const pending = ctx.db.select().from(schema.timers)
     .where(and(eq(schema.timers.kind, ALERT_TIMER), isNull(schema.timers.handledAt))).all();
   if (pending.length > 0) return;
@@ -31,15 +33,59 @@ export function armAlertSweep(ctx: Ctx): void {
   });
 }
 
+export function registerCareSweep(ctx: Ctx, sender: Sender): void {
+  // A disabled process must leave any pending row available to an enabled process.
+  if (ctx.config.modules.park) ctx.scheduler.register(ALERT_TIMER, alertSweepHandler(sender, ctx));
+}
+
+function prepareCareMessage(ctx: Ctx, userId: string) {
+  // Select the condition and reserve it under the same SQLite writer lock.
+  // Release the lock before starting any network operation.
+  return ctx.db.transaction(() => {
+    const now = ctx.now();
+    const { clockDinos, lots, user, dinos } = toClockDinos(ctx, userId);
+    if (!user?.alertsEnabled || lots.length === 0) return null;
+
+    const escapes = escapeAlertsFor(clockDinos, dinos, now)
+      .filter((e) => !alreadySent(ctx, userId, 'escape', e.dinoId, e.tier, e.escapeAt, now));
+
+    const cap = incomeCapAlertFor(clockDinos, lots, user.lastCollectAt, now);
+    const income = cap && !alreadySent(ctx, userId, 'income_cap', 0, '', cap.capAt, now)
+      ? cap : null;
+
+    // Known, accepted gap: this sits behind the `lots.length === 0` guard above, so a
+    // player with season points but no park at all is never nudged here, even though
+    // reaching an unlocked rung with zero lots is reachable in principle (60 shop
+    // purchases alone clears rung 1) and they can still see it on /season. Not worth
+    // restructuring the sweep to reach a player who never built a park.
+    const seasonEnd = seasonEndAlertFor(seasonView(ctx, userId), now);
+    // firedForMs is the season's END instant, not `now` — so however many sweeps run
+    // inside the window, exactly one DM goes out per season.
+    const season = seasonEnd && !alreadySent(ctx, userId, 'season_end', 0, '', seasonEnd.endsAt, now)
+      ? seasonEnd : null;
+
+    if (escapes.length === 0 && !income && !season) return null;
+
+    const payload = alertPayload(userId, escapes, income, season, now, ctx.config.modules.hub);
+    if (!payload) return null;
+
+    const keys: CareAlertKey[] = escapes.map(e => ({
+      kind: 'escape', refId: e.dinoId, tier: e.tier, firedForMs: e.escapeAt,
+    }));
+    if (income) keys.push({ kind: 'income_cap', refId: 0, tier: '', firedForMs: income.capAt });
+    if (season) keys.push({ kind: 'season_end', refId: 0, tier: '', firedForMs: season.endsAt });
+    const reserved = reserveCareDm(ctx, userId, keys, now);
+    if (!reserved) return null;
+    return { now, payload, reserved };
+  }, { behavior: 'immediate' });
+}
+
 export function alertSweepHandler(sender: Sender, ctx: Ctx) {
   return async (t: Timer): Promise<void> => {
-    // ONE clock read for the whole sweep: every predicate and the re-arm must agree on
-    // "now", or a slow fan-out would classify late users against a different instant.
-    const now = ctx.now();
+    if (!ctx.config.modules.park) return;
+    const sweepStart = ctx.now();
 
-    // No window, no anchor arithmetic. The sweep asks "does the condition hold NOW, and
-    // have I already sent for THIS instant?" — which is why a late fire, a re-run of the
-    // same row, or a multi-day outage cannot produce a duplicate or a miss.
+    // Re-evaluate the live condition before reserving each player's private message.
     //
     // Guarded like the per-user work and the prune below: a thrown SELECT (SQLITE_BUSY is
     // realistic under contention) must not propagate. scheduler.ts:28 already added this
@@ -62,57 +108,13 @@ export function alertSweepHandler(sender: Sender, ctx: Ctx) {
       // block the re-arm below. getSpecies throws on an unknown species id and
       // toClockDinos calls it per dino — that is the realistic thrower.
       try {
-        const { clockDinos, lots, user, dinos } = toClockDinos(ctx, u.discordId);
-        if (lots.length === 0) continue;
-
-        const escapes = escapeAlertsFor(clockDinos, dinos, now)
-          .filter((e) => !alreadySent(ctx, u.discordId, 'escape', e.dinoId, e.tier, e.escapeAt));
-
-        const cap = incomeCapAlertFor(clockDinos, lots, user.lastCollectAt, now);
-        const income = cap && !alreadySent(ctx, u.discordId, 'income_cap', 0, '', cap.capAt)
-          ? cap : null;
-
-        // Known, accepted gap: this sits behind the `lots.length === 0` guard above, so a
-        // player with season points but no park at all is never nudged here, even though
-        // reaching an unlocked rung with zero lots is reachable in principle (60 shop
-        // purchases alone clears rung 1) and they can still see it on /season. Not worth
-        // restructuring the sweep to reach a player who never built a park.
-        const seasonEnd = seasonEndAlertFor(seasonView(ctx, u.discordId), now);
-        // firedForMs is the season's END instant, not `now` — so however many sweeps run
-        // inside the window, exactly one DM goes out per season.
-        const season = seasonEnd && !alreadySent(ctx, u.discordId, 'season_end', 0, '', seasonEnd.endsAt)
-          ? seasonEnd : null;
-
-        if (escapes.length === 0 && !income && !season) continue;
-
-        // A FRESH payload per user. deliverNotification forwards ONE object to two send
-        // sites (channel then DM), so a shared object is the finalPayload() hazard from
-        // fightFrames. Building inside the loop also keeps `attachments` absent.
-        const payload = alertPayload(u.discordId, escapes, income, season, now, ctx.config.modules.hub);
-        // alertPayload returns null only when escapes.length === 0 && !income && !season —
-        // the `continue` above already excludes that case, so this is unreachable in
-        // practice. Handled explicitly rather than with a non-null assertion so a future
-        // change to either guard fails loudly instead of forwarding `null` into
-        // deliverNotification, which requires a non-null NotifyPayload.
-        if (!payload) continue;
-
-        // originGuildId null → deliverNotification skips the channel branch entirely and
-        // DMs. Deliberate: a sweep has no originating interaction, and guessing a guild
-        // from user_guilds routes into channels the player may no longer be able to see.
-        await deliverNotification(sender, ctx, u.discordId, null, payload);
-
-        // Recorded immediately after the send resolves — NOTHING awaited in between. These
-        // are synchronous better-sqlite3 writes, so the sent-but-not-yet-recorded window is
-        // sub-millisecond. Putting the throttle sleep here (between the send and the
-        // records, as it once was) would widen that window to the sleep's own duration: a
-        // process death inside it re-sends this exact alert on the next boot, which
-        // alerts_sent exists to prevent — most likely during the very first-sweep backfill
-        // the throttle below was added for. deliverNotification never throws, so these
-        // always run — but keeping the order (record only after the send) means a future
-        // throwing sender leaves the alert owed rather than silently consumed.
-        for (const e of escapes) recordEscapeSent(ctx, u.discordId, e.dinoId, e.tier, e.escapeAt);
-        if (income) recordSent(ctx, u.discordId, 'income_cap', 0, '', income.capAt);
-        if (season) recordSent(ctx, u.discordId, 'season_end', 0, '', season.endsAt);
+        const message = prepareCareMessage(ctx, u.discordId);
+        if (!message) continue;
+        const { now, payload, reserved } = message;
+        // The SDK may retry the HTTP request. Reuse one Discord nonce throughout this attempt.
+        const nonce = createHash('sha256').update(JSON.stringify([u.discordId, now, reserved])).digest('hex').slice(0, 24);
+        const outcome = await sendCareDm(sender, u.discordId, { ...payload, nonce, enforceNonce: true });
+        finishCareDm(ctx, u.discordId, reserved, now, outcome);
 
         // Throttle only AFTER the send is fully recorded, never before the first send and
         // never for a skipped user (the `continue`s above never reach this line). This
@@ -148,7 +150,7 @@ export function alertSweepHandler(sender: Sender, ctx: Ctx) {
       if (others.length === 0) {
         ctx.scheduler.enqueue({
           kind: ALERT_TIMER, userId: SENTINEL_USER, refId: 0,
-          originGuildId: null, firesAt: now + SWEEP_MS,
+          originGuildId: null, firesAt: sweepStart + SWEEP_MS,
         });
       }
     } catch (err) { logger.error({ err }, 'alert sweep re-arm failed'); }

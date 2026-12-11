@@ -11,6 +11,8 @@ import { assetImage, attach } from './images.js';
 // Ctx.notify's `message: string` and every one of its call sites are unaffected.
 export type NotifyPayload = string | {
   content?: string;
+  nonce?: string;
+  enforceNonce?: boolean;
   embeds?: EmbedBuilder[];
   files?: AttachmentBuilder[];
   components?: ActionRowBuilder<ButtonBuilder>[];
@@ -55,6 +57,27 @@ export async function deliverNotification(sender: Sender, ctx: Ctx, userId: stri
   } catch (e) { logger.warn({ err: e, userId }, 'notify delivery failed'); }
 }
 
+class DmSetupError extends Error {}
+
+export type CareDeliveryOutcome = 'delivered' | 'blocked' | 'retryable' | 'uncertain';
+
+/** Care alerts are private. Once a message may have reached Discord, a timeout is ambiguous. */
+export async function sendCareDm(sender: Sender, userId: string, payload: NotifyPayload): Promise<CareDeliveryOutcome> {
+  try {
+    await sender.dmSend(userId, payload);
+    return 'delivered';
+  } catch (error) {
+    // A final HTTP rejection may follow an earlier uncertain POST inside the SDK.
+    if (!(error instanceof DmSetupError)) return 'uncertain';
+    const cause = error.cause;
+    const status = typeof cause === 'object' && cause !== null && 'status' in cause ? cause.status : undefined;
+    if (typeof status === 'number' && [408, 429, 500, 502, 503, 504].includes(status)) return 'retryable';
+    const code = typeof cause === 'object' && cause !== null && 'code' in cause ? cause.code : undefined;
+    if (status === undefined && typeof code === 'string' && ['ETIMEDOUT', 'ECONNRESET', 'EAI_AGAIN', 'UND_ERR_CONNECT_TIMEOUT'].includes(code)) return 'retryable';
+    return 'blocked';
+  }
+}
+
 export function clientSender(client: Client): Sender {
   return {
     async channelSend(channelId, payload) {
@@ -62,7 +85,12 @@ export function clientSender(client: Client): Sender {
       if (ch && ch.isTextBased() && 'send' in ch) await (ch as { send(p: NotifyPayload): Promise<unknown> }).send(payload);
       else throw new Error('channel not sendable');
     },
-    async dmSend(userId, payload) { const u = await client.users.fetch(userId); await u.send(payload); },
+    async dmSend(userId, payload) {
+      let channel;
+      try { channel = await client.users.createDM(userId); }
+      catch (cause) { throw new DmSetupError('Could not open the DM channel', { cause }); }
+      await channel.send(payload);
+    },
   };
 }
 

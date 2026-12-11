@@ -1,5 +1,6 @@
 import { and, eq, lt, ne } from 'drizzle-orm';
 import { schema } from '../../core/db/index.js';
+import type { CareDeliveryOutcome } from '../../core/notify.js';
 import type { Ctx } from '../../core/context.js';
 import { ESCAPE_WARN_MS } from '../../core/clock.js';
 
@@ -11,7 +12,7 @@ export type EscapeTier = 'heads_up' | 'last_call';
 export const ESCAPE_LAST_CALL_MS = 3_600_000;
 
 /** MOST URGENT FIRST. alert-detect picks the first tier whose lead the dino is inside,
- *  and recordEscapeSent collapses every LESS urgent tier behind it. Reversing this list
+ *  and the reservation collapses every LESS urgent tier behind it. Reversing this list
  *  classifies every dino as heads_up and the last call never fires. */
 export const ESCAPE_TIERS: ReadonlyArray<{ tier: EscapeTier; leadMs: number }> = [
   { tier: 'last_call', leadMs: ESCAPE_LAST_CALL_MS },
@@ -40,46 +41,83 @@ export const SEASON_END_WARN_MS = 3 * 86_400_000;
  */
 export const ALERT_INSTANT_EPSILON_MS = 2 * 3_600_000;
 
-/** True when this exact (user, kind, ref, tier) has already fired for an instant within
- *  ALERT_INSTANT_EPSILON_MS of this one. Comparing firedForMs (with tolerance) rather
- *  than mere row existence is what lets a moved instant — the player fed, reassigned,
- *  or spliced — earn exactly one fresh warning, while a small move (a decor rung) that
- *  never leaves the window earns none. */
-export function alreadySent(
-  ctx: Ctx, userId: string, kind: AlertKind, refId: number, tier: string, firedForMs: number,
-): boolean {
-  const row = ctx.db.select().from(schema.alertsSent)
-    .where(and(
-      eq(schema.alertsSent.userId, userId), eq(schema.alertsSent.kind, kind),
-      eq(schema.alertsSent.refId, refId), eq(schema.alertsSent.tier, tier),
-    )).get();
-  return row !== undefined && Math.abs(row.firedForMs - firedForMs) <= ALERT_INSTANT_EPSILON_MS;
+export interface CareAlertKey { kind: AlertKind; refId: number; tier: string; firedForMs: number }
+const MAX_ATTEMPTS = 2;
+export const CARE_RETRY_DELAY_MS = 15 * 60_000;
+
+function keyWhere(userId: string, kind: AlertKind, refId: number, tier: string) {
+  return and(eq(schema.alertsSent.userId, userId), eq(schema.alertsSent.kind, kind),
+    eq(schema.alertsSent.refId, refId), eq(schema.alertsSent.tier, tier));
 }
 
-export function recordSent(
-  ctx: Ctx, userId: string, kind: AlertKind, refId: number, tier: string, firedForMs: number,
-): void {
-  ctx.db.insert(schema.alertsSent)
-    .values({ userId, kind, refId, tier, firedForMs, sentAt: ctx.now() })
+function matchingRecord(ctx: Ctx, userId: string, key: CareAlertKey) {
+  const row = ctx.db.select().from(schema.alertsSent).where(keyWhere(userId, key.kind, key.refId, key.tier)).get();
+  return row && Math.abs(row.firedForMs - key.firedForMs) <= ALERT_INSTANT_EPSILON_MS ? row : undefined;
+}
+
+function nextAttempt(ctx: Ctx, userId: string, key: CareAlertKey, now: number): number | null {
+  // A delivered heads-up may predate a last call for a slightly shifted escape.
+  if (key.kind === 'escape' && key.tier === 'heads_up' && matchingRecord(ctx, userId, { ...key, tier: 'last_call' })) return null;
+  const row = matchingRecord(ctx, userId, key);
+  if (!row) return 1;
+  if (row.deliveryState === 'retryable' && row.attempts < MAX_ATTEMPTS && now - row.sentAt >= CARE_RETRY_DELAY_MS) return row.attempts + 1;
+  return null;
+}
+
+// Existing records predate delivery outcomes. They continue to suppress their original alert.
+export function alreadySent(
+  ctx: Ctx, userId: string, kind: AlertKind, refId: number, tier: string, firedForMs: number, now = ctx.now(),
+): boolean {
+  return nextAttempt(ctx, userId, { kind, refId, tier, firedForMs }, now) === null;
+}
+
+function writeRecord(ctx: Ctx, userId: string, key: CareAlertKey, deliveryState: schema.CareDeliveryState, attempts: number, sentAt: number) {
+  const values = { firedForMs: key.firedForMs, deliveryState, attempts, sentAt };
+  ctx.db.insert(schema.alertsSent).values({ userId, kind: key.kind, refId: key.refId, tier: key.tier, ...values })
     .onConflictDoUpdate({
-      target: [schema.alertsSent.userId, schema.alertsSent.kind,
-               schema.alertsSent.refId, schema.alertsSent.tier],
-      set: { firedForMs, sentAt: ctx.now() },
+      target: [schema.alertsSent.userId, schema.alertsSent.kind, schema.alertsSent.refId, schema.alertsSent.tier],
+      set: values,
     }).run();
 }
 
-/** Record an escape alert AND collapse every less urgent tier for the same instant.
- *  Without the collapse, a dino that first becomes observable already inside the last
- *  call fires it now and then fires the heads-up next sweep: the wider window is still
- *  satisfied and its key is still free. Collapse runs one direction only — firing the
- *  heads-up must leave the last call free, because that is a genuinely later beat. */
-export function recordEscapeSent(
-  ctx: Ctx, userId: string, dinoId: number, tier: EscapeTier, firedForMs: number,
-): void {
-  const from = ESCAPE_TIERS.findIndex((t) => t.tier === tier);
-  for (const t of ESCAPE_TIERS.slice(from)) {
-    recordSent(ctx, userId, 'escape', dinoId, t.tier, firedForMs);
+function coverLowerTiers(ctx: Ctx, userId: string, key: CareAlertKey, now: number) {
+  if (key.kind !== 'escape') return;
+  const from = ESCAPE_TIERS.findIndex(t => t.tier === key.tier);
+  for (const lower of ESCAPE_TIERS.slice(from + 1)) {
+    const covered = { ...key, tier: lower.tier };
+    const row = matchingRecord(ctx, userId, covered);
+    if (!row || row.deliveryState === 'retryable' || row.deliveryState === 'uncertain') writeRecord(ctx, userId, covered, 'covered', row?.attempts ?? 0, now);
   }
+}
+
+/** Reserve the whole DM before sending. On a crash the reservation remains uncertain. */
+export function reserveCareDm(ctx: Ctx, userId: string, keys: CareAlertKey[], now: number) {
+  return ctx.db.transaction(() => {
+    const reserved = [];
+    for (const key of keys) {
+      const attempts = nextAttempt(ctx, userId, key, now);
+      if (attempts === null) return null;
+      reserved.push({ ...key, attempts });
+    }
+    for (const key of reserved) {
+      writeRecord(ctx, userId, key, 'uncertain', key.attempts, now);
+      coverLowerTiers(ctx, userId, key, now);
+    }
+    return reserved;
+  }, { behavior: 'immediate' });
+}
+
+/** An older send may resolve after a newer alert for the same dinosaur or after a reset. */
+export function finishCareDm(ctx: Ctx, userId: string, keys: Array<CareAlertKey & { attempts: number }>, now: number, outcome: CareDeliveryOutcome) {
+  ctx.db.transaction(() => {
+    for (const key of keys) {
+      const deliveryState = outcome === 'retryable' && key.attempts >= MAX_ATTEMPTS ? 'exhausted' : outcome;
+      ctx.db.update(schema.alertsSent).set({ deliveryState, sentAt: ctx.now() }).where(and(
+        keyWhere(userId, key.kind, key.refId, key.tier), eq(schema.alertsSent.firedForMs, key.firedForMs),
+        eq(schema.alertsSent.sentAt, now), eq(schema.alertsSent.attempts, key.attempts), eq(schema.alertsSent.deliveryState, 'uncertain'),
+      )).run();
+    }
+  });
 }
 
 /** Bound the table. A pruned row can only re-fire for an instant TTL-old, which the

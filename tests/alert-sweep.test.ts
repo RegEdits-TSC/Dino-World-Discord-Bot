@@ -1,12 +1,23 @@
 import { describe, it, expect } from 'vitest';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { join } from 'node:path';
+import { tmpdir } from 'node:os';
 import { and, eq, isNull } from 'drizzle-orm';
-import { makeCtx } from './harness.js';
-import { schema } from '../src/core/db/index.js';
+import { makeCtx as makeTestCtx, fakeCommand, testRegistry } from './harness.js';
+import { routeInteraction } from '../src/core/router.js';
+import { clientSender } from '../src/core/notify.js';
+import { createDb, schema } from '../src/core/db/index.js';
 import type { NotifyPayload, Sender } from '../src/core/notify.js';
-import { armAlertSweep, alertSweepHandler, ALERT_TIMER, SWEEP_MS } from '../src/modules/park/alert-sweep.js';
+import { armAlertSweep, registerCareSweep, alertSweepHandler, ALERT_TIMER, SWEEP_MS } from '../src/modules/park/alert-sweep.js';
 import { ESCAPE_WARN_MS, GRACE_MS, HUNGER_DRAIN_MS } from '../src/core/clock.js';
 import { rollSeason } from '../src/modules/daily/season.js';
 import { track } from '../src/core/stats.js';
+
+function makeCtx(options: Parameters<typeof makeTestCtx>[0] = {}) {
+  const ctx = makeTestCtx(options);
+  ctx.config.modules.park = true;
+  return ctx;
+}
 
 function capture() {
   const dms: Array<{ userId: string; payload: NotifyPayload }> = [];
@@ -41,6 +52,69 @@ const timer = (firesAt: number) =>
   ({ id: 999, kind: ALERT_TIMER, userId: '0', refId: 0, originGuildId: null, firesAt, handledAt: null });
 
 describe('alert sweep', () => {
+  it('preserves the pending sweep when a disabled process ticks after an enabled restart', async () => {
+    const enabled = makeCtx({ nowMs: ESCAPE_AT - ESCAPE_WARN_MS });
+    const disabled = makeCtx({ db: enabled.db, nowMs: enabled.now() });
+    disabled.config.modules.park = false;
+    seedAtRiskPlayer(enabled);
+    const { sender, dms } = capture();
+    armAlertSweep(disabled);
+    expect(enabled.db.select().from(schema.timers).all()).toEqual([]);
+    armAlertSweep(enabled);
+    registerCareSweep(disabled, sender);
+    registerCareSweep(enabled, sender);
+    armAlertSweep(enabled);
+    enabled.setNow(enabled.now() + SWEEP_MS);
+    expect(await disabled.scheduler.tick(enabled.now())).toBe(0);
+    expect(dms).toEqual([]);
+    expect(await enabled.scheduler.tick(enabled.now())).toBe(1);
+    expect(dms).toHaveLength(1);
+    expect(enabled.db.select().from(schema.timers).where(isNull(schema.timers.handledAt)).all()).toHaveLength(1);
+  });
+
+  it('serializes a changed cap with care selection and preserves its uncertain outcome', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'dw-care-cap-'));
+    const path = join(dir, 'test.db');
+    const ctx = makeCtx({ db: createDb(path), nowMs: ESCAPE_AT - ESCAPE_WARN_MS });
+    const other = createDb(path);
+    try {
+      seedAtRiskPlayer(ctx);
+      other.$client.pragma('busy_timeout = 0');
+      const shiftCap = () => other.update(schema.users).set({ lastCollectAt: 4 * 3_600_000 })
+        .where(eq(schema.users.discordId, 'u1')).run();
+      const now = ctx.now;
+      let reads = 0;
+      let writeError: unknown;
+      ctx.now = () => {
+        // First read starts the sweep. Second read selects this player's live conditions.
+        if (++reads === 2) {
+          try { shiftCap(); } catch (error) { writeError = error; }
+        }
+        return now();
+      };
+      const caps: number[] = [];
+      const sender = capture().sender;
+      sender.dmSend = async () => {
+        caps.push(other.select().from(schema.alertsSent).where(eq(schema.alertsSent.kind, 'income_cap')).get()!.firedForMs);
+        throw new Error('timed out after submission');
+      };
+      const sweep = () => alertSweepHandler(sender, ctx)(timer(now()));
+      await sweep();
+      expect(writeError).toMatchObject({ code: 'SQLITE_BUSY' });
+      shiftCap();
+      await sweep();
+      await sweep();
+      expect(caps).toHaveLength(2);
+      expect(caps[1] - caps[0]).toBe(4 * 3_600_000);
+      expect(other.select().from(schema.alertsSent).where(eq(schema.alertsSent.kind, 'income_cap')).get())
+        .toMatchObject({ firedForMs: caps[1], deliveryState: 'uncertain', attempts: 1 });
+    } finally {
+      other.$client.close();
+      ctx.db.$client.close();
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
   it('arms one timer and is idempotent on a second call', () => {
     const ctx = makeCtx();
     armAlertSweep(ctx); armAlertSweep(ctx);
@@ -154,6 +228,79 @@ describe('alert sweep', () => {
     expect(pending.some((p) => p.id !== row.id)).toBe(true);
   });
 
+
+  it('reserves the DM before sending and keeps uncertain care visible in the Hub', async () => {
+    const ctx = makeCtx({ nowMs: ESCAPE_AT - ESCAPE_WARN_MS });
+    seedAtRiskPlayer(ctx);
+    const payloads: NotifyPayload[] = [];
+    const statesAtSend: string[][] = [];
+    const sender: Sender = {
+      channelSend: async () => { throw new Error('must stay private'); },
+      dmSend: async (_user, payload) => {
+        payloads.push(payload);
+        statesAtSend.push(ctx.db.select().from(schema.alertsSent).all().map(r => r.deliveryState));
+        throw new Error('timed out after message submission');
+      },
+    };
+    await Promise.all([alertSweepHandler(sender, ctx)(timer(ctx.now())), alertSweepHandler(sender, ctx)(timer(ctx.now()))]);
+    expect(payloads).toHaveLength(1);
+    expect(statesAtSend).toEqual([['uncertain', 'uncertain']]);
+    expect(payloads[0]).toMatchObject({ enforceNonce: true, nonce: expect.stringMatching(/^[0-9a-f]{24}$/) });
+    ctx.setNow(ctx.now() + SWEEP_MS);
+    await alertSweepHandler(sender, ctx)(timer(ctx.now()));
+    expect(payloads).toHaveLength(1);
+    const rows = ctx.db.select().from(schema.alertsSent).all();
+    expect(rows.map(r => [r.kind, r.deliveryState, r.attempts]).sort()).toEqual([
+      ['escape', 'uncertain', 1], ['income_cap', 'uncertain', 1],
+    ]);
+    const hub = fakeCommand({ name: 'hub', user: 'u1' });
+    await routeInteraction(ctx, testRegistry, hub.asInteraction());
+    expect(JSON.stringify(hub.replies[0])).toContain('at risk of escaping');
+    expect(JSON.stringify(hub.replies[0])).toContain('earnings hit the Visitor Center cap');
+  });
+
+  it.each([true, false])('bounds retries after DM setup fails (second attempt succeeds: %s)', async recovers => {
+    const ctx = makeCtx({ nowMs: ESCAPE_AT - ESCAPE_WARN_MS });
+    seedAtRiskPlayer(ctx);
+    let opens = 0;
+    let messages = 0;
+    const sender = clientSender({ users: { createDM: async () => {
+      opens++;
+      if (opens === 1 || !recovers) throw Object.assign(new Error('temporary channel lookup failure'), { status: 503 });
+      return { send: async () => { messages++; } };
+    } } } as never);
+    const run = () => alertSweepHandler(sender, ctx)(timer(ctx.now()));
+    await run();
+    const statuses = () => ctx.db.select().from(schema.alertsSent).all().map(r => [r.deliveryState, r.attempts]);
+    expect(statuses()).toEqual([['retryable', 1], ['retryable', 1]]);
+    ctx.setNow(ctx.now() + SWEEP_MS - 1);
+    await run();
+    expect(opens).toBe(1);
+    ctx.setNow(ctx.now() + 1);
+    await run();
+    const state = recovers ? 'delivered' : 'exhausted';
+    expect(statuses()).toEqual([[state, 2], [state, 2]]);
+    ctx.setNow(ctx.now() + SWEEP_MS);
+    await run();
+    expect(opens).toBe(2);
+    expect(messages).toBe(recovers ? 1 : 0);
+  });
+
+  it.each([Object.assign(new Error('forbidden'), { status: 403 }), new TypeError('invalid setup')])('suppresses a rejected or unclassified DM setup (%s)', async error => {
+    const ctx = makeCtx({ nowMs: ESCAPE_AT - ESCAPE_WARN_MS });
+    seedAtRiskPlayer(ctx);
+    let attempts = 0;
+    const sender = clientSender({ users: { createDM: async () => {
+      attempts++;
+      throw error;
+    } } } as never);
+    await alertSweepHandler(sender, ctx)(timer(ctx.now()));
+    ctx.setNow(ctx.now() + SWEEP_MS);
+    await alertSweepHandler(sender, ctx)(timer(ctx.now()));
+    expect(attempts).toBe(1);
+    expect(ctx.db.select().from(schema.alertsSent).all().map(r => r.deliveryState)).toEqual(['blocked', 'blocked']);
+  });
+
   it('re-arms even when every DM fails to send', async () => {
     const ctx = makeCtx({ nowMs: ESCAPE_AT - ESCAPE_WARN_MS });
     seedAtRiskPlayer(ctx);
@@ -251,6 +398,24 @@ describe('season-ending nudge', () => {
     ctx.setNow(S1 + 28 * DAY + 3 * 3_600_000);
     await sweep(ctx, sender);
     expect(dms).toHaveLength(1);
+  });
+
+  it('keeps a claimable season visible after an uncertain DM', async () => {
+    const ctx = makeCtx({ nowMs: S1 });
+    seedQuietPark(ctx);
+    rollSeason(ctx, 'u1');
+    track(ctx, 'u1', 'expeditions_claimed', 10);
+    ctx.setNow(S1 + 28 * DAY);
+    let sends = 0;
+    const sender = capture().sender;
+    sender.dmSend = async () => { sends++; throw new Error('unknown delivery'); };
+    await sweep(ctx, sender);
+    await sweep(ctx, sender);
+    expect(sends).toBe(1);
+    expect(ctx.db.select().from(schema.alertsSent).get()).toMatchObject({ kind: 'season_end', deliveryState: 'uncertain' });
+    const hub = fakeCommand({ name: 'hub', user: 'u1' });
+    await routeInteraction(ctx, testRegistry, hub.asInteraction());
+    expect(JSON.stringify(hub.replies[0])).toContain('season reward unclaimed');
   });
 
   it('does not fire when nothing is claimable', async () => {

@@ -14,15 +14,14 @@ function fmtRemaining(ms: number): string {
 /**
  * One combined alert for one player.
  *
- * MUST be built fresh per user inside the sweep's fan-out, never once outside it: this
- * object reaches deliverNotification, which hands the SAME object to channelSend and
- * then dmSend. For the same reason it carries no `attachments` key — MessagePayload
+ * MUST be built fresh per user inside the sweep's fan-out, never once outside it: the
+ * DM belongs to one player's current conditions. It carries no `attachments` key — MessagePayload
  * pushes into an explicit array in place and only shallow-copies it.
  */
 export function alertPayload(
   userId: string, escapes: EscapeAlert[], income: IncomeCapAlert | null,
   season: SeasonEndAlert | null, now: number, hub: boolean,
-): (NotifyPayload & { embeds: EmbedBuilder[]; components: ActionRowBuilder<ButtonBuilder>[] }) | null {
+): (Exclude<NotifyPayload, string> & { embeds: EmbedBuilder[]; components: ActionRowBuilder<ButtonBuilder>[] }) | null {
   // An alert with no conditions is not an empty alert, it is no alert. Returning null here
   // means no caller can coerce this function into building `setDescription('')`, which
   // @discordjs/builders' embed validator rejects outright — the crash is removed by
@@ -59,7 +58,7 @@ export function alertPayload(
     .setDescription(lines.join('\n'))
     .setFooter({ text: 'Turn these off any time with /park alerts state:off' });
 
-  const payload: NotifyPayload & {
+  const payload: Exclude<NotifyPayload, string> & {
     embeds: EmbedBuilder[]; components: ActionRowBuilder<ButtonBuilder>[];
   } = { embeds: [embed], components: [] };
 

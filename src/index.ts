@@ -12,7 +12,7 @@ import { Scheduler } from './core/scheduler.js';
 import { ALL_MODULES } from './core/module-list.js';
 import { dailyRouterHooks } from './modules/daily/hooks.js';
 import { armWorldBroadcast, worldBroadcastHandler } from './modules/world/broadcast.js';
-import { ALERT_TIMER, armAlertSweep, alertSweepHandler } from './modules/park/alert-sweep.js';
+import { armAlertSweep, registerCareSweep } from './modules/park/alert-sweep.js';
 import type { Ctx } from './core/context.js';
 
 // Registered before any other statement so a failure DURING startup is caught too — a throw
@@ -59,7 +59,7 @@ scheduler.register('egg_hatch', eggHatchHandler(sender, ctx));
 scheduler.register('expedition_return', expeditionReturnHandler(sender, ctx));
 scheduler.register('breeding_ready', breedingReadyHandler(sender, ctx));
 scheduler.register('world_broadcast', worldBroadcastHandler(sender, ctx));
-scheduler.register(ALERT_TIMER, alertSweepHandler(sender, ctx));
+registerCareSweep(ctx, sender);
 
 setInterval(() => { scheduler.tick(Date.now()).catch((e) => logger.error({ err: e }, 'scheduler tick failed')); }, 30_000);
 
