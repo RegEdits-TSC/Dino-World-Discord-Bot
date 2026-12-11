@@ -5,6 +5,7 @@ import type { TradeSide } from '../../core/db/schema.js';
 import type { Ctx } from '../../core/context.js';
 import { getSpecies } from '../../data/species/index.js';
 import { locksFor, type LockReason } from '../../core/locks.js';
+import { consumeFoodListings, requireListings } from './listings.js';
 import { TradeError, sideItemCount } from './validate.js';
 import { FOODS, type FoodId } from '../../data/foods.js';
 import { TRADE_MIN_RATING, TRADE_DAILY_CAP, TRADE_MAX_ITEMS_PER_SIDE, TRADE_EXPIRY_MS } from '../../data/trade.js';
@@ -19,7 +20,16 @@ export type Trade = typeof schema.trades.$inferSelect;
 // The stored parkRating IS the live rating (maintained by every recompute-triggering action, unlike
 // ratingHighWater). Read it directly — do NOT recompute here.
 export function liveRating(ctx: Ctx, userId: string): number {
-  return ctx.db.select().from(schema.users).where(eq(schema.users.discordId, userId)).get()!.parkRating;
+  return ctx.db.select({ rating: schema.users.parkRating }).from(schema.users).where(eq(schema.users.discordId, userId)).get()?.rating ?? 0;
+}
+
+function validateAmounts(side: TradeSide): void {
+  if (sideItemCount(side) > TRADE_MAX_ITEMS_PER_SIDE) throw new TradeError(`At most ${TRADE_MAX_ITEMS_PER_SIDE} items per side.`);
+  if (!Number.isSafeInteger(side.cash) || side.cash < 0) throw new TradeError('Cash must be a nonnegative whole amount.');
+  for (const [foodId, qty] of Object.entries(side.foods)) {
+    if (!(Object.hasOwn(FOODS, foodId))) throw new TradeError('Unknown food in trade.');
+    if (!Number.isSafeInteger(qty) || qty <= 0) throw new TradeError('Food amounts must be positive integers.');
+  }
 }
 
 // Verify a user owns every dino/egg in a side, none Mythic, none escrowed, no escaped dino, and has the cash/food.
@@ -29,12 +39,7 @@ export function liveRating(ctx: Ctx, userId: string): number {
 // acceptTrade transfer a dino whose unclaimed breeding is still in flight — which src/core/db/schema.ts's
 // `breedings` note ("their parents are locked, so they cannot vanish mid-flight") relies on being impossible.
 export function verifySide(ctx: Ctx, userId: string, side: TradeSide, opts: { forTradeId?: number } = {}): void {
-  if (sideItemCount(side) > TRADE_MAX_ITEMS_PER_SIDE) throw new TradeError(`At most ${TRADE_MAX_ITEMS_PER_SIDE} items per side.`);
-  if (side.cash < 0) throw new TradeError('Amounts cannot be negative.');
-  for (const [foodId, qty] of Object.entries(side.foods)) {
-    if (!(foodId in FOODS)) throw new TradeError('Unknown food in trade.');
-    if (!Number.isInteger(qty) || qty <= 0) throw new TradeError('Food amounts must be positive integers.');
-  }
+  validateAmounts(side);
   const user = ctx.db.select().from(schema.users).where(eq(schema.users.discordId, userId)).get();
   if (!user) throw new TradeError('Unknown user.');
   if (user.cash < side.cash) throw new TradeError('Not enough cash for the trade.');
@@ -65,20 +70,23 @@ export function verifySide(ctx: Ctx, userId: string, side: TradeSide, opts: { fo
 }
 
 export function createTrade(ctx: Ctx, fromUser: string, toUser: string, offer: TradeSide, request: TradeSide): Trade {
-  if (fromUser === toUser) throw new TradeError('You cannot trade with yourself.');
-  if (liveRating(ctx, fromUser) < TRADE_MIN_RATING) throw new TradeError('You need a 4★ park rating to trade.');
-  if (liveRating(ctx, toUser) < TRADE_MIN_RATING) throw new TradeError('That player needs a 4★ park rating to trade.');
-  const since = ctx.now() - TRADE_EXPIRY_MS;
-  const recent = ctx.db.select().from(schema.trades)
-    .where(and(eq(schema.trades.fromUser, fromUser), gt(schema.trades.createdAt, since))).all().length;
-  if (recent >= TRADE_DAILY_CAP) throw new TradeError(`You can only start ${TRADE_DAILY_CAP} trades per day.`);
-  verifySide(ctx, fromUser, offer);
-  verifySide(ctx, toUser, request);
-  // Inserting the pending row IS the lock: locksFor (src/core/locks.ts) derives escrow
-  // from this row, so there is nothing to flip on the dino/egg.
-  return ctx.db.insert(schema.trades).values({
-    fromUser, toUser, offer, request, status: 'pending', createdAt: ctx.now(),
-  }).returning().get();
+  return ctx.db.transaction(() => {
+    if (fromUser === toUser) throw new TradeError('You cannot trade with yourself.');
+    if (liveRating(ctx, fromUser) < TRADE_MIN_RATING) throw new TradeError('You need a 4★ park rating to trade.');
+    if (liveRating(ctx, toUser) < TRADE_MIN_RATING) throw new TradeError('That player needs a 4★ park rating to trade.');
+    const since = ctx.now() - TRADE_EXPIRY_MS;
+    const recent = ctx.db.select().from(schema.trades)
+      .where(and(eq(schema.trades.fromUser, fromUser), gt(schema.trades.createdAt, since))).all().length;
+    if (recent >= TRADE_DAILY_CAP) throw new TradeError(`You can only start ${TRADE_DAILY_CAP} trades per day.`);
+    verifySide(ctx, fromUser, offer);
+    validateAmounts(request);
+    requireListings(ctx, toUser, request);
+    // Inserting the pending row IS the lock: locksFor (src/core/locks.ts) derives escrow
+    // from this row, so there is nothing to flip on the dino/egg.
+    return ctx.db.insert(schema.trades).values({
+      fromUser, toUser, offer, request, status: 'pending', createdAt: ctx.now(),
+    }).returning().get();
+  }, { behavior: 'immediate' });
 }
 
 // Move one side's dinos/eggs to their new owner: unassigned (no lot) and flagged via_trade
@@ -93,13 +101,13 @@ function moveItems(ctx: Ctx, side: TradeSide, toUser: string): void {
       .where(inArray(schema.dinos.id, side.dinoIds)).all();
     for (const d of moving) recordSpeciesSeen(ctx, toUser, d.speciesId);
     ctx.db.update(schema.dinos)
-      .set({ userId: toUser, lotId: null, viaTrade: true })
+      .set({ userId: toUser, tradeListed: false, lotId: null, viaTrade: true })
       .where(inArray(schema.dinos.id, side.dinoIds)).run();
   }
   // Eggs are deliberately NOT credited: eggs.speciesId is nullable (a wild egg rolls
   // its species at hatch), and hatchEgg credits the hatcher itself.
   if (side.eggIds.length) ctx.db.update(schema.eggs)
-    .set({ userId: toUser, viaTrade: true })
+    .set({ userId: toUser, tradeListed: false, viaTrade: true })
     .where(inArray(schema.eggs.id, side.eggIds)).run();
 }
 
@@ -135,6 +143,8 @@ export function acceptTrade(ctx: Ctx, userId: string, tradeId: number): Trade {
         for (const id of Object.keys(out)) if (out[id] === 0) delete out[id];
         return out;
       };
+      consumeFoodListings(ctx, trade.fromUser, trade.offer);
+      consumeFoodListings(ctx, trade.toUser, trade.request);
       ctx.economy.apply(trade.fromUser, { cash: trade.request.cash - trade.offer.cash, foods: foodNet(trade.request, trade.offer) }, `trade:${trade.id}`, ctx.now());
       ctx.economy.apply(trade.toUser, { cash: trade.offer.cash - trade.request.cash, foods: foodNet(trade.offer, trade.request) }, `trade:${trade.id}`, ctx.now());
       if (moves) {

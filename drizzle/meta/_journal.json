@@ -190,6 +190,13 @@
       "when": 1797014491288,
       "tag": "0026_leaderboard_membership_epoch",
       "breakpoints": true
+    },
+    {
+      "idx": 27,
+      "version": "6",
+      "when": 1797021016405,
+      "tag": "0027_opt_in_trade_listings",
+      "breakpoints": true
     }
   ]
 }

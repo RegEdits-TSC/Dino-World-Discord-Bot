@@ -1,3 +1,4 @@
+import { setAvailability } from '../src/modules/trading/listings.js';
 import { describe, it, expect, beforeEach } from 'vitest';
 import { makeCtx, fakeButton, replyText } from './harness.js';
 import { getOrCreateUser } from '../src/modules/park/service.js';
@@ -36,7 +37,6 @@ function seedPendingTrade(c: ReturnType<typeof makeCtx>): { tradeId: number; din
 
 describe('createTrade', () => {
   it('locks the offered dinos and creates a pending trade', () => {
-    // 'b' needs enough cash on hand to plausibly fulfil the request being verified against them.
     ctx.db.update(schema.users).set({ cash: 10_000 }).where(eq(schema.users.discordId, 'b')).run();
     const d = addDino('a');
     const t = createTrade(ctx, 'a', 'b', { ...empty, dinoIds: [d.id] }, { ...empty, cash: 1_000 });
@@ -97,10 +97,14 @@ describe('createTrade', () => {
   it('rejects negative amounts', () => {
     expect(() => createTrade(ctx, 'a', 'b', { ...empty, cash: -5 }, empty)).toThrow(TradeError);
   });
-  it('rejects when the RECEIVER cannot afford the requested cash', () => {
+  it('checks the asking price at acceptance and preserves an unaffordable offer for retry', () => {
     const d = addDino('a');
-    // b has 500 by default; requesting 10,000 from b must fail at offer time (receiver-side verify)
-    expect(() => createTrade(ctx, 'a', 'b', { ...empty, dinoIds: [d.id] }, { ...empty, cash: 10_000 })).toThrow(TradeError);
+    ctx.db.update(schema.users).set({ cash: 20 }).where(eq(schema.users.discordId, 'b')).run();
+    const trade = createTrade(ctx, 'a', 'b', { ...empty, dinoIds: [d.id] }, { ...empty, cash: 21 });
+    expect(() => acceptTrade(ctx, 'b', trade.id)).toThrow(/cash/);
+    expect(listTrades(ctx, 'b').map(t => t.id)).toContain(trade.id);
+    ctx.economy.apply('b', { cash: 1 }, 'seed', ctx.now());
+    expect(acceptTrade(ctx, 'b', trade.id).status).toBe('accepted');
   });
   it('rejects a mythic EGG in the offer', () => {
     const egg = ctx.db.insert(schema.eggs).values({ userId: 'a', rarity: 'mythic', speciesId: 'indominus', source: 'shop', obtainedAt: 0 }).returning().get();
@@ -164,6 +168,7 @@ describe('acceptTrade', () => {
     ctx.db.delete(schema.foodInventory).run();            // isolate from the starter pantry
     ctx.economy.apply('a', { foods: { fish: 10 } }, 'seed', 0);
     ctx.economy.apply('b', { foods: { ferns: 4 } }, 'seed', 0);
+    setAvailability(ctx, 'b', 'food:ferns', 4);
     const t = createTrade(ctx, 'a', 'b', { ...empty, foods: { fish: 10 } }, { ...empty, foods: { ferns: 4 } });
     acceptTrade(ctx, 'b', t.id);
     expect(ctx.economy.getFoodInventory('a')).toEqual({ ferns: 4 });

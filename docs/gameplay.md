@@ -905,8 +905,16 @@ trade resolves.
 
 ### Flow
 
-The moment you send an offer, everything you're giving is locked — it can't
-be sold or offered in a second trade while the offer is pending. Only the
+Your park starts with its trade inventory hidden. Open `/trade availability` and search
+your items to see their listing status. Set a dinosaur or egg to 1, or set the number
+of food units you want to advertise. Players across servers can request those items.
+Set the amount to 0 to withdraw it from new requests. Existing offers keep their original
+24-hour deadline. Giving an item yourself requires no listing. Buying food never raises
+your listing. Trading food away reduces it, and other spending caps it at the stock left.
+Received dinosaurs and eggs start private with their new owner.
+
+You can ask for cash at any price allowed by the command. The recipient’s wallet is
+checked when they accept. Sending an offer locks the dinosaurs and eggs you give. Only the
 recipient can accept or decline an offer, and only the sender can cancel
 one. Accepting re-checks that both sides still actually own and can afford
 everything in the deal; if something has changed, the accept simply fails
