@@ -1,6 +1,6 @@
 import { eq } from 'drizzle-orm';
-import { EmbedBuilder, ActionRowBuilder, ButtonBuilder, ButtonStyle } from 'discord.js';
-import type { Client, AttachmentBuilder } from 'discord.js';
+import { EmbedBuilder, ActionRowBuilder, ButtonBuilder, ButtonStyle, RESTEvents, SnowflakeUtil, Routes } from 'discord.js';
+import type { Client, AttachmentBuilder, APIRequest, ResponseLike } from 'discord.js';
 import { schema } from './db/index.js';
 import type { Ctx } from './context.js';
 import { logger } from './logger.js';
@@ -21,7 +21,7 @@ export type NotifyPayload = string | {
 
 // Minimal send surface so tests can pass a fake.
 export interface Sender {
-  channelSend(channelId: string, payload: NotifyPayload): Promise<void>;
+  channelSend(channelId: string, payload: NotifyPayload, purpose?: 'activity-ready'): Promise<void>;
   dmSend(userId: string, payload: NotifyPayload): Promise<void>;
 }
 
@@ -42,13 +42,21 @@ export function withMention(userId: string, payload: NotifyPayload): NotifyPaylo
   return { ...payload, content: payload.content ? `${mention} ${payload.content}` : mention, allowedMentions };
 }
 
-export async function deliverNotification(sender: Sender, ctx: Ctx, userId: string, originGuildId: string | null, payload: NotifyPayload): Promise<void> {
+class ChannelNotSent extends Error {}
+
+export async function deliverNotification(sender: Sender, ctx: Ctx, userId: string, originGuildId: string | null, payload: NotifyPayload, purpose?: 'activity-ready'): Promise<void> {
   try {
     if (originGuildId) {
       const gs = ctx.db.select().from(schema.guildSettings).where(eq(schema.guildSettings.guildId, originGuildId)).get();
       if (gs?.notifyChannelId) {
-        try { await sender.channelSend(gs.notifyChannelId, withMention(userId, payload)); return; }
-        catch (e) { logger.warn({ err: e, guild: originGuildId }, 'notify channel send failed'); }
+        try { await sender.channelSend(gs.notifyChannelId, withMention(userId, payload), purpose); return; }
+        catch (error) {
+          if (purpose === 'activity-ready' && !(error instanceof ChannelNotSent)) {
+            logger.warn({ guild: originGuildId }, 'activity channel delivery uncertain, skipping DM');
+            return;
+          }
+          logger.warn({ guild: originGuildId }, 'notify channel failed, trying DM');
+        }
       }
     }
     try { await sender.dmSend(userId, payload); return; }
@@ -79,11 +87,40 @@ export async function sendCareDm(sender: Sender, userId: string, payload: Notify
 }
 
 export function clientSender(client: Client): Sender {
+  // Discord's REST client can retry a POST after losing its response. A final
+  // 403 alone cannot tell us whether an earlier attempt created the message.
+  const pending = new Map<string, { path: string; rejected: boolean }>();
+  function observeResponse(request: APIRequest, response: ResponseLike): void {
+    const body = request.data.body;
+    if (request.method !== 'POST' || !body || typeof body !== 'object' || !('nonce' in body) || typeof body.nonce !== 'string') return;
+    const attempt = pending.get(body.nonce);
+    if (attempt && request.path === attempt.path) {
+      attempt.rejected = request.retries === 0 && [400, 401, 403, 404, 413].includes(response.status);
+    }
+  }
   return {
-    async channelSend(channelId, payload) {
-      const ch = await client.channels.fetch(channelId);
-      if (ch && ch.isTextBased() && 'send' in ch) await (ch as { send(p: NotifyPayload): Promise<unknown> }).send(payload);
-      else throw new Error('channel not sendable');
+    async channelSend(channelId, payload, purpose) {
+      let ch;
+      try { ch = await client.channels.fetch(channelId); }
+      catch (cause) { throw new ChannelNotSent('Could not open the notification channel', { cause }); }
+      if (!ch || !ch.isTextBased() || !('send' in ch)) throw new ChannelNotSent('channel not sendable');
+      if (purpose !== 'activity-ready') {
+        await ch.send(payload);
+        return;
+      }
+      const nonce = SnowflakeUtil.generate().toString();
+      const attempt = { path: Routes.channelMessages(channelId), rejected: false };
+      if (pending.size === 0) client.rest.on(RESTEvents.Response, observeResponse);
+      pending.set(nonce, attempt);
+      try {
+        await ch.send({ ...(typeof payload === 'string' ? { content: payload } : payload), nonce, enforceNonce: true });
+      } catch (cause) {
+        if (attempt.rejected) throw new ChannelNotSent('Discord rejected the notification', { cause });
+        throw cause;
+      } finally {
+        pending.delete(nonce);
+        if (pending.size === 0) client.rest.off(RESTEvents.Response, observeResponse);
+      }
     },
     async dmSend(userId, payload) {
       let channel;
@@ -107,7 +144,7 @@ export function eggHatchHandler(sender: Sender, ctx: Ctx) {
       payload.components = [new ActionRowBuilder<ButtonBuilder>().addComponents(
         new ButtonBuilder().setCustomId(`hatch:crack:${egg.id}`)
           .setLabel('🥚 Hatch').setStyle(ButtonStyle.Primary))];
-      await deliverNotification(sender, ctx, t.userId, t.originGuildId, payload);
+      await deliverNotification(sender, ctx, t.userId, t.originGuildId, payload, 'activity-ready');
     } catch (e) { logger.warn({ err: e }, 'notify handler failed'); }
   };
 }
@@ -126,7 +163,7 @@ export function breedingReadyHandler(sender: Sender, ctx: Ctx) {
       payload.components = [new ActionRowBuilder<ButtonBuilder>().addComponents(
         new ButtonBuilder().setCustomId(`breed:claim:${b.id}`)
           .setLabel('🧬 Claim').setStyle(ButtonStyle.Primary))];
-      await deliverNotification(sender, ctx, t.userId, t.originGuildId, payload);
+      await deliverNotification(sender, ctx, t.userId, t.originGuildId, payload, 'activity-ready');
     } catch (e) { logger.warn({ err: e }, 'notify handler failed'); }
   };
 }
@@ -146,7 +183,7 @@ export function expeditionReturnHandler(sender: Sender, ctx: Ctx) {
       payload.components = [new ActionRowBuilder<ButtonBuilder>().addComponents(
         new ButtonBuilder().setCustomId(`exp:claim:${t.userId}`)
           .setLabel('🧭 Claim').setStyle(ButtonStyle.Primary))];
-      await deliverNotification(sender, ctx, t.userId, t.originGuildId, payload);
+      await deliverNotification(sender, ctx, t.userId, t.originGuildId, payload, 'activity-ready');
     } catch (e) { logger.warn({ err: e }, 'notify handler failed'); }
   };
 }
