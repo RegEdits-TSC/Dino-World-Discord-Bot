@@ -264,6 +264,7 @@ export const guildSettings = sqliteTable('guild_settings', {
   // Off by default: a server that set a channel for hatch pings never asked for
   // a daily world bulletin in it.
   worldBroadcast: integer('world_broadcast', { mode: 'boolean' }).notNull().default(false),
+  worldNewsAttemptDay: integer('world_news_attempt_day'),
 });
 
 export const userStats = sqliteTable('user_stats', {
