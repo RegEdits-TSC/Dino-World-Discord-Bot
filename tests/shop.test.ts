@@ -42,12 +42,12 @@ describe('shop', () => {
     const state = () => ({
       cash: bal().cash,
       food: ctx.economy.getFoodInventory('u1'),
-      ledger: ctx.db.select().from(schema.txLog).all(),
+      ledger: ctx.db.select().from(schema.txLog).orderBy(schema.txLog.id).all(),
       stats: ctx.db.select().from(schema.userStats).all(),
     });
     const before = state();
     ctx.db.$client.exec("CREATE TRIGGER fail_food_progress BEFORE INSERT ON user_stats WHEN NEW.stat = 'shop_purchases' BEGIN SELECT RAISE(ABORT, 'fixture'); END;");
-    expect(() => buyFood(ctx, 'u1', 'ferns', 2)).toThrow();
+    expect(() => buyFood(ctx, 'u1', 'ferns', 2)).toThrow(/fixture/);
     expect(state()).toEqual(before);
 
     ctx.db.$client.exec('DROP TRIGGER fail_food_progress');
