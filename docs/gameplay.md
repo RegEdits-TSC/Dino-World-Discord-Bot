@@ -1139,7 +1139,7 @@ DM, and if that also fails, the notification is simply dropped. The channel
 used is always the one configured in the server where you started the
 timer — not wherever you happen to be when it eventually fires — and if you
 started the incubation or expedition inside a DM, the notification arrives
-by DM regardless. Trade offers and updates go directly to the other player by DM. If a DM cannot be delivered, either player can open their private `/trade list` to see a pending offer.
+by DM regardless. The recipient gets a DM when you send an offer. You get a DM if they accept or decline. If a DM cannot be delivered, either player can open their private `/trade list` to see a pending offer.
 
 Notifications are checked roughly every 30 seconds, so one can land up to
 about half a minute after it technically came due. Alerts run on their own,

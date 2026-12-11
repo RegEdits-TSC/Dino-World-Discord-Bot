@@ -1,4 +1,5 @@
-import { describe, it, expect, beforeEach } from 'vitest';
+import { describe, it, expect, beforeEach, vi } from 'vitest';
+import { logger } from '../src/core/logger.js';
 import { deliverNotification } from '../src/core/notify.js';
 import { MessageFlags } from 'discord.js';
 import { makeCtx, fakeButton, fakeCommand, replyText, testRegistry } from './harness.js';
@@ -197,6 +198,17 @@ describe('acceptTrade', () => {
 });
 
 describe('trade lifecycle', () => {
+  it('gives outsiders the same private result for missing, open and closed trades', () => {
+    const open = createTrade(ctx, 'a', 'b', { ...empty, cash: 1 }, empty);
+    for (const action of [acceptTrade, declineTrade, cancelTrade]) {
+      expect(() => action(ctx, 'other', open.id)).toThrow('No such trade.');
+      expect(() => action(ctx, 'other', open.id + 100)).toThrow('No such trade.');
+    }
+    cancelTrade(ctx, 'a', open.id);
+    for (const action of [acceptTrade, declineTrade, cancelTrade]) {
+      expect(() => action(ctx, 'other', open.id)).toThrow('No such trade.');
+    }
+  });
   it('decline unlocks the offered items and marks declined', () => {
     const d = addDino('a');
     const t = createTrade(ctx, 'a', 'b', { ...empty, dinoIds: [d.id] }, empty);
@@ -345,6 +357,20 @@ describe('trade notifications', () => {
       expect(payload).toMatchObject({ flags: MessageFlags.Ephemeral });
       expect(payload.embeds[0].toJSON().description).toContain(user === 'b' ? '127' : 'No pending trades');
     }
+  });
+  it('keeps private Discord request bodies out of DM and reply failure logs', async () => {
+    const failure = Object.assign(new Error('private fixture message'), {
+      status: 403, code: 50007, requestBody: { json: { content: 'private fixture terms' } }, url: 'private fixture URL',
+    });
+    const warn = vi.spyOn(logger, 'warn'), error = vi.spyOn(logger, 'error');
+    try {
+      await deliverNotification({ channelSend: async () => {}, dmSend: async () => { throw failure; } }, ctx, 'b', null, 'terms');
+      const list = fakeCommand({ name: 'trade', sub: 'list', user: 'b', guild: 'g' });
+      Object.assign(list.asInteraction(), { reply: async () => { throw failure; } });
+      await routeInteraction(ctx, testRegistry, list.asInteraction());
+      expect(warn).toHaveBeenCalledWith({ status: 403, code: 50007 }, 'notify DM failed');
+      expect(error).toHaveBeenCalledWith({ status: 403, code: 50007 }, 'interaction handling failed');
+    } finally { warn.mockRestore(); error.mockRestore(); }
   });
   it('accept pings the offerer', async () => {
     ctx.economy.apply('a', { cash: 1_000 }, 'seed', 0);

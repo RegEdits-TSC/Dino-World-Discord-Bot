@@ -4,7 +4,7 @@ import { eq } from 'drizzle-orm';
 import type { Ctx } from './context.js';
 import type { ModuleRegistry } from './modules.js';
 import { schema } from './db/index.js';
-import { logger } from './logger.js';
+import { deliveryErrorFields, logger } from './logger.js';
 import { clickedIdIsOnMessage, submittedValuesAreOnMessage } from './components.js';
 
 function touchPresence(ctx: Ctx, userId: string, displayName: string, guildId: string | null): void {
@@ -39,7 +39,7 @@ export async function routeInteraction(
       if (cmd?.autocomplete) await cmd.autocomplete(ctx, interaction);
       else await interaction.respond([]);
     } catch (err) {
-      logger.debug({ err }, 'autocomplete failed');
+      logger.debug(deliveryErrorFields(err), 'autocomplete failed');
       await interaction.respond([]).catch(() => {});
     }
     return;
@@ -63,7 +63,7 @@ export async function routeInteraction(
     try {
       hooks?.preDispatch?.(ctx, interaction.user.id);
     } catch (err) {
-      logger.warn({ err }, 'preDispatch hook failed');
+      logger.warn(deliveryErrorFields(err), 'preDispatch hook failed');
     }
     if (isCommand) {
       const cmd = registry.findCommand((interaction as ChatInputCommandInteraction).commandName);
@@ -161,13 +161,13 @@ export async function routeInteraction(
       await hooks?.postDispatch?.(
         ctx, interaction as ChatInputCommandInteraction | ButtonInteraction | StringSelectMenuInteraction, source);
     } catch (err) {
-      logger.warn({ err }, 'postDispatch hook failed');
+      logger.warn(deliveryErrorFields(err), 'postDispatch hook failed');
     }
   } catch (err) {
     const i = interaction as ChatInputCommandInteraction | ButtonInteraction | StringSelectMenuInteraction;
-    const payload: InteractionReplyOptions = { content: 'Something went wrong — nothing was charged. Try again.', flags: MessageFlags.Ephemeral };
+    const payload: InteractionReplyOptions = { content: 'Something went wrong. Check your park and balance before trying again.', flags: MessageFlags.Ephemeral };
     if (i.deferred || i.replied) await i.followUp(payload).catch(() => {});
     else await i.reply(payload).catch(() => {});
-    logger.error({ err }, 'interaction handling failed');
+    logger.error(deliveryErrorFields(err), 'interaction handling failed');
   }
 }

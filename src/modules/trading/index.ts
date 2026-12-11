@@ -142,10 +142,9 @@ export const tradingModule: ModuleManifest = {
             await ctx.notify(t.fromUser, null, `✅ **${i.user.displayName}** accepted your trade #${t.id}!`);
           } else if (sub === 'decline') {
             const declineId = i.options.getInteger('id', true);
-            const declined = ctx.db.select().from(schema.trades).where(eq(schema.trades.id, declineId)).get();
-            declineTrade(ctx, i.user.id, declineId);
+            const senderId = declineTrade(ctx, i.user.id, declineId);
             await i.reply({ content: '❌ Trade declined.', flags: MessageFlags.Ephemeral });
-            if (declined) await ctx.notify(declined.fromUser, null, `❌ Your trade #${declined.id} was declined.`);
+            await ctx.notify(senderId, null, `❌ Your trade #${declineId} was declined.`);
           } else {
             cancelTrade(ctx, i.user.id, i.options.getInteger('id', true));
             await i.reply({ content: '🚫 Trade cancelled.', flags: MessageFlags.Ephemeral });
