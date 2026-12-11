@@ -125,10 +125,11 @@ export const tradingModule: ModuleManifest = {
               ].join('\n'));
             const offerPayload: { embeds: EmbedBuilder[]; files?: AttachmentBuilder[] } = { embeds: [offerEmbed] };
             attach(offerEmbed, offerPayload, 'image', assetImage('banners', 'trading'));
-            await i.reply({ ...offerPayload, flags: MessageFlags.Ephemeral });
-            // A null origin selects direct delivery even if the server configured a public notification channel.
-            await ctx.notify(target.id, null,
-              `📨 Trade #${t.id} from **${i.user.displayName}** — they give ${summarize(offer, emojiTag)}, they want ${summarize(request, emojiTag)}. Run \`/trade accept id:${t.id}\`.`);
+            await Promise.all([
+              i.reply({ ...offerPayload, flags: MessageFlags.Ephemeral }),
+              ctx.notify(target.id, null,
+              `📨 Trade #${t.id} from **${i.user.displayName}** — they give ${summarize(offer, emojiTag)}, they want ${summarize(request, emojiTag)}. Run \`/trade accept id:${t.id}\`.`),
+            ]);
           } else if (sub === 'list') {
             await i.reply({ ...tradeListPayload(ctx, i.user.id, 1), flags: MessageFlags.Ephemeral });
           } else if (sub === 'accept') {
@@ -138,13 +139,17 @@ export const tradingModule: ModuleManifest = {
               .setDescription('Everything has changed hands — check `/dino list`, `/eggs`, or `/park view`.');
             const acceptPayload: { embeds: EmbedBuilder[]; files?: AttachmentBuilder[] } = { embeds: [acceptEmbed] };
             attach(acceptEmbed, acceptPayload, 'image', assetImage('banners', 'trading'));
-            await i.reply({ ...acceptPayload, flags: MessageFlags.Ephemeral });
-            await ctx.notify(t.fromUser, null, `✅ **${i.user.displayName}** accepted your trade #${t.id}!`);
+            await Promise.all([
+              i.reply({ ...acceptPayload, flags: MessageFlags.Ephemeral }),
+              ctx.notify(t.fromUser, null, `✅ **${i.user.displayName}** accepted your trade #${t.id}!`),
+            ]);
           } else if (sub === 'decline') {
             const declineId = i.options.getInteger('id', true);
             const senderId = declineTrade(ctx, i.user.id, declineId);
-            await i.reply({ content: '❌ Trade declined.', flags: MessageFlags.Ephemeral });
-            await ctx.notify(senderId, null, `❌ Your trade #${declineId} was declined.`);
+            await Promise.all([
+              i.reply({ content: '❌ Trade declined.', flags: MessageFlags.Ephemeral }),
+              ctx.notify(senderId, null, `❌ Your trade #${declineId} was declined.`),
+            ]);
           } else {
             cancelTrade(ctx, i.user.id, i.options.getInteger('id', true));
             await i.reply({ content: '🚫 Trade cancelled.', flags: MessageFlags.Ephemeral });
