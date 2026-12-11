@@ -288,7 +288,7 @@ describe('Discord activity reminder transport', () => {
       await deliverNotification({
         channelSend: vi.fn(), dmSend: async () => { throw error; },
       }, ctx, 'u1', null, 'private fixture', activityIsReady);
-      expect(warn).toHaveBeenCalledExactlyOnceWith({ status: 403, userId: 'u1' }, 'notify DM failed');
+      expect(warn).toHaveBeenCalledExactlyOnceWith({ status: 403 }, 'notify DM failed');
     } finally {
       warn.mockRestore();
     }

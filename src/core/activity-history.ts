@@ -39,7 +39,7 @@ export async function recordActivityDelivery(
     const expired = now - readyAt > DAY_MS;
     if (prior) {
       const postponed = (prior.deliveryState === 'obsolete' || prior.deliveryState === 'expired') && readyAt !== prior.firedForMs;
-      const retryPending = prior.deliveryState === 'retryable' && prior.attempts === 1;
+      const retryPending = prior.deliveryState === 'retryable';
       if (!postponed && !retryPending) return;
       const retryAt = prior.sentAt + RETRY_DELAY;
       if (retryPending && !expired && now < retryAt) {
@@ -51,32 +51,36 @@ export async function recordActivityDelivery(
         return;
       }
     }
-    const previousAttempts = prior?.deliveryState === 'retryable' ? prior.attempts : 0;
+    const previousAttempts = prior?.attempts ?? 0;
     const attempts = previousAttempts + (expired ? 0 : 1);
     const deliveryState: ActivityOutcome = expired ? 'expired' : 'uncertain';
     const update = { firedForMs: readyAt, deliveryState, attempts, sentAt: now };
     ctx.db.insert(records).values({ userId: t.userId, refId: t.refId, kind, tier: '', ...update })
       .onConflictDoUpdate({ target: [records.userId, records.kind, records.refId, records.tier], set: update }).run();
-    if (!expired) return { attempts, started: now };
+    if (!expired) return { attempts, started: now, isRetry: prior?.deliveryState === 'retryable' };
   }, { behavior: 'immediate' });
   if (!reservation) return;
   const outcome = await send();
   ctx.db.transaction(() => {
     const now = ctx.now();
     const retryAt = now + RETRY_DELAY;
-    const retry = outcome === 'retryable' && reservation.attempts === 1 && retryAt <= readyAt + DAY_MS;
+    const definitiveFailure = outcome === 'obsolete' || outcome === 'blocked' || outcome === 'retryable';
+    const current = definitiveFailure ? currentReadyAt() : null;
+    const postponed = current != null && current > readyAt;
+    const expired = current != null && now - current > DAY_MS;
+    const retry = outcome === 'retryable' && !reservation.isRetry && current != null
+      && !postponed && retryAt <= current + DAY_MS;
     let state: ActivityOutcome | 'exhausted' = outcome;
-    if (outcome === 'retryable' && !retry) state = 'exhausted';
-    if (outcome === 'obsolete' && now - readyAt > DAY_MS) state = 'expired';
+    if (definitiveFailure && (current == null || postponed)) state = 'obsolete';
+    else if (expired) state = 'expired';
+    else if (outcome === 'retryable' && !retry) state = 'exhausted';
     const result = ctx.db.update(records).set({
       deliveryState: state, sentAt: now,
     }).where(and(key, eq(records.deliveryState, 'uncertain'), eq(records.attempts, reservation.attempts),
       eq(records.sentAt, reservation.started), eq(records.firedForMs, readyAt))).run();
     if (!result.changes) return;
-    const current = outcome === 'obsolete' ? currentReadyAt() : null;
     // Another scheduler can consume the postponed timer while this reservation is
     // still uncertain. Once we know no send occurred, queue its new occurrence.
-    const postponed = current != null && current > readyAt;
     if (retry || postponed) ctx.scheduler.enqueue({ kind, userId: t.userId, refId: t.refId, originGuildId: t.originGuildId, firesAt: postponed ? current : retryAt });
   }, { behavior: 'immediate' });
 }
