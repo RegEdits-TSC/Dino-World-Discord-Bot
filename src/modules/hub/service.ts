@@ -134,10 +134,8 @@ export function hubView(ctx: Ctx, userId: string): HubSignal[] {
       section: 'ready',
       text: '🧭 Your dig crew is back with a haul',
       lossAtMs: null,
-      // exp:claim takes no expedition id: claimExpedition resolves the CALLER's current dig
-      // and takes no id, so the uid segment is the whole address.
       ...(ctx.config.modules.expeditions
-        ? { control: { customId: `exp:claim:${userId}`, label: '🧭 Claim', style: ButtonStyle.Success } }
+        ? { control: { customId: `exp:claim:${userId}:${dig.id}`, label: '🧭 Claim', style: ButtonStyle.Success } }
         : {}),
     });
   }
