@@ -1150,10 +1150,11 @@ dropped.
 
 ### `/settings channel`
 
-Server admins with the Manage Server permission can run `/settings channel`
+Members with Manage Server can run `/settings` by default. Server admins can also
+grant a role access to the command in Discord’s integration settings. Use `/settings channel`
 to set where hatch, expedition, breeding, and trade notifications post in
-that server — it only accepts a normal text channel, and only works when
-run inside a server. Running it again simply replaces the previous
+that server. Choose a text channel you can see in the same server where the bot has View Channel
+and Send Messages. Running it again simply replaces the previous
 channel; there's no way to clear or unset it once set. The same channel is
 also where the world bulletin posts, once a server opts in with
 `/settings world-news on` (see Notifications, above). It has no effect on
