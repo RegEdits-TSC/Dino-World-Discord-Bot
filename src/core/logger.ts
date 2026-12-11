@@ -24,6 +24,14 @@ const level = process.env.LOG_LEVEL ?? (process.env.VITEST ? 'silent' : 'info');
  * Under Vitest there is no second stream at all: `level` is already 'silent', so a file
  * destination would open a real handle per test file to write nothing to it.
  */
+export function deliveryErrorFields(error: unknown): { status?: number; code?: number } {
+  if (!error || typeof error !== 'object') return {};
+  const fields: { status?: number; code?: number } = {};
+  if ('status' in error && typeof error.status === 'number' && Number.isSafeInteger(error.status)) fields.status = error.status;
+  if ('code' in error && typeof error.code === 'number' && Number.isSafeInteger(error.code)) fields.code = error.code;
+  return fields;
+}
+
 export const logger = process.env.VITEST
   ? pino({ level })
   : pino({ level }, multistream([
