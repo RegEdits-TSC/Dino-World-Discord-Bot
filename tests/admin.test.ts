@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeEach } from 'vitest';
+import { describe, it, expect, beforeEach, vi } from 'vitest';
 import { MessageFlags } from 'discord.js';
 import { eq, and } from 'drizzle-orm';
 import { makeCtx, fakeCommand, fakeButton, replyText, testRegistry } from './harness.js';
@@ -420,6 +420,43 @@ describe('owner fast-forward previews', () => {
     expect(await click(p.id('1'))).toContain('page changed');
     expect(await click(p.id('apply'))).toContain('fresh preview');
     expect(clock()).toBe(0);
+  });
+
+  it('expires after five elapsed minutes even when the park clock stands still', async () => {
+    vi.useFakeTimers();
+    try {
+      const p = await open();
+      vi.advanceTimersByTime(300_000);
+      expect(await click(p.id('apply'))).toContain('expired');
+      expect(clock()).toBeUndefined();
+    } finally { vi.useRealTimers(); }
+  });
+
+  it('closes a replaced message after its in-flight page edit completes', async () => {
+    seed();
+    const a = await open();
+    const id = a.id('1');
+    const button = fakeButton({ customId: id, user: 'owner', componentIds: [id] }).asInteraction();
+    if (!button.isButton()) throw new Error('button fixture');
+    let release!: () => void;
+    let started!: () => void;
+    const start = new Promise<void>(resolve => { started = resolve; });
+    const hold = new Promise<void>(resolve => { release = resolve; });
+    const order: string[] = [];
+    const originalEdit = button.editReply.bind(button);
+    button.editReply = async payload => {
+      started(); await hold;
+      const msg = await originalEdit(payload); order.push('page'); return msg;
+    };
+    const paging = routeInteraction(ctx, testRegistry, button);
+    await start;
+    const b = await open();
+    const closing = click(a.id('apply')).then(text => { expect(text).toContain('closed'); order.push('closed'); });
+    release();
+    await Promise.all([paging, closing]);
+    expect(order).toEqual(['page', 'closed']);
+    expect(clock()).toBe(0);
+    expect(await click(b.id('apply'))).toContain('Fast-forwarded');
   });
 
   it('checks expiry again immediately before writing after validation', async () => {
