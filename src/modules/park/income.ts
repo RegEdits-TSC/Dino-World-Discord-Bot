@@ -43,12 +43,13 @@ function earningNow(park: IncomePark, now: number): boolean {
 export function withIncomeChange<T>(ctx: Ctx, owners: string[], change: (now: number) => T): T {
   return ctx.db.transaction(() => {
     const now = ctx.now();
-    const dormant: string[] = [];
+    const cappedWithoutCash: Array<{ id: string; productive: boolean }> = [];
     for (const id of owners) {
       const park = toClockDinos(ctx, id);
+      if (!park.user) continue; // The action reports its normal ownership or missing-park error.
       const pending = unsettledCash(park, now);
-      if (wholeCash(pending) === 0 && now >= incomeCapAt(park.user, park.lots) && !earningNow(park, now)) {
-        dormant.push(id);
+      if (wholeCash(pending) === 0 && now >= incomeCapAt(park.user, park.lots)) {
+        cappedWithoutCash.push({ id, productive: earningNow(park, now) });
       }
       ctx.db.update(schema.users).set({
         pendingParkCash: pending,
@@ -56,8 +57,10 @@ export function withIncomeChange<T>(ctx: Ctx, owners: string[], change: (now: nu
       }).where(eq(schema.users.discordId, id)).run();
     }
     const result = change(now);
-    for (const id of dormant) {
-      if (earningNow(toClockDinos(ctx, id), now)) {
+    for (const { id, productive } of cappedWithoutCash) {
+      const updated = toClockDinos(ctx, id);
+      const capReopened = incomeCapAt(updated.user, updated.lots) > now;
+      if ((!productive || capReopened) && earningNow(updated, now)) {
         ctx.db.update(schema.users).set({ incomeWindowStart: now }).where(eq(schema.users.discordId, id)).run();
       }
     }
@@ -73,8 +76,9 @@ export function collectIncome(ctx: Ctx, userId: string): { amount: number } {
     const amount = wholeCash(pending);
     if (amount > 0) {
       ctx.economy.apply(userId, { cash: amount }, 'collect', now);
+      const start = Math.max(now, park.user.incomeSettledAt ?? park.user.lastCollectAt);
       ctx.db.update(schema.users).set({
-        lastCollectAt: now, incomeWindowStart: null, incomeSettledAt: Math.max(now, park.user.incomeSettledAt ?? park.user.lastCollectAt),
+        lastCollectAt: now, incomeWindowStart: start > now ? start : null, incomeSettledAt: start,
         pendingParkCash: Math.max(0, pending - amount),
       }).where(eq(schema.users.discordId, userId)).run();
       track(ctx, userId, 'income_collected', amount);

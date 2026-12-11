@@ -67,33 +67,30 @@ export function buildLot(ctx: Ctx, userId: string, kind: string): Lot {
   // having to know how the table was constructed.
   if (!Object.hasOwn(PADDOCKS, kind) && !Object.hasOwn(FACILITIES, kind)) throw new UnknownKindError(kind);
   const paddock = PADDOCKS[kind]; const facility = FACILITIES[kind];
-  const lots = ctx.db.select().from(schema.lots)
-    .where(eq(schema.lots.userId, userId)).all();
-  // One facility per kind. capHours/incubatorSlots/facilityBonusPct each resolve a kind
-  // to its best row, so a second one costs cash and changes nothing. Paddocks are exempt:
-  // building more of one kind IS the capacity progression.
-  // Checked before the slot cap: with 3 base slots and 4 facility kinds a player who owns
-  // all four is already capped, and naming the facility is the more actionable message.
-  if (facility && lots.some((l) => l.kind === kind)) throw new DuplicateFacilityError(facility.name);
-  const user = ctx.db.select().from(schema.users).where(eq(schema.users.discordId, userId)).get()!;
-  if (lots.length >= lotSlots(user.ratingHighWater)) throw new LotLimitError();
-  const cost = paddock ? paddock.buildCost : facility!.buildCost;
-  // Charge + insert must be atomic: EconomyService.apply commits its own transaction,
-  // so without this outer transaction a failed insert after a successful charge would
-  // leave the user debited with no lot to show for it.
-  const lot = withIncomeChange(ctx, [userId], () => {
+  return withIncomeChange(ctx, [userId], () => {
+    const lots = ctx.db.select().from(schema.lots)
+      .where(eq(schema.lots.userId, userId)).all();
+    // One facility per kind. capHours/incubatorSlots/facilityBonusPct each resolve a kind
+    // to its best row, so a second one costs cash and changes nothing. Paddocks are exempt:
+    // building more of one kind IS the capacity progression.
+    // Checked before the slot cap: with 3 base slots and 4 facility kinds a player who owns
+    // all four is already capped, and naming the facility is the more actionable message.
+    if (facility && lots.some((l) => l.kind === kind)) throw new DuplicateFacilityError(facility.name);
+    const user = ctx.db.select().from(schema.users).where(eq(schema.users.discordId, userId)).get()!;
+    if (lots.length >= lotSlots(user.ratingHighWater)) throw new LotLimitError();
+    const cost = paddock ? paddock.buildCost : facility!.buildCost;
+    // Charge + insert must be atomic: EconomyService.apply commits its own transaction,
+    // so without this outer transaction a failed insert after a successful charge would
+    // leave the user debited with no lot to show for it.
     ctx.economy.apply(userId, { cash: -cost }, `build:${kind}`, ctx.now());
     const built = ctx.db.insert(schema.lots).values({
       userId, type: paddock ? 'paddock' : 'facility', kind,
       name: paddock ? paddock.name : facility!.name,
     }).returning().get();
     track(ctx, userId, 'lots_built', 1);
+    recomputeRating(ctx, userId);
     return built;
   });
-  // Lots are 35% of park rating (see rating.ts); recompute so the dashboard and
-  // ratingHighWater (which gates lot slots / sites / shop / mythic) stay current.
-  recomputeRating(ctx, userId);
-  return lot;
 }
 
 /**
@@ -125,24 +122,22 @@ export function upgradeCostFor(kind: string, level: number): number {
  * would name the wrong problem.
  */
 export function upgradeLot(ctx: Ctx, userId: string, lotId: number, expectedLevel: number): Lot {
-  const lot = ctx.db.select().from(schema.lots)
-    .where(and(eq(schema.lots.id, lotId), eq(schema.lots.userId, userId))).get();
-  if (!lot) throw new UnknownKindError(String(lotId));
-  if (lot.level !== expectedLevel) throw new StaleLevelError(expectedLevel, lot.level);
-  const maxLevel = maxLevelFor(lot.kind);
-  if (lot.level >= maxLevel) throw new LotLimitError();
-  const cost = upgradeCostFor(lot.kind, lot.level);
-  // See buildLot: charge + level bump must be atomic against a failed update.
-  const updated = withIncomeChange(ctx, [userId], () => {
+  return withIncomeChange(ctx, [userId], () => {
+    const lot = ctx.db.select().from(schema.lots)
+      .where(and(eq(schema.lots.id, lotId), eq(schema.lots.userId, userId))).get();
+    if (!lot) throw new UnknownKindError(String(lotId));
+    if (lot.level !== expectedLevel) throw new StaleLevelError(expectedLevel, lot.level);
+    const maxLevel = maxLevelFor(lot.kind);
+    if (lot.level >= maxLevel) throw new LotLimitError();
+    const cost = upgradeCostFor(lot.kind, lot.level);
+    // See buildLot: charge + level bump must be atomic against a failed update.
     ctx.economy.apply(userId, { cash: -cost }, `upgrade:${lot.kind}:${lot.level + 1}`, ctx.now());
     const bumped = ctx.db.update(schema.lots).set({ level: lot.level + 1 })
       .where(eq(schema.lots.id, lotId)).returning().get();
     track(ctx, userId, 'lots_upgraded', 1);
+    recomputeRating(ctx, userId);
     return bumped;
   });
-  // See buildLot: lot level is part of park rating, so recompute after mutating it.
-  recomputeRating(ctx, userId);
-  return updated;
 }
 
 /**
