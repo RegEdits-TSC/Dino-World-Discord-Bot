@@ -1,4 +1,7 @@
 import { MessageFlags } from 'discord.js';
+import type { Ctx } from '../../core/context.js';
+import { dayKeyUTC } from '../../core/clock.js';
+import { logger } from '../../core/logger.js';
 import type { RouterHooks } from '../../core/router.js';
 import { eq } from 'drizzle-orm';
 import { schema } from '../../core/db/index.js';
@@ -22,18 +25,26 @@ const EXEMPT_PREFIXES = new Set(['daily', 'ach', 'alert', 'season', 'hub']);
 // a command error, so this module never needs its own try/catch.
 export const dailyRouterHooks: RouterHooks = {
   preDispatch: (ctx, userId) => {
-    if (rollDailyQuests(ctx, userId)) {
-      rollSeason(ctx, userId);
-      return;
+    let preparedDay: string | undefined;
+    function preparePlayerProgress(operation: Ctx, ownerId: string) {
+      if (ownerId !== userId) return;
+      const now = operation.now();
+      const day = dayKeyUTC(now);
+      if (preparedDay === day) return;
+      const atAction = { ...operation, now: () => now };
+      if (!rollDailyQuests(atAction, ownerId)) return;
+      rollSeason(atAction, ownerId);
+      // A surrounding purchase or park-creation transaction can still roll back.
+      if (!operation.db.$client.inTransaction) preparedDay = day;
     }
-    // A receipt, autocomplete or rejected click must not start a park. Wait for
-    // the handler to obtain this actor's park, before it can award progress.
-    return { ...ctx, onParkAvailable(ownerId) {
-      if (ownerId === userId) {
-        rollDailyQuests(ctx, ownerId);
-        rollSeason(ctx, ownerId);
-      }
-    } };
+    try {
+      preparePlayerProgress(ctx, userId);
+    } catch {
+      // Read-only actions can still answer. The park/award path must establish
+      // both baselines successfully before allowing progress to advance.
+      logger.warn('Could not initialize daily progress before dispatch');
+    }
+    return { ...ctx, preparePlayerProgress };
   },
   postDispatch: async (ctx, i, source) => {
     rollDailyQuests(ctx, i.user.id);

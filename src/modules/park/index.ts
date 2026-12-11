@@ -243,6 +243,16 @@ export const parkModule: ModuleManifest = {
         .addSubcommand((s) => s.setName('feature').setDescription('Feature one dino on your park card')
           .addIntegerOption((o) => o.setName('dino').setDescription('Dino — type to search; leave blank to clear').setRequired(false).setAutocomplete(true))),
       async execute(ctx, i) {
+        const targetUser = i.options.getSubcommand() === 'view' ? i.options.getUser('user') : null;
+        if (targetUser && targetUser.id !== i.user.id) {
+          // The existence check stays ahead of the defer: "no park yet" is an ephemeral
+          // reply, and deferReply would commit this interaction to a public one.
+          const targetRow = ctx.db.select().from(schema.users).where(eq(schema.users.discordId, targetUser.id)).get();
+          if (!targetRow) { await i.reply({ content: 'That player has no park yet.', flags: MessageFlags.Ephemeral }); return; }
+          await i.deferReply();
+          await i.editReply((await visitPayload(ctx, targetUser.id))!);
+          return;
+        }
         const user = getOrCreateUser(ctx, i.user.id, i.user.displayName);
         // A real switch, not a chain of equality checks with the view path as the
         // fallthrough: /park previously reported success for any subcommand nobody had
@@ -307,16 +317,6 @@ export const parkModule: ModuleManifest = {
           default:
             await i.reply({ content: 'Unknown /park subcommand.', flags: MessageFlags.Ephemeral });
             return;
-        }
-        const targetUser = i.options.getUser('user');
-        if (targetUser && targetUser.id !== i.user.id) {
-          // The existence check stays ahead of the defer: "no park yet" is an ephemeral
-          // reply, and deferReply would commit this interaction to a public one.
-          const targetRow = ctx.db.select().from(schema.users).where(eq(schema.users.discordId, targetUser.id)).get();
-          if (!targetRow) { await i.reply({ content: 'That player has no park yet.', flags: MessageFlags.Ephemeral }); return; }
-          await i.deferReply();
-          await i.editReply((await visitPayload(ctx, targetUser.id))!);
-          return;
         }
         await i.deferReply();
         settleEscapes(ctx, i.user.id);
