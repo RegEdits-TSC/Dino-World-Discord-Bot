@@ -61,6 +61,18 @@ describe('/hub', () => {
     expect(ctx.db.select().from(schema.expeditions).all()).toHaveLength(1);
   });
 
+  it('refuses an outdated first-trip duration even when the price still matches', async () => {
+    ctx.setNow(9 * 86_400_000);
+    getOrCreateUser(ctx, 'new-player', 'New player');
+    // Simulates a site rebalance that changed duration alone after the player opened the card.
+    const previous = 'exp:againyes:new-player:coastal_dig:200:first:600000';
+    const click = fakeButton({ customId: previous, user: 'new-player', componentIds: [previous] });
+    await routeInteraction(ctx, testRegistry, click.asInteraction());
+    expect(JSON.stringify(click.replies[0])).toContain('trip time changed');
+    expect(ctx.db.select().from(schema.users).get()!.cash).toBe(500);
+    expect(ctx.db.select().from(schema.expeditions).all()).toHaveLength(0);
+  });
+
   it('refuses the opening dig when the quoted fee changes before confirmation', async () => {
     const midnight = 10 * 86_400_000;
     ctx.setNow(midnight - 1);
