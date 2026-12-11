@@ -600,7 +600,7 @@ To re-check all of this, run the assertion script in the final task of
 
 ## Daily world news after an upgrade or restore
 
-Stop old workers before applying migration 0028. A due legacy world-news timer may have posted to some servers before a shutdown. If that timer is still due, or an earlier broadcast finished today, the migration reserves the current UTC day for existing opted-in destinations. The next day resumes normally. Members can use `/world` throughout.
+Stop old workers before applying migration 0028. A due legacy world-news timer may have posted to some servers before a shutdown. If that timer is still due, or an earlier broadcast finished today, the migration reserves the current UTC day for every existing server, including those that changed their opt-in or channel. The next day resumes normally. Members can use `/world` throughout.
 
 A restored database can predate a post that Discord already accepted. When that day’s delivery is uncertain, keep world broadcasts offline until the next UTC day or reconcile the affected servers’ day markers before restarting. Keep guild opt-ins and channel choices intact.
 

@@ -1,5 +1,5 @@
 import { eq } from 'drizzle-orm';
-import { EmbedBuilder, ActionRowBuilder, ButtonBuilder, ButtonStyle } from 'discord.js';
+import { EmbedBuilder, ActionRowBuilder, ButtonBuilder, ButtonStyle, ChannelType, MessagePayload } from 'discord.js';
 import type { Client, AttachmentBuilder } from 'discord.js';
 import { schema } from './db/index.js';
 import type { Ctx } from './context.js';
@@ -21,7 +21,7 @@ export type NotifyPayload = string | {
 
 // Minimal send surface so tests can pass a fake.
 export interface Sender {
-  channelSend(channelId: string, payload: NotifyPayload): Promise<void>;
+  channelSend(channelId: string, payload: NotifyPayload, guildId?: string, maySend?: () => boolean): Promise<void>;
   dmSend(userId: string, payload: NotifyPayload): Promise<void>;
 }
 
@@ -80,8 +80,15 @@ export async function sendCareDm(sender: Sender, userId: string, payload: Notify
 
 export function clientSender(client: Client): Sender {
   return {
-    async channelSend(channelId, payload) {
+    async channelSend(channelId, payload, guildId, maySend) {
       const ch = await client.channels.fetch(channelId);
+      if (maySend) {
+        if (!ch || ch.type !== ChannelType.GuildText || ch.guildId !== guildId) throw new Error('channel not sendable');
+        const message = MessagePayload.create(ch, payload).resolveBody();
+        await message.resolveFiles();
+        if (maySend()) await ch.send(message);
+        return;
+      }
       if (ch && ch.isTextBased() && 'send' in ch) await (ch as { send(p: NotifyPayload): Promise<unknown> }).send(payload);
       else throw new Error('channel not sendable');
     },

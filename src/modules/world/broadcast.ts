@@ -36,6 +36,7 @@ export function worldBroadcastHandler(sender: Sender, ctx: Ctx) {
   return async (_timer: Timer): Promise<void> => {
     const now = ctx.now();
     const day = dayIndex(now);
+    ensureTimer(ctx, (day + 1) * DAY_MS, false);
     const guild = schema.guildSettings;
     const targets = ctx.db.select({ id: guild.guildId, channel: guild.notifyChannelId }).from(guild)
       .where(and(eq(guild.worldBroadcast, true), isNotNull(guild.notifyChannelId))).all();
@@ -44,20 +45,22 @@ export function worldBroadcastHandler(sender: Sender, ctx: Ctx) {
       if (dayIndex(ctx.now()) !== day) break;
       const channel = target.channel;
       if (!channel) continue;
-      // The write claims the day and rechecks the current opt-in and channel. A crash
-      // or unknown Discord outcome leaves the claim intact. Other servers have independent claims.
-      const reserved = ctx.db.update(guild).set({ worldNewsAttemptDay: day }).where(and(
-        eq(guild.guildId, target.id), eq(guild.worldBroadcast, true), eq(guild.notifyChannelId, channel),
-        or(isNull(guild.worldNewsAttemptDay), lt(guild.worldNewsAttemptDay, day)),
-      )).run();
-      if (!reserved.changes) continue;
       try {
+        // The write claims the day and rechecks the current opt-in and channel. A crash
+        // or unknown Discord outcome leaves the claim intact. Other servers have independent claims.
+        const reserved = ctx.db.update(guild).set({ worldNewsAttemptDay: day }).where(and(
+          eq(guild.guildId, target.id), eq(guild.worldBroadcast, true), eq(guild.notifyChannelId, channel),
+          or(isNull(guild.worldNewsAttemptDay), lt(guild.worldNewsAttemptDay, day)),
+        )).run();
+        if (!reserved.changes) continue;
         const nonce = createHash('sha256').update(`world-news:${target.id}:${day}`).digest('hex').slice(0, 24);
-        await sender.channelSend(channel, { ...worldPayload(now), nonce, enforceNonce: true });
+        const maySend = () => dayIndex(ctx.now()) === day && !!ctx.db.select({ id: guild.guildId }).from(guild)
+          .where(and(eq(guild.guildId, target.id), eq(guild.notifyChannelId, channel), eq(guild.worldBroadcast, true),
+            eq(guild.worldNewsAttemptDay, day))).get();
+        await sender.channelSend(channel, { ...worldPayload(now), nonce, enforceNonce: true }, target.id, maySend);
       } catch {
-        logger.warn({ guildId: target.id }, 'world broadcast send failed');
+        logger.warn({ guildId: target.id }, 'world broadcast attempt failed');
       }
     }
-    ensureTimer(ctx, (day + 1) * DAY_MS, false);
   };
 }
