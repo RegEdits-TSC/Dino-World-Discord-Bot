@@ -11,7 +11,8 @@ import { TRADE_MIN_RATING, TRADE_DAILY_CAP, TRADE_MAX_ITEMS_PER_SIDE, TRADE_EXPI
 import { recomputeRating } from '../park/rating.js';
 import { track } from '../../core/stats.js';
 import { recordSpeciesSeen } from '../../core/species-seen.js';
-import { stampSeasonBadge } from '../daily/season.js';
+import { rollDailyQuests } from '../daily/service.js';
+import { rollSeason, stampSeasonBadge } from '../daily/season.js';
 
 export { TradeError } from './validate.js';
 export type Trade = typeof schema.trades.$inferSelect;
@@ -103,8 +104,11 @@ function moveItems(ctx: Ctx, side: TradeSide, toUser: string): void {
     .where(inArray(schema.eggs.id, side.eggIds)).run();
 }
 
-export function acceptTrade(ctx: Ctx, userId: string, tradeId: number): Trade {
-  return ctx.db.transaction(() => {
+export function acceptTrade(context: Ctx, userId: string, tradeId: number): Trade {
+  return context.db.transaction(() => {
+    // Pin the period, transfer and award to the instant this writer acquired the trade.
+    const acceptedAt = context.now();
+    const ctx = { ...context, now: () => acceptedAt };
     const trade = ctx.db.select().from(schema.trades).where(eq(schema.trades.id, tradeId)).get();
     if (!trade) throw new TradeError('No such trade.');
     if (trade.status !== 'pending') throw new TradeError('That trade is no longer open.');
@@ -123,6 +127,12 @@ export function acceptTrade(ctx: Ctx, userId: string, tradeId: number): Trade {
     // players could farm the daily quest with no-op trades.
     const moves = sideItemCount(trade.offer) + sideItemCount(trade.request)
       + trade.offer.cash + trade.request.cash > 0;
+    if (moves && ctx.config.modules.daily) {
+      for (const owner of [trade.fromUser, trade.toUser]) {
+        rollDailyQuests(ctx, owner);
+        rollSeason(ctx, owner);
+      }
+    }
     const owners = trade.offer.dinoIds.length || trade.request.dinoIds.length ? [trade.fromUser, trade.toUser] : [];
     const done = withIncomeChange(ctx, owners, () => {
       moveItems(ctx, trade.offer, trade.toUser);      // offer → recipient
