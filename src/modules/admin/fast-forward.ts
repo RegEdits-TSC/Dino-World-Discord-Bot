@@ -109,6 +109,11 @@ interface Preview extends Counts {
 // The bot has one owner. A fresh request replaces the previous preview, and a
 // restart invalidates its buttons without leaving a durable administrative action.
 const previews = new WeakMap<Ctx['db'], Preview>();
+function releasePreview(ctx: Ctx, preview: Preview) {
+  clearTimeout(preview.cleanup);
+  preview.pages = [];
+  if (previews.get(ctx.db) === preview) previews.delete(ctx.db);
+}
 const closed = (content: string) => ({ content, components: [], allowedMentions: { parse: [] } });
 
 function pagePayload(p: Preview, rows: string[], page: number) {
@@ -142,14 +147,8 @@ export function previewFastForward(ctx: Ctx, target: string, hours: number) {
     const rows = readPage(ctx, preview, 0);
     if (!rows) throw new AdminError('Could not read the preview. Open it again.');
     const replaced = previews.get(ctx.db);
-    if (replaced) {
-      clearTimeout(replaced.cleanup);
-      replaced.pages = [];
-    }
-    preview.cleanup = setTimeout(() => {
-      preview.pages = [];
-      if (previews.get(ctx.db) === preview) previews.delete(ctx.db);
-    }, PREVIEW_MS);
+    if (replaced) releasePreview(ctx, replaced);
+    preview.cleanup = setTimeout(() => releasePreview(ctx, preview), PREVIEW_MS);
     preview.cleanup.unref();
     previews.set(ctx.db, preview);
     return pagePayload(preview, rows, 0);
@@ -181,9 +180,7 @@ export async function fastForwardButton(ctx: Ctx, i: ButtonInteraction) {
   }
   const expired = () => ctx.now() >= p.expiresAt || performance.now() >= p.elapsedDeadline;
   if (expired()) {
-    clearTimeout(p.cleanup);
-    p.pages = [];
-    previews.delete(ctx.db);
+    releasePreview(ctx, p);
     await editPreview(i, () => closed('Preview expired. Check the park before requesting another preview.'));
     return;
   }
@@ -212,7 +209,10 @@ export async function fastForwardButton(ctx: Ctx, i: ButtonInteraction) {
   await editPreview(i, () => {
     if (!samePark(ctx, p)) return closed('The player must open their own park and you must request a fresh preview.');
     if (acknowledgedResult) return closed(acknowledgedResult);
-    if (expired()) return closed('Preview expired. Check the park before requesting another preview.');
+    if (expired()) {
+      releasePreview(ctx, p);
+      return closed('Preview expired. Check the park before requesting another preview.');
+    }
     if (previews.get(ctx.db) !== p) return closed('This preview is closed.');
     if (p.result) return closed(p.result);
     const n = /^\d{1,8}$/.test(action ?? '') ? Number(action) : 0;
