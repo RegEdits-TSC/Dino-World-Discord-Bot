@@ -1,3 +1,4 @@
+import { withIncomeChange } from '../park/income.js';
 import { and, eq, gt, inArray } from 'drizzle-orm';
 import { schema } from '../../core/db/index.js';
 import type { TradeSide } from '../../core/db/schema.js';
@@ -122,7 +123,8 @@ export function acceptTrade(ctx: Ctx, userId: string, tradeId: number): Trade {
   // players could farm the daily quest with no-op trades.
   const moves = sideItemCount(trade.offer) + sideItemCount(trade.request)
     + trade.offer.cash + trade.request.cash > 0;
-  const done = ctx.db.transaction(() => {
+  const owners = trade.offer.dinoIds.length || trade.request.dinoIds.length ? [trade.fromUser, trade.toUser] : [];
+  const done = withIncomeChange(ctx, owners, () => {
     moveItems(ctx, trade.offer, trade.toUser);      // offer → recipient
     moveItems(ctx, trade.request, trade.fromUser);  // request → sender
     // cash/food net: sender pays offer.*, receives request.*; recipient the inverse (sums to zero → no money created)

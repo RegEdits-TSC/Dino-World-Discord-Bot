@@ -45,8 +45,8 @@ export function escapeAlertsFor(clockDinos: ClockDino[], dinos: DinoLike[], now:
   return out.sort((a, b) => a.escapeAt - b.escapeAt);
 }
 
-import { accruedIncome } from '../../core/clock.js';
-import { capHours, facilityBonusPct, type Lot } from './service.js';
+import { collectibleIncome, incomeCapAt, type IncomePark } from './income.js';
+import { capHours } from './clock-state.js';
 
 export interface IncomeCapAlert { capAt: number; pending: number; capHours: number }
 
@@ -58,20 +58,13 @@ export interface IncomeCapAlert { capAt: number; pending: number; capHours: numb
  * park stops earlier. The embed must therefore never quote a precise instant — only that
  * the cap has been reached.
  *
- * `pending > 0` is NOT monotone: accruedIncome recomputes the whole window from CURRENT
- * hunger, so a starved park reading 0 jumps to a full capped payout the moment its owner
- * feeds. That is exactly why this is level-triggered — the alert fires on the sweep where
- * the condition first becomes true, rather than being missed forever by an edge test.
  */
-export function incomeCapAlertFor(
-  clockDinos: ClockDino[], lots: Lot[], lastCollectAt: number, now: number,
-): IncomeCapAlert | null {
-  const hours = capHours(lots);
-  const capAt = lastCollectAt + hours * 3_600_000;
+export function incomeCapAlertFor(park: IncomePark, now: number): IncomeCapAlert | null {
+  const capAt = incomeCapAt(park.user, park.lots);
   if (now < capAt) return null;
-  const pending = accruedIncome(clockDinos, facilityBonusPct(lots), hours, lastCollectAt, now);
+  const pending = collectibleIncome(park, now);
   if (pending <= 0) return null;
-  return { capAt, pending, capHours: hours };
+  return { capAt, pending, capHours: capHours(park.lots) };
 }
 
 export interface SeasonEndAlert { endsAt: number; unclaimed: number }

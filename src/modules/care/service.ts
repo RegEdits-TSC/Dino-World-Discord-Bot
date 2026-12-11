@@ -7,6 +7,7 @@ import { RARITY } from '../../data/rarity.js';
 import { getSpecies } from '../../data/species/index.js';
 import { hungerAt, drainMsFor, paddockFit } from '../../core/clock.js';
 import { toClockDinos } from '../park/service.js';
+import { withIncomeChange } from '../park/income.js';
 import { recomputeRating } from '../park/rating.js';
 import { PADDOCKS } from '../../data/paddocks.js';
 import { RECAPTURE_FEE_HOURS } from '../../data/care.js';
@@ -93,9 +94,9 @@ export function feedDino(ctx: Ctx, userId: string, dinoId: number, foodId?: stri
     food = picked;
   }
   const wasHungry = hungerAt(dino.hunger, dino.lastFedAt, ctx.now(), drainMsFor(dino.traits)) < 100;
-  ctx.db.transaction(() => {
+  withIncomeChange(ctx, [userId], now => {
     ctx.economy.apply(userId, { foods: { [food.id]: -cost } }, `feed:${species.id}`, ctx.now());
-    ctx.db.update(schema.dinos).set({ hunger: food.fillTo, lastFedAt: ctx.now() })
+    ctx.db.update(schema.dinos).set({ hunger: food.fillTo, lastFedAt: now })
       .where(eq(schema.dinos.id, dinoId)).run();
     if (wasHungry) track(ctx, userId, 'dinos_fed', 1);   // re-feeding a full dino is not care
   });
@@ -116,20 +117,21 @@ export function feedAll(ctx: Ctx, userId: string):
     .sort((a, b) => a.hunger - b.hunger);                // hungriest first
   const fed: number[] = []; const skipped: FeedSkip[] = [];
   const spent: Partial<Record<FoodId, number>> = {};
-  for (const c of candidates) {
-    const cost = feedCostFor(c.species.rarity, c.traits, ctx.now());
-    const food = pickFood(ctx, userId, c.species.diet, cost);
-    if (!food) { skipped.push({ id: c.id, name: c.name, diet: c.species.diet, cost }); continue; }
-    ctx.db.transaction(() => {
+  if (candidates.length === 0) return { fed, skipped, spent };
+  withIncomeChange(ctx, [userId], now => {
+    for (const c of candidates) {
+      const cost = feedCostFor(c.species.rarity, c.traits, ctx.now());
+      const food = pickFood(ctx, userId, c.species.diet, cost);
+      if (!food) { skipped.push({ id: c.id, name: c.name, diet: c.species.diet, cost }); continue; }
       ctx.economy.apply(userId, { foods: { [food.id]: -cost } }, `feed:${c.species.id}`, ctx.now());
-      ctx.db.update(schema.dinos).set({ hunger: food.fillTo, lastFedAt: ctx.now() })
+      ctx.db.update(schema.dinos).set({ hunger: food.fillTo, lastFedAt: now })
         .where(eq(schema.dinos.id, c.id)).run();
       track(ctx, userId, 'dinos_fed', 1);
-    });
-    fed.push(c.id);
-    spent[food.id] = (spent[food.id] ?? 0) + cost;
-  }
-  if (fed.length) recomputeRating(ctx, userId);
+      fed.push(c.id);
+      spent[food.id] = (spent[food.id] ?? 0) + cost;
+    }
+    if (fed.length) recomputeRating(ctx, userId);
+  });
   return { fed, skipped, spent };
 }
 
@@ -180,9 +182,9 @@ export function rescueDino(ctx: Ctx, userId: string, dinoId: number): { fee: num
   const fit = lot && lot.type === 'paddock' ? paddockFit(species, PADDOCKS[lot.kind], lot.decor) : 0.5;
   const fee = RECAPTURE_FEE_HOURS * RARITY[species.rarity].incomePerHr;
   const newHunger = Math.min(100, Math.round(50 / fit));   // comfort re-evaluates to ~0.5 (spec §3.4)
-  ctx.db.transaction(() => {
+  withIncomeChange(ctx, [userId], now => {
     ctx.economy.apply(userId, { cash: -fee }, `rescue:${species.id}`, ctx.now());
-    ctx.db.update(schema.dinos).set({ hunger: newHunger, lastFedAt: ctx.now(), escapedAt: null })
+    ctx.db.update(schema.dinos).set({ hunger: newHunger, lastFedAt: now, escapedAt: null })
       .where(eq(schema.dinos.id, dinoId)).run();
     track(ctx, userId, 'dinos_rescued', 1);
   });

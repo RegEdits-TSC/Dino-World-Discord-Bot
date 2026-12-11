@@ -893,3 +893,48 @@ describe('0019 operator refunds via the real drizzle migrator (production path)'
     }
   });
 });
+
+describe('0024 pending park income cutover', () => {
+  it('materializes the displayed legacy quote at one instant, survives retry and starts with no payout or rewards', () => {
+    const scratch = mkdtempSync(resolve(tmpdir(), 'dw-mig24-'));
+    const sqlite = new Database(':memory:');
+    try {
+      mkdirSync(resolve(scratch, 'meta'));
+      const journal = JSON.parse(readFileSync(resolve(DRIZZLE, 'meta/_journal.json'), 'utf8'));
+      journal.entries = journal.entries.filter((e: { idx: number }) => e.idx < 24);
+      for (const entry of journal.entries) cpSync(resolve(DRIZZLE, entry.tag + '.sql'), resolve(scratch, entry.tag + '.sql'));
+      writeFileSync(resolve(scratch, 'meta/_journal.json'), JSON.stringify(journal));
+      const db = drizzle(sqlite, { schema });
+      migrate(db, { migrationsFolder: scratch });
+      sqlite.exec(`
+        INSERT INTO users(discord_id, cash, last_collect_at_ms, created_at_ms) VALUES ('a', 55, 0, 0), ('b', 88, 0, 0);
+        INSERT INTO lots(id,user_id,type,kind,name) VALUES (1,'a','paddock','herbivore_paddock','Meadow');
+        INSERT INTO dinos(user_id,lot_id,species_id,hunger,last_fed_at_ms,hatched_at_ms) VALUES ('a',1,'triceratops',100,0,0);
+        CREATE TRIGGER interrupt_quote BEFORE UPDATE ON users
+          WHEN OLD.legacy_income_until_ms IS NOT NULL AND NEW.legacy_income_until_ms IS NULL AND NEW.discord_id = 'b'
+          BEGIN SELECT RAISE(ABORT,'interrupted cutover'); END;
+      `);
+      sqlite.function('unixepoch', { varargs: true }, () => 8 * 3600);
+      expect(() => migrateDb(db)).toThrow('interrupted cutover');
+      const pending = () => sqlite.prepare('SELECT discord_id,cash,pending_park_cash,income_settled_at_ms,legacy_income_until_ms FROM users ORDER BY discord_id').all();
+      expect(pending()).toMatchObject([
+        { pending_park_cash: 0, legacy_income_until_ms: 28_800_000 },
+        { pending_park_cash: 0, legacy_income_until_ms: 28_800_000 },
+      ]);
+      sqlite.exec('DROP TRIGGER interrupt_quote');
+      migrateDb(db);
+      const banked = pending();
+      expect(banked).toEqual([
+        { discord_id: 'a', cash: 55, pending_park_cash: 330, income_settled_at_ms: 28_800_000, legacy_income_until_ms: null },
+        { discord_id: 'b', cash: 88, pending_park_cash: 0, income_settled_at_ms: 28_800_000, legacy_income_until_ms: null },
+      ]);
+      migrateDb(db);
+      expect(pending()).toEqual(banked);
+      expect(db.select().from(schema.txLog).all()).toEqual([]);
+      expect(db.select().from(schema.userStats).all()).toEqual([]);
+    } finally {
+      sqlite.close();
+      rmSync(scratch, { recursive: true, force: true });
+    }
+  });
+});

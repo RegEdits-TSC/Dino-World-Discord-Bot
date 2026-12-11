@@ -1,3 +1,4 @@
+import { withIncomeChange } from '../park/income.js';
 import { and, eq } from 'drizzle-orm';
 import { schema } from '../../core/db/index.js';
 import type { Ctx } from '../../core/context.js';
@@ -52,7 +53,7 @@ export function sellDino(ctx: Ctx, userId: string, dinoId: number): { cash: numb
   const allowed = Math.max(0, SHARD_DAILY_CAP - windowEarned);
   const shards = Math.min(rolled, allowed);
   const cash = sellCashAt(species.rarity, now);
-  ctx.db.transaction(() => {
+  withIncomeChange(ctx, [userId], () => {
     ctx.economy.apply(userId, { cash, shards }, `sell:${species.id}`, now);
     ctx.db.update(schema.users)
       .set({ shardsWindowStart: windowStart, shardsWindowEarned: windowEarned + shards })
