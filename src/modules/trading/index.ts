@@ -97,7 +97,6 @@ export const tradingModule: ModuleManifest = {
           if (sub === 'offer') {
             const target = i.options.getUser('user', true);
             if (target.bot) { await i.reply({ content: 'You cannot trade with a bot.', flags: MessageFlags.Ephemeral }); return; }
-            getOrCreateUser(ctx, target.id, target.displayName);   // ensure the recipient has a park row
             const sideFoods = (item: string | null, qty: number | null): Record<string, number> => {
               if (!item && !qty) return {};
               if (!item || !qty) throw new TradeError('Set both the food item and its qty, or neither.');
