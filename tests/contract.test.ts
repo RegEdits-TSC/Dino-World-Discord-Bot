@@ -24,6 +24,7 @@ const AUTOCOMPLETE_OPTIONS: Record<string, string[]> = {
   'dino rename': ['dino'],
   'decorate': ['lot', 'item'],
   'park feature': ['dino'],
+  'trade availability': ['item'],
   'trade offer': ['give-dinos', 'give-eggs', 'give-food', 'want-dinos', 'want-eggs', 'want-food'],
   'trade accept': ['id'],
   'trade decline': ['id'],

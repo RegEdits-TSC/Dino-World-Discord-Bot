@@ -72,6 +72,7 @@ export const foodInventory = sqliteTable('food_inventory', {
   userId: text('user_id').notNull().references(() => users.discordId),
   foodId: text('food_id').notNull(),
   qty: integer('qty').notNull().default(0),
+  listedQty: integer('listed_qty').notNull().default(0),
 }, (t) => [
   primaryKey({ columns: [t.userId, t.foodId] }),
   check('food_qty_nonneg', sql`${t.qty} >= 0`),
@@ -90,6 +91,7 @@ export const lots = sqliteTable('lots', {
 export const dinos = sqliteTable('dinos', {
   id: integer('id').primaryKey({ autoIncrement: true }),
   userId: text('user_id').notNull().references(() => users.discordId),
+  tradeListed: integer('trade_listed', { mode: 'boolean' }).notNull().default(false),
   lotId: integer('lot_id').references(() => lots.id),
   speciesId: text('species_id').notNull(),
   nickname: text('nickname'),
@@ -113,6 +115,7 @@ export const eggs = sqliteTable('eggs', {
   speciesId: text('species_id'),
   source: text('source', { enum: ['expedition', 'shop', 'trade', 'admin', 'battle', 'breeding', 'quest', 'guests'] }).notNull(),
   viaTrade: integer('via_trade', { mode: 'boolean' }).notNull().default(false),
+  tradeListed: integer('trade_listed', { mode: 'boolean' }).notNull().default(false),
   // Bred eggs carry their rolled inheritance here; wild eggs stay [] and roll at hatch.
   // An empty array on a BRED egg is a real result (25% under BRED_SLOT_ODDS), not "unset",
   // so hatchEgg discriminates on `source`, never on this array's length.

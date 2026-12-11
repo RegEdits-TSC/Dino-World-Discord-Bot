@@ -81,7 +81,7 @@ export class EconomyService {
       const next = held + qty;
       if (next < 0) throw new InsufficientFundsError('food', -qty, held, foodId);
       if (row) {
-        tx.update(schema.foodInventory).set({ qty: next })
+        tx.update(schema.foodInventory).set({ qty: next, listedQty: Math.min(row.listedQty, next) })
           .where(and(eq(schema.foodInventory.userId, userId), eq(schema.foodInventory.foodId, foodId))).run();
       } else {
         tx.insert(schema.foodInventory).values({ userId, foodId, qty: next }).run();

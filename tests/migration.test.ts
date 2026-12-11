@@ -19,6 +19,35 @@ function execFile(db: InstanceType<typeof Database>, file: string): void {
   }
 }
 
+describe('0027 opt-in trade listings', () => {
+  it('starts existing inventory private and preserves pending offers and their original deadline', () => {
+    const sqlite = new Database(':memory:');
+    try {
+      sqlite.pragma('foreign_keys = OFF');
+      for (const file of sqlFiles.filter(f => f < '0027')) execFile(sqlite, file);
+      sqlite.exec(`
+        INSERT INTO users(discord_id, last_collect_at_ms, created_at_ms) VALUES ('a',0,0),('b',0,0);
+        INSERT INTO dinos(user_id,species_id,last_fed_at_ms,hatched_at_ms) VALUES ('b','triceratops',0,0);
+        INSERT INTO eggs(user_id,rarity,source,obtained_at_ms) VALUES ('b','rare','shop',0);
+        INSERT INTO food_inventory(user_id,food_id,qty) VALUES ('b','fish',7);
+      `);
+      const offer = JSON.stringify({ dinoIds: [], eggIds: [], foods: {}, cash: 99 });
+      const request = JSON.stringify({ dinoIds: [1], eggIds: [1], foods: { fish: 3 }, cash: 0 });
+      sqlite.prepare("INSERT INTO trades(from_user,to_user,offer,request,status,created_at_ms) VALUES ('a','b',?,?,'pending',123)").run(offer, request);
+      sqlite.pragma('foreign_keys = ON');
+      execFile(sqlite, '0027_opt_in_trade_listings.sql');
+      expect(sqlite.prepare('SELECT trade_listed FROM dinos').pluck().get()).toBe(0);
+      expect(sqlite.prepare('SELECT trade_listed FROM eggs').pluck().get()).toBe(0);
+      expect(sqlite.prepare('SELECT qty, listed_qty FROM food_inventory').get()).toEqual({ qty: 7, listed_qty: 0 });
+      expect(sqlite.prepare('SELECT offer, request, status, created_at_ms FROM trades').get())
+        .toEqual({ offer, request, status: 'pending', created_at_ms: 123 });
+      expect(sqlite.pragma('foreign_key_check')).toEqual([]);
+    } finally {
+      sqlite.close();
+    }
+  });
+});
+
 describe('0001 diet food types migration', () => {
   it('refunds generic food as cash with a ledger row and drops the column', () => {
     const db = new Database(':memory:');
