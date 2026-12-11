@@ -7,9 +7,11 @@ import { routeInteraction } from '../src/core/router.js';
 import { ModuleRegistry } from '../src/core/modules.js';
 import { ALL_MODULES } from '../src/core/module-list.js';
 import { getOrCreateUser } from '../src/modules/park/service.js';
+import { TRADE_DAILY_CAP, TRADE_MIN_RATING, TRADE_EXPIRY_MS } from '../src/data/trade.js';
+import { createTrade } from '../src/modules/trading/service.js';
 import { locksFor } from '../src/core/locks.js';
 import { logger } from '../src/core/logger.js';
-import { clientSender, deliverNotification } from '../src/core/notify.js';
+import { clientSender, deliverNotification, eggHatchHandler, breedingReadyHandler, expeditionReturnHandler, type Sender } from '../src/core/notify.js';
 import { duelsModule } from '../src/modules/duels/index.js';
 import { duelRecord } from '../src/modules/duels/service.js';
 import { beginDeletion, resolveDeletion } from '../src/modules/account/service.js';
@@ -131,6 +133,19 @@ describe('private account deletion', () => {
     expect(ctx.db.select().from(schema.personalDuelResults).all().map(r => r.userId)).toEqual([third]);
   });
 
+  it('preserves only the surviving sender’s usage until the original offer deadline', () => {
+    const ctx = makeCtx();
+    for (const id of [actor, partner, third]) getOrCreateUser(ctx, id, id);
+    ctx.db.update(schema.users).set({ parkRating: TRADE_MIN_RATING }).run();
+    const offer = () => createTrade(ctx, partner, third, { ...empty, cash: 1 }, empty);
+    for (let i = 0; i < TRADE_DAILY_CAP; i++) createTrade(ctx, partner, actor, { ...empty, cash: 1 }, empty);
+    expect(resolveDeletion(ctx, actor, beginDeletion(ctx, actor)!, true)).toBe('deleted');
+    expect(offer).toThrow(/per day/);
+    expect(ctx.db.select().from(schema.personalOfferUsage).all()).toEqual([{ userId: partner, offeredAt: 0, quantity: TRADE_DAILY_CAP }]);
+    ctx.setNow(TRADE_EXPIRY_MS);
+    expect(offer).not.toThrow();
+  });
+
   it('requires an acknowledged click and keeps tokens and SDK payloads out of error logs', async () => {
     const ctx = makeCtx();
     getOrCreateUser(ctx, actor, 'Synthetic');
@@ -181,6 +196,30 @@ describe('private account deletion', () => {
       return { send };
     } } };
     await deliverNotification(clientSender(client as never), ctx, actor, null, 'synthetic', maySend);
+    expect(send).not.toHaveBeenCalled();
+  });
+
+  it.each(['egg', 'breeding', 'expedition'] as const)('drops a queued %s reminder during Discord setup', async kind => {
+    const ctx = makeCtx();
+    getOrCreateUser(ctx, actor, actor);
+    const send = vi.fn();
+    let opened = false;
+    const sender: Sender = { channelSend: async () => {}, dmSend: async (_id, _message, maySend) => {
+      opened = true;
+      resolveDeletion(ctx, actor, beginDeletion(ctx, actor)!, true);
+      getOrCreateUser(ctx, actor, 'Returning');
+      if (!maySend || maySend()) send();
+    } };
+    const row = kind === 'egg' ? ctx.db.insert(schema.eggs).values({
+      userId: actor, rarity: 'common', source: 'shop', obtainedAt: 0, incubationStartedAt: 0, hatchesAt: 0,
+    }).returning().get() : kind === 'breeding' ? ctx.db.insert(schema.breedings).values({
+      userId: actor, parentA: 1, parentB: 2, rarity: 'common', startedAt: 0, readyAt: 0,
+    }).returning().get() : ctx.db.insert(schema.expeditions).values({
+      userId: actor, siteId: 'coastal_dig', departedAt: 0, returnsAt: 0,
+    }).returning().get();
+    const handler = { egg: eggHatchHandler, breeding: breedingReadyHandler, expedition: expeditionReturnHandler }[kind];
+    await handler(sender, ctx)({ userId: actor, refId: row.id, originGuildId: null });
+    expect(opened).toBe(true);
     expect(send).not.toHaveBeenCalled();
   });
 

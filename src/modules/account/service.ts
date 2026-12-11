@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { and, eq, gt, lte, sql } from 'drizzle-orm';
 import type { Ctx } from '../../core/context.js';
 import { schema } from '../../core/db/index.js';
+import { TRADE_EXPIRY_MS } from '../../data/trade.js';
 import { forgetBattleSquads } from '../battles/index.js';
 
 const requests = schema.accountDeletionRequests;
@@ -38,6 +39,12 @@ export function resolveDeletion(ctx: Ctx, userId: string, token: string, confirm
     tx.run(sql`UPDATE tx_log SET note = NULL WHERE note IS NOT NULL AND
       (instr(note, ${userId}) > 0 OR reverses_id IN (SELECT id FROM tx_log WHERE reason IN (${dealReasons})))`);
     tx.run(sql`UPDATE tx_log SET reason = 'trade', note = NULL WHERE reason IN (${dealReasons})`);
+    const since = ctx.now() - TRADE_EXPIRY_MS;
+    tx.delete(schema.personalOfferUsage).where(lte(schema.personalOfferUsage.offeredAt, since)).run();
+    tx.run(sql`INSERT INTO personal_offer_usage (user_id, offered_at_ms, quantity)
+      SELECT from_user, created_at_ms, count(*) FROM trades
+      WHERE to_user = ${userId} AND created_at_ms > ${since} GROUP BY from_user, created_at_ms
+      ON CONFLICT(user_id, offered_at_ms) DO UPDATE SET quantity = quantity + excluded.quantity`);
     tx.run(sql`DELETE FROM trades WHERE from_user = ${userId} OR to_user = ${userId}`);
 
     // Turn each shared match into a personal result before removing both identity links.

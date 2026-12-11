@@ -1,7 +1,7 @@
 {
   "version": "6",
   "dialect": "sqlite",
-  "id": "3f0d5f5a-39e2-4296-89dc-38b40a81e333",
+  "id": "7f0df0b6-b4af-425e-9ea8-e224bf9a5a78",
   "prevId": "72c00e5e-27c0-47c9-a367-bb3a331baf27",
   "tables": {
     "account_deletion_requests": {
@@ -1337,6 +1337,59 @@
       "uniqueConstraints": {},
       "checkConstraints": {}
     },
+    "personal_offer_usage": {
+      "name": "personal_offer_usage",
+      "columns": {
+        "user_id": {
+          "name": "user_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "offered_at_ms": {
+          "name": "offered_at_ms",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "quantity": {
+          "name": "quantity",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {
+        "personal_offer_usage_user_id_users_discord_id_fk": {
+          "name": "personal_offer_usage_user_id_users_discord_id_fk",
+          "tableFrom": "personal_offer_usage",
+          "tableTo": "users",
+          "columnsFrom": [
+            "user_id"
+          ],
+          "columnsTo": [
+            "discord_id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {
+        "personal_offer_usage_user_id_offered_at_ms_pk": {
+          "columns": [
+            "user_id",
+            "offered_at_ms"
+          ],
+          "name": "personal_offer_usage_user_id_offered_at_ms_pk"
+        }
+      },
+      "uniqueConstraints": {},
+      "checkConstraints": {}
+    },
     "season_claims": {
       "name": "season_claims",
       "columns": {
@@ -2027,6 +2080,13 @@
           "type": "text",
           "primaryKey": true,
           "notNull": true,
+          "autoincrement": false
+        },
+        "park_instance": {
+          "name": "park_instance",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false,
           "autoincrement": false
         },
         "display_name": {

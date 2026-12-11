@@ -216,6 +216,13 @@ export const duelsModule: ModuleManifest = {
           await i.reply({ content: 'That challenge is no longer valid — run `/duel challenge` again.', flags: MessageFlags.Ephemeral });
           return;
         }
+        const instance = (id: string) => ctx.db.select({ key: schema.users.parkInstance }).from(schema.users)
+          .where(eq(schema.users.discordId, id)).get();
+        const challenger = instance(challengerId), defender = instance(defenderId);
+        if (!challenger || !defender || duelCardKey(challenger.key, defender.key) !== cardKey) {
+          await i.reply({ content: 'This challenge belonged to an earlier park. Send a fresh challenge.', flags: MessageFlags.Ephemeral });
+          return;
+        }
         if (action === 'decline') {
           // attachments: [] sheds the challenge card's own duel.webp banner. Without it,
           // discord.js's MessagePayload resolves no `attachments` key at all (there are
