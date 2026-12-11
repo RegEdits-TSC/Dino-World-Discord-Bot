@@ -143,6 +143,7 @@ export function previewFastForward(ctx: Ctx, target: string, hours: number) {
     if (!rows) throw new AdminError('Could not read the preview. Open it again.');
     clearTimeout(previews.get(ctx.db)?.cleanup);
     preview.cleanup = setTimeout(() => {
+      preview.pages = [];
       if (previews.get(ctx.db) === preview) previews.delete(ctx.db);
     }, PREVIEW_MS);
     preview.cleanup.unref();
@@ -200,6 +201,7 @@ export async function fastForwardButton(ctx: Ctx, i: ButtonInteraction) {
       }
     }
   }
+  if (p.result) p.pages = [];
   const acknowledgedResult = p.result;
   await editPreview(i, () => {
     if (!samePark(ctx, p)) return closed('The player must open their own park and you must request a fresh preview.');
@@ -210,6 +212,7 @@ export async function fastForwardButton(ctx: Ctx, i: ButtonInteraction) {
     const n = /^\d{1,8}$/.test(action ?? '') ? Number(action) : 0;
     const rows = ctx.db.transaction(() => readPage(ctx, p, n));
     if (rows) return pagePayload(p, rows, n);
+    p.pages = [];
     p.result = 'The page changed or closed. Run /admin fast-forward for a fresh preview.';
     return closed(p.result);
   });
