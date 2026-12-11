@@ -247,6 +247,8 @@ function onlyDino(ctx: TestCtx) {
  * Triceratops is a common herbivore.
  */
 function hatchReadyEgg(ctx: TestCtx) {
+  // This graph covers established parks with hand-picked available paddocks.
+  ctx.db.update(schema.users).set({ starterPaddock: null }).where(eq(schema.users.discordId, OWNER)).run();
   return ctx.db.insert(schema.eggs).values({
     userId: OWNER, rarity: 'common', speciesId: 'triceratops', source: 'shop',
     obtainedAt: DAY0 - 1, incubationStartedAt: DAY0 - 1, hatchesAt: DAY0 - 1,

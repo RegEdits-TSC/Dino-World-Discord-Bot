@@ -19,8 +19,8 @@ function gettingStarted(modules: Ctx['config']['modules']): string {
     steps.push('**When the crew returns** — Collect the egg with `/expedition claim`.');
   }
   if (modules.hatchery) steps.push('Use `/eggs` to find the egg ID, then `/incubate egg:<id>` to start its own hatch timer. When it is ready, use `/hatch egg:<id>`.');
-  if (modules.park) steps.push('**After the hatch** — Check the dinosaur’s diet. Save for a Herbivore Paddock or Carnivore Paddock to match it. Construct it with `/build`, then use `/dino assign` to start earning park income.'
-    + (modules.battles ? ' Wins in `/battle fight` can help pay for the paddock.' : ''));
+  if (modules.park) steps.push('**After the hatch** — Check the dinosaur’s diet. New parks get a free matching Herbivore Paddock or Carnivore Paddock with their first hatch. If your lots are full, use `/park claim-paddock` when a slot opens. Use `/dino assign` to start earning park income.'
+    + (modules.battles ? ' For later paddocks, wins in `/battle fight` help you save for `/build`.' : ''));
   if (modules.care) steps.push('Use `/feed all` to care for your dinosaurs.');
   if (modules.hub) steps.push('Open `/hub` to see what is ready next.');
   return steps.join('\n') || 'Open the Discord command picker to see which Dino World activities are available here.';
@@ -30,6 +30,7 @@ export const HELP_TOPICS: Record<string, HelpTopic> = {
   'getting-started': { title: '🦕 Getting started', art: { kind: 'banners', name: 'help' }, body: gettingStarted({ hub: true, expeditions: true, hatchery: true, park: true, care: true, battles: true }) },
   park: { title: '🏞️ Park', body: [
     '`/park view [user]` — dashboard, park map, Collect button. Add `user` to visit someone else\'s park, read-only, with a Next park ▶ button to keep browsing.',
+    '`/park claim-paddock` — claim a saved first-hatch paddock for free once a lot opens.',
     '`/park rename name:<text>` — rename your park.',
     '`/park motto [text]` — the line visitors see on your park card (up to 80 characters; leave blank to clear).',
     '`/park feature [dino]` — pick one dino to display on your park card; leave blank to clear.',

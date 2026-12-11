@@ -3,6 +3,8 @@ import { ButtonStyle } from 'discord.js';
 import { schema } from '../../core/db/index.js';
 import type { Ctx } from '../../core/context.js';
 import { locksFor } from '../../core/locks.js';
+import { PADDOCKS } from '../../data/paddocks.js';
+import { lotSlots } from '../../data/progression.js';
 import { EXPEDITION_SITES } from '../../data/sites.js';
 import { fmtDuration } from '../../core/autocomplete.js';
 import { activeExpedition, expeditionFeeFor } from '../expeditions/service.js';
@@ -473,6 +475,12 @@ export function hubView(ctx: Ctx, userId: string): HubSignal[] {
         control: { customId: `exp:again:${userId}:${site.id}:first`, label: 'Preview Coastal Dig', style: ButtonStyle.Primary },
       });
     }
+  }
+  if (ctx.config.modules.park && user.starterPaddock && user.starterPaddock !== 'awaiting_hatch') {
+    const room = lots.length < lotSlots(user.ratingHighWater);
+    out.push({ id: 'starter-paddock', section: room ? 'claim' : 'goals', lossAtMs: null,
+      text: room ? `Your free ${PADDOCKS[user.starterPaddock].name} is ready. Use \`/park claim-paddock\`.`
+        : `Your free ${PADDOCKS[user.starterPaddock].name} is saved until you unlock a lot.` });
   }
   const gate = nextRatingGate(user.ratingHighWater);
   if (gate !== null) {
