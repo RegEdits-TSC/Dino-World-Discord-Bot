@@ -1039,9 +1039,16 @@ export const parkModule: ModuleManifest = {
               await i.reply({ content: 'Not your park.', flags: MessageFlags.Ephemeral });
               return;
             }
+            const park = ctx.db.select({ id: schema.users.discordId }).from(schema.users)
+              .where(eq(schema.users.discordId, uid)).get();
+            if (!park) {
+              await i.reply({ content: 'This park is no longer available.', flags: MessageFlags.Ephemeral });
+              return;
+            }
             await renderTab(ctx, i, i.user.id, 'lots', false);
             return;
           }
+          case 'starteryes':
           case 'buildyes':
             await i.reply({ content: 'Open the Lots tab for a fresh build quote.', flags: MessageFlags.Ephemeral });
             return;
