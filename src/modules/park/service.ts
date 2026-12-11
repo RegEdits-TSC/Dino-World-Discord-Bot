@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import { eq, and } from 'drizzle-orm';
 import { schema } from '../../core/db/index.js';
 import type { Ctx } from '../../core/context.js';
@@ -44,8 +45,9 @@ export function getOrCreateUser(ctx: Ctx, userId: string, displayName: string): 
     .where(eq(schema.users.discordId, userId)).get();
   if (existing) return existing;
   return ctx.db.transaction(() => {
+    ctx.db.delete(schema.accountDeletionRequests).where(eq(schema.accountDeletionRequests.userId, userId)).run();
     const u = ctx.db.insert(schema.users).values({
-      discordId: userId, displayName, lastCollectAt: ctx.now(), createdAt: ctx.now(),
+      discordId: userId, parkInstance: randomUUID(), displayName, lastCollectAt: ctx.now(), createdAt: ctx.now(),
     }).returning().get();
     for (const [foodId, qty] of Object.entries(STARTER_FOOD)) {
       ctx.db.insert(schema.foodInventory).values({ userId, foodId, qty }).run();

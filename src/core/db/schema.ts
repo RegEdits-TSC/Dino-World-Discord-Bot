@@ -4,6 +4,8 @@ import { DUEL_START_RATING } from '../../data/battle/constants.js';
 
 export const users = sqliteTable('users', {
   discordId: text('discord_id').primaryKey(),
+  // Old parks use the empty key until deleted. Each newly opened park gets a new identity for Discord controls.
+  parkInstance: text('park_instance'),
   displayName: text('display_name').notNull().default(''),
   parkName: text('park_name').notNull().default("New Park"),
   parkRating: integer('park_rating').notNull().default(0),
@@ -67,6 +69,29 @@ export const users = sqliteTable('users', {
   check('shards_nonneg', sql`${t.shards} >= 0`),
   check('energy_nonneg', sql`${t.energy} >= 0`),
 ]);
+
+// A legacy presence row can outlive a park, so its owner can also request erasure.
+export const accountDeletionRequests = sqliteTable('account_deletion_requests', {
+  userId: text('user_id').primaryKey(),
+  token: text('token').notNull(),
+  expiresAt: integer('expires_at_ms').notNull(),
+});
+
+// Count outgoing offers until their original limit expires after a recipient erases their account.
+export const personalOfferUsage = sqliteTable('personal_offer_usage', {
+  userId: text('user_id').notNull().references(() => users.discordId, { onDelete: 'cascade' }),
+  offeredAt: integer('offered_at_ms').notNull(),
+  quantity: integer('quantity').notNull(),
+}, (t) => [primaryKey({ columns: [t.userId, t.offeredAt] })]);
+
+export const personalDuelResults = sqliteTable('personal_duel_results', {
+  id: integer('id').primaryKey({ autoIncrement: true }),
+  userId: text('user_id').notNull().references(() => users.discordId, { onDelete: 'cascade' }),
+  result: text('result', { enum: ['win', 'loss', 'draw'] }).notNull(),
+  eloDelta: integer('elo_delta').notNull(),
+  mode: text('mode', { enum: ['ghost', 'live'] }).notNull(),
+  createdAt: integer('created_at_ms').notNull(),
+}, (t) => [index('personal_duels_user').on(t.userId)]);
 
 export const foodInventory = sqliteTable('food_inventory', {
   userId: text('user_id').notNull().references(() => users.discordId),
@@ -302,7 +327,7 @@ export const achievementClaims = sqliteTable('achievement_claims', {
 }, (t) => [primaryKey({ columns: [t.userId, t.trackId, t.tier] })]);
 
 // A grouped care DM reserves one row per condition before reaching Discord.
-export type CareDeliveryState = 'legacy' | 'uncertain' | 'delivered' | 'blocked' | 'retryable' | 'exhausted' | 'covered';
+export type CareDeliveryState = 'legacy' | 'uncertain' | 'delivered' | 'blocked' | 'retryable' | 'exhausted' | 'covered' | 'muted';
 export const alertsSent = sqliteTable('alerts_sent', {
   userId: text('user_id').notNull().references(() => users.discordId),
   kind: text('kind').notNull(),

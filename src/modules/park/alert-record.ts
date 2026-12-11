@@ -57,9 +57,13 @@ function matchingRecord(ctx: Ctx, userId: string, key: CareAlertKey) {
 
 function nextAttempt(ctx: Ctx, userId: string, key: CareAlertKey, now: number): number | null {
   // A delivered heads-up may predate a last call for a slightly shifted escape.
-  if (key.kind === 'escape' && key.tier === 'heads_up' && matchingRecord(ctx, userId, { ...key, tier: 'last_call' })) return null;
   const row = matchingRecord(ctx, userId, key);
-  if (!row) return 1;
+  if (key.kind === 'escape' && key.tier === 'heads_up') {
+    const urgent = matchingRecord(ctx, userId, { ...key, tier: 'last_call' });
+    if (urgent && urgent.deliveryState !== 'muted') return null;
+    if (urgent && row?.deliveryState === 'covered' && row.attempts === 0) return 1;
+  }
+  if (!row || row.deliveryState === 'muted') return 1;
   if (row.deliveryState === 'retryable' && row.attempts < MAX_ATTEMPTS && now - row.sentAt >= CARE_RETRY_DELAY_MS) return row.attempts + 1;
   return null;
 }
@@ -80,13 +84,16 @@ function writeRecord(ctx: Ctx, userId: string, key: CareAlertKey, deliveryState:
     }).run();
 }
 
-function coverLowerTiers(ctx: Ctx, userId: string, key: CareAlertKey, now: number) {
+function coverLowerTiers(ctx: Ctx, userId: string, key: CareAlertKey, now: number, finalize: boolean) {
   if (key.kind !== 'escape') return;
   const from = ESCAPE_TIERS.findIndex(t => t.tier === key.tier);
   for (const lower of ESCAPE_TIERS.slice(from + 1)) {
     const covered = { ...key, tier: lower.tier };
     const row = matchingRecord(ctx, userId, covered);
-    if (!row || row.deliveryState === 'retryable' || row.deliveryState === 'uncertain') writeRecord(ctx, userId, covered, 'covered', row?.attempts ?? 0, now);
+    const cover = finalize
+      ? row?.deliveryState === 'retryable' || row?.deliveryState === 'uncertain'
+      : !row;
+    if (cover) writeRecord(ctx, userId, covered, 'covered', row?.attempts ?? 0, now);
   }
 }
 
@@ -101,21 +108,22 @@ export function reserveCareDm(ctx: Ctx, userId: string, keys: CareAlertKey[], no
     }
     for (const key of reserved) {
       writeRecord(ctx, userId, key, 'uncertain', key.attempts, now);
-      coverLowerTiers(ctx, userId, key, now);
+      coverLowerTiers(ctx, userId, key, now, false);
     }
     return reserved;
   }, { behavior: 'immediate' });
 }
 
 /** An older send may resolve after a newer alert for the same dinosaur or after a reset. */
-export function finishCareDm(ctx: Ctx, userId: string, keys: Array<CareAlertKey & { attempts: number }>, now: number, outcome: CareDeliveryOutcome) {
+export function finishCareDm(ctx: Ctx, userId: string, keys: Array<CareAlertKey & { attempts: number }>, now: number, outcome: CareDeliveryOutcome | 'muted') {
   ctx.db.transaction(() => {
     for (const key of keys) {
       const deliveryState = outcome === 'retryable' && key.attempts >= MAX_ATTEMPTS ? 'exhausted' : outcome;
-      ctx.db.update(schema.alertsSent).set({ deliveryState, sentAt: ctx.now() }).where(and(
+      const updated = ctx.db.update(schema.alertsSent).set({ deliveryState, sentAt: ctx.now() }).where(and(
         keyWhere(userId, key.kind, key.refId, key.tier), eq(schema.alertsSent.firedForMs, key.firedForMs),
         eq(schema.alertsSent.sentAt, now), eq(schema.alertsSent.attempts, key.attempts), eq(schema.alertsSent.deliveryState, 'uncertain'),
       )).run();
+      if (updated.changes && outcome !== 'muted') coverLowerTiers(ctx, userId, key, now, true);
     }
   });
 }

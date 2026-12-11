@@ -76,7 +76,7 @@ function prepareCareMessage(ctx: Ctx, userId: string) {
     if (season) keys.push({ kind: 'season_end', refId: 0, tier: '', firedForMs: season.endsAt });
     const reserved = reserveCareDm(ctx, userId, keys, now);
     if (!reserved) return null;
-    return { now, payload, reserved };
+    return { now, payload, reserved, parkInstance: user.parkInstance };
   }, { behavior: 'immediate' });
 }
 
@@ -113,8 +113,19 @@ export function alertSweepHandler(sender: Sender, ctx: Ctx) {
         const { now, payload, reserved } = message;
         // The SDK may retry the HTTP request. Reuse one Discord nonce throughout this attempt.
         const nonce = createHash('sha256').update(JSON.stringify([u.discordId, now, reserved])).digest('hex').slice(0, 24);
-        const outcome = await sendCareDm(sender, u.discordId, { ...payload, nonce, enforceNonce: true });
-        finishCareDm(ctx, u.discordId, reserved, now, outcome);
+        const currentPark = () => ctx.db.select({ instance: schema.users.parkInstance, enabled: schema.users.alertsEnabled })
+          .from(schema.users).where(eq(schema.users.discordId, u.discordId)).get();
+        let mutedBeforeSend = false;
+        const maySend = () => {
+          const park = currentPark();
+          if (park?.instance !== message.parkInstance) return false;
+          if (!park.enabled) mutedBeforeSend = true;
+          return park.enabled;
+        };
+        const outcome = await sendCareDm(sender, u.discordId, { ...payload, nonce, enforceNonce: true }, maySend);
+        if (currentPark()?.instance === message.parkInstance) {
+          finishCareDm(ctx, u.discordId, reserved, now, mutedBeforeSend ? 'muted' : outcome);
+        }
 
         // Throttle only AFTER the send is fully recorded, never before the first send and
         // never for a skipped user (the `continue`s above never reach this line). This

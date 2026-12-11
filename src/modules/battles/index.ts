@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import { SlashCommandBuilder, MessageFlags, ActionRowBuilder, ButtonBuilder, ButtonStyle,
   type ChatInputCommandInteraction, type ButtonInteraction } from 'discord.js';
 import { eq } from 'drizzle-orm';
@@ -20,14 +21,10 @@ import { matches, respondRanked, emptyRow, type AcEntry } from '../../core/autoc
 // In-process cinematic state (standing single-bot-instance-per-token rule).
 // A restart mid-broadcast costs animation frames only: all game state commits
 // inside runFight before the first Discord edit.
-let presentationSeq = 0;
-// userId is stored on the record, not just baked into the clicked button's
-// customId: the pid counter resets on a restart, so a stale button from a
-// frozen pre-restart message can carry a live-looking pid that now belongs
-// to a different user's fresh fight. Trusting the customId's owner segment
-// alone would let that stale click hijack (and leak) someone else's outcome.
+// Each Skip control names one randomly identified presentation across bot restarts.
 interface Presentation {
   userId: string;
+  isCurrentPark: () => boolean;
   final: FramePayload;
   skipped: boolean;
   // Tail of the serialized edit queue for this presentation's message — see queueEdit.
@@ -49,13 +46,24 @@ const presentations = new Map<string, Presentation>();
 // The queue is per presentation and the lock is free during ctx.sleep, so in the
 // common case (Skip clicked between frames) the button still answers immediately.
 function queueEdit(entry: Presentation, guard: () => boolean, send: () => Promise<unknown>): Promise<void> {
-  const run = entry.lock.then(() => (guard() ? send() : undefined));
+  const run = entry.lock.then(() => (entry.isCurrentPark() && guard() ? send() : undefined));
   entry.lock = run.catch(() => {});   // a failed edit must not wedge the queue
   return run.then(() => {});          // ...but the caller still sees the rejection
 }
 // The again button's customId carries only the stageId; the squad is remembered
 // here. Empty after a restart -> the button degrades to an ephemeral nudge.
-const lastSquads = new Map<string, number[]>();
+const lastSquads = new Map<string, { park: string | null; dinos: number[] }>();
+const parkKey = (ctx: Ctx, id: string) => ctx.db.select({ key: schema.users.parkInstance }).from(schema.users)
+  .where(eq(schema.users.discordId, id)).get()?.key;
+
+export function forgetBattleSquads(userId: string): void {
+  for (const [pid, entry] of presentations) {
+    if (entry.userId === userId) { entry.skipped = true; presentations.delete(pid); }
+  }
+  for (const key of lastSquads.keys()) {
+    if (key.startsWith(userId + ':')) lastSquads.delete(key);
+  }
+}
 
 // entry.final (the F4 payload) has two possible send sites: presentFight's own
 // closing editReply below, and — if a Skip lands in the narrow window while
@@ -76,23 +84,25 @@ function skipRow(userId: string, presentationId: string) {
     new ButtonBuilder().setCustomId(`battle:skip:${userId}:${presentationId}`)
       .setLabel('⏭️ Skip').setStyle(ButtonStyle.Secondary));
 }
-function againRow(userId: string, stageId: string) {
+const battleCardKey = (park: string | null) => park?.replaceAll('-', '').slice(0, 24) ?? '';
+
+function againRow(userId: string, stageId: string, park: string | null) {
   return new ActionRowBuilder<ButtonBuilder>().addComponents(
-    new ButtonBuilder().setCustomId(`battle:again:${userId}:${stageId}`)
+    new ButtonBuilder().setCustomId(`battle:again:${userId}:${stageId}${park ? ':' + battleCardKey(park) : ''}`)
       .setLabel('⚔️ Fight again').setStyle(ButtonStyle.Primary));
 }
 
 async function presentFight(ctx: Ctx, i: ChatInputCommandInteraction | ButtonInteraction,
-    userId: string, outcome: FightOutcome): Promise<void> {
-  const pid = String(++presentationSeq);
+    userId: string, outcome: FightOutcome, park: string | null): Promise<void> {
+  const pid = randomUUID();
   try {
     // fightFrames can throw on a data inconsistency (unknown stage/species/food
     // id) — by commit-before-present design runFight already committed every
     // reward before we ever got here, so a throw anywhere in this block is a
     // presentation-layer failure only, never a reason to imply nothing happened.
     const frames = fightFrames(outcome, () => skipRow(userId, pid), userId);
-    frames[3].components.push(againRow(userId, outcome.stageId));
-    const entry: Presentation = { userId, final: frames[3], skipped: false, lock: Promise.resolve() };
+    frames[3].components.push(againRow(userId, outcome.stageId, park));
+    const entry: Presentation = { userId, isCurrentPark: () => parkKey(ctx, userId) === park, final: frames[3], skipped: false, lock: Promise.resolve() };
     presentations.set(pid, entry);
     const unskipped = () => !entry.skipped;
     for (const idx of [0, 1, 2] as const) {
@@ -156,9 +166,11 @@ export const battlesModule: ModuleManifest = {
           if (e instanceof InsufficientFundsError) { await i.reply({ content: 'Not enough resources for that fight.', flags: MessageFlags.Ephemeral }); return; }
           throw e;
         }
-        lastSquads.set(`${i.user.id}:${stageId}`, outcome.squad.map((m) => m.dinoId));
+        const park = parkKey(ctx, i.user.id);
+        if (park === undefined) { await i.reply({ content: 'This park is no longer available.', flags: MessageFlags.Ephemeral }); return; }
+        lastSquads.set(`${i.user.id}:${stageId}`, { park, dinos: outcome.squad.map((m) => m.dinoId) });
         await i.deferReply();
-        await presentFight(ctx, i, i.user.id, outcome);
+        await presentFight(ctx, i, i.user.id, outcome, park);
       },
       async autocomplete(ctx, i) {
         if (i.options.getSubcommand() !== 'fight') { await i.respond([]); return; }
@@ -217,15 +229,12 @@ export const battlesModule: ModuleManifest = {
   ],
   components: [
     { prefix: 'battle', async execute(ctx, i) {
-        const [, action, ownerId, arg] = i.customId.split(':');
+        const [, action, ownerId, arg, cardKey = ''] = i.customId.split(':');
         if (i.user.id !== ownerId) { await i.reply({ content: 'Not your battle.', flags: MessageFlags.Ephemeral }); return; }
         if (action === 'skip') {
           const entry = presentations.get(arg);
-          // Belt and braces: the customId owner check above only proves the
-          // clicker owns the id baked into THIS button. A stale button (pid
-          // reused after a restart) can carry someone else's live pid, so the
-          // record's own stored owner is the authority, not the customId.
-          if (!entry || entry.userId !== i.user.id) { await i.deferUpdate(); return; }
+          // Check the live presentation's owner and park as well as the button owner.
+          if (!entry || entry.userId !== i.user.id || !entry.isCurrentPark()) { await i.deferUpdate(); return; }
           entry.skipped = true;
           // Guard is always-true: this update is also the button's acknowledgement,
           // so it must be sent even if the loop already reached F4 (the second send
@@ -233,17 +242,17 @@ export const battlesModule: ModuleManifest = {
           await queueEdit(entry, () => true, () => i.update(finalPayload(entry)));
         } else if (action === 'again') {
           const squad = lastSquads.get(`${i.user.id}:${arg}`);
-          if (!squad) { await i.reply({ content: 'That battle expired — start a new one with /battle fight.', flags: MessageFlags.Ephemeral }); return; }
+          if (!squad || cardKey !== battleCardKey(squad.park) || parkKey(ctx, i.user.id) !== squad.park) { await i.reply({ content: 'That battle expired — start a new one with /battle fight.', flags: MessageFlags.Ephemeral }); return; }
           let outcome: FightOutcome;
           try {
-            outcome = runFight(ctx, i.user.id, arg, squad);   // full pipeline incl. energy check
+            outcome = runFight(ctx, i.user.id, arg, squad.dinos);   // full pipeline incl. energy check
           } catch (e) {
             if (e instanceof BattleError) { await i.reply({ content: e.message, flags: MessageFlags.Ephemeral }); return; }
             if (e instanceof InsufficientFundsError) { await i.reply({ content: 'Not enough resources for that fight.', flags: MessageFlags.Ephemeral }); return; }
             throw e;
           }
           await i.deferUpdate();
-          await presentFight(ctx, i, i.user.id, outcome);
+          await presentFight(ctx, i, i.user.id, outcome, squad.park);
         } else if (action === 'chapter') {
           const cv = chaptersView(ctx, i.user.id);
           if (!cv) { await i.reply({ content: 'Run /battle chapters first.', flags: MessageFlags.Ephemeral }); return; }
