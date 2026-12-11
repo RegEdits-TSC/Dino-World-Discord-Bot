@@ -38,6 +38,25 @@ describe('shop', () => {
     expect(bal().cash).toBe(200_500 - 600);
     expect(() => buyFood(ctx, 'u1', 'pizza', 1)).toThrow(ShopError);
   });
+  it('rolls back the food order if purchase progress fails, then allows a fresh purchase', () => {
+    const state = () => ({
+      cash: bal().cash,
+      food: ctx.economy.getFoodInventory('u1'),
+      ledger: ctx.db.select().from(schema.txLog).all(),
+      stats: ctx.db.select().from(schema.userStats).all(),
+    });
+    const before = state();
+    ctx.db.$client.exec("CREATE TRIGGER fail_food_progress BEFORE INSERT ON user_stats WHEN NEW.stat = 'shop_purchases' BEGIN SELECT RAISE(ABORT, 'fixture'); END;");
+    expect(() => buyFood(ctx, 'u1', 'ferns', 2)).toThrow();
+    expect(state()).toEqual(before);
+
+    ctx.db.$client.exec('DROP TRIGGER fail_food_progress');
+    const { total } = buyFood(ctx, 'u1', 'ferns', 2);
+    const after = state();
+    expect(after.cash).toBe(before.cash - total);
+    expect(after.food.ferns).toBe((before.food.ferns ?? 0) + 2);
+    expect(after.stats).toContainEqual(expect.objectContaining({ stat: 'shop_purchases', value: 1 }));
+  });
   it('buyEgg rejects mythic', () => {
     expect(() => buyEgg(ctx, 'u1', 'mythic')).toThrow(ShopError);
   });
