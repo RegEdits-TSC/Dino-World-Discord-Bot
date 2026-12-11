@@ -154,7 +154,7 @@ export const shopModule: ModuleManifest = {
             const { food, total, receiptId, replay } = buyFood(ctx, i.user.id, i.options.getString('item', true), units, i.id);
             const notice = replay
               ? 'This food order was already processed. You can check your latest purchase with `/shop receipt`.'
-              : `Food order #${receiptId} was recorded. Check your park and balance, or open \`/shop receipt\` for the original charge.`;
+              : `Food order #${receiptId} was recorded for ${total.toLocaleString()} cash. Check your park and balance, or open \`/shop receipt\` for your latest purchase.`;
             await deliverReceipt(i, notice, async () => {
               if (replay) {
                 await i.reply({ content: notice, flags: MessageFlags.Ephemeral });
