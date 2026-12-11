@@ -4,6 +4,7 @@ import { eq } from 'drizzle-orm';
 import type { ModuleManifest } from '../../core/modules.js';
 import type { TradeSide } from '../../core/db/schema.js';
 import { schema } from '../../core/db/index.js';
+import { InteractionFailure } from '../../core/logger.js';
 import { getOrCreateUser } from '../park/service.js';
 import { createTrade, acceptTrade, declineTrade, cancelTrade, expireStale, listTrades, TradeError } from './service.js';
 import { parseIdList } from './validate.js';
@@ -93,6 +94,7 @@ export const tradingModule: ModuleManifest = {
         getOrCreateUser(ctx, i.user.id, i.user.displayName);
         expireStale(ctx, i.user.id);
         const sub = i.options.getSubcommand();
+        let committed = false;
         try {
           if (sub === 'offer') {
             const target = i.options.getUser('user', true);
@@ -115,6 +117,7 @@ export const tradingModule: ModuleManifest = {
               foods: sideFoods(i.options.getString('want-food'), i.options.getInteger('want-food-qty')),
             };
             const t = createTrade(ctx, i.user.id, target.id, offer, request);
+            committed = true;
             const offerEmbed = new EmbedBuilder().setColor(0x5865F2)
               .setTitle(`🤝 Trade #${t.id} sent`)
               .setDescription([
@@ -128,12 +131,13 @@ export const tradingModule: ModuleManifest = {
             await Promise.all([
               i.reply({ ...offerPayload, flags: MessageFlags.Ephemeral }),
               ctx.notify(target.id, null,
-              `📨 Trade #${t.id} from **${i.user.displayName}** — they give ${summarize(offer, emojiTag)}, they want ${summarize(request, emojiTag)}. Run \`/trade accept id:${t.id}\`.`),
+                `📨 Trade #${t.id} from **${i.user.displayName}** — they give ${summarize(offer, emojiTag)}, they want ${summarize(request, emojiTag)}. Run \`/trade accept id:${t.id}\`.`),
             ]);
           } else if (sub === 'list') {
             await i.reply({ ...tradeListPayload(ctx, i.user.id, 1), flags: MessageFlags.Ephemeral });
           } else if (sub === 'accept') {
             const t = acceptTrade(ctx, i.user.id, i.options.getInteger('id', true));
+            committed = true;
             const acceptEmbed = new EmbedBuilder().setColor(0x2ecc71)
               .setTitle(`✅ Trade #${t.id} completed!`)
               .setDescription('Everything has changed hands — check `/dino list`, `/eggs`, or `/park view`.');
@@ -146,12 +150,14 @@ export const tradingModule: ModuleManifest = {
           } else if (sub === 'decline') {
             const declineId = i.options.getInteger('id', true);
             const senderId = declineTrade(ctx, i.user.id, declineId);
+            committed = true;
             await Promise.all([
               i.reply({ content: '❌ Trade declined.', flags: MessageFlags.Ephemeral }),
               ctx.notify(senderId, null, `❌ Your trade #${declineId} was declined.`),
             ]);
           } else {
             cancelTrade(ctx, i.user.id, i.options.getInteger('id', true));
+            committed = true;
             await i.reply({ content: '🚫 Trade cancelled.', flags: MessageFlags.Ephemeral });
           }
         } catch (e) {
@@ -175,7 +181,10 @@ export const tradingModule: ModuleManifest = {
               flags: MessageFlags.Ephemeral,
             });
           }
-          else throw e;
+          else {
+            const operation = ['offer', 'accept', 'decline', 'cancel', 'list'].includes(sub) ? `trade.${sub}` : 'trade';
+            throw new InteractionFailure(operation, committed ? 'confirmation' : 'execute', e);
+          }
         }
       },
       async autocomplete(ctx, i) {

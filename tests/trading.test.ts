@@ -363,8 +363,12 @@ describe('trade notifications', () => {
     const options: Record<string, string | number> = sub === 'offer' ? { user: 'b', 'give-cash': 1 }
       : { id: createTrade(ctx, 'a', 'b', { ...empty, cash: 1 }, empty).id };
     const i = fakeCommand({ name: 'trade', sub, user: sub === 'offer' ? 'a' : 'b', guild: 'g', options });
+    const log = vi.spyOn(logger, 'error');
     Object.assign(i.asInteraction(), { reply: async () => { throw new Error('synthetic reply failure'); } });
-    await routeInteraction(ctx, testRegistry, i.asInteraction());
+    try {
+      await routeInteraction(ctx, testRegistry, i.asInteraction());
+      expect(log).toHaveBeenCalledWith({ operation: `trade.${sub}`, stage: 'confirmation' }, 'interaction handling failed');
+    } finally { log.mockRestore(); }
     expect(ctx.notifications).toHaveLength(1);
     expect(ctx.notifications[0]).toMatchObject({ userId: sub === 'offer' ? 'b' : 'a', originGuildId: null });
     expect(ctx.db.select().from(schema.trades).all().map(row => row.status)).toEqual([
@@ -382,7 +386,7 @@ describe('trade notifications', () => {
       Object.assign(list.asInteraction(), { reply: async () => { throw failure; } });
       await routeInteraction(ctx, testRegistry, list.asInteraction());
       expect(warn).toHaveBeenCalledWith({ status: 403, code: 50007 }, 'notify DM failed');
-      expect(error).toHaveBeenCalledWith({ status: 403, code: 50007 }, 'interaction handling failed');
+      expect(error).toHaveBeenCalledWith({ operation: 'trade.list', stage: 'execute', status: 403, code: 50007 }, 'interaction handling failed');
     } finally { warn.mockRestore(); error.mockRestore(); }
   });
   it('accept pings the offerer', async () => {

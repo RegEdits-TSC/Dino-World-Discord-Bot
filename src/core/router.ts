@@ -4,7 +4,7 @@ import { eq } from 'drizzle-orm';
 import type { Ctx } from './context.js';
 import type { ModuleRegistry } from './modules.js';
 import { schema } from './db/index.js';
-import { deliveryErrorFields, logger } from './logger.js';
+import { deliveryErrorFields, InteractionFailure, logger } from './logger.js';
 import { clickedIdIsOnMessage, submittedValuesAreOnMessage } from './components.js';
 
 function touchPresence(ctx: Ctx, userId: string, displayName: string, guildId: string | null): void {
@@ -165,7 +165,10 @@ export async function routeInteraction(
     }
   } catch (err) {
     const i = interaction as ChatInputCommandInteraction | ButtonInteraction | StringSelectMenuInteraction;
-    const payload: InteractionReplyOptions = { content: 'Something went wrong. Check your park and balance before trying again.', flags: MessageFlags.Ephemeral };
+    const content = err instanceof InteractionFailure && err.stage === 'confirmation'
+      ? 'Your action was saved, but Discord could not confirm it. Check /trade list for pending offers.'
+      : 'Something went wrong. Check your park and balance before trying again.';
+    const payload: InteractionReplyOptions = { content, flags: MessageFlags.Ephemeral };
     if (i.deferred || i.replied) await i.followUp(payload).catch(() => {});
     else await i.reply(payload).catch(() => {});
     logger.error(deliveryErrorFields(err), 'interaction handling failed');
