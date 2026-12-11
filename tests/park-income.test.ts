@@ -129,10 +129,10 @@ describe('earned park cash', () => {
     expect(pendingIncome(ctx, player)).toBeGreaterThan(before);
   });
 
-  it('retains a full earning window when a dormant park restarts during a backward clock adjustment', () => {
+  it.each([6, 10])('retains the full dormant restart window after a clock rollback to hour %i', hour => {
     const { ctx, lot, dino, user } = park(false);
     ctx.db.update(schema.users).set({ incomeSettledAt: 24 * HOUR, pendingParkCash: 0.75 }).run();
-    ctx.setNow(10 * HOUR);
+    ctx.setNow(hour * HOUR);
     assignDino(ctx, player, dino.id, lot.id);
     expect(user()).toMatchObject({ incomeWindowStart: 24 * HOUR, incomeSettledAt: 24 * HOUR, pendingParkCash: 0.75 });
     ctx.setNow(24 * HOUR);

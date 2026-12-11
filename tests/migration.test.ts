@@ -941,9 +941,9 @@ describe('0024 pending park income cutover', () => {
       expect(collectIncome(ctx, 'b').amount).toBe(0);
       expect(pending()).toMatchObject([{ cash: 385, pending_park_cash: 0 }, { cash: 88, pending_park_cash: 0 }]);
       expect(db.select().from(schema.txLog).all()).toMatchObject([{ userId: 'a', cashDelta: 330, reason: 'collect' }]);
-      expect(db.select().from(schema.userStats).all()).toEqual(expect.arrayContaining([
-        { userId: 'a', stat: 'income_collections', value: 1 }, { userId: 'a', stat: 'income_collected', value: 330 },
-      ]));
+      expect(db.select().from(schema.userStats).orderBy(schema.userStats.stat).all()).toEqual([
+        { userId: 'a', stat: 'income_collected', value: 330 }, { userId: 'a', stat: 'income_collections', value: 1 },
+      ]);
     } finally {
       sqlite.close();
       rmSync(scratch, { recursive: true, force: true });

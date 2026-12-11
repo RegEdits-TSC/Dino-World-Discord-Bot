@@ -35,6 +35,10 @@ export function pendingIncome(ctx: Ctx, userId: string): number {
   return collectibleIncome(toClockDinos(ctx, userId), ctx.now());
 }
 
+function settlementTime(park: IncomePark, now: number): number {
+  return Math.max(now, park.user.incomeSettledAt ?? park.user.lastCollectAt);
+}
+
 function earningNow(park: IncomePark, now: number): boolean {
   return incomeBetween(park.clockDinos, facilityBonusPct(park.lots), now, now + 1) > 0;
 }
@@ -48,20 +52,21 @@ export function withIncomeChange<T>(ctx: Ctx, owners: string[], change: (now: nu
       const park = toClockDinos(ctx, id);
       if (!park.user) continue; // The action reports its normal ownership or missing-park error.
       const pending = unsettledCash(park, now);
-      if (wholeCash(pending) === 0 && now >= incomeCapAt(park.user, park.lots)) {
-        cappedWithoutCash.push({ id, productive: earningNow(park, now) });
+      const start = settlementTime(park, now);
+      if (wholeCash(pending) === 0 && start >= incomeCapAt(park.user, park.lots)) {
+        cappedWithoutCash.push({ id, productive: earningNow(park, start) });
       }
       ctx.db.update(schema.users).set({
         pendingParkCash: pending,
-        incomeSettledAt: Math.max(now, park.user.incomeSettledAt ?? park.user.lastCollectAt),
+        incomeSettledAt: start,
       }).where(eq(schema.users.discordId, id)).run();
     }
     const result = change(now);
     for (const { id, productive } of cappedWithoutCash) {
       const updated = toClockDinos(ctx, id);
-      const capReopened = incomeCapAt(updated.user, updated.lots) > now;
-      if ((!productive || capReopened) && earningNow(updated, now)) {
-        const start = Math.max(now, updated.user.incomeSettledAt ?? now);
+      const start = settlementTime(updated, now);
+      const capReopened = incomeCapAt(updated.user, updated.lots) > start;
+      if ((!productive || capReopened) && earningNow(updated, start)) {
         ctx.db.update(schema.users).set({ incomeWindowStart: start }).where(eq(schema.users.discordId, id)).run();
       }
     }
@@ -77,7 +82,7 @@ export function collectIncome(ctx: Ctx, userId: string): { amount: number } {
     const amount = wholeCash(pending);
     if (amount > 0) {
       ctx.economy.apply(userId, { cash: amount }, 'collect', now);
-      const start = Math.max(now, park.user.incomeSettledAt ?? park.user.lastCollectAt);
+      const start = settlementTime(park, now);
       ctx.db.update(schema.users).set({
         lastCollectAt: now, incomeWindowStart: start > now ? start : null, incomeSettledAt: start,
         pendingParkCash: Math.max(0, pending - amount),
