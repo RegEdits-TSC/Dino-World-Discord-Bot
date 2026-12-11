@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeEach } from 'vitest';
+import { describe, it, expect, beforeEach, vi } from 'vitest';
 import { makeCtx, fakeButton, replyText } from './harness.js';
 import { getOrCreateUser } from '../src/modules/park/service.js';
 import { createTrade, acceptTrade, TradeError } from '../src/modules/trading/service.js';
@@ -231,8 +231,13 @@ describe('acceptTrade', () => {
     track(ctx, 'b', 'eggs_hatched', 75);
     track(ctx, 'b', 'breedings_claimed', 12);
     const t = createTrade(ctx, 'a', 'b', { ...empty, cash: 1 }, empty);
-    acceptTrade(ctx, 'b', t.id);
-    ctx.setNow(SEASON_DAYS * DAY_MS);
+    const acceptedAt = SEASON_DAYS * DAY_MS - 1;
+    expect(seasonView(ctx, 'b')?.points).toBe(785);
+    expect(seasonBadges(ctx, 'b').count).toBe(0);
+    vi.spyOn(ctx, 'now').mockReturnValueOnce(acceptedAt).mockReturnValue(acceptedAt + 1);
+    expect(acceptTrade(ctx, 'b', t.id).resolvedAt).toBe(acceptedAt);
+    expect(ctx.db.select().from(schema.seasonProgress).where(eq(schema.seasonProgress.userId, 'b')).get())
+      .toMatchObject({ badgeAt: acceptedAt, seasonIndex: 0 });
     const command = fakeCommand({ user: 'b', name: 'trade', sub: 'accept' }).asChatInput();
     await dailyRouterHooks.postDispatch!(ctx, command, { command: 'trade' });
     expect(seasonBadges(ctx, 'b')).toEqual({ count: 1, latest: 0 });
