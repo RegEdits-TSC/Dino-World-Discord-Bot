@@ -152,10 +152,12 @@ export const shopModule: ModuleManifest = {
             const units = i.options.getInteger('units', true);
             if (!i.id) throw new ShopError('Could not identify this order. Open a fresh food command.');
             const { food, total, receiptId, replay } = buyFood(ctx, i.user.id, i.options.getString('item', true), units, i.id);
-            const notice = `Food order #${receiptId} was recorded. Check \`/shop receipt\` before placing another order.`;
+            const notice = replay
+              ? 'This food order was already processed. You can check your latest purchase with `/shop receipt`.'
+              : `Food order #${receiptId} was recorded. Check \`/shop receipt\` before placing another order.`;
             await deliverReceipt(i, notice, async () => {
               if (replay) {
-                await i.reply({ content: `This order was already processed. ${notice}`, flags: MessageFlags.Ephemeral });
+                await i.reply({ content: notice, flags: MessageFlags.Ephemeral });
                 return;
               }
               const foodEmbed = new EmbedBuilder().setColor(0x3ba55c)

@@ -47,13 +47,13 @@ describe('shop', () => {
     });
     const before = state();
     ctx.db.$client.exec("CREATE TRIGGER fail_food_progress BEFORE INSERT ON user_stats WHEN NEW.stat = 'shop_purchases' BEGIN SELECT RAISE(ABORT, 'fixture'); END;");
-    expect(() => buyFood(ctx, 'u1', 'ferns', 2)).toThrow(/fixture/);
+    expect(() => buyFood(ctx, 'u1', 'ferns', 2, 'retry-order')).toThrow(/fixture/);
     expect(state()).toEqual(before);
 
     ctx.db.$client.exec('DROP TRIGGER fail_food_progress');
     const boughtAt = DAY - 1;
     vi.spyOn(ctx, 'now').mockReturnValueOnce(boughtAt).mockReturnValue(DAY);
-    const { total } = buyFood(ctx, 'u1', 'ferns', 2);
+    const { total } = buyFood(ctx, 'u1', 'ferns', 2, 'retry-order');
     expect(total).toBe(2 * foodPriceAt(FOODS.ferns, boughtAt));
     const after = state();
     expect(after.cash).toBe(before.cash - total);
@@ -62,7 +62,7 @@ describe('shop', () => {
     const receipt = { userId: 'u1', reason: 'shop-food:ferns:2', createdAt: boughtAt };
     expect(rows).toHaveLength(2);
     expect(rows).toEqual(expect.arrayContaining([
-      expect.objectContaining({ ...receipt, cashDelta: -total, foodId: null, foodDelta: 0 }),
+      expect.objectContaining({ ...receipt, cashDelta: -total, foodId: null, foodDelta: 0, purchaseMessageId: 'food:retry-order' }),
       expect.objectContaining({ ...receipt, cashDelta: 0, foodId: 'ferns', foodDelta: 2 }),
     ]));
     expect(after.stats).toContainEqual(expect.objectContaining({ stat: 'shop_purchases', value: 1 }));

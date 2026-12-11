@@ -54,6 +54,20 @@ describe('one-step food orders', () => {
     }
   });
 
+  it('uses a private follow-up if Discord already acknowledged the first reply', async () => {
+    const ctx = makeCtx();
+    const cmd = order('123');
+    const interaction = cmd.asChatInput();
+    vi.spyOn(interaction, 'reply').mockRejectedValueOnce(new Error('acknowledgement lost'))
+      .mockRejectedValueOnce(Object.assign(new Error('acknowledged'), { code: 40060 }));
+    const followUp = vi.spyOn(interaction, 'followUp').mockResolvedValue({} as never);
+    await routeInteraction(ctx, testRegistry, cmd.asInteraction());
+    expect(followUp).toHaveBeenCalledExactlyOnceWith({
+      content: expect.stringContaining('/shop receipt'), flags: MessageFlags.Ephemeral,
+    });
+    expect(readStat(ctx, 'buyer', 'shop_purchases')).toBe(1);
+  });
+
   it('keeps lookup private, reads legacy purchases, and respects resets and refunds', async () => {
     const ctx = makeCtx();
     const unseen = fakeCommand({ name: 'shop', sub: 'receipt', user: 'new' });
@@ -74,5 +88,9 @@ describe('one-step food orders', () => {
     expect(buyFood(ctx, 'buyer', 'ferns', 2, '100').replay).toBe(true);
     expect(ctx.db.select().from(schema.users).get()?.cash).toBe(500);
     expect(lastFoodReceipt(ctx, 'buyer')).toBeNull();
+    const replay = order('100');
+    await routeInteraction(ctx, testRegistry, replay.asInteraction());
+    expect(replay.replies[0]).toMatchObject({ flags: MessageFlags.Ephemeral, content: expect.stringContaining('already processed') });
+    expect(replay.replies[0]).not.toMatchObject({ content: expect.stringContaining(`#${receiptId}`) });
   });
 });
