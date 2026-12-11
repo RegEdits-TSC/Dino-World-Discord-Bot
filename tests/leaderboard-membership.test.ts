@@ -59,6 +59,7 @@ describe('server leaderboard consent', () => {
         content: 'You’ve left this server’s rankings. Your park can still appear on global leaderboards.',
         flags: MessageFlags.Ephemeral,
       });
+      expect(ranked('A')).toEqual([]);
       await click(leave, 'A');
       expect(ranked('A')).toEqual([]);
       expect(ranked('B')).toEqual([user]);
