@@ -217,6 +217,8 @@ export const txLog = sqliteTable('tx_log', {
   // become the largest table in the schema — pays essentially nothing, while the
   // double-reversal guard stays logarithmic. Same shape as timers_due.
 }, (t) => [
+  // SQLite orders matching entries by rowid (the ledger ID) inside this index.
+  index('tx_log_user').on(t.userId),
   index('tx_log_reverses').on(t.reversesId).where(sql`${t.reversesId} is not null`),
   uniqueIndex('tx_log_purchase_message').on(t.purchaseMessageId).where(sql`${t.purchaseMessageId} is not null`),
 ]);
