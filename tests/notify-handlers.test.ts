@@ -1,3 +1,4 @@
+import { eq } from 'drizzle-orm';
 import { describe, it, expect } from 'vitest';
 import { EmbedBuilder } from 'discord.js';
 import { makeCtx } from './harness.js';
@@ -119,6 +120,20 @@ describe('notification handler buttons', () => {
     expect(fileNames(dms[0])).toContain('gene_lab-v2.webp');
   });
 
+  it('skips return notices addressed to another owner or already claimed at time zero', async () => {
+    const ctx = makeCtx();
+    ctx.db.insert(schema.users).values({ discordId: 'u1', lastCollectAt: 0, createdAt: 0 }).run();
+    const exp = ctx.db.insert(schema.expeditions).values({
+      userId: 'u1', siteId: 'coastal_dig', departedAt: 0, returnsAt: 0,
+    }).returning().get();
+    const { sender, dms } = capture();
+    const handle = expeditionReturnHandler(sender, ctx);
+    await handle({ userId: 'other', refId: exp.id, originGuildId: null });
+    ctx.db.update(schema.expeditions).set({ claimedAt: 0 }).where(eq(schema.expeditions.id, exp.id)).run();
+    await handle({ userId: 'u1', refId: exp.id, originGuildId: null });
+    expect(dms).toEqual([]);
+  });
+
   it('the expedition-return notification carries a Claim button', async () => {
     const ctx = makeCtx();
     ctx.db.insert(schema.users).values({ discordId: 'u1', lastCollectAt: 0, createdAt: 0 }).run();
@@ -127,7 +142,7 @@ describe('notification handler buttons', () => {
     }).returning().get();
     const { dms, sender } = capture();
     await expeditionReturnHandler(sender, ctx)({ userId: 'u1', refId: exp.id, originGuildId: null });
-    expect(customIds(dms[0])).toEqual(['exp:claim:u1']);
+    expect(customIds(dms[0])).toEqual([`exp:claim:u1:${exp.id}`]);
   });
 
   it('the expedition-return notification\'s banner is seeded on the addressee, not fixed to the base face', async () => {

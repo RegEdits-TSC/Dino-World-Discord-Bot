@@ -101,35 +101,39 @@ export function startExpedition(ctx: Ctx, userId: string, siteId: string, guildI
     return exp;
   });
 }
-export function claimExpedition(ctx: Ctx, userId: string): { loot: Loot; site: SiteDef; egg: Egg } {
-  const exp = activeExpedition(ctx, userId);
-  if (!exp) throw new ExpeditionError('You have no expedition to claim.');
-  if (exp.returnsAt > ctx.now()) throw new ExpeditionError('Your expedition has not returned yet.');
-  const site = EXPEDITION_SITES[exp.siteId];
-  // Loot is priced at CLAIM time, unlike duration/fee — the payout has not
-  // happened yet, so there is nothing to retroactively move.
-  const mods = eventMods(ctx.now());
-  // shiftOdds is a pure array transform consuming zero rng: the draw order
-  // below (eggRarity -> lootDiet -> bonusCash -> bonusFood) stays fixed, so
-  // seeded fixtures in tests/expeditions.test.ts are unaffected on a calm day.
-  const eggRarity = rollRarityFromOdds(shiftOdds(site.eggOdds, mods.expeditionOddsShift), ctx.rng);
-  const lootDiet = ctx.rng() < 0.5 ? 'herbivore' : 'carnivore';
-  const loot: Loot = {
-    eggRarity,
-    cash: expeditionCashFor(rollIntInclusive(site.bonusCash[0], site.bonusCash[1], ctx.rng), mods.expeditionCash),
-    food: { foodId: foodsForDiet(lootDiet)[0].id, qty: rollIntInclusive(site.bonusFood[0], site.bonusFood[1], ctx.rng) },
-  };
+export function claimExpedition(ctx: Ctx, userId: string, expectedExpeditionId?: number): { loot: Loot; site: SiteDef; egg: Egg } {
   return ctx.db.transaction(() => {
-    ctx.economy.apply(userId, { cash: loot.cash, foods: { [loot.food.foodId]: loot.food.qty } }, `expedition-loot:${exp.siteId}`, ctx.now());
+    const exp = activeExpedition(ctx, userId);
+    if (expectedExpeditionId !== undefined && exp?.id !== expectedExpeditionId) {
+      throw new ExpeditionError('This card is out of date. Use `/expedition status` to check your current dig.');
+    }
+    if (!exp) throw new ExpeditionError('You have no expedition to claim.');
+    const now = ctx.now();
+    if (exp.returnsAt > now) throw new ExpeditionError('Your expedition has not returned yet.');
+    const site = EXPEDITION_SITES[exp.siteId];
+    // Loot is priced at CLAIM time, unlike duration/fee — the payout has not
+    // happened yet, so there is nothing to retroactively move.
+    const mods = eventMods(now);
+    // shiftOdds is a pure array transform consuming zero rng: the draw order
+    // below (eggRarity -> lootDiet -> bonusCash -> bonusFood) stays fixed, so
+    // seeded fixtures in tests/expeditions.test.ts are unaffected on a calm day.
+    const eggRarity = rollRarityFromOdds(shiftOdds(site.eggOdds, mods.expeditionOddsShift), ctx.rng);
+    const lootDiet = ctx.rng() < 0.5 ? 'herbivore' : 'carnivore';
+    const loot: Loot = {
+      eggRarity,
+      cash: expeditionCashFor(rollIntInclusive(site.bonusCash[0], site.bonusCash[1], ctx.rng), mods.expeditionCash),
+      food: { foodId: foodsForDiet(lootDiet)[0].id, qty: rollIntInclusive(site.bonusFood[0], site.bonusFood[1], ctx.rng) },
+    };
+    ctx.economy.apply(userId, { cash: loot.cash, foods: { [loot.food.foodId]: loot.food.qty } }, `expedition-loot:${exp.siteId}`, now);
     // .returning().get(), not .run(): the claim reply mints an Incubate button that carries
     // this egg's id, and "re-read the newest egg" would pick the wrong row for a player who
     // already owned eggs.
     const egg = ctx.db.insert(schema.eggs).values({
-      userId, rarity: eggRarity, speciesId: null, source: 'expedition', obtainedAt: ctx.now(),
+      userId, rarity: eggRarity, speciesId: null, source: 'expedition', obtainedAt: now,
     }).returning().get();
-    ctx.db.update(schema.expeditions).set({ claimedAt: ctx.now(), loot })
+    ctx.db.update(schema.expeditions).set({ claimedAt: now, loot })
       .where(eq(schema.expeditions.id, exp.id)).run();
     track(ctx, userId, 'expeditions_claimed', 1);
     return { loot, site, egg };
-  });
+  }, { behavior: 'immediate' });
 }
