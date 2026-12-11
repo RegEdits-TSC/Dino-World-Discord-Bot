@@ -6,6 +6,7 @@ import {
   breedingReadyHandler, clientSender, deliverNotification, eggHatchHandler, expeditionReturnHandler,
   type NotifyPayload, type Sender,
 } from '../src/core/notify.js';
+import { logger } from '../src/core/logger.js';
 import { hubView } from '../src/modules/hub/service.js';
 
 function park() {
@@ -155,6 +156,20 @@ describe('Discord activity reminder transport', () => {
       expect(bodies[1]).toEqual(bodies[0]);
     } finally {
       await client.destroy();
+    }
+  });
+
+  it('logs the status of a failed private send without logging private message contents', async () => {
+    const ctx = park();
+    const warn = vi.spyOn(logger, 'warn').mockImplementation(() => {});
+    try {
+      const error = Object.assign(new Error('fixture'), { status: 403, requestBody: { content: 'private fixture' } });
+      await deliverNotification({
+        channelSend: vi.fn(), dmSend: async () => { throw error; },
+      }, ctx, 'u1', null, 'private fixture', 'activity-ready');
+      expect(warn).toHaveBeenCalledExactlyOnceWith({ status: 403, userId: 'u1' }, 'notify DM failed');
+    } finally {
+      warn.mockRestore();
     }
   });
 

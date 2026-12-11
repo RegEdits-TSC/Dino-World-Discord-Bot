@@ -52,6 +52,13 @@ function withoutArtwork(payload: NotifyPayload): NotifyPayload {
   return { content: text.filter(Boolean).join('\n'), components: payload.components, allowedMentions: { parse: [] } };
 }
 
+// SDK errors can carry the private message body and uploaded files.
+function deliveryStatus(error: unknown): number | undefined {
+  const cause = error instanceof ChannelNotSent || error instanceof DmSetupError ? error.cause : error;
+  return typeof cause === 'object' && cause !== null && 'status' in cause && typeof cause.status === 'number'
+    ? cause.status : undefined;
+}
+
 export async function deliverNotification(sender: Sender, ctx: Ctx, userId: string, originGuildId: string | null, payload: NotifyPayload, purpose?: 'activity-ready'): Promise<void> {
   try {
     if (originGuildId) {
@@ -59,9 +66,7 @@ export async function deliverNotification(sender: Sender, ctx: Ctx, userId: stri
       if (gs?.notifyChannelId) {
         try { await sender.channelSend(gs.notifyChannelId, withMention(userId, payload), purpose); return; }
         catch (error) {
-          const cause = error instanceof ChannelNotSent ? error.cause : error;
-          const status = typeof cause === 'object' && cause !== null && 'status' in cause && typeof cause.status === 'number'
-            ? cause.status : undefined;
+          const status = deliveryStatus(error);
           if (purpose === 'activity-ready' && !(error instanceof ChannelNotSent)) {
             logger.warn({ guild: originGuildId, status }, 'activity channel delivery uncertain, skipping DM');
             return;
@@ -76,7 +81,7 @@ export async function deliverNotification(sender: Sender, ctx: Ctx, userId: stri
       else await sender.dmSend(userId, payload);
       return;
     }
-    catch (e) { logger.warn({ err: e, userId }, 'notify DM failed'); }
+    catch (error) { logger.warn({ status: deliveryStatus(error), userId }, 'notify DM failed'); }
     // silent
   } catch (e) { logger.warn({ err: e, userId }, 'notify delivery failed'); }
 }
