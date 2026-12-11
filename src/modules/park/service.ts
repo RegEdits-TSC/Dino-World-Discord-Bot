@@ -42,10 +42,7 @@ export class StaleLevelError extends Error {
 export function getOrCreateUser(ctx: Ctx, userId: string, displayName: string): User {
   const existing = ctx.db.select().from(schema.users)
     .where(eq(schema.users.discordId, userId)).get();
-  if (existing) {
-    ctx.preparePlayerProgress?.(ctx, userId);
-    return existing;
-  }
+  if (existing) return existing;
   return ctx.db.transaction(() => {
     const u = ctx.db.insert(schema.users).values({
       discordId: userId, displayName, lastCollectAt: ctx.now(), createdAt: ctx.now(),

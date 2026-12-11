@@ -144,6 +144,7 @@ describe('dailyRouterHooks', () => {
     const ctx = makeCtx();
     const visit = fakeCommand({ name, sub, user: 'viewer', options: { [option]: 'missing' } });
     await routeInteraction(ctx, testRegistry, visit.asInteraction(), dailyRouterHooks);
+    expect(replyText(visit.replies[0])).toContain('That player has no park yet.');
     expect(ctx.db.select().from(schema.users).all()).toHaveLength(0);
     expect(ctx.db.select().from(schema.dailyQuests).all()).toHaveLength(0);
     expect(ctx.db.select().from(schema.seasonProgress).all()).toHaveLength(0);
@@ -174,6 +175,9 @@ describe('dailyRouterHooks', () => {
     const run = () => routeInteraction(ctx, testRegistry, fakeCommand({ name: 'shop', sub: 'food', user: 'buyer',
       options: { item: 'ferns', units: 2 } }).asInteraction(), dailyRouterHooks);
     ctx.db.$client.exec("CREATE TRIGGER fail_season BEFORE INSERT ON season_progress BEGIN SELECT RAISE(ABORT, 'fixture'); END");
+    const view = fakeCommand({ name: 'shop', sub: 'view', user: 'buyer' });
+    await routeInteraction(ctx, testRegistry, view.asInteraction(), dailyRouterHooks);
+    expect(JSON.stringify(view.replies[0])).toContain('Shop — today');
     await run();
     expect(ctx.db.select().from(schema.users).get()?.cash).toBe(user.cash);
     expect(ctx.db.select().from(schema.userStats).all()).toHaveLength(0);
