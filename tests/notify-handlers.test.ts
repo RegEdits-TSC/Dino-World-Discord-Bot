@@ -195,8 +195,9 @@ describe('clientSender', () => {
     const embed = new EmbedBuilder().setTitle('Cold snap').addFields({ name: 'Today', value: 'Feed cost changes' }).setFooter({ text: 'Tomorrow: Clear skies' });
     await clientSender(client as never).channelSend('c1', {
       embeds: [embed], files: [new AttachmentBuilder(Buffer.from('fixture'), { name: 'art.webp' })],
+      nonce: 'daily-news', enforceNonce: true,
     }, 'g1');
-    expect(sent).toEqual([{ content: 'Cold snap\nToday\nFeed cost changes\nTomorrow: Clear skies', allowedMentions: { parse: [] } }]);
+    expect(sent).toEqual([{ content: 'Cold snap\nToday\nFeed cost changes\nTomorrow: Clear skies', nonce: 'daily-news', enforceNonce: true, allowedMentions: { parse: [] } }]);
   });
   it('uses the player DM fallback for a historical destination belonging to another server', async () => {
     const ctx = makeCtx();

@@ -54,7 +54,8 @@ function withoutArtwork(payload: NotifyPayload): NotifyPayload {
   const text = [payload.content, ...(payload.embeds ?? []).flatMap(({ data }) => [
     data.title, data.description, ...(data.fields ?? []).map(field => field.name + '\n' + field.value), data.footer?.text,
   ])];
-  return { content: text.filter(Boolean).join('\n').slice(0, 2000), components: payload.components, allowedMentions: { parse: [] } };
+  return { content: text.filter(Boolean).join('\n').slice(0, 2000), components: payload.components,
+    nonce: payload.nonce, enforceNonce: payload.enforceNonce, allowedMentions: { parse: [] } };
 }
 
 // SDK errors can carry the private message body and uploaded files.

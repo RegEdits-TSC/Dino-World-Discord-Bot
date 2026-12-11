@@ -81,8 +81,8 @@ describe('the world broadcast', () => {
       guildId: id, notifyChannelId: id, worldBroadcast: true,
     }))).run();
     const s = fakeSender();
-    const sender = { ...s, channelSend: async (id: string, payload: unknown) => {
-      await s.channelSend(id, payload);
+    const sender = { ...s, channelSend: async (id: string, payload: unknown, guild: string) => {
+      await s.channelSend(id, payload, guild);
       ctx.db.update(schema.guildSettings).set({ worldBroadcast: false })
         .where(eq(schema.guildSettings.guildId, id === 'g1' ? 'g2' : 'g1')).run();
     } };
