@@ -18,12 +18,17 @@ interface PageRef { key: string; trades: number[]; duels: number[] }
 const emptyPage = (): PageRef => ({ key: '', trades: [], duels: [] });
 interface Counts { offers: number; records: number }
 
-function sharedState(ctx: Ctx, target: string, savePages: boolean) {
+function parkIdentity(ctx: Ctx, target: string) {
   const { txLog } = schema;
   const { instance } = requireExistingPark(ctx, target);
   const reset = ctx.db.select({ id: txLog.id }).from(txLog)
     .where(and(eq(txLog.userId, target), eq(txLog.reason, RESET_MARKER_REASON))).orderBy(desc(txLog.id)).limit(1).get();
-  const hash = createHash('sha256').update(JSON.stringify([instance, reset?.id ?? null]));
+  return JSON.stringify([instance, reset?.id ?? null]);
+}
+
+function sharedState(ctx: Ctx, target: string, savePages: boolean) {
+  const identity = parkIdentity(ctx, target);
+  const hash = createHash('sha256').update(identity);
   const pages: PageRef[] = [];
   let ref = emptyPage();
   let page = createHash('sha256');
@@ -54,14 +59,22 @@ function sharedState(ctx: Ctx, target: string, savePages: boolean) {
     ref.key = page.digest('hex');
     pages.push(ref);
   }
-  return { offers, records, pages, digest: hash.digest('hex') };
+  return { offers, records, pages, identity, digest: hash.digest('hex') };
+}
+
+function samePark(ctx: Ctx, p: Preview): boolean {
+  try { return parkIdentity(ctx, p.target) === p.identity; }
+  catch (err) {
+    if (err instanceof AdminError) return false;
+    throw err;
+  }
 }
 
 // Retrieve only the six rows shown. Their fingerprint also prevents paging into
 // changed records. Confirmation separately checks the entire original snapshot.
 function readPage(ctx: Ctx, p: Preview, page: number) {
   const ref = p.pages[page];
-  if (!ref) return;
+  if (!ref || !samePark(ctx, p)) return;
   const hash = createHash('sha256');
   const lines: string[] = [];
   const add = (query: string, trade: boolean, ids: number[]) => {
@@ -89,6 +102,7 @@ interface Preview extends Counts {
   expiresAt: number;
   elapsedDeadline: number;
   digest: string;
+  identity: string;
   result?: string;
 }
 
@@ -129,8 +143,7 @@ export function previewFastForward(ctx: Ctx, target: string, hours: number) {
     if (!rows) throw new AdminError('Could not read the preview. Open it again.');
     clearTimeout(previews.get(ctx.db)?.cleanup);
     preview.cleanup = setTimeout(() => {
-      preview.pages = [];
-      preview.result ??= 'Preview expired. Run /admin fast-forward again.';
+      if (previews.get(ctx.db) === preview) previews.delete(ctx.db);
     }, PREVIEW_MS);
     preview.cleanup.unref();
     previews.set(ctx.db, preview);
@@ -158,11 +171,15 @@ export async function fastForwardButton(ctx: Ctx, i: ButtonInteraction) {
   const [, , token, action] = i.customId.split(':');
   const p = previews.get(ctx.db);
   if (!p || p.token !== token) {
-    await editPreview(i, () => closed('This preview is closed. Check the park before requesting a new preview.'));
+    await editPreview(i, () => closed('This preview is closed or expired. Check the park before requesting a new preview.'));
     return;
   }
   const expired = () => ctx.now() >= p.expiresAt || performance.now() >= p.elapsedDeadline;
-  if (!p.result && expired()) p.result = 'Preview expired. Run /admin fast-forward again.';
+  if (expired()) {
+    previews.delete(ctx.db);
+    await editPreview(i, () => closed('Preview expired. Run /admin fast-forward again.'));
+    return;
+  }
   if (!p.result && action === 'cancel') p.result = 'Cancelled. The park clock stayed in place.';
   if (!p.result && action === 'apply') {
     try {
@@ -192,8 +209,12 @@ export async function fastForwardButton(ctx: Ctx, i: ButtonInteraction) {
   }
   if (p.result) {
     p.pages = [];
-    clearTimeout(p.cleanup);
   }
   const visiblePage = page;
-  await editPreview(i, () => p.result ? closed(p.result) : visiblePage!);
+  await editPreview(i, () => {
+    if (expired()) return closed('Preview expired. Run /admin fast-forward again.');
+    if (previews.get(ctx.db) !== p) return closed('This preview is closed.');
+    if (!samePark(ctx, p)) return closed('The player must open their own park and you must request a fresh preview.');
+    return p.result ? closed(p.result) : visiblePage!;
+  });
 }
