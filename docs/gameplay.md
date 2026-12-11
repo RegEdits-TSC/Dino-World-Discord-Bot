@@ -877,8 +877,8 @@ system gates on rarity.
 
 ## 12. Trading
 
-`/trade` has five subcommands: `offer`, `list`, `accept`, `decline`, and
-`cancel`. An offer names one other player and sets both sides of the deal at
+Use `/trade availability` to manage listings. Use `offer`, `list`, `accept`, `decline`, and
+`cancel` to manage offers. An offer names one other player and sets both sides of the deal at
 once — what you're giving and what you want back — in up to four
 categories per side: dinos, eggs, cash, and one stack of a single food item.
 Shards can never be part of a trade.

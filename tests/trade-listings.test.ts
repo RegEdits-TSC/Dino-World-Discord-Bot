@@ -81,9 +81,9 @@ describe('trade availability', () => {
 
   it('requires current availability on acceptance of a legacy request with no listing', () => {
     const { ctx, egg, request } = parks();
-    const trade = ctx.db.insert(schema.trades).values({ fromUser: 'a', toUser: 'b', createdAt: 0, offer: empty, request }).returning().get();
+    const trade = ctx.db.insert(schema.trades).values({ fromUser: 'a', toUser: 'b', createdAt: ctx.now(), offer: empty, request }).returning().get();
     ctx.db.delete(schema.eggs).where(eq(schema.eggs.id, egg.id)).run();
-    expect(() => acceptTrade(ctx, 'b', trade.id)).toThrow();
+    expect(() => acceptTrade(ctx, 'b', trade.id)).toThrow(`You do not own egg #${egg.id}.`);
     expect(ctx.db.select().from(schema.trades).get()?.status).toBe('pending');
   });
 });

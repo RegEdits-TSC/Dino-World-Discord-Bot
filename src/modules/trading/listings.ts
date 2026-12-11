@@ -1,4 +1,4 @@
-import { and, eq, gt, sql } from 'drizzle-orm';
+import { and, eq, gt, inArray, sql } from 'drizzle-orm';
 import type { Ctx } from '../../core/context.js';
 import { schema } from '../../core/db/index.js';
 import type { TradeSide } from '../../core/db/schema.js';
@@ -9,11 +9,13 @@ import { TradeError } from './validate.js';
 
 type View = 'give' | 'want' | 'manage';
 
-export function animals(ctx: Ctx, owner: string, kind: 'dino' | 'egg', view: View) {
-  const locks = locksFor(ctx, owner);
+export function animals(ctx: Ctx, owner: string, kind: 'dino' | 'egg', view: View,
+  ids?: number[], locks = locksFor(ctx, owner)) {
   if (kind === 'dino') {
     const d = schema.dinos;
-    return ctx.db.select().from(d).where(and(eq(d.userId, owner), view === 'want' ? eq(d.tradeListed, true) : undefined)).all()
+    return ctx.db.select().from(d).where(and(
+      eq(d.userId, owner), view === 'want' ? eq(d.tradeListed, true) : undefined, ids && inArray(d.id, ids),
+    )).all()
       .flatMap(row => {
         const species = getSpecies(row.speciesId);
         const eligible = !locks.dinos.has(row.id) && row.escapedAt === null && species.rarity !== 'mythic';
@@ -22,7 +24,9 @@ export function animals(ctx: Ctx, owner: string, kind: 'dino' | 'egg', view: Vie
       });
   }
   const e = schema.eggs;
-  return ctx.db.select().from(e).where(and(eq(e.userId, owner), view === 'want' ? eq(e.tradeListed, true) : undefined)).all()
+  return ctx.db.select().from(e).where(and(
+      eq(e.userId, owner), view === 'want' ? eq(e.tradeListed, true) : undefined, ids && inArray(e.id, ids),
+    )).all()
     .flatMap(row => {
       const eligible = !locks.eggs.has(row.id) && row.incubationStartedAt === null && row.rarity !== 'mythic';
       if (!eligible && !(view === 'manage' && row.tradeListed)) return [];
@@ -40,9 +44,10 @@ export function listedFood(ctx: Ctx, owner: string): Partial<Record<FoodId, numb
 // Called within the same writer transaction as offer creation.
 export function requireListings(ctx: Ctx, owner: string, side: TradeSide): void {
   const unavailable = () => new TradeError('A requested item or quantity is unavailable for trade.');
+  const locks = side.dinoIds.length || side.eggIds.length ? locksFor(ctx, owner) : undefined;
   for (const [kind, ids] of [['dino', side.dinoIds], ['egg', side.eggIds]] as const) {
     if (!ids.length) continue;
-    const available = new Set(animals(ctx, owner, kind, 'want').map(a => a.id));
+    const available = new Set(animals(ctx, owner, kind, 'want', ids, locks).map(a => a.id));
     if (ids.some(id => !available.has(id))) throw unavailable();
   }
   if (Object.keys(side.foods).length) {
@@ -69,7 +74,7 @@ export function setAvailability(ctx: Ctx, owner: string, item: string, amount: n
     if ((kind !== 'dino' && kind !== 'egg') || !/^\d+$/.test(raw)) throw new TradeError('Choose one of your items.');
     if (amount > 1) throw new TradeError('Use 1 to list this item or 0 to withdraw it.');
     const id = Number(raw);
-    const row = animals(ctx, owner, kind, 'manage').find(a => a.id === id);
+    const row = animals(ctx, owner, kind, 'manage', [id])[0];
     if (!row || (amount && !row.eligible)) throw new TradeError('Choose one of your eligible items.');
     const table = kind === 'dino' ? schema.dinos : schema.eggs;
     ctx.db.update(table).set({ tradeListed: amount === 1 }).where(and(eq(table.userId, owner), eq(table.id, id))).run();

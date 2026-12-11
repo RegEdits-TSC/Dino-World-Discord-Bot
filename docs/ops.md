@@ -598,6 +598,10 @@ the ruleset survives the switch.
 To re-check all of this, run the assertion script in the final task of
 `docs/superpowers/plans/2026-07-26-private-repo-setup.md`.
 
+## Trade listings after a restore or rollback
+
+Before running a version older than migration 0027, disable trading. An older version can disclose unlisted items or transfer an item with its old owner's listing still attached. After restoring a snapshot, keep trading disabled until an operator reconciles each listing with its owner's current consent. If that consent is unavailable, clear only the `dinos.trade_listed`, `eggs.trade_listed` and `food_inventory.listed_qty` values to zero in one transaction on the upgraded database. Verify all three counts of nonzero values are zero before inviting players to list again. Preserve holdings, quantities, balances and pending offers with their original deadlines. Enable trading on the version that enforces opt-in listings and sync its slash commands.
+
 ## Server rankings after a restore or rollback
 
 Starting with migration 0022, each server’s rankings require an explicit Join. Historical presence rows do not establish consent. A restored snapshot can reinstate a membership that the player withdrew during the lost interval. Keep `leaderboards` disabled until withdrawals are reconciled or membership is rebuilt from fresh consent. For a rollback to an older binary that reads historical presence, disable `leaderboards` before starting it. Previously posted Discord messages retain their content.
