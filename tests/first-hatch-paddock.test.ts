@@ -6,6 +6,7 @@ import { readStat } from '../src/core/stats.js';
 import { routeInteraction } from '../src/core/router.js';
 import { LOT_SLOT_THRESHOLDS } from '../src/data/progression.js';
 import { hatchEgg } from '../src/modules/hatchery/service.js';
+import { beginDeletion, resolveDeletion } from '../src/modules/account/service.js';
 import { adminReset } from '../src/modules/admin/service.js';
 import { getOrCreateUser } from '../src/modules/park/service.js';
 import { fakeButton, fakeCommand, fakeSelect, makeCtx, testRegistry } from './harness.js';
@@ -117,6 +118,7 @@ describe('first-hatch paddock', () => {
     for (const [id, hint] of [
       [`park:construct:player:carnivore_paddock:0:1500:${key}`, 'price changed'],
       ['park:buildyes:player:carnivore_paddock:0', 'fresh build quote'],
+      ['park:starteryes:player:carnivore_paddock:0:outdated', 'fresh build quote'],
     ]) {
       const b = fakeButton({ customId: id, user: 'player' });
       await routeInteraction(ctx, testRegistry, b.asInteraction());
@@ -124,6 +126,15 @@ describe('first-hatch paddock', () => {
     }
     expect(ctx.db.select().from(schema.users).get()?.cash).toBe(5500);
     expect(ctx.db.select().from(schema.lots).all()).toHaveLength(0);
+  });
+
+  it('can dismiss a held construction quote after deleting the park', async () => {
+    const ctx = setup();
+    expect(resolveDeletion(ctx, 'player', beginDeletion(ctx, 'player')!, true)).toBe('deleted');
+    const button = fakeButton({ customId: 'park:buildno:player', user: 'player' });
+    await routeInteraction(ctx, testRegistry, button.asInteraction());
+    expect(JSON.stringify(button.replies)).toContain('park is no longer available');
+    expect(ctx.db.select().from(schema.users).all()).toEqual([]);
   });
 
   it('rolls the entire hatch back when creating the free lot fails and retries once', () => {
