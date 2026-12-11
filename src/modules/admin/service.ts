@@ -12,12 +12,14 @@ import { InsufficientFundsError, ReversalError } from '../../core/economy.js';
 import { knownSideEffectFor, UNRECOGNISED_SIDE_EFFECT } from '../../data/tx-reasons.js';
 import { logger } from '../../core/logger.js';
 
+import { RESET_MARKER_REASON } from '../park/control-key.js';
+
 export class AdminError extends Error {}
 
 // The tx_log reason adminReset stamps on the zero-delta boundary marker it writes below.
 // Exported so the ledger (src/modules/admin/ledger.ts) derives the reset boundary from the
 // same literal rather than a second hand-typed copy that could silently drift from this one.
-export const RESET_MARKER_REASON = 'admin:reset';
+export { RESET_MARKER_REASON } from '../park/control-key.js';
 
 // Where a player's ledger was last cut by a reset — the NEWEST marker row's ID, or 0 when
 // they have never been reset. Shared with the ledger view (src/modules/admin/ledger.ts)

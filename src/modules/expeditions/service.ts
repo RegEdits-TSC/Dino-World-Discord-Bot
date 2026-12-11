@@ -8,6 +8,7 @@ import { rollRarityFromOdds, rollIntInclusive } from '../../core/rolls.js';
 import { foodsForDiet, type FoodId } from '../../data/foods.js';
 import { track } from '../../core/stats.js';
 import { RARITY_LADDER } from '../../data/breeding.js';
+import { parkControlKey } from '../park/control-key.js';
 import { eventMods } from '../../core/world.js';
 
 export class ExpeditionError extends Error {}
@@ -83,7 +84,7 @@ export function activeExpedition(ctx: Ctx, userId: string, expeditionId?: number
       expeditionId === undefined ? undefined : eq(schema.expeditions.id, expeditionId)))
     .orderBy(schema.expeditions.returnsAt, schema.expeditions.id).get();
 }
-export function startExpedition(ctx: Ctx, userId: string, siteId: string, guildId: string | null, quotedFee?: number, firstDigDuration?: number): Expedition {
+export function startExpedition(ctx: Ctx, userId: string, siteId: string, guildId: string | null, quotedFee?: number, firstDig?: { duration: number; parkKey: string }): Expedition {
   const site = EXPEDITION_SITES[siteId];
   if (!site) throw new ExpeditionError('Unknown site.');
   return ctx.db.transaction(() => {
@@ -99,8 +100,9 @@ export function startExpedition(ctx: Ctx, userId: string, siteId: string, guildI
     if (quotedFee !== undefined && fee !== quotedFee) {
       throw new ExpeditionError(`${site.name} costs ${fee.toLocaleString('en-US')} cash now, not ${quotedFee.toLocaleString('en-US')} — reopen the expedition preview for the current price.`);
     }
-    if (firstDigDuration !== undefined) {
-      if (returnsAt - now !== firstDigDuration) throw new ExpeditionError('The trip time changed. Reopen the expedition preview.');
+    if (firstDig) {
+      if (parkControlKey(ctx, userId) !== firstDig.parkKey) throw new ExpeditionError('Your park changed. Open a new expedition preview.');
+      if (returnsAt - now !== firstDig.duration) throw new ExpeditionError('The trip time changed. Reopen the expedition preview.');
       const previous = ctx.db.select({ id: schema.expeditions.id }).from(schema.expeditions)
         .where(eq(schema.expeditions.userId, userId)).limit(1).get();
       if (previous) throw new ExpeditionError('Your first dig already started. Use `/expedition status` or open a new dig.');

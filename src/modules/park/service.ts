@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import { parkControlKey } from './control-key.js';
 import { eq, and } from 'drizzle-orm';
 import { schema } from '../../core/db/index.js';
 import type { Ctx } from '../../core/context.js';
@@ -63,7 +64,7 @@ export function breedingSlots(lots: Lot[]): number {
   return levelValue(FACILITIES.gene_lab.breedingSlots, facilityLevel(lots, 'gene_lab'), 0);
 }
 
-export function buildLot(ctx: Ctx, userId: string, kind: string, options: { requireFree?: boolean } = {}): Lot {
+export function buildLot(ctx: Ctx, userId: string, kind: string, options: { requireFree?: boolean; parkKey?: string } = {}): Lot {
   // Explicit, even though Task 0a's null-prototype tables already make the old
   // `!paddock && !facility` test sound: CLAUDE.md's rule is that boundaries get
   // validation, and a reader arriving here should see why this is safe without first
@@ -81,7 +82,13 @@ export function buildLot(ctx: Ctx, userId: string, kind: string, options: { requ
     if (facility && lots.some((l) => l.kind === kind)) throw new DuplicateFacilityError(facility.name);
     const user = ctx.db.select().from(schema.users).where(eq(schema.users.discordId, userId)).get()!;
     const free = user.starterPaddock === kind;
-    if (options.requireFree && !free) throw new NoStarterPaddockError();
+    if (options.requireFree !== undefined && free !== options.requireFree) {
+      throw new NoStarterPaddockError(free ? 'Your matching paddock is now free. Open the Lots tab for a fresh quote.'
+        : 'This free paddock is no longer available.');
+    }
+    if (options.parkKey !== undefined && parkControlKey(ctx, userId) !== options.parkKey) {
+      throw new NoStarterPaddockError('Your park changed. Open the Lots tab for a fresh quote.');
+    }
     if (lots.length >= lotSlots(user.ratingHighWater)) throw new LotLimitError();
     const cost = paddock ? paddock.buildCost : facility!.buildCost;
     // Charge + insert must be atomic: EconomyService.apply commits its own transaction,
