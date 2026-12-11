@@ -233,6 +233,7 @@ export const timers = sqliteTable('timers', {
   // the tick's cost independent of the handled backlog.
 }, (t) => [index('timers_due').on(t.firesAt).where(sql`${t.handledAt} is null`)]);
 
+// Historical presence has no record of consent. New server boards use leaderboardMembers.
 export const userGuilds = sqliteTable('user_guilds', {
   userId: text('user_id').notNull(),
   guildId: text('guild_id').notNull(),
@@ -240,6 +241,11 @@ export const userGuilds = sqliteTable('user_guilds', {
   // The PK's leftmost column is user_id, so /top's server-scoped membership lookup — the one
   // guild_id-only read in the codebase — cannot use it. This is that gap, not a duplicate of it.
 }, (t) => [primaryKey({ columns: [t.userId, t.guildId] }), index('user_guilds_guild').on(t.guildId)]);
+
+export const leaderboardMembers = sqliteTable('leaderboard_members', {
+  guildId: text('guild_id').notNull(),
+  userId: text('user_id').notNull().references(() => users.discordId, { onDelete: 'cascade' }),
+}, (t) => [primaryKey({ columns: [t.guildId, t.userId] })]);
 
 export const guildSettings = sqliteTable('guild_settings', {
   guildId: text('guild_id').primaryKey(),

@@ -23,7 +23,7 @@ contract, autocomplete and settings test files that gate them.
 - A component handler's `switch` needs a `default` arm that `deferUpdate()`s: an unrecognised action that returns without acknowledging paints "This interaction failed" after 3 seconds, and a stale id from an older deploy lands there. §component-default-arm-must-acknowledge
 - A button that spends money carries the rung, page or amount it was minted for in its customId, and the handler validates it — `park:landmark:buy:<uid>` omitted the tier and charged 32x its own label across four clicks of one button. §money-button-carries-its-rung
 - Re-rendering the message on success is a second layer only, never the guard: any OTHER open message still holds a stale button. §repaint-is-second-layer-not-guard
-- `park:tour:<targetUserId>` and `top:visit:<targetUserId>` carry a TARGET rather than an owner and must never grow an ownership check — that would make Visit work only for the player already on screen. §target-segment-customids-no-owner-check
+- `park:tour:<targetUserId>` and `top:local:<guildId>:<targetUserId>` and `top:global:<targetUserId>` carry a TARGET rather than an owner and must never grow an ownership check — that would make Visit work only for the player already on screen. §target-segment-customids-no-owner-check
 - Acknowledge before rendering a park: `renderPark`'s own timeout is Discord's ENTIRE initial-response window and renders serialize process-wide, so rendering first cost the interaction to 10062 and showed "This interaction failed" with no park. §acknowledge-before-slow-render
 - Keep the existence check AHEAD of the acknowledgement at all three visiting surfaces — "That player has no park yet" is an EPHEMERAL answer and either defer would have committed it to a public message. §existence-check-before-acknowledgement
 - Every surface that hands a player a new object offers the next step as a control on that same message, and every such control is a row in the table in `tests/follow-through.test.ts` — the graph is convention, nothing structural, so that table is the only thing that catches a new surface minting an egg and forgetting to offer Incubate. §follow-through-graph-has-a-row-per-surface
@@ -184,7 +184,7 @@ stale button, which is why the tier check is what actually protects the purchase
 ## target-segment-customids-no-owner-check
 
 `park:tour:<targetUserId>`
-(`src/modules/park/index.ts`) and `top:visit:<targetUserId>`
+(`src/modules/park/index.ts`) and `top:local:<guildId>:<targetUserId>` and `top:global:<targetUserId>`
 (`src/modules/leaderboards/index.ts`) are the repo's first customIds whose id
 segment is a TARGET rather than an owner — visiting is public and read-only, so
 neither carries an ownership check and neither should ever grow one; turning either
@@ -196,7 +196,7 @@ park happens to already be on screen.
 Both of those visiting surfaces render somebody else's park behind an interaction, and
 BOTH acknowledge before they render — `park:tour` with `deferUpdate` + `editReply`
 (a tour advances ONE message rather than accumulating one per hop; `deferReply` would
-post a new one), `top:visit` with `deferReply` + `editReply` (the board it sits on must
+post a new one), the leaderboard Visit controls with `deferReply` + `editReply` (the board it sits on must
 survive the click). That ordering is not stylistic: `visitPayload` awaits `renderPark`,
 whose own `RENDER_TIMEOUT_MS` (`src/core/render/client.ts`) is 3000 — Discord's ENTIRE
 initial-response window — and renders serialize process-wide through one chain, so queue
@@ -208,7 +208,7 @@ own `catch { png = undefined }` text-only degrade can never be delivered for.
 
 The
 existence check stays AHEAD of the acknowledgement at all three surfaces (`park:tour`,
-`top:visit`, `/park view user:`), because "That player has no park yet" is an EPHEMERAL
+the leaderboard Visit controls, `/park view user:`), because "That player has no park yet" is an EPHEMERAL
 answer and either defer would have committed it to a public message.
 
 ## follow-through-graph-has-a-row-per-surface

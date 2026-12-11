@@ -26,7 +26,7 @@ import { guestsPayload } from '../src/modules/guests/embeds.js';
 import { leaderboardsModule } from '../src/modules/leaderboards/index.js';
 
 describe('routeInteraction', () => {
-  it('dispatches a command to the owning module and upserts user_guilds', async () => {
+  it('dispatches a command without recording guild membership', async () => {
     const ctx = makeCtx();
     ctx.db.insert(schema.users).values({ discordId: 'u1', lastCollectAt: 0, createdAt: 0 }).run();
     let ran = false;
@@ -38,7 +38,7 @@ describe('routeInteraction', () => {
     const i = fakeCommand({ name: 'ping', user: 'u1', guild: 'g1' });
     await routeInteraction(ctx, registry, i.asInteraction());
     expect(ran).toBe(true);
-    expect(ctx.db.select().from(schema.userGuilds).all()).toMatchObject([{ userId: 'u1', guildId: 'g1' }]);
+    expect(ctx.db.select().from(schema.userGuilds).all()).toEqual([]);
   });
 
   it('dispatches a button to the owning component', async () => {
@@ -68,7 +68,7 @@ describe('routeInteraction', () => {
     expect(payload.flags).toBe(MessageFlags.Ephemeral);
   });
 
-  it('upserts user_guilds on repeated interactions from the same user+guild (update path)', async () => {
+  it('refreshes the display name without recording membership', async () => {
     const ctx = makeCtx();
     ctx.db.insert(schema.users).values({ discordId: 'u1', lastCollectAt: 0, createdAt: 0 }).run();
     const registry = new ModuleRegistry([{
@@ -83,7 +83,7 @@ describe('routeInteraction', () => {
     await routeInteraction(ctx, registry, fakeCommand({ name: 'ping', user: 'u1', guild: 'g1' }).asInteraction());
 
     const rows = ctx.db.select().from(schema.userGuilds).all();
-    expect(rows).toMatchObject([{ userId: 'u1', guildId: 'g1', lastSeenAt: 2000 }]);
+    expect(rows).toEqual([]);
     expect(ctx.db.select().from(schema.users).all()[0].displayName).toBe('u1');
   });
 
@@ -136,14 +136,14 @@ describe('routeInteraction', () => {
     expect(fi.replies).toHaveLength(2);
     expect(replyText(fi.replies[1])).toContain('Something went wrong');
   });
-  it('unknown command is a silent no-op but presence still writes', async () => {
+  it('unknown command does not record membership', async () => {
     const ctx = makeCtx();
     ctx.db.insert(schema.users).values({ discordId: 'u1', lastCollectAt: 0, createdAt: 0 }).run();
     const reg = new ModuleRegistry([], {});
     const fi = fakeCommand({ name: 'ghost', user: 'u1', guild: 'g1' });
     await routeInteraction(ctx, reg, fi.asInteraction());
     expect(fi.replies).toHaveLength(0);
-    expect(ctx.db.select().from(schema.userGuilds).all()).toHaveLength(1);
+    expect(ctx.db.select().from(schema.userGuilds).all()).toHaveLength(0);
   });
   it('first-ever user (no users row) routes without crashing; displayName update no-ops', async () => {
     const ctx = makeCtx();
@@ -151,7 +151,7 @@ describe('routeInteraction', () => {
     const fi = fakeCommand({ name: 'ghost', user: 'new-user', guild: 'g1' });
     await routeInteraction(ctx, reg, fi.asInteraction());
     expect(ctx.db.select().from(schema.users).all()).toHaveLength(0);
-    expect(ctx.db.select().from(schema.userGuilds).all()).toHaveLength(1);
+    expect(ctx.db.select().from(schema.userGuilds).all()).toHaveLength(0);
   });
   it('unmatched button customId is a silent no-op', async () => {
     const ctx = makeCtx();
@@ -502,13 +502,13 @@ describe('router component guard', () => {
     expect(b.deferOpts).toHaveLength(0);
   });
 
-  it('still writes presence on a rejected click', async () => {
+  it('does not record guild membership on a rejected click', async () => {
     const ctx = guardCtx();
     let ran = false;
     const b = fakeButton({ customId: 'm:go', user: 'u1', guild: 'g1', componentIds: [] });
     await routeInteraction(ctx, regWith(async () => { ran = true; }), b.asInteraction());
     expect(ran).toBe(false);
-    expect(ctx.db.select().from(schema.userGuilds).all()).toMatchObject([{ userId: 'u1', guildId: 'g1' }]);
+    expect(ctx.db.select().from(schema.userGuilds).all()).toEqual([]);
     expect(b.deferOpts).toHaveLength(1);
   });
 });

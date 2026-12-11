@@ -24,9 +24,9 @@ candidate scan alone), 2 for stars (+ `battle_progress`), 2 for collection
 (+ `dinos`), 4 for legacy (+ `species_seen`, `achievement_claims`,
 `battle_progress` via `starScores`), 3 for season (+ `season_progress` scoped to the
 CURRENT `seasonIndex`, + `user_stats` for the whole board) — one more each for a
-server-scoped board, which reads `user_guilds` first to resolve `memberIds` (season
+server-scoped board, which reads `leaderboard_members` first to resolve `memberIds` (season
 server-scoped is 4; a guild with zero registered members costs exactly 1 — the
-`user_guilds` read alone, since both of `seasonScores`' reads short-circuit on an
+`leaderboard_members` read alone, since both of `seasonScores`' reads short-circuit on an
 empty `memberIds` array without touching the DB).
 
 Every one of those extra reads is
@@ -107,6 +107,12 @@ command has touched since an escape. That gap is bounded and self-correcting: it
 converges the next time anything settles the row, the same standing lag `/top`
 already accepts elsewhere on this board. Closing it with a per-candidate settle would
 turn a board render into a write path, per candidate.
+
+## Server membership
+
+A server board lists only parks whose owners chose **Join server rankings** there. **Leave server rankings** removes the caller from future boards there. Global boards use global player scores. Discord messages already posted can retain their original rankings. Server Visit buttons check current membership again at click time.
+
+Migration 0022 starts the membership table empty. Historical presence has no record of consent. On rollback, disable leaderboards before running a binary that ranks by historical presence. After a restore, reconcile withdrawals made after the snapshot before enabling the module. If withdrawals cannot be verified, keep server rankings offline pending fresh consent.
 
 ## displayname-injection-path-open
 

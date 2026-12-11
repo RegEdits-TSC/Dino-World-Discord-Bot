@@ -1,9 +1,8 @@
 import { SlashCommandBuilder, EmbedBuilder, ActionRowBuilder, ButtonBuilder, ButtonStyle, MessageFlags } from 'discord.js';
 import type { AttachmentBuilder } from 'discord.js';
-import { eq } from 'drizzle-orm';
+import { and, eq } from 'drizzle-orm';
 import type { ModuleManifest } from '../../core/modules.js';
 import { schema } from '../../core/db/index.js';
-import { getOrCreateUser } from '../park/service.js';
 import { topPlayers, playerRank, type Metric, type Scope } from './service.js';
 import { assetImage, attach } from '../../core/images.js';
 import { emojiTag } from '../../core/emojis.js';
@@ -31,13 +30,12 @@ function formatValue(metric: Metric, value: number): string {
 // Up to five Visit buttons, one per top row — discovery starts from the board you are
 // already reading. Discord allows five buttons per action row and the board shows ten.
 // Unlike pageRow these carry NO viewer id: the message is public and the path is
-// read-only, so the id segment is the TARGET park, not an owner. Worst case is 30 of
-// Discord's 100 customId characters ('top:visit:' — 10 — plus a 20-digit snowflake).
+// read-only. A local Visit also carries the guild where the player joined.
 // No setEmoji anywhere here — a tag that resolves to '' throws rather than degrading.
-function visitRow(rows: Array<{ userId: string }>) {
+function visitRow(rows: Array<{ userId: string }>, guildId: string | null) {
   return new ActionRowBuilder<ButtonBuilder>().addComponents(
     ...rows.slice(0, 5).map((r, idx) =>
-      new ButtonBuilder().setCustomId(`top:visit:${r.userId}`)
+      new ButtonBuilder().setCustomId(guildId ? `top:local:${guildId}:${r.userId}` : `top:global:${r.userId}`)
         .setLabel(`Visit #${idx + 1}`).setStyle(ButtonStyle.Secondary)),
   );
 }
@@ -60,13 +58,12 @@ export const leaderboardsModule: ModuleManifest = {
         .addStringOption((o) => o.setName('scope').setDescription('server or global')
           .addChoices({ name: 'server', value: 'server' }, { name: 'global', value: 'global' })),
       async execute(ctx, i) {
-        getOrCreateUser(ctx, i.user.id, i.user.displayName);
         const metric = i.options.getString('metric', true) as Metric;
         const scope = (i.options.getString('scope') as Scope | null) ?? (i.guildId ? 'server' : 'global');
         const rows = topPlayers(ctx, metric, scope, i.guildId);
         const body = rows.length
           ? rows.map((r, idx) => `**${idx + 1}.** ${r.displayName} — ${formatValue(metric, r.value)}`).join('\n')
-          : 'No players yet.';
+          : scope === 'server' && i.guildId ? 'No parks have joined this server’s rankings yet.' : 'No players yet.';
         const embed = new EmbedBuilder()
           .setTitle(`🏆 Top ${metricLabel(metric)} — ${scope}`)
           .setDescription(body).setColor(0xf1c40f);
@@ -78,7 +75,13 @@ export const leaderboardsModule: ModuleManifest = {
           embeds: EmbedBuilder[];
           components: ActionRowBuilder<ButtonBuilder>[];
           files?: AttachmentBuilder[];
-        } = { embeds: [embed], components: rows.length ? [visitRow(rows)] : [] };
+        } = { embeds: [embed], components: rows.length ? [visitRow(rows, scope === 'server' ? i.guildId : null)] : [] };
+        if (scope === 'server' && i.guildId) {
+          payload.components.push(new ActionRowBuilder<ButtonBuilder>().addComponents(
+            new ButtonBuilder().setCustomId(`top:join:${i.guildId}`).setLabel('Join server rankings').setStyle(ButtonStyle.Primary),
+            new ButtonBuilder().setCustomId(`top:leave:${i.guildId}`).setLabel('Leave server rankings').setStyle(ButtonStyle.Secondary),
+          ));
+        }
         attach(embed, payload, 'image', assetImage('banners', 'leaderboards'));
         await i.reply(payload);
       } },
@@ -87,10 +90,43 @@ export const leaderboardsModule: ModuleManifest = {
     {
       prefix: 'top',
       async execute(ctx, i) {
-        const [, action, targetId] = i.customId.split(':');
-        // Unknown actions absorb rather than erroring — the dex/ach/alert discipline, so
-        // a customId shape from an older deploy never shows "This interaction failed".
-        if (action !== 'visit') { await i.deferUpdate(); return; }
+        const parts = i.customId.split(':');
+        const [, action, id] = parts;
+        if (action === 'join' || action === 'leave') {
+          if (parts.length !== 3 || !i.guildId || id !== i.guildId) { await i.deferUpdate(); return; }
+          const member = { guildId: i.guildId, userId: i.user.id };
+          if (action === 'join') {
+            if (!ctx.db.select({ id: schema.users.discordId }).from(schema.users).where(eq(schema.users.discordId, i.user.id)).get()) {
+              await i.reply({ content: 'Open /hub to start your park, then choose Join server rankings.', flags: MessageFlags.Ephemeral });
+              return;
+            }
+            ctx.db.insert(schema.leaderboardMembers).values(member).onConflictDoNothing().run();
+          } else {
+            ctx.db.delete(schema.leaderboardMembers).where(and(
+              eq(schema.leaderboardMembers.guildId, member.guildId), eq(schema.leaderboardMembers.userId, member.userId),
+            )).run();
+          }
+          await i.reply({ content: action === 'join' ? 'Your park has joined this server’s rankings.'
+            : 'Your park will be omitted from new leaderboards in this server.', flags: MessageFlags.Ephemeral });
+          return;
+        }
+        if (action === 'visit') {
+          await i.reply({ content: 'Open /top for current park visits.', flags: MessageFlags.Ephemeral });
+          return;
+        }
+        let targetId: string;
+        if (action === 'local' && parts.length === 4 && i.guildId && id === i.guildId) {
+          targetId = parts[3];
+          const listed = ctx.db.select().from(schema.leaderboardMembers).where(and(
+            eq(schema.leaderboardMembers.guildId, i.guildId), eq(schema.leaderboardMembers.userId, targetId),
+          )).get();
+          if (!listed) {
+            await i.reply({ content: 'This park is no longer listed on this server’s leaderboard.', flags: MessageFlags.Ephemeral });
+            return;
+          }
+        } else if (action === 'global' && parts.length === 3) {
+          targetId = id;
+        } else { await i.deferUpdate(); return; }
         // The existence check stays AHEAD of the defer: deferReply commits this interaction
         // to a PUBLIC message, so answering the miss afterwards posted "That player has no
         // park yet" to the whole channel. Both sibling surfaces (/park view user:,
