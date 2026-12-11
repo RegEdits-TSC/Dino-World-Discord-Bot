@@ -68,14 +68,21 @@ export const dailyRouterHooks: RouterHooks = {
     const lines: string[] = [];
     if (crossed.length) lines.push('🎯 Quest complete — **/daily** to claim!');
     if (rungReady) lines.push('🎖️ Season reward ready — **/season** to claim!');
+    const instance = () => ctx.db.select({ key: schema.users.parkInstance }).from(schema.users)
+      .where(eq(schema.users.discordId, i.user.id)).get()?.key;
+    const origin = instance();
+    if (origin === undefined) return;
     await i.followUp({ content: lines.join('\n'), flags: MessageFlags.Ephemeral });
     // Stamped ONLY after the followUp above succeeds: an errored send must leave
     // the hint owed for the next command, never silently consumed. Same discipline as
     // the quest notifiedAt loop right below.
-    if (rungReady) stampSeasonHint(ctx, i.user.id, view!.index, topReady);
-    for (const v of crossed) {
-      ctx.db.update(schema.dailyQuests).set({ notifiedAt: ctx.now() })
-        .where(eq(schema.dailyQuests.id, v.row.id)).run();
-    }
+    ctx.db.transaction(() => {
+      if (instance() !== origin) return;
+      if (rungReady) stampSeasonHint(ctx, i.user.id, view!.index, topReady);
+      for (const v of crossed) {
+        ctx.db.update(schema.dailyQuests).set({ notifiedAt: ctx.now() })
+          .where(eq(schema.dailyQuests.id, v.row.id)).run();
+      }
+    }, { behavior: 'immediate' });
   },
 };

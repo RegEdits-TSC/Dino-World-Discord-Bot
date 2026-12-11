@@ -57,8 +57,12 @@ function matchingRecord(ctx: Ctx, userId: string, key: CareAlertKey) {
 
 function nextAttempt(ctx: Ctx, userId: string, key: CareAlertKey, now: number): number | null {
   // A delivered heads-up may predate a last call for a slightly shifted escape.
-  if (key.kind === 'escape' && key.tier === 'heads_up' && matchingRecord(ctx, userId, { ...key, tier: 'last_call' })) return null;
   const row = matchingRecord(ctx, userId, key);
+  if (key.kind === 'escape' && key.tier === 'heads_up') {
+    const urgent = matchingRecord(ctx, userId, { ...key, tier: 'last_call' });
+    if (urgent && urgent.deliveryState !== 'muted') return null;
+    if (urgent && row?.deliveryState === 'covered' && row.attempts === 0) return 1;
+  }
   if (!row || row.deliveryState === 'muted') return 1;
   if (row.deliveryState === 'retryable' && row.attempts < MAX_ATTEMPTS && now - row.sentAt >= CARE_RETRY_DELAY_MS) return row.attempts + 1;
   return null;

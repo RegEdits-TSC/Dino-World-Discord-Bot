@@ -19,6 +19,15 @@ const seed = (ctx: ReturnType<typeof makeCtx>) =>
   ctx.db.insert(schema.users).values({ discordId: 'u1', lastCollectAt: 0, createdAt: 0 }).run();
 
 describe('alert record', () => {
+  it.each([true, false])('keeps a genuine heads-up after a muted last call (prior send: %s)', prior => {
+    const ctx = makeCtx(); seed(ctx);
+    const instant = 80_000_000;
+    if (prior) recordSent(ctx, 'u1', 'escape', 1, 'heads_up', instant);
+    const keys = reserveCareDm(ctx, 'u1', [{ kind: 'escape', refId: 1, tier: 'last_call', firedForMs: instant }], 0)!;
+    finishCareDm(ctx, 'u1', keys, 0, 'muted');
+    expect(alreadySent(ctx, 'u1', 'escape', 1, 'heads_up', instant + 30 * 60_000)).toBe(prior);
+  });
+
   it('suppresses a heads-up within tolerance of the most recent last call', () => {
     const ctx = makeCtx(); seed(ctx);
     const instant = 80_000_000;

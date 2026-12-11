@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import { SlashCommandBuilder, MessageFlags, ActionRowBuilder, ButtonBuilder, ButtonStyle,
   type ChatInputCommandInteraction, type ButtonInteraction } from 'discord.js';
 import { eq } from 'drizzle-orm';
@@ -20,12 +21,7 @@ import { matches, respondRanked, emptyRow, type AcEntry } from '../../core/autoc
 // In-process cinematic state (standing single-bot-instance-per-token rule).
 // A restart mid-broadcast costs animation frames only: all game state commits
 // inside runFight before the first Discord edit.
-let presentationSeq = 0;
-// userId is stored on the record, not just baked into the clicked button's
-// customId: the pid counter resets on a restart, so a stale button from a
-// frozen pre-restart message can carry a live-looking pid that now belongs
-// to a different user's fresh fight. Trusting the customId's owner segment
-// alone would let that stale click hijack (and leak) someone else's outcome.
+// Each Skip control names one randomly identified presentation across bot restarts.
 interface Presentation {
   userId: string;
   isCurrentPark: () => boolean;
@@ -98,7 +94,7 @@ function againRow(userId: string, stageId: string, park: string | null) {
 
 async function presentFight(ctx: Ctx, i: ChatInputCommandInteraction | ButtonInteraction,
     userId: string, outcome: FightOutcome, park: string | null): Promise<void> {
-  const pid = String(++presentationSeq);
+  const pid = randomUUID();
   try {
     // fightFrames can throw on a data inconsistency (unknown stage/species/food
     // id) — by commit-before-present design runFight already committed every
@@ -237,10 +233,7 @@ export const battlesModule: ModuleManifest = {
         if (i.user.id !== ownerId) { await i.reply({ content: 'Not your battle.', flags: MessageFlags.Ephemeral }); return; }
         if (action === 'skip') {
           const entry = presentations.get(arg);
-          // Belt and braces: the customId owner check above only proves the
-          // clicker owns the id baked into THIS button. A stale button (pid
-          // reused after a restart) can carry someone else's live pid, so the
-          // record's own stored owner is the authority, not the customId.
+          // Check the live presentation's owner and park as well as the button owner.
           if (!entry || entry.userId !== i.user.id || !entry.isCurrentPark()) { await i.deferUpdate(); return; }
           entry.skipped = true;
           // Guard is always-true: this update is also the button's acknowledgement,
