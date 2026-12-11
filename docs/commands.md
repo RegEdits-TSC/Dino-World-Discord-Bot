@@ -9,6 +9,10 @@ looking an id up by hand.
 New here? The [gameplay guide](gameplay.md) explains the systems these commands
 drive, and `/help` walks you through your first ten minutes in Discord.
 
+## Account privacy
+
+Run `/account delete` for a private review. Choose **Permanently delete my account** within five minutes to erase your active game data across all servers. **Keep my park** cancels. Opening a second request replaces the first. Other players keep their own assets, balances and duel results. Your identity and shared trade terms are removed from those game records. You may start a fresh park later.
+
 ## 🏞️ Park and building
 
 | Command | What it does | Notes |

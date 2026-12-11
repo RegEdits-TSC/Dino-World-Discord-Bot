@@ -106,6 +106,7 @@ export function requireDuellable(ctx: Ctx, defenderId: string): typeof schema.us
 
 /** Everything the surfaces need. `result` and `eloDelta` are the challenger's. */
 export interface DuelOutcome {
+  duelId: number;
   challengerId: string; defenderId: string; mode: DuelMode;
   names: { challenger: string; defender: string };
   result: DuelResult;
@@ -271,18 +272,18 @@ export function resolveDuel(
   };
   const now = ctx.now();
 
-  ctx.db.transaction(() => {
+  const duelId = ctx.db.transaction(() => {
     ctx.db.update(schema.users).set({ duelRating: ratingAfter.challenger })
       .where(eq(schema.users.discordId, challengerId)).run();
     ctx.db.update(schema.users).set({ duelRating: ratingAfter.defender })
       .where(eq(schema.users.discordId, defenderId)).run();
-    ctx.db.insert(schema.duels).values({
+    return ctx.db.insert(schema.duels).values({
       challengerId, defenderId, mode, result, eloDelta: delta, createdAt: now,
-    }).run();
+    }).returning({ id: schema.duels.id }).get().id;
   });
 
   return {
-    challengerId, defenderId, mode,
+    duelId, challengerId, defenderId, mode,
     names: { challenger: challenger.displayName || challengerId, defender: defender.displayName || defenderId },
     result, eloDelta: delta, ratingBefore, ratingAfter,
     squads: { challenger: mySquad, defender: theirSquad },
@@ -309,6 +310,7 @@ export async function notifyDefender(
   ctx: Ctx, outcome: DuelOutcome, originGuildId: string | null,
 ): Promise<void> {
   if (outcome.mode !== 'ghost' || !outcome.defenderAlertsEnabled) return;
+  if (!ctx.db.select({ id: schema.duels.id }).from(schema.duels).where(eq(schema.duels.id, outcome.duelId)).get()) return;
   const verb = outcome.result === 'win' ? 'and won'
     : outcome.result === 'loss' ? 'and your squad held them off'
     : 'and it ended in a draw';
@@ -319,7 +321,7 @@ export async function notifyDefender(
 }
 
 export interface DuelRecordEntry {
-  opponentId: string; opponentName: string; result: DuelResult;
+  opponentId: string | null; opponentName: string; result: DuelResult;
   eloDelta: number; at: number; mode: DuelMode;
 }
 export interface DuelRecord {
@@ -340,7 +342,7 @@ export function duelRecord(ctx: Ctx, userId: string, limit = 5): DuelRecord {
     .where(or(eq(schema.duels.challengerId, userId), eq(schema.duels.defenderId, userId))).all();
   // Stored result and delta are always the CHALLENGER's, so a row where this reader
   // defended is flipped exactly once, here.
-  const mine = rows.map((r) => {
+  const mine: Omit<DuelRecordEntry, 'opponentName'>[] = rows.map((r) => {
     const asChallenger = r.challengerId === userId;
     return {
       opponentId: asChallenger ? r.defenderId : r.challengerId,
@@ -348,9 +350,14 @@ export function duelRecord(ctx: Ctx, userId: string, limit = 5): DuelRecord {
       eloDelta: asChallenger ? r.eloDelta : -r.eloDelta,
       at: r.createdAt, mode: r.mode,
     };
-  }).sort((a, b) => b.at - a.at);
+  });
+  for (const r of ctx.db.select().from(schema.personalDuelResults)
+    .where(eq(schema.personalDuelResults.userId, userId)).all()) {
+    mine.push({ opponentId: null, result: r.result, eloDelta: r.eloDelta, at: r.createdAt, mode: r.mode });
+  }
+  mine.sort((a, b) => b.at - a.at);
   const recentRaw = mine.slice(0, Math.max(0, limit));
-  const opponentIds = [...new Set(recentRaw.map((r) => r.opponentId))];
+  const opponentIds = [...new Set(recentRaw.flatMap((r) => r.opponentId === null ? [] : [r.opponentId]))];
   const names = new Map(opponentIds.length
     ? ctx.db.select().from(schema.users).where(inArray(schema.users.discordId, opponentIds)).all()
         .map((u) => [u.discordId, u.displayName || u.discordId])
@@ -360,6 +367,6 @@ export function duelRecord(ctx: Ctx, userId: string, limit = 5): DuelRecord {
     wins: mine.filter((r) => r.result === 'win').length,
     losses: mine.filter((r) => r.result === 'loss').length,
     draws: mine.filter((r) => r.result === 'draw').length,
-    recent: recentRaw.map((r) => ({ ...r, opponentName: names.get(r.opponentId) ?? r.opponentId })),
+    recent: recentRaw.map((r) => ({ ...r, opponentName: r.opponentId === null ? "Former player" : names.get(r.opponentId) ?? r.opponentId })),
   };
 }

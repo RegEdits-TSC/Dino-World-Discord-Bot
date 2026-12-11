@@ -68,6 +68,22 @@ export const users = sqliteTable('users', {
   check('energy_nonneg', sql`${t.energy} >= 0`),
 ]);
 
+// A legacy presence row can outlive a park, so its owner can also request erasure.
+export const accountDeletionRequests = sqliteTable('account_deletion_requests', {
+  userId: text('user_id').primaryKey(),
+  token: text('token').notNull(),
+  expiresAt: integer('expires_at_ms').notNull(),
+});
+
+export const personalDuelResults = sqliteTable('personal_duel_results', {
+  id: integer('id').primaryKey({ autoIncrement: true }),
+  userId: text('user_id').notNull().references(() => users.discordId, { onDelete: 'cascade' }),
+  result: text('result', { enum: ['win', 'loss', 'draw'] }).notNull(),
+  eloDelta: integer('elo_delta').notNull(),
+  mode: text('mode', { enum: ['ghost', 'live'] }).notNull(),
+  createdAt: integer('created_at_ms').notNull(),
+}, (t) => [index('personal_duels_user').on(t.userId)]);
+
 export const foodInventory = sqliteTable('food_inventory', {
   userId: text('user_id').notNull().references(() => users.discordId),
   foodId: text('food_id').notNull(),

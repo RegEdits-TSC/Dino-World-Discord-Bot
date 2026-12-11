@@ -39,7 +39,7 @@ export interface ModuleManifest {
 export class ModuleRegistry {
   private enabled: ModuleManifest[];
   constructor(manifests: ModuleManifest[], flags: Record<string, boolean>) {
-    this.enabled = manifests.filter((m) => flags[m.name] === true);
+    this.enabled = manifests.filter((m) => m.name === 'account' || flags[m.name] === true);
     const names = this.enabled.flatMap((m) => m.commands).map((c) => c.data.name);
     const dupName = names.find((n, idx) => names.indexOf(n) !== idx);
     if (dupName) throw new Error(`Duplicate command name across modules: ${dupName}`);
