@@ -77,7 +77,7 @@ describe('Discord-delegated server settings', () => {
     const interaction = i.asChatInput();
     Object.defineProperty(interaction, 'memberPermissions', { value: new PermissionsBitField() });
     await routeInteraction(ctx, testRegistry, interaction);
-    expect(ctx.db.select().from(schema.guildSettings).all()).toEqual([{ guildId: 'a', notifyChannelId: null, worldBroadcast: true }]);
+    expect(ctx.db.select().from(schema.guildSettings).all()).toEqual([{ guildId: 'a', notifyChannelId: null, worldBroadcast: true, worldNewsAttemptDay: null }]);
   });
 
   it.each(['world-news', 'channel'])('refuses personal installation authority for %s', async sub => {
@@ -108,6 +108,6 @@ describe('Discord-delegated server settings', () => {
     expect(fetch).toHaveBeenCalledWith('new', { force: true });
     expect(i.deferOpts).toEqual([{ flags: MessageFlags.Ephemeral }]);
     expect(replyText(i.replies[0])).toContain('previous setting was kept');
-    expect(ctx.db.select().from(schema.guildSettings).all()).toEqual([{ guildId: 'a', notifyChannelId: 'old', worldBroadcast: true }]);
+    expect(ctx.db.select().from(schema.guildSettings).all()).toEqual([{ guildId: 'a', notifyChannelId: 'old', worldBroadcast: true, worldNewsAttemptDay: null }]);
   });
 });
