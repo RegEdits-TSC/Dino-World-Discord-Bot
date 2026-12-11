@@ -115,7 +115,7 @@ function pagePayload(p: Preview, rows: string[], page: number) {
   const pages = Math.max(1, Math.ceil((p.offers + p.records) / PAGE_SIZE));
   const lines = [
     `Advance <@${p.target}> by **${p.hours} hours**? Personal timers will shift and hungry dinosaurs may escape.`,
-    `**${p.offers} pending trades** may expire earlier. **${p.records} duel records** move earlier for both players and can shorten pair cooldowns.`,
+    `**${p.offers} pending trades** may expire earlier and free daily offer slots for their senders. **${p.records} duel records** move earlier for both players and can shorten pair cooldowns.`,
   ];
   lines.push(...rows);
   lines.push(`Page ${page + 1}/${pages} · Preview expires <t:${Math.floor(p.expiresAt / 1000)}:R>.`);
@@ -177,7 +177,7 @@ export async function fastForwardButton(ctx: Ctx, i: ButtonInteraction) {
   const expired = () => ctx.now() >= p.expiresAt || performance.now() >= p.elapsedDeadline;
   if (expired()) {
     previews.delete(ctx.db);
-    await editPreview(i, () => closed('Preview expired. Run /admin fast-forward again.'));
+    await editPreview(i, () => closed('Preview expired. Check the park before requesting another preview.'));
     return;
   }
   if (!p.result && action === 'cancel') p.result = 'Cancelled. The park clock stayed in place.';
@@ -200,21 +200,17 @@ export async function fastForwardButton(ctx: Ctx, i: ButtonInteraction) {
       }
     }
   }
-  let page;
-  if (!p.result) {
+  const acknowledgedResult = p.result;
+  await editPreview(i, () => {
+    if (!samePark(ctx, p)) return closed('The player must open their own park and you must request a fresh preview.');
+    if (acknowledgedResult) return closed(acknowledgedResult);
+    if (expired()) return closed('Preview expired. Check the park before requesting another preview.');
+    if (previews.get(ctx.db) !== p) return closed('This preview is closed.');
+    if (p.result) return closed(p.result);
     const n = /^\d{1,8}$/.test(action ?? '') ? Number(action) : 0;
     const rows = ctx.db.transaction(() => readPage(ctx, p, n));
-    if (rows) page = pagePayload(p, rows, n);
-    else p.result = 'The page changed or closed. Run /admin fast-forward for a fresh preview.';
-  }
-  if (p.result) {
-    p.pages = [];
-  }
-  const visiblePage = page;
-  await editPreview(i, () => {
-    if (expired()) return closed('Preview expired. Run /admin fast-forward again.');
-    if (previews.get(ctx.db) !== p) return closed('This preview is closed.');
-    if (!samePark(ctx, p)) return closed('The player must open their own park and you must request a fresh preview.');
-    return p.result ? closed(p.result) : visiblePage!;
+    if (rows) return pagePayload(p, rows, n);
+    p.result = 'The page changed or closed. Run /admin fast-forward for a fresh preview.';
+    return closed(p.result);
   });
 }

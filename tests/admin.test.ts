@@ -363,6 +363,7 @@ describe('owner fast-forward previews', () => {
     const p = await open();
     expect(p.text).toContain('Trade #1 with <@peer> expires <t:86400:f> → <t:0:f>');
     expect(p.text).toContain('7 duel records');
+    expect(p.text).toContain('free daily offer slots for their senders');
     expect(await click(p.id('1'))).toContain('Duel #7 with <@peer>');
     await click(p.id('apply'), 'peer');
     expect(clock()).toBe(0);
@@ -486,6 +487,38 @@ describe('owner fast-forward previews', () => {
       expect(await click(p.id('apply'))).toContain('expired');
       expect(clock()).toBe(0);
     } finally { vi.useRealTimers(); }
+  });
+
+  it.each(['page', 'apply'])('rechecks a queued %s when its Discord edit starts', async action => {
+    seed();
+    const p = await open();
+    const id = p.id('0');
+    const earlier = fakeButton({ customId: id, user: 'owner', componentIds: [id], messageId: 'queue' }).asInteraction();
+    if (!earlier.isButton()) throw new Error('button fixture');
+    let release!: () => void;
+    const held = new Promise<void>(resolve => { release = resolve; });
+    const original = earlier.editReply.bind(earlier);
+    earlier.editReply = async payload => { await held; return original(payload); };
+    const first = routeInteraction(ctx, testRegistry, earlier);
+    await new Promise<void>(resolve => setImmediate(resolve));
+    const nextId = p.id(action === 'page' ? '1' : 'apply');
+    const next = fakeButton({ customId: nextId, user: 'owner', componentIds: [nextId], messageId: 'queue' });
+    const queued = routeInteraction(ctx, testRegistry, next.asInteraction());
+    await new Promise<void>(resolve => setImmediate(resolve));
+    try {
+      if (action === 'page') {
+        expect(resolveDeletion(ctx, 'peer', beginDeletion(ctx, 'peer')!, true)).toBe('deleted');
+      } else {
+        expect(clock()).toBe(-DAY_MS);
+        ctx.setNow(300_001);
+      }
+    } finally {
+      release();
+      await Promise.all([first, queued]);
+    }
+    const result = replyText(next.replies[0]);
+    expect(result).toContain(action === 'page' ? 'page changed' : 'Fast-forwarded');
+    expect(result).not.toContain('<@peer>');
   });
 
   it('closes a replaced message after its in-flight page edit completes', async () => {
