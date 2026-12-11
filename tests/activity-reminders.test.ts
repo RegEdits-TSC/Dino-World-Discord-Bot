@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { AttachmentBuilder, Client, EmbedBuilder, MessagePayload, RESTEvents, Routes } from 'discord.js';
+import { ActionRowBuilder, ButtonBuilder, ButtonStyle, AttachmentBuilder, Client, EmbedBuilder, MessagePayload, RESTEvents, Routes } from 'discord.js';
 import { makeCtx } from './harness.js';
 import { schema } from '../src/core/db/index.js';
 import {
@@ -55,8 +55,9 @@ describe('Discord activity reminder transport', () => {
     const replies = [...statuses];
     // Exercise the installed Discord REST queue, including its internal retry.
     // Every request terminates in this in-process response factory.
-    const transport = vi.fn(async () => {
-      const status = replies.shift();
+    const privateChannel = '223456789012345678';
+    const transport = vi.fn(async (url: string) => {
+      const status = url.includes(privateChannel) ? 200 : replies.shift();
       if (!status) throw new Error('Unplanned request');
       const data = { code: 50013, message: 'Fixture' };
       return {
@@ -72,17 +73,28 @@ describe('Discord activity reminder transport', () => {
       await client.rest.post(Routes.channelMessages(channelId), { body: message.body, files: message.files ?? [] });
     });
     vi.spyOn(client.channels, 'fetch').mockResolvedValue({ client, isTextBased: () => true, send } as never);
-    const dmSend = vi.fn(async () => {});
+    const privatePost = vi.fn(async (message: MessagePayload) => {
+      await client.rest.post(Routes.channelMessages(privateChannel), { body: message.body, files: message.files ?? [] });
+    });
+    vi.spyOn(client.users, 'createDM').mockResolvedValue({ client, send: privatePost } as never);
     const listeners = client.rest.listenerCount(RESTEvents.Response);
+    const button = new ButtonBuilder().setCustomId('hatch:crack:1').setLabel('Hatch').setStyle(ButtonStyle.Primary);
     try {
-      const payload = { content: 'Ready', files: [new AttachmentBuilder(Buffer.from('art'), { name: 'fixture.webp' })] };
-      await deliverNotification({ ...clientSender(client), dmSend }, ctx, 'u1', 'g1', payload, 'activity-ready');
-      expect(transport).toHaveBeenCalledTimes(statuses.length);
+      const payload = {
+        content: 'Ready', files: [new AttachmentBuilder(Buffer.from('art'), { name: 'fixture.webp' })],
+        components: [new ActionRowBuilder<ButtonBuilder>().addComponents(button)],
+      };
+      await deliverNotification(clientSender(client), ctx, 'u1', 'g1', payload, 'activity-ready');
+      expect(transport).toHaveBeenCalledTimes(statuses.length + dms);
       expect(send.mock.calls[0][0].body).toMatchObject({ enforce_nonce: true, nonce: expect.any(String), allowed_mentions: { users: ['u1'] } });
-      expect(dmSend).toHaveBeenCalledTimes(dms);
+      expect(privatePost).toHaveBeenCalledTimes(dms);
       if (dms) {
-        const expected = statuses[0] === 413 ? { content: 'Ready', allowedMentions: { parse: [] }, components: undefined } : payload;
-        expect(dmSend).toHaveBeenCalledWith('u1', expected, 'activity-ready');
+        const message = privatePost.mock.calls[0][0];
+        expect(message.body).toMatchObject({
+          content: 'Ready', enforce_nonce: true, nonce: expect.any(String),
+          components: [{ components: [{ custom_id: 'hatch:crack:1' }] }],
+        });
+        expect(message.files).toHaveLength([413, 415].includes(statuses[0]) ? 0 : 1);
       }
       expect(client.rest.listenerCount(RESTEvents.Response)).toBe(listeners);
     } finally {

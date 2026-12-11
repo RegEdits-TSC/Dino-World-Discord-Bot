@@ -140,7 +140,9 @@ export function clientSender(client: Client): Sender {
       try {
         await ch.send(message);
       } catch (cause) {
-        if (attempt.rejection === 413) throw new ArtworkUnavailable('Discord rejected the upload size', { cause });
+        if (attempt.rejection !== null && [400, 413, 415, 422].includes(attempt.rejection) && typeof payload !== 'string' && payload.files?.length) {
+          throw new ArtworkUnavailable('Discord rejected the reminder with artwork', { cause });
+        }
         if (attempt.rejection !== null) throw new ChannelNotSent('Discord rejected the notification', { cause });
         throw cause;
       } finally {
