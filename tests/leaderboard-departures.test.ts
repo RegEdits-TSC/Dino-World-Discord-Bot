@@ -120,7 +120,7 @@ describe('server ranking after leaving Discord', () => {
   });
 });
 
-it('withholds a large board if a visible member leaves while later batches are verified', async () => {
+it.each([true, false])('rechecks visible players and avoids stale exact footer ranks on large boards (departure %s)', async leave => {
   const ctx = makeCtx();
   try {
     const ids = Array.from({ length: 101 }, (_, i) => String(i + 1));
@@ -129,7 +129,7 @@ it('withholds a large board if a visible member leaves while later batches are v
     let departed = false;
     const fetch = vi.fn(async ({ user }: { user: string[] }) => {
       const result = new Map(user.filter(id => !departed || id !== '1').map(id => [id, { guild: { id: 'g' }, joinedTimestamp: 100 }]));
-      if (user.length === 1) departed = true;
+      if (user.length === 1) departed = leave;
       return result;
     });
     const board = fakeCommand({ name: 'top', user: '101', guild: 'g', options: { metric: 'cash' } });
@@ -137,8 +137,13 @@ it('withholds a large board if a visible member leaves while later batches are v
     await routeInteraction(ctx, testRegistry, board.asInteraction());
     expect(fetch.mock.calls.map(([request]) => request.user.length)).toEqual([100, 1, 11]);
     const message = board.replies[0] as { embeds: Array<{ data: { description: string; footer?: unknown } }> };
-    expect(message.embeds[0].data.description).toContain('could not verify');
-    expect(message.embeds[0].data.footer).toBeUndefined();
+    if (leave) {
+      expect(message.embeds[0].data.description).toContain('could not verify');
+      expect(message.embeds[0].data.footer).toBeUndefined();
+    } else {
+      expect(message.embeds[0].data.description).toContain('**1.** 1');
+      expect(message.embeds[0].data.footer).toMatchObject({ text: 'Your score: 100 · outside the top 10' });
+    }
   } finally { ctx.db.$client.close(); }
 });
 
