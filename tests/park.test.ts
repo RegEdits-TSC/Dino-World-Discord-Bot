@@ -201,6 +201,23 @@ describe('park service', () => {
     }));
   });
 
+  it('updates the attendance record when construction increases visitors', () => {
+    getOrCreateUser(ctx, 'u1', 'Reg');
+    ctx.economy.apply('u1', { cash: 100_000 }, 'test:seed', 0);
+    const paddock = buildLot(ctx, 'u1', 'herbivore_paddock');
+    ctx.db.insert(schema.dinos).values({
+      userId: 'u1', lotId: paddock.id, speciesId: 'triceratops', hunger: 100, lastFedAt: 0, hatchedAt: 0,
+    }).run();
+    const attendanceRecord = () => ctx.db.select().from(schema.users).get()!.attendanceHighWater;
+    const center = buildLot(ctx, 'u1', 'visitor_center');
+    const afterBuild = attendanceRecord();
+    expect(afterBuild).toBeGreaterThan(0);
+    expect(afterBuild).toBe(attendanceOf(ctx, 'u1').attendance);
+    upgradeLot(ctx, 'u1', center.id, center.level);
+    expect(attendanceRecord()).toBeGreaterThan(afterBuild);
+    expect(attendanceRecord()).toBe(attendanceOf(ctx, 'u1').attendance);
+  });
+
 });
 
 describe('park module commands', () => {
