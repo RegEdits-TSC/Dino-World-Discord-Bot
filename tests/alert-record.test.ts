@@ -7,7 +7,7 @@ import { makeCtx } from './harness.js';
 import { schema, createDb } from '../src/core/db/index.js';
 import {
   alreadySent, reserveCareDm, finishCareDm, pruneAlertRecords, type AlertKind,
-  ESCAPE_TIERS, ALERT_RECORD_TTL_MS, ALERT_INSTANT_EPSILON_MS,
+  ESCAPE_TIERS, CARE_RETRY_DELAY_MS, ALERT_RECORD_TTL_MS, ALERT_INSTANT_EPSILON_MS,
 } from '../src/modules/park/alert-record.js';
 
 function recordSent(ctx: ReturnType<typeof makeCtx>, userId: string, kind: AlertKind, refId: number, tier: string, firedForMs: number) {
@@ -26,6 +26,18 @@ describe('alert record', () => {
     const keys = reserveCareDm(ctx, 'u1', [{ kind: 'escape', refId: 1, tier: 'last_call', firedForMs: instant }], 0)!;
     finishCareDm(ctx, 'u1', keys, 0, 'muted');
     expect(alreadySent(ctx, 'u1', 'escape', 1, 'heads_up', instant + 30 * 60_000)).toBe(prior);
+  });
+
+  it('retains a failed heads-up’s original retry deadline when a later last call is muted', () => {
+    const ctx = makeCtx(); seed(ctx);
+    const key = { kind: 'escape' as const, refId: 1, tier: 'heads_up', firedForMs: 80_000_000 };
+    const headsUp = reserveCareDm(ctx, 'u1', [key], 0)!;
+    finishCareDm(ctx, 'u1', headsUp, 0, 'retryable');
+    ctx.setNow(1000);
+    const last = reserveCareDm(ctx, 'u1', [{ ...key, tier: 'last_call' }], ctx.now())!;
+    finishCareDm(ctx, 'u1', last, ctx.now(), 'muted');
+    expect(reserveCareDm(ctx, 'u1', [key], CARE_RETRY_DELAY_MS - 1)).toBeNull();
+    expect(reserveCareDm(ctx, 'u1', [key], CARE_RETRY_DELAY_MS)?.[0]?.attempts).toBe(2);
   });
 
   it('suppresses a heads-up within tolerance of the most recent last call', () => {

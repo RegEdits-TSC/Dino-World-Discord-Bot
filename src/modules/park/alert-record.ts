@@ -84,13 +84,13 @@ function writeRecord(ctx: Ctx, userId: string, key: CareAlertKey, deliveryState:
     }).run();
 }
 
-function coverLowerTiers(ctx: Ctx, userId: string, key: CareAlertKey, now: number) {
+function coverLowerTiers(ctx: Ctx, userId: string, key: CareAlertKey, now: number, finalize: boolean) {
   if (key.kind !== 'escape') return;
   const from = ESCAPE_TIERS.findIndex(t => t.tier === key.tier);
   for (const lower of ESCAPE_TIERS.slice(from + 1)) {
     const covered = { ...key, tier: lower.tier };
     const row = matchingRecord(ctx, userId, covered);
-    if (!row || row.deliveryState === 'retryable' || row.deliveryState === 'uncertain') writeRecord(ctx, userId, covered, 'covered', row?.attempts ?? 0, now);
+    if (!row || (finalize && (row.deliveryState === 'retryable' || row.deliveryState === 'uncertain'))) writeRecord(ctx, userId, covered, 'covered', row?.attempts ?? 0, now);
   }
 }
 
@@ -105,7 +105,7 @@ export function reserveCareDm(ctx: Ctx, userId: string, keys: CareAlertKey[], no
     }
     for (const key of reserved) {
       writeRecord(ctx, userId, key, 'uncertain', key.attempts, now);
-      coverLowerTiers(ctx, userId, key, now);
+      coverLowerTiers(ctx, userId, key, now, false);
     }
     return reserved;
   }, { behavior: 'immediate' });
@@ -116,10 +116,11 @@ export function finishCareDm(ctx: Ctx, userId: string, keys: Array<CareAlertKey 
   ctx.db.transaction(() => {
     for (const key of keys) {
       const deliveryState = outcome === 'retryable' && key.attempts >= MAX_ATTEMPTS ? 'exhausted' : outcome;
-      ctx.db.update(schema.alertsSent).set({ deliveryState, sentAt: ctx.now() }).where(and(
+      const updated = ctx.db.update(schema.alertsSent).set({ deliveryState, sentAt: ctx.now() }).where(and(
         keyWhere(userId, key.kind, key.refId, key.tier), eq(schema.alertsSent.firedForMs, key.firedForMs),
         eq(schema.alertsSent.sentAt, now), eq(schema.alertsSent.attempts, key.attempts), eq(schema.alertsSent.deliveryState, 'uncertain'),
       )).run();
+      if (updated.changes && outcome !== 'muted') coverLowerTiers(ctx, userId, key, now, true);
     }
   });
 }
