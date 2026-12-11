@@ -40,7 +40,9 @@ export async function recordActivityDelivery(
     const prior = ctx.db.select().from(records).where(key).get();
     const expired = now - readyAt > DAY_MS;
     if (prior) {
-      const postponed = (prior.deliveryState === 'obsolete' || prior.deliveryState === 'expired') && readyAt !== prior.firedForMs;
+      const wasSkipped = prior.deliveryState === 'obsolete' || prior.deliveryState === 'expired';
+      const failed = prior.deliveryState === 'blocked' || prior.deliveryState === 'exhausted';
+      const postponed = (wasSkipped && readyAt !== prior.firedForMs) || (failed && readyAt > prior.firedForMs);
       const retryPending = prior.deliveryState === 'retryable' && readyAt <= prior.firedForMs;
       if (!postponed && prior.deliveryState !== 'retryable') return;
       const retryAt = prior.sentAt + RETRY_DELAY;
