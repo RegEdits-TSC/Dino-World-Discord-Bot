@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeEach } from 'vitest';
+import { describe, it, expect, beforeEach, vi } from 'vitest';
 import { MessageFlags, type ButtonInteraction } from 'discord.js';
 import { makeCtx, fakeCommand, fakeButton, replyText } from './harness.js';
 import { getOrCreateUser } from '../src/modules/park/service.js';
@@ -51,10 +51,20 @@ describe('shop', () => {
     expect(state()).toEqual(before);
 
     ctx.db.$client.exec('DROP TRIGGER fail_food_progress');
+    const boughtAt = DAY - 1;
+    vi.spyOn(ctx, 'now').mockReturnValueOnce(boughtAt).mockReturnValue(DAY);
     const { total } = buyFood(ctx, 'u1', 'ferns', 2);
+    expect(total).toBe(2 * foodPriceAt(FOODS.ferns, boughtAt));
     const after = state();
     expect(after.cash).toBe(before.cash - total);
     expect(after.food.ferns).toBe((before.food.ferns ?? 0) + 2);
+    const rows = after.ledger.slice(before.ledger.length);
+    const receipt = { userId: 'u1', reason: 'shop-food:ferns:2', createdAt: boughtAt };
+    expect(rows).toHaveLength(2);
+    expect(rows).toEqual(expect.arrayContaining([
+      expect.objectContaining({ ...receipt, cashDelta: -total, foodId: null, foodDelta: 0 }),
+      expect.objectContaining({ ...receipt, cashDelta: 0, foodId: 'ferns', foodDelta: 2 }),
+    ]));
     expect(after.stats).toContainEqual(expect.objectContaining({ stat: 'shop_purchases', value: 1 }));
   });
   it('buyEgg rejects mythic', () => {
