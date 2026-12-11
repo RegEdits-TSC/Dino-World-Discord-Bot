@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import { and, eq, isNull } from 'drizzle-orm';
-import { makeCtx, fakeCommand, testRegistry } from './harness.js';
+import { makeCtx as makeTestCtx, fakeCommand, testRegistry } from './harness.js';
 import { routeInteraction } from '../src/core/router.js';
 import { clientSender } from '../src/core/notify.js';
 import { schema } from '../src/core/db/index.js';
@@ -9,6 +9,12 @@ import { armAlertSweep, alertSweepHandler, ALERT_TIMER, SWEEP_MS } from '../src/
 import { ESCAPE_WARN_MS, GRACE_MS, HUNGER_DRAIN_MS } from '../src/core/clock.js';
 import { rollSeason } from '../src/modules/daily/season.js';
 import { track } from '../src/core/stats.js';
+
+function makeCtx(options: Parameters<typeof makeTestCtx>[0] = {}) {
+  const ctx = makeTestCtx(options);
+  ctx.config.modules.park = true;
+  return ctx;
+}
 
 function capture() {
   const dms: Array<{ userId: string; payload: NotifyPayload }> = [];
@@ -43,6 +49,24 @@ const timer = (firesAt: number) =>
   ({ id: 999, kind: ALERT_TIMER, userId: '0', refId: 0, originGuildId: null, firesAt, handledAt: null });
 
 describe('alert sweep', () => {
+  it('retires a pending sweep while the park module is disabled and rearms when enabled again', async () => {
+    const ctx = makeCtx({ nowMs: ESCAPE_AT - ESCAPE_WARN_MS });
+    seedAtRiskPlayer(ctx);
+    const { sender, dms } = capture();
+    ctx.scheduler.register(ALERT_TIMER, alertSweepHandler(sender, ctx));
+    armAlertSweep(ctx);
+    ctx.config.modules.park = false;
+    ctx.setNow(ctx.now() + SWEEP_MS);
+    await ctx.scheduler.tick(ctx.now());
+    armAlertSweep(ctx);
+    expect(dms).toEqual([]);
+    expect(ctx.db.select().from(schema.alertsSent).all()).toEqual([]);
+    expect(ctx.db.select().from(schema.timers).where(isNull(schema.timers.handledAt)).all()).toEqual([]);
+    ctx.config.modules.park = true;
+    armAlertSweep(ctx);
+    expect(ctx.db.select().from(schema.timers).where(isNull(schema.timers.handledAt)).all()).toHaveLength(1);
+  });
+
   it('arms one timer and is idempotent on a second call', () => {
     const ctx = makeCtx();
     armAlertSweep(ctx); armAlertSweep(ctx);
@@ -218,10 +242,10 @@ describe('alert sweep', () => {
     const ctx = makeCtx({ nowMs: ESCAPE_AT - ESCAPE_WARN_MS });
     seedAtRiskPlayer(ctx);
     let attempts = 0;
-    const sender: Sender = {
-      channelSend: async () => { throw new Error('must stay private'); },
-      dmSend: async () => { attempts++; throw Object.assign(new Error('DMs closed'), { status: 403 }); },
-    };
+    const sender = clientSender({ users: { createDM: async () => {
+      attempts++;
+      throw Object.assign(new Error('DM setup forbidden'), { status: 403 });
+    } } } as never);
     await alertSweepHandler(sender, ctx)(timer(ctx.now()));
     ctx.setNow(ctx.now() + SWEEP_MS);
     await alertSweepHandler(sender, ctx)(timer(ctx.now()));

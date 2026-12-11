@@ -64,9 +64,9 @@ function nextAttempt(ctx: Ctx, userId: string, key: CareAlertKey, now: number): 
 
 // Existing records predate delivery outcomes. They continue to suppress their original alert.
 export function alreadySent(
-  ctx: Ctx, userId: string, kind: AlertKind, refId: number, tier: string, firedForMs: number,
+  ctx: Ctx, userId: string, kind: AlertKind, refId: number, tier: string, firedForMs: number, now = ctx.now(),
 ): boolean {
-  return nextAttempt(ctx, userId, { kind, refId, tier, firedForMs }, ctx.now()) === null;
+  return nextAttempt(ctx, userId, { kind, refId, tier, firedForMs }, now) === null;
 }
 
 function writeRecord(ctx: Ctx, userId: string, key: CareAlertKey, deliveryState: schema.CareDeliveryState, attempts: number, sentAt: number) {
@@ -84,7 +84,7 @@ function coverLowerTiers(ctx: Ctx, userId: string, key: CareAlertKey, now: numbe
   for (const lower of ESCAPE_TIERS.slice(from + 1)) {
     const covered = { ...key, tier: lower.tier };
     const row = matchingRecord(ctx, userId, covered);
-    if (!row || row.deliveryState === 'retryable') writeRecord(ctx, userId, covered, 'covered', row?.attempts ?? 0, now);
+    if (!row || row.deliveryState === 'retryable' || row.deliveryState === 'uncertain') writeRecord(ctx, userId, covered, 'covered', row?.attempts ?? 0, now);
   }
 }
 
@@ -110,7 +110,7 @@ export function finishCareDm(ctx: Ctx, userId: string, keys: Array<CareAlertKey 
   ctx.db.transaction(() => {
     for (const key of keys) {
       const deliveryState = outcome === 'retryable' && key.attempts >= MAX_ATTEMPTS ? 'exhausted' : outcome;
-      ctx.db.update(schema.alertsSent).set({ deliveryState }).where(and(
+      ctx.db.update(schema.alertsSent).set({ deliveryState, sentAt: ctx.now() }).where(and(
         keyWhere(userId, key.kind, key.refId, key.tier), eq(schema.alertsSent.firedForMs, key.firedForMs),
         eq(schema.alertsSent.sentAt, now), eq(schema.alertsSent.attempts, key.attempts), eq(schema.alertsSent.deliveryState, 'uncertain'),
       )).run();

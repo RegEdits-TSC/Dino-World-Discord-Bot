@@ -23,6 +23,7 @@ const SENTINEL_USER = '0';
 /** Seed the first timer. Idempotent: `timers` has NO unique index, so an unguarded
  *  boot-time enqueue accumulates duplicate rows and, with them, duplicate sweeps. */
 export function armAlertSweep(ctx: Ctx): void {
+  if (!ctx.config.modules.park) return;
   const pending = ctx.db.select().from(schema.timers)
     .where(and(eq(schema.timers.kind, ALERT_TIMER), isNull(schema.timers.handledAt))).all();
   if (pending.length > 0) return;
@@ -34,6 +35,8 @@ export function armAlertSweep(ctx: Ctx): void {
 
 export function alertSweepHandler(sender: Sender, ctx: Ctx) {
   return async (t: Timer): Promise<void> => {
+    // A timer persisted before disablement retires without sending or rearming.
+    if (!ctx.config.modules.park) return;
     const sweepStart = ctx.now();
 
     // Re-evaluate the live condition before reserving each player's private message.
@@ -64,10 +67,10 @@ export function alertSweepHandler(sender: Sender, ctx: Ctx) {
         if (!user.alertsEnabled || lots.length === 0) continue;
 
         const escapes = escapeAlertsFor(clockDinos, dinos, now)
-          .filter((e) => !alreadySent(ctx, u.discordId, 'escape', e.dinoId, e.tier, e.escapeAt));
+          .filter((e) => !alreadySent(ctx, u.discordId, 'escape', e.dinoId, e.tier, e.escapeAt, now));
 
         const cap = incomeCapAlertFor(clockDinos, lots, user.lastCollectAt, now);
-        const income = cap && !alreadySent(ctx, u.discordId, 'income_cap', 0, '', cap.capAt)
+        const income = cap && !alreadySent(ctx, u.discordId, 'income_cap', 0, '', cap.capAt, now)
           ? cap : null;
 
         // Known, accepted gap: this sits behind the `lots.length === 0` guard above, so a
@@ -78,7 +81,7 @@ export function alertSweepHandler(sender: Sender, ctx: Ctx) {
         const seasonEnd = seasonEndAlertFor(seasonView(ctx, u.discordId), now);
         // firedForMs is the season's END instant, not `now` — so however many sweeps run
         // inside the window, exactly one DM goes out per season.
-        const season = seasonEnd && !alreadySent(ctx, u.discordId, 'season_end', 0, '', seasonEnd.endsAt)
+        const season = seasonEnd && !alreadySent(ctx, u.discordId, 'season_end', 0, '', seasonEnd.endsAt, now)
           ? seasonEnd : null;
 
         if (escapes.length === 0 && !income && !season) continue;

@@ -67,13 +67,12 @@ export async function sendCareDm(sender: Sender, userId: string, payload: Notify
     await sender.dmSend(userId, payload);
     return 'delivered';
   } catch (error) {
-    const cause = error instanceof DmSetupError ? error.cause : error;
+    // A final HTTP rejection may follow an earlier uncertain POST inside the SDK.
+    if (!(error instanceof DmSetupError)) return 'uncertain';
+    const cause = error.cause;
     const status = typeof cause === 'object' && cause !== null && 'status' in cause ? cause.status : undefined;
     if (status === 400 || status === 401 || status === 403 || status === 404) return 'blocked';
-    // The transport can internally retry a submitted message. Only a setup error
-    // proves that this send never reached the message endpoint.
-    if (error instanceof DmSetupError) return 'retryable';
-    return 'uncertain';
+    return 'retryable';
   }
 }
 
