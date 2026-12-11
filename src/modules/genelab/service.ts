@@ -7,6 +7,7 @@ import { locksFor, lockLabel } from '../../core/locks.js';
 import { hungerAt, drainMsFor } from '../../core/clock.js';
 import { eventMods } from '../../core/world.js';
 import { breedingSlots } from '../park/service.js';
+import { withIncomeChange } from '../park/income.js';
 import {
   modProduct, pickTrait, rollSlotCount, spliceTrait, TRAITS, BRED_SLOT_ODDS, type TraitDomain, type TraitId,
 } from '../../data/traits.js';
@@ -233,28 +234,28 @@ export function claimBreeding(ctx: Ctx, userId: string, breedingId: number): { e
  * using — the one-trait-per-domain rule holds without this function checking it.
  */
 export function spliceDino(ctx: Ctx, userId: string, dinoId: number, slot: number): { before: string[]; after: string[] } {
-  const d = ownedDino(ctx, userId, dinoId);
-  if (locksFor(ctx, userId).dinos.has(dinoId))
-    throw new BreedError('That dino is busy — it is locked in a trade or breeding.');
-  if (d.escapedAt !== null) throw new BreedError('That dino has escaped — rescue it first.');
-  // Number.isInteger, not isFinite: the custom id is client-supplied, and a fractional
-  // slot like 0.5 passes both a finite check AND the range check below (0.5 <= 1), then
-  // reaches spliceTrait, where `out[0.5] = picked` sets a non-index property that
-  // JSON.stringify silently drops — shards get debited for a trait write that never
-  // happens. This guard is what keeps spliceDino safe even if a caller's own
-  // parsing (e.g. the confirm button's Number.isInteger check) is ever bypassed or removed.
-  if (!Number.isInteger(slot)) throw new BreedError('Pick trait slot 1 or 2.');
-  if (slot < 0 || slot > Math.min(d.traits.length, 1))
-    throw new BreedError('That dino has no trait in slot 2 yet — splice slot 1 first.');
+  return withIncomeChange(ctx, [userId], () => {
+    const d = ownedDino(ctx, userId, dinoId);
+    if (locksFor(ctx, userId).dinos.has(dinoId))
+      throw new BreedError('That dino is busy — it is locked in a trade or breeding.');
+    if (d.escapedAt !== null) throw new BreedError('That dino has escaped — rescue it first.');
+    // Number.isInteger, not isFinite: the custom id is client-supplied, and a fractional
+    // slot like 0.5 passes both a finite check AND the range check below (0.5 <= 1), then
+    // reaches spliceTrait, where `out[0.5] = picked` sets a non-index property that
+    // JSON.stringify silently drops — shards get debited for a trait write that never
+    // happens. This guard is what keeps spliceDino safe even if a caller's own
+    // parsing (e.g. the confirm button's Number.isInteger check) is ever bypassed or removed.
+    if (!Number.isInteger(slot)) throw new BreedError('Pick trait slot 1 or 2.');
+    if (slot < 0 || slot > Math.min(d.traits.length, 1))
+      throw new BreedError('That dino has no trait in slot 2 yet — splice slot 1 first.');
 
-  const before = d.traits;
-  const after = spliceTrait(before, slot, ctx.rng);
-  ctx.db.transaction(() => {
+    const before = d.traits;
+    const after = spliceTrait(before, slot, ctx.rng);
     // Throws InsufficientFundsError if the player cannot pay; the outer transaction
     // means a failed update can never leave them charged.
     ctx.economy.apply(userId, { shards: -SPLICE_SHARD_COST }, `splice:${dinoId}`, ctx.now());
     ctx.db.update(schema.dinos).set({ traits: after }).where(eq(schema.dinos.id, dinoId)).run();
     track(ctx, userId, 'splices_done', 1);
+    return { before, after };
   });
-  return { before, after };
 }

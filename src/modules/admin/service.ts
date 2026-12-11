@@ -247,6 +247,7 @@ export function adminReset(ctx: Ctx, targetId: string): void {
     ctx.db.update(schema.users).set({
       cash: 500, shards: 0, parkRating: 0, ratingHighWater: 0, parkName: 'New Park',
       shardsWindowStart: 0, shardsWindowEarned: 0, lastCollectAt: ctx.now(),
+      pendingParkCash: 0, incomeSettledAt: null, incomeWindowStart: null, legacyIncomeUntil: null,
       energy: ENERGY_CAP, energyUpdatedAt: ctx.now(),
       questStreak: 0, questStreakBest: 0, lastQuestClaimAt: 0, landmarkTier: 0,
       motto: '', featuredDinoId: null,
@@ -280,6 +281,9 @@ export function adminFastForward(ctx: Ctx, targetId: string, hours: number): num
   ctx.db.transaction(() => {
     ctx.db.update(schema.users).set({
       lastCollectAt: sql`${schema.users.lastCollectAt} - ${shift}`,
+      incomeSettledAt: sql`${schema.users.incomeSettledAt} - ${shift}`,
+      legacyIncomeUntil: sql`${schema.users.legacyIncomeUntil} - ${shift}`,
+      incomeWindowStart: sql`${schema.users.incomeWindowStart} - ${shift}`,
       shardsWindowStart: sql`${schema.users.shardsWindowStart} - ${shift}`,
       energyUpdatedAt: sql`${schema.users.energyUpdatedAt} - ${shift}`,
     }).where(eq(schema.users.discordId, targetId)).run();

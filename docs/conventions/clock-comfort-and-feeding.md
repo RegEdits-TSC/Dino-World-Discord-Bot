@@ -177,3 +177,9 @@ reads it, with no error and no record of what changed.
 A retirement can also break the catalog's coverage guarantee, which is what makes the top
 rung reachable for every species at all: `§decor-catalog-covers-every-biome` in
 `docs/conventions/species-and-dex.md`.
+
+## Park income settlement
+
+Use `withIncomeChange` when a write changes housed dinosaurs, diet fit, feeding state, traits, cap or income bonuses. Pass both owners for a dinosaur trade. The transaction banks each old interval with its fraction and commits the mutation together with the checkpoint. Natural escape already ends the integral at the escape instant. Only a player’s Collect credits their wallet and collection statistics. Park, Hub and alert views use the same pending cash calculation. The accounting cases live in [park-income.test.ts](../../tests/park-income.test.ts).
+
+Migration 0024 freezes the existing quote at a single timestamp and resolves it before startup completes. During an upgrade, stop every writer using an earlier binary. Once a park uses the new accounting, running an older bot on that database would ignore its saved pending cash and could pay a different amount. Keep the matching application and schema together.

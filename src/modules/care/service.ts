@@ -7,6 +7,7 @@ import { RARITY } from '../../data/rarity.js';
 import { getSpecies } from '../../data/species/index.js';
 import { hungerAt, drainMsFor, paddockFit } from '../../core/clock.js';
 import { toClockDinos } from '../park/service.js';
+import { withIncomeChange } from '../park/income.js';
 import { recomputeRating } from '../park/rating.js';
 import { PADDOCKS } from '../../data/paddocks.js';
 import { RECAPTURE_FEE_HOURS } from '../../data/care.js';
@@ -66,71 +67,71 @@ export interface FeedSkip { id: number; name: string; diet: Diet; cost: number }
 
 export function feedDino(ctx: Ctx, userId: string, dinoId: number, foodId?: string):
     { species: Species; food: FoodDef; cost: number } {
-  const dino = ctx.db.select().from(schema.dinos)
-    .where(and(eq(schema.dinos.id, dinoId), eq(schema.dinos.userId, userId))).get();
-  if (!dino) throw new CareError('You do not own that dino.');
-  if (dino.escapedAt !== null) throw new CareError('That dino has escaped — rescue it first.');
-  const species = getSpecies(dino.speciesId);
-  const cost = feedCostFor(species.rarity, dino.traits, ctx.now());
-  let food: FoodDef;
-  if (foodId) {
-    const chosen = (FOODS as Record<string, FoodDef | undefined>)[foodId];
-    if (!chosen) throw new CareError('Unknown food.');
-    if (chosen.diet !== species.diet)
-      throw new CareError(`${species.name} is a ${species.diet} — it won't eat ${chosen.name}.`);
-    food = chosen;
-  } else {
-    const picked = pickFood(ctx, userId, species.diet, cost);
-    if (!picked) {
-      // Two causes, two messages: telling a player holding 12 Fish that they have no
-      // carnivore food is a false statement, not merely a vague one.
-      const stock = bestStock(ctx, userId, species.diet);
-      throw new CareError(stock.qty > 0
-        ? `Your ${species.name} needs ${cost} ${stock.food.name} — you only have ${stock.qty}.`
-          + ` Buy more with /shop food.`
-        : `You have no ${species.diet} food — buy ${foodsForDiet(species.diet)[0].name} with /shop food.`);
+  return withIncomeChange(ctx, [userId], now => {
+    const dino = ctx.db.select().from(schema.dinos)
+      .where(and(eq(schema.dinos.id, dinoId), eq(schema.dinos.userId, userId))).get();
+    if (!dino) throw new CareError('You do not own that dino.');
+    if (dino.escapedAt !== null) throw new CareError('That dino has escaped — rescue it first.');
+    const species = getSpecies(dino.speciesId);
+    const cost = feedCostFor(species.rarity, dino.traits, ctx.now());
+    let food: FoodDef;
+    if (foodId) {
+      const chosen = (FOODS as Record<string, FoodDef | undefined>)[foodId];
+      if (!chosen) throw new CareError('Unknown food.');
+      if (chosen.diet !== species.diet)
+        throw new CareError(`${species.name} is a ${species.diet} — it won't eat ${chosen.name}.`);
+      food = chosen;
+    } else {
+      const picked = pickFood(ctx, userId, species.diet, cost);
+      if (!picked) {
+        // Two causes, two messages: telling a player holding 12 Fish that they have no
+        // carnivore food is a false statement, not merely a vague one.
+        const stock = bestStock(ctx, userId, species.diet);
+        throw new CareError(stock.qty > 0
+          ? `Your ${species.name} needs ${cost} ${stock.food.name} — you only have ${stock.qty}.`
+            + ` Buy more with /shop food.`
+          : `You have no ${species.diet} food — buy ${foodsForDiet(species.diet)[0].name} with /shop food.`);
+      }
+      food = picked;
     }
-    food = picked;
-  }
-  const wasHungry = hungerAt(dino.hunger, dino.lastFedAt, ctx.now(), drainMsFor(dino.traits)) < 100;
-  ctx.db.transaction(() => {
+    const wasHungry = hungerAt(dino.hunger, dino.lastFedAt, ctx.now(), drainMsFor(dino.traits)) < 100;
     ctx.economy.apply(userId, { foods: { [food.id]: -cost } }, `feed:${species.id}`, ctx.now());
-    ctx.db.update(schema.dinos).set({ hunger: food.fillTo, lastFedAt: ctx.now() })
+    ctx.db.update(schema.dinos).set({ hunger: food.fillTo, lastFedAt: now })
       .where(eq(schema.dinos.id, dinoId)).run();
     if (wasHungry) track(ctx, userId, 'dinos_fed', 1);   // re-feeding a full dino is not care
+    recomputeRating(ctx, userId);
+    return { species, food, cost };
   });
-  recomputeRating(ctx, userId);
-  return { species, food, cost };
 }
 
 export function feedAll(ctx: Ctx, userId: string):
     { fed: number[]; skipped: FeedSkip[]; spent: Partial<Record<FoodId, number>> } {
-  const { clockDinos, dinos } = toClockDinos(ctx, userId);
-  const candidates = dinos
-    .map((d, i) => ({
-      id: d.id, species: clockDinos[i].species, traits: d.traits,
-      name: d.nickname ?? clockDinos[i].species.name,
-      hunger: hungerAt(d.hunger, d.lastFedAt, ctx.now(), drainMsFor(d.traits)), escaped: d.escapedAt !== null,
-    }))
-    .filter((c) => !c.escaped && c.hunger < 100)
-    .sort((a, b) => a.hunger - b.hunger);                // hungriest first
-  const fed: number[] = []; const skipped: FeedSkip[] = [];
-  const spent: Partial<Record<FoodId, number>> = {};
-  for (const c of candidates) {
-    const cost = feedCostFor(c.species.rarity, c.traits, ctx.now());
-    const food = pickFood(ctx, userId, c.species.diet, cost);
-    if (!food) { skipped.push({ id: c.id, name: c.name, diet: c.species.diet, cost }); continue; }
-    ctx.db.transaction(() => {
+  return withIncomeChange(ctx, [userId], now => {
+    const { clockDinos, dinos } = toClockDinos(ctx, userId);
+    const candidates = dinos
+      .map((d, i) => ({
+        id: d.id, species: clockDinos[i].species, traits: d.traits,
+        name: d.nickname ?? clockDinos[i].species.name,
+        hunger: hungerAt(d.hunger, d.lastFedAt, ctx.now(), drainMsFor(d.traits)), escaped: d.escapedAt !== null,
+      }))
+      .filter((c) => !c.escaped && c.hunger < 100)
+      .sort((a, b) => a.hunger - b.hunger);                // hungriest first
+    const fed: number[] = []; const skipped: FeedSkip[] = [];
+    const spent: Partial<Record<FoodId, number>> = {};
+    for (const c of candidates) {
+      const cost = feedCostFor(c.species.rarity, c.traits, ctx.now());
+      const food = pickFood(ctx, userId, c.species.diet, cost);
+      if (!food) { skipped.push({ id: c.id, name: c.name, diet: c.species.diet, cost }); continue; }
       ctx.economy.apply(userId, { foods: { [food.id]: -cost } }, `feed:${c.species.id}`, ctx.now());
-      ctx.db.update(schema.dinos).set({ hunger: food.fillTo, lastFedAt: ctx.now() })
+      ctx.db.update(schema.dinos).set({ hunger: food.fillTo, lastFedAt: now })
         .where(eq(schema.dinos.id, c.id)).run();
       track(ctx, userId, 'dinos_fed', 1);
-    });
-    fed.push(c.id);
-    spent[food.id] = (spent[food.id] ?? 0) + cost;
-  }
-  if (fed.length) recomputeRating(ctx, userId);
-  return { fed, skipped, spent };
+      fed.push(c.id);
+      spent[food.id] = (spent[food.id] ?? 0) + cost;
+    }
+    if (fed.length) recomputeRating(ctx, userId);
+    return { fed, skipped, spent };
+  });
 }
 
 // How many dinos one diet's line names before it collapses to "+N more". Six keeps the
@@ -168,24 +169,24 @@ export function feedSkipReport(ctx: Ctx, userId: string, skipped: FeedSkip[]): s
 }
 
 export function rescueDino(ctx: Ctx, userId: string, dinoId: number): { fee: number; species: Species } {
-  const dino = ctx.db.select().from(schema.dinos)
-    .where(and(eq(schema.dinos.id, dinoId), eq(schema.dinos.userId, userId))).get();
-  if (!dino) throw new CareError('You do not own that dino.');
-  if (dino.escapedAt === null) throw new CareError('That dino has not escaped.');
-  const species = getSpecies(dino.speciesId);
-  const lot = dino.lotId != null
-    ? ctx.db.select().from(schema.lots).where(eq(schema.lots.id, dino.lotId)).get() : undefined;
-  // Escaped dinos always have a paddock (unassigned dinos never escape); the 0.5
-  // fallback is defensive only, in case that invariant is ever violated.
-  const fit = lot && lot.type === 'paddock' ? paddockFit(species, PADDOCKS[lot.kind], lot.decor) : 0.5;
-  const fee = RECAPTURE_FEE_HOURS * RARITY[species.rarity].incomePerHr;
-  const newHunger = Math.min(100, Math.round(50 / fit));   // comfort re-evaluates to ~0.5 (spec §3.4)
-  ctx.db.transaction(() => {
+  return withIncomeChange(ctx, [userId], now => {
+    const dino = ctx.db.select().from(schema.dinos)
+      .where(and(eq(schema.dinos.id, dinoId), eq(schema.dinos.userId, userId))).get();
+    if (!dino) throw new CareError('You do not own that dino.');
+    if (dino.escapedAt === null) throw new CareError('That dino has not escaped.');
+    const species = getSpecies(dino.speciesId);
+    const lot = dino.lotId != null
+      ? ctx.db.select().from(schema.lots).where(eq(schema.lots.id, dino.lotId)).get() : undefined;
+    // Escaped dinos always have a paddock (unassigned dinos never escape); the 0.5
+    // fallback is defensive only, in case that invariant is ever violated.
+    const fit = lot && lot.type === 'paddock' ? paddockFit(species, PADDOCKS[lot.kind], lot.decor) : 0.5;
+    const fee = RECAPTURE_FEE_HOURS * RARITY[species.rarity].incomePerHr;
+    const newHunger = Math.min(100, Math.round(50 / fit));   // comfort re-evaluates to ~0.5 (spec §3.4)
     ctx.economy.apply(userId, { cash: -fee }, `rescue:${species.id}`, ctx.now());
-    ctx.db.update(schema.dinos).set({ hunger: newHunger, lastFedAt: ctx.now(), escapedAt: null })
+    ctx.db.update(schema.dinos).set({ hunger: newHunger, lastFedAt: now, escapedAt: null })
       .where(eq(schema.dinos.id, dinoId)).run();
     track(ctx, userId, 'dinos_rescued', 1);
+    recomputeRating(ctx, userId);
+    return { fee, species };
   });
-  recomputeRating(ctx, userId);
-  return { fee, species };
 }
