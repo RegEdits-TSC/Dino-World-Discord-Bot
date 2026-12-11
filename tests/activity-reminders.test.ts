@@ -44,6 +44,10 @@ describe('Discord activity reminder transport', () => {
   it.each([
     { statuses: [403], dms: 1 },
     { statuses: [415], dms: 1 },
+    { statuses: [400], dms: 1 },
+    { statuses: [422], dms: 1 },
+    { statuses: [425], dms: 1 },
+    { statuses: [503, 425], dms: 0 },
     { statuses: [413], dms: 1 },
     { statuses: [503, 413], dms: 0 },
     { statuses: [503, 415], dms: 0 },
@@ -94,7 +98,7 @@ describe('Discord activity reminder transport', () => {
           content: 'Ready', enforce_nonce: true, nonce: expect.any(String),
           components: [{ components: [{ custom_id: 'hatch:crack:1' }] }],
         });
-        expect(message.files).toHaveLength([413, 415].includes(statuses[0]) ? 0 : 1);
+        expect(message.files).toHaveLength([400, 413, 415, 422].includes(statuses[0]) ? 0 : 1);
       }
       expect(client.rest.listenerCount(RESTEvents.Response)).toBe(listeners);
     } finally {

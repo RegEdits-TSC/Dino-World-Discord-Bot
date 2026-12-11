@@ -59,12 +59,15 @@ export async function deliverNotification(sender: Sender, ctx: Ctx, userId: stri
       if (gs?.notifyChannelId) {
         try { await sender.channelSend(gs.notifyChannelId, withMention(userId, payload), purpose); return; }
         catch (error) {
+          const cause = error instanceof ChannelNotSent ? error.cause : error;
+          const status = typeof cause === 'object' && cause !== null && 'status' in cause && typeof cause.status === 'number'
+            ? cause.status : undefined;
           if (purpose === 'activity-ready' && !(error instanceof ChannelNotSent)) {
-            logger.warn({ guild: originGuildId }, 'activity channel delivery uncertain, skipping DM');
+            logger.warn({ guild: originGuildId, status }, 'activity channel delivery uncertain, skipping DM');
             return;
           }
           if (error instanceof ArtworkUnavailable) payload = withoutArtwork(payload);
-          logger.warn({ guild: originGuildId }, 'notify channel failed, trying DM');
+          logger.warn({ guild: originGuildId, status }, 'notify channel failed, trying DM');
         }
       }
     }
@@ -110,7 +113,7 @@ export function clientSender(client: Client): Sender {
     const attempt = pending.get(body.nonce);
     if (attempt && request.path === attempt.path) {
       const definite = request.retries === 0 && response.status >= 400 && response.status < 500
-        && ![408, 425, 429, 499].includes(response.status);
+        && ![408, 429, 499].includes(response.status);
       attempt.rejection = definite ? response.status : null;
     }
   }
