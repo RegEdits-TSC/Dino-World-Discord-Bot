@@ -464,6 +464,7 @@ describe('owner fast-forward previews', () => {
     release();
     await Promise.all([paging, closing]);
     expect(order).toEqual(['page', 'closed']);
+    expect(oldClick.replies[0]).toMatchObject({ content: expect.stringContaining('preview is closed'), components: [] });
     expect(clock()).toBe(0);
     expect(await click(b.id('apply'))).toContain('Fast-forwarded');
   });
