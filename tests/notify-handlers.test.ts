@@ -24,7 +24,7 @@ describe('scheduler notification handlers', () => {
     const ctx = makeCtx();
     ctx.db.insert(schema.users).values({ discordId: 'u1', lastCollectAt: 0, createdAt: 0 }).run();
     const egg = ctx.db.insert(schema.eggs)
-      .values({ userId: 'u1', rarity: 'rare', source: 'shop', obtainedAt: 0 }).returning().get();
+      .values({ userId: 'u1', rarity: 'rare', source: 'shop', obtainedAt: 0, incubationStartedAt: 0, hatchesAt: 0 }).returning().get();
     const { dms, sender } = capture();
     const handler = eggHatchHandler(sender, ctx);
     await handler({ userId: 'u1', refId: egg.id, originGuildId: null });
@@ -46,7 +46,7 @@ describe('scheduler notification handlers', () => {
     // null-degrade path the way tests/images.test.ts does at the function level,
     // but here through the handler that actually wires it into a payload.
     const egg = ctx.db.insert(schema.eggs)
-      .values({ userId: 'u1', rarity: 'no-such-rarity' as never, source: 'shop', obtainedAt: 0 }).returning().get();
+      .values({ userId: 'u1', rarity: 'no-such-rarity' as never, source: 'shop', obtainedAt: 0, incubationStartedAt: 0, hatchesAt: 0 }).returning().get();
     const { dms, sender } = capture();
     const handler = eggHatchHandler(sender, ctx);
     await handler({ userId: 'u1', refId: egg.id, originGuildId: null });
@@ -59,7 +59,7 @@ describe('scheduler notification handlers', () => {
     const ctx = makeCtx();
     ctx.db.insert(schema.users).values({ discordId: 'u1', lastCollectAt: 0, createdAt: 0 }).run();
     const exp = ctx.db.insert(schema.expeditions)
-      .values({ userId: 'u1', siteId: 'coastal_dig', departedAt: 0, returnsAt: 1 }).returning().get();
+      .values({ userId: 'u1', siteId: 'coastal_dig', departedAt: 0, returnsAt: 0 }).returning().get();
     const { dms, sender } = capture();
     const handler = expeditionReturnHandler(sender, ctx);
     await handler({ userId: 'u1', refId: exp.id, originGuildId: null });
@@ -79,7 +79,7 @@ describe('scheduler notification handlers', () => {
     const ctx = makeCtx();
     ctx.db.insert(schema.users).values({ discordId: 'u1', lastCollectAt: 0, createdAt: 0 }).run();
     const egg = ctx.db.insert(schema.eggs)
-      .values({ userId: 'u1', rarity: 'common', source: 'shop', obtainedAt: 0 }).returning().get();
+      .values({ userId: 'u1', rarity: 'common', source: 'shop', obtainedAt: 0, incubationStartedAt: 0, hatchesAt: 0 }).returning().get();
     const hostile: Sender = {
       channelSend: async () => { throw new Error('x'); },
       dmSend: async () => { throw new Error('y'); },
@@ -98,7 +98,7 @@ describe('notification handler buttons', () => {
     const ctx = makeCtx();
     ctx.db.insert(schema.users).values({ discordId: 'u1', lastCollectAt: 0, createdAt: 0 }).run();
     const egg = ctx.db.insert(schema.eggs)
-      .values({ userId: 'u1', rarity: 'rare', source: 'shop', obtainedAt: 0 }).returning().get();
+      .values({ userId: 'u1', rarity: 'rare', source: 'shop', obtainedAt: 0, incubationStartedAt: 0, hatchesAt: 0 }).returning().get();
     const { dms, sender } = capture();
     await eggHatchHandler(sender, ctx)({ userId: 'u1', refId: egg.id, originGuildId: null });
     expect(customIds(dms[0])).toEqual([`hatch:crack:${egg.id}`]);

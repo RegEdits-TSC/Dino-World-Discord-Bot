@@ -49,17 +49,39 @@ describe('Scheduler', () => {
     expect(await s2.tick(40)).toBe(1);
     expect(fired).toBe(1);
   });
-  it('a handler registered after the first tick never fires timers that tick already attempted', async () => {
-    // Pins the boot-order hazard: register() must run before the first tick.
-    const ctx = makeCtx();
-    const s = ctx.scheduler;
-    s.enqueue({ kind: 'late', userId: 'u1', refId: 1, originGuildId: null, firesAt: 10 });
-    expect(await s.tick(20)).toBe(0);             // unregistered kind → attempted anyway
+  it('dispatches a due timer once when its handler becomes available after the first tick', async () => {
+    const { scheduler } = makeCtx();
+    scheduler.enqueue({ kind: 'late', userId: 'u1', refId: 1, originGuildId: null, firesAt: 10 });
+    expect(await scheduler.tick(20)).toBe(0);
     let fired = 0;
-    s.register('late', async () => { fired++; });
-    expect(await s.tick(30)).toBe(0);
-    expect(fired).toBe(0);
+    scheduler.register('late', async () => { fired++; });
+    expect(await scheduler.tick(30)).toBe(1);
+    expect(await scheduler.tick(40)).toBe(0);
+    expect(fired).toBe(1);
   });
+
+  it('does not replay a later backlog entry after an overlapping tick finished it', async () => {
+    const { scheduler } = makeCtx();
+    let release!: () => void;
+    const waiting = new Promise<void>(resolve => { release = resolve; });
+    const visits: number[] = [];
+    scheduler.register('dig', async timer => {
+      visits.push(timer.refId);
+      if (timer.refId === 1) await waiting;
+    });
+    for (const id of [1, 2]) {
+      scheduler.enqueue({ kind: 'dig', userId: 'u1', refId: id, originGuildId: null, firesAt: id });
+    }
+    const first = scheduler.tick(20);
+    try {
+      expect(await scheduler.tick(21)).toBe(1);
+    } finally {
+      release();
+    }
+    expect(await first).toBe(1);
+    expect(visits).toEqual([1, 2]);
+  });
+
   it('an in-flight timer is not double-fired by an overlapping tick', async () => {
     const ctx = makeCtx();
     const s = ctx.scheduler;

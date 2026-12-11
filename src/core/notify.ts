@@ -1,8 +1,9 @@
-import { eq } from 'drizzle-orm';
+import { and, eq, isNull } from 'drizzle-orm';
 import { EmbedBuilder, ActionRowBuilder, ButtonBuilder, ButtonStyle, MessagePayload, RESTEvents, SnowflakeUtil, Routes } from 'discord.js';
 import type { Client, AttachmentBuilder, APIRequest, ResponseLike } from 'discord.js';
 import { schema } from './db/index.js';
 import type { Ctx } from './context.js';
+import { DAY_MS } from './clock.js';
 import { logger } from './logger.js';
 import { EXPEDITION_SITES } from '../data/sites.js';
 import { assetImage, attach } from './images.js';
@@ -21,8 +22,8 @@ export type NotifyPayload = string | {
 
 // Minimal send surface so tests can pass a fake.
 export interface Sender {
-  channelSend(channelId: string, payload: NotifyPayload, purpose?: 'activity-ready'): Promise<void>;
-  dmSend(userId: string, payload: NotifyPayload, purpose?: 'activity-ready'): Promise<void>;
+  channelSend(channelId: string, payload: NotifyPayload, maySendActivity?: () => boolean): Promise<void>;
+  dmSend(userId: string, payload: NotifyPayload, maySendActivity?: () => boolean): Promise<void>;
 }
 
 // Channel deliveries ping the player; DMs do not (a DM already notifies).
@@ -59,15 +60,16 @@ function deliveryStatus(error: unknown): number | undefined {
     ? cause.status : undefined;
 }
 
-export async function deliverNotification(sender: Sender, ctx: Ctx, userId: string, originGuildId: string | null, payload: NotifyPayload, purpose?: 'activity-ready'): Promise<void> {
+export async function deliverNotification(sender: Sender, ctx: Ctx, userId: string, originGuildId: string | null, payload: NotifyPayload, maySendActivity?: () => boolean): Promise<void> {
   try {
+    if (maySendActivity && !maySendActivity()) return;
     if (originGuildId) {
       const gs = ctx.db.select().from(schema.guildSettings).where(eq(schema.guildSettings.guildId, originGuildId)).get();
       if (gs?.notifyChannelId) {
-        try { await sender.channelSend(gs.notifyChannelId, withMention(userId, payload), purpose); return; }
+        try { await sender.channelSend(gs.notifyChannelId, withMention(userId, payload), maySendActivity); return; }
         catch (error) {
           const status = deliveryStatus(error);
-          if (purpose === 'activity-ready' && !(error instanceof ChannelNotSent)) {
+          if (maySendActivity && !(error instanceof ChannelNotSent)) {
             logger.warn({ guild: originGuildId, status }, 'activity channel delivery uncertain, skipping DM');
             return;
           }
@@ -77,7 +79,10 @@ export async function deliverNotification(sender: Sender, ctx: Ctx, userId: stri
       }
     }
     try {
-      if (purpose === 'activity-ready') await sender.dmSend(userId, payload, purpose);
+      if (maySendActivity) {
+        if (!maySendActivity()) return;
+        await sender.dmSend(userId, payload, maySendActivity);
+      }
       else await sender.dmSend(userId, payload);
       return;
     }
@@ -123,12 +128,12 @@ export function clientSender(client: Client): Sender {
     }
   }
   return {
-    async channelSend(channelId, payload, purpose) {
+    async channelSend(channelId, payload, maySendActivity) {
       let ch;
       try { ch = await client.channels.fetch(channelId); }
       catch (cause) { throw new ChannelNotSent('Could not open the notification channel', { cause }); }
       if (!ch || !ch.isTextBased() || !('send' in ch)) throw new ChannelNotSent('channel not sendable');
-      if (purpose !== 'activity-ready') {
+      if (!maySendActivity) {
         await ch.send(payload);
         return;
       }
@@ -143,6 +148,7 @@ export function clientSender(client: Client): Sender {
       } catch (cause) {
         throw new ArtworkUnavailable('Could not prepare the channel reminder', { cause });
       }
+      if (!maySendActivity()) return;
       if (pending.size === 0) client.rest.on(RESTEvents.Response, observeResponse);
       pending.set(nonce, attempt);
       try {
@@ -158,11 +164,11 @@ export function clientSender(client: Client): Sender {
         if (pending.size === 0) client.rest.off(RESTEvents.Response, observeResponse);
       }
     },
-    async dmSend(userId, payload, purpose) {
+    async dmSend(userId, payload, maySendActivity) {
       let channel;
       try { channel = await client.users.createDM(userId); }
       catch (cause) { throw new DmSetupError('Could not open the DM channel', { cause }); }
-      if (purpose === 'activity-ready') {
+      if (maySendActivity) {
         const nonce = SnowflakeUtil.generate().toString();
         const message = MessagePayload.create(channel, {
           ...(typeof payload === 'string' ? { content: payload } : payload), nonce, enforceNonce: true,
@@ -171,10 +177,12 @@ export function clientSender(client: Client): Sender {
           message.resolveBody();
           await message.resolveFiles();
         } catch {
+          if (!maySendActivity()) return;
           const text = withoutArtwork(payload);
           await channel.send({ ...(typeof text === 'string' ? { content: text } : text), nonce, enforceNonce: true });
           return;
         }
+        if (!maySendActivity()) return;
         await channel.send(message);
       } else {
         await channel.send(payload);
@@ -183,11 +191,18 @@ export function clientSender(client: Client): Sender {
   };
 }
 
+function inReminderWindow(readyAt: number | null | undefined, now: number): boolean {
+  return readyAt != null && now >= readyAt && now - readyAt <= DAY_MS;
+}
+
 export function eggHatchHandler(sender: Sender, ctx: Ctx) {
   return async (t: { userId: string; refId: number; originGuildId: string | null }) => {
     try {
-      const egg = ctx.db.select().from(schema.eggs).where(eq(schema.eggs.id, t.refId)).get();
-      if (!egg) return;   // already hatched/removed
+      const find = () => ctx.db.select().from(schema.eggs).where(and(
+        eq(schema.eggs.id, t.refId), eq(schema.eggs.userId, t.userId),
+      )).get();
+      const egg = find();
+      if (!egg || !inReminderWindow(egg.hatchesAt, ctx.now())) return;
       const embed = new EmbedBuilder().setColor(0xf1c40f)
         .setTitle('🥚 Egg ready')
         .setDescription(`Your ${egg.rarity} egg is ready to hatch! Use \`/hatch egg:${egg.id}\`.`);
@@ -196,15 +211,19 @@ export function eggHatchHandler(sender: Sender, ctx: Ctx) {
       payload.components = [new ActionRowBuilder<ButtonBuilder>().addComponents(
         new ButtonBuilder().setCustomId(`hatch:crack:${egg.id}`)
           .setLabel('🥚 Hatch').setStyle(ButtonStyle.Primary))];
-      await deliverNotification(sender, ctx, t.userId, t.originGuildId, payload, 'activity-ready');
+      await deliverNotification(sender, ctx, t.userId, t.originGuildId, payload,
+        () => inReminderWindow(find()?.hatchesAt, ctx.now()));
     } catch (e) { logger.warn({ err: e }, 'notify handler failed'); }
   };
 }
 export function breedingReadyHandler(sender: Sender, ctx: Ctx) {
   return async (t: { userId: string; refId: number; originGuildId: string | null }) => {
     try {
-      const b = ctx.db.select().from(schema.breedings).where(eq(schema.breedings.id, t.refId)).get();
-      if (!b || b.claimedAt) return;
+      const find = () => ctx.db.select().from(schema.breedings).where(and(
+        eq(schema.breedings.id, t.refId), eq(schema.breedings.userId, t.userId), isNull(schema.breedings.claimedAt),
+      )).get();
+      const b = find();
+      if (!b || !inReminderWindow(b.readyAt, ctx.now())) return;
       const embed = new EmbedBuilder().setColor(0x9b59b6)
         .setTitle('🧬 Breeding complete')
         .setDescription('Your pairing has produced an egg! Use `/breed claim` to collect it.');
@@ -215,15 +234,19 @@ export function breedingReadyHandler(sender: Sender, ctx: Ctx) {
       payload.components = [new ActionRowBuilder<ButtonBuilder>().addComponents(
         new ButtonBuilder().setCustomId(`breed:claim:${b.id}`)
           .setLabel('🧬 Claim').setStyle(ButtonStyle.Primary))];
-      await deliverNotification(sender, ctx, t.userId, t.originGuildId, payload, 'activity-ready');
+      await deliverNotification(sender, ctx, t.userId, t.originGuildId, payload,
+        () => inReminderWindow(find()?.readyAt, ctx.now()));
     } catch (e) { logger.warn({ err: e }, 'notify handler failed'); }
   };
 }
 export function expeditionReturnHandler(sender: Sender, ctx: Ctx) {
   return async (t: { userId: string; refId: number; originGuildId: string | null }) => {
     try {
-      const exp = ctx.db.select().from(schema.expeditions).where(eq(schema.expeditions.id, t.refId)).get();
-      if (!exp || exp.claimedAt) return;
+      const find = () => ctx.db.select().from(schema.expeditions).where(and(
+        eq(schema.expeditions.id, t.refId), eq(schema.expeditions.userId, t.userId), isNull(schema.expeditions.claimedAt),
+      )).get();
+      const exp = find();
+      if (!exp || !inReminderWindow(exp.returnsAt, ctx.now())) return;
       const site = EXPEDITION_SITES[exp.siteId];
       const embed = new EmbedBuilder().setColor(0xe8590c)
         .setTitle(`🧭 ${site.name} — your expedition has returned!`)
@@ -235,7 +258,8 @@ export function expeditionReturnHandler(sender: Sender, ctx: Ctx) {
       payload.components = [new ActionRowBuilder<ButtonBuilder>().addComponents(
         new ButtonBuilder().setCustomId(`exp:claim:${t.userId}`)
           .setLabel('🧭 Claim').setStyle(ButtonStyle.Primary))];
-      await deliverNotification(sender, ctx, t.userId, t.originGuildId, payload, 'activity-ready');
+      await deliverNotification(sender, ctx, t.userId, t.originGuildId, payload,
+        () => inReminderWindow(find()?.returnsAt, ctx.now()));
     } catch (e) { logger.warn({ err: e }, 'notify handler failed'); }
   };
 }

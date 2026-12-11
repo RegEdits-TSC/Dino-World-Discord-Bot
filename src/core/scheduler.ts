@@ -1,4 +1,4 @@
-import { and, isNull, lte, eq } from 'drizzle-orm';
+import { and, inArray, isNull, lte, eq } from 'drizzle-orm';
 import { schema, type Db } from './db/index.js';
 import { logger } from './logger.js';
 
@@ -7,7 +7,7 @@ type Handler = (t: Timer) => Promise<void>;
 
 export class Scheduler {
   private handlers = new Map<string, Handler>();
-  // ids of timers attempted this process but NOT completed (failed handler / unregistered kind);
+  // ids of timers attempted this process but NOT completed (running or failed handler);
   // prevents tight in-process retry. Successes are removed since the handledAt query filter already excludes them.
   private attempted = new Set<number>();
   constructor(private db: Db) {}
@@ -19,15 +19,21 @@ export class Scheduler {
   }
 
   async tick(now: number): Promise<number> {
-    const due = this.db.select().from(schema.timers)
-      .where(and(isNull(schema.timers.handledAt), lte(schema.timers.firesAt, now)))
-      .orderBy(schema.timers.firesAt).all()
-      .filter((t) => !this.attempted.has(t.id));
+    const { timers } = schema;
+    const isDue = and(isNull(timers.handledAt), lte(timers.firesAt, now));
+    const due = this.db.select({ id: timers.id }).from(timers)
+      .where(and(isDue, inArray(timers.kind, [...this.handlers.keys()])))
+      .orderBy(timers.firesAt, timers.id).all();
     let fired = 0;
-    for (const t of due) {
-      this.attempted.add(t.id);
+    for (const { id } of due) {
+      if (this.attempted.has(id)) continue;
+      // The previous handler yielded. Another tick or an operator may have
+      // completed, removed or rescheduled this entry since the list was read.
+      const t = this.db.select().from(timers).where(and(eq(timers.id, id), isDue)).get();
+      if (!t) continue;
       const handler = this.handlers.get(t.kind);
       if (!handler) continue;
+      this.attempted.add(id);
       try {
         await handler(t);
         this.db.update(schema.timers).set({ handledAt: now })

@@ -7,7 +7,14 @@ import {
   type NotifyPayload, type Sender,
 } from '../src/core/notify.js';
 import { logger } from '../src/core/logger.js';
+import { DAY_MS } from '../src/core/clock.js';
+import { Scheduler } from '../src/core/scheduler.js';
+import { hatchEgg } from '../src/modules/hatchery/service.js';
+import { claimExpedition } from '../src/modules/expeditions/service.js';
+import { claimBreeding } from '../src/modules/genelab/service.js';
 import { hubView } from '../src/modules/hub/service.js';
+
+const activityIsReady = () => true;
 
 function park() {
   const ctx = makeCtx({ nowMs: 20 });
@@ -16,17 +23,22 @@ function park() {
   return ctx;
 }
 
-it('all three completion handlers skip a second ping after a lost acknowledgement and keep the Hub results ready', async () => {
-  const ctx = park();
+function readyActivities(ctx: ReturnType<typeof park>, readyAt: number) {
   const egg = ctx.db.insert(schema.eggs).values({
-    userId: 'u1', rarity: 'common', source: 'shop', obtainedAt: 0, incubationStartedAt: 1, hatchesAt: 10,
+    userId: 'u1', rarity: 'common', source: 'shop', obtainedAt: 0, incubationStartedAt: 1, hatchesAt: readyAt,
   }).returning().get();
   const dig = ctx.db.insert(schema.expeditions).values({
-    userId: 'u1', siteId: 'coastal_dig', departedAt: 1, returnsAt: 10,
+    userId: 'u1', siteId: 'coastal_dig', departedAt: 1, returnsAt: readyAt,
   }).returning().get();
   const pairing = ctx.db.insert(schema.breedings).values({
-    userId: 'u1', parentA: 1, parentB: 2, rarity: 'common', startedAt: 1, readyAt: 10,
+    userId: 'u1', parentA: 1, parentB: 2, rarity: 'common', startedAt: 1, readyAt,
   }).returning().get();
+  return { egg, dig, pairing };
+}
+
+it('all three completion handlers skip a second ping after a lost acknowledgement and keep the Hub results ready', async () => {
+  const ctx = park();
+  const { egg, dig, pairing } = readyActivities(ctx, 10);
   const posts: NotifyPayload[] = [];
   const sender: Sender = {
     channelSend: async (_id, message) => { posts.push(message); throw new Error('acknowledgement lost'); },
@@ -39,6 +51,66 @@ it('all three completion handlers skip a second ping after a lost acknowledgemen
   expect(posts).toHaveLength(3);
   expect(sender.dmSend).not.toHaveBeenCalled();
   expect(hubView(ctx, 'u1').map(s => s.id)).toEqual(expect.arrayContaining(['eggs-ready', 'expedition-ready', 'breeding-ready']));
+});
+
+describe('24-hour reminder window', () => {
+  it.each([
+    { age: 0, sends: 3 }, { age: DAY_MS - 1, sends: 3 }, { age: DAY_MS, sends: 3 },
+    { age: DAY_MS + 1, sends: 0 }, { age: 2 * DAY_MS, sends: 0 },
+  ])('dispatches $sends reminders at age $age and preserves all rewards', async ({ age, sends }) => {
+    const ctx = park();
+    const readyAt = 10;
+    const { egg, dig, pairing } = readyActivities(ctx, readyAt);
+    const sender = { channelSend: vi.fn(), dmSend: vi.fn() };
+    const scheduler = new Scheduler(ctx.db);
+    function register(s: Scheduler) {
+      s.register('egg_hatch', eggHatchHandler(sender, ctx));
+      s.register('expedition_return', expeditionReturnHandler(sender, ctx));
+      s.register('breeding_ready', breedingReadyHandler(sender, ctx));
+    }
+    register(scheduler);
+    ctx.setNow(readyAt + age);
+    for (const [kind, refId] of [['egg_hatch', egg.id], ['expedition_return', dig.id], ['breeding_ready', pairing.id]] as const) {
+      // A requeued timer must keep the original activity's ready time as its deadline.
+      scheduler.enqueue({ kind, refId, userId: 'u1', originGuildId: 'g1', firesAt: ctx.now() });
+    }
+    expect(await scheduler.tick(ctx.now())).toBe(3);
+    const restarted = new Scheduler(ctx.db);
+    register(restarted);
+    expect(await restarted.tick(ctx.now())).toBe(0);
+    expect(sender.channelSend).toHaveBeenCalledTimes(sends);
+    expect(sender.dmSend).not.toHaveBeenCalled();
+    expect(hubView(ctx, 'u1').map(s => s.id)).toEqual(expect.arrayContaining(['eggs-ready', 'expedition-ready', 'breeding-ready']));
+    expect(hatchEgg(ctx, 'u1', egg.id).dinoId).toBeGreaterThan(0);
+    expect(claimExpedition(ctx, 'u1').egg.userId).toBe('u1');
+    expect(claimBreeding(ctx, 'u1', pairing.id).egg.userId).toBe('u1');
+  });
+
+  it.each(['channel', 'dm', 'fallback'] as const)('rechecks expiry after %s destination setup', async (route) => {
+    const ctx = park();
+    const { egg } = readyActivities(ctx, 10);
+    ctx.setNow(10 + DAY_MS);
+    const post = vi.fn();
+    const client = new Client({ intents: [] });
+    const fetch = vi.spyOn(client.channels, 'fetch').mockImplementation(async () => {
+      ctx.setNow(11 + DAY_MS);
+      if (route === 'fallback') throw new Error('channel unavailable');
+      return { client, isTextBased: () => true, send: post } as never;
+    });
+    const openDm = vi.spyOn(client.users, 'createDM').mockImplementation(async () => {
+      ctx.setNow(11 + DAY_MS);
+      return { client, send: post } as never;
+    });
+    try {
+      await eggHatchHandler(clientSender(client), ctx)({ userId: 'u1', refId: egg.id, originGuildId: route === 'dm' ? null : 'g1' });
+      expect(fetch).toHaveBeenCalledTimes(route === 'dm' ? 0 : 1);
+      expect(openDm).toHaveBeenCalledTimes(route === 'dm' ? 1 : 0);
+      expect(post).not.toHaveBeenCalled();
+      expect(hubView(ctx, 'u1').some(s => s.id === 'eggs-ready')).toBe(true);
+    } finally {
+      await client.destroy();
+    }
+  });
 });
 
 describe('Discord activity reminder transport', () => {
@@ -89,7 +161,7 @@ describe('Discord activity reminder transport', () => {
         content: 'Ready', files: [new AttachmentBuilder(Buffer.from('art'), { name: 'fixture.webp' })],
         components: [new ActionRowBuilder<ButtonBuilder>().addComponents(button)],
       };
-      await deliverNotification(clientSender(client), ctx, 'u1', 'g1', payload, 'activity-ready');
+      await deliverNotification(clientSender(client), ctx, 'u1', 'g1', payload, activityIsReady);
       expect(transport).toHaveBeenCalledTimes(statuses.length + dms);
       expect(send.mock.calls[0][0].body).toMatchObject({ enforce_nonce: true, nonce: expect.any(String), allowed_mentions: { users: ['u1'] } });
       expect(privatePost).toHaveBeenCalledTimes(dms);
@@ -119,7 +191,7 @@ describe('Discord activity reminder transport', () => {
       await deliverNotification(clientSender(client), ctx, 'u1', guild, {
         files: [new AttachmentBuilder('missing-fixture-art.webp')],
         embeds: [new EmbedBuilder().setTitle('Egg ready').setDescription('Use /hatch.').setImage('attachment://missing-fixture-art.webp')],
-      }, 'activity-ready');
+      }, activityIsReady);
       expect(send).not.toHaveBeenCalled();
       expect(dm).toHaveBeenCalledTimes(1);
       const sent = await dm.mock.results[0].value;
@@ -150,7 +222,7 @@ describe('Discord activity reminder transport', () => {
     } };
     vi.spyOn(client.users, 'createDM').mockResolvedValue(channel as never);
     try {
-      await deliverNotification(clientSender(client), ctx, 'u1', null, 'Ready', 'activity-ready');
+      await deliverNotification(clientSender(client), ctx, 'u1', null, 'Ready', activityIsReady);
       expect(bodies).toHaveLength(2);
       expect(bodies[0]).toMatchObject({ nonce: expect.any(String), enforce_nonce: true });
       expect(bodies[1]).toEqual(bodies[0]);
@@ -166,7 +238,7 @@ describe('Discord activity reminder transport', () => {
       const error = Object.assign(new Error('fixture'), { status: 403, requestBody: { content: 'private fixture' } });
       await deliverNotification({
         channelSend: vi.fn(), dmSend: async () => { throw error; },
-      }, ctx, 'u1', null, 'private fixture', 'activity-ready');
+      }, ctx, 'u1', null, 'private fixture', activityIsReady);
       expect(warn).toHaveBeenCalledExactlyOnceWith({ status: 403, userId: 'u1' }, 'notify DM failed');
     } finally {
       warn.mockRestore();
@@ -177,7 +249,7 @@ describe('Discord activity reminder transport', () => {
     const ctx = park();
     const sender = clientSender({ channels: { fetch: async () => { throw new Error('Unknown channel'); } } } as never);
     const dmSend = vi.fn(async () => {});
-    await deliverNotification({ ...sender, dmSend }, ctx, 'u1', 'g1', 'Ready', 'activity-ready');
-    expect(dmSend).toHaveBeenCalledExactlyOnceWith('u1', 'Ready', 'activity-ready');
+    await deliverNotification({ ...sender, dmSend }, ctx, 'u1', 'g1', 'Ready', activityIsReady);
+    expect(dmSend).toHaveBeenCalledExactlyOnceWith('u1', 'Ready', activityIsReady);
   });
 });
