@@ -856,6 +856,7 @@ describe('0018 read indexes via the real drizzle migrator (production path)', ()
         'eggs_user',
         'expeditions_user_claimed',
         'lots_user',
+        'personal_duels_user',
         'season_progress_season_user',
         'timers_due',
         'trades_status_from',
