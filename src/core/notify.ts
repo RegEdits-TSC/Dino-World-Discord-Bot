@@ -46,6 +46,7 @@ export function withMention(userId: string, payload: NotifyPayload): NotifyPaylo
 
 class ChannelNotSent extends Error {}
 class ArtworkUnavailable extends ChannelNotSent {}
+class ChannelSetupError extends ChannelNotSent {}
 
 // Keep the action and its explanation usable if Discord's local attachment preparation failed.
 function withoutArtwork(payload: NotifyPayload): NotifyPayload {
@@ -68,6 +69,7 @@ export async function deliverNotification(sender: Sender, ctx: Ctx, userId: stri
 class ActivitySkipped extends Error {}
 
 async function routeNotification(sender: Sender, ctx: Ctx, userId: string, originGuildId: string | null, payload: NotifyPayload, maySendActivity?: () => boolean): Promise<ActivityOutcome> {
+  let retryChannel = false;
   try {
     if (maySendActivity && !maySendActivity()) return 'obsolete';
     if (originGuildId) {
@@ -81,6 +83,7 @@ async function routeNotification(sender: Sender, ctx: Ctx, userId: string, origi
             logger.warn({ guild: originGuildId, status }, 'activity channel delivery uncertain, skipping DM');
             return 'uncertain';
           }
+          retryChannel = error instanceof ChannelSetupError && isTemporarySetupFailure(error.cause);
           if (error instanceof ArtworkUnavailable) payload = withoutArtwork(payload);
           logger.warn({ guild: originGuildId, status }, 'notify channel failed, trying DM');
         }
@@ -97,10 +100,11 @@ async function routeNotification(sender: Sender, ctx: Ctx, userId: string, origi
     catch (error) {
       if (error instanceof ActivitySkipped) return 'obsolete';
       logger.warn({ status: deliveryStatus(error), userId }, 'notify DM failed');
-      return dmFailureOutcome(error);
+      const outcome = dmFailureOutcome(error);
+      return retryChannel && outcome === 'blocked' ? 'retryable' : outcome;
     }
     // silent
-  } catch (e) { logger.warn({ err: e, userId }, 'notify delivery failed'); return 'uncertain'; }
+  } catch { logger.warn({ userId }, 'notify delivery failed'); return 'uncertain'; }
 }
 
 class DmSetupError extends Error {}
@@ -122,12 +126,14 @@ function dmFailureOutcome(error: unknown): Exclude<CareDeliveryOutcome, 'deliver
   // A final HTTP rejection may follow an earlier uncertain POST inside the SDK.
   if (error instanceof DmRejected) return 'blocked';
   if (!(error instanceof DmSetupError)) return 'uncertain';
-  const cause = error.cause;
+  return isTemporarySetupFailure(error.cause) ? 'retryable' : 'blocked';
+}
+
+function isTemporarySetupFailure(cause: unknown): boolean {
   const status = typeof cause === 'object' && cause !== null && 'status' in cause ? cause.status : undefined;
-  if (typeof status === 'number' && [408, 429, 500, 502, 503, 504].includes(status)) return 'retryable';
+  if (typeof status === 'number') return [408, 429, 500, 502, 503, 504].includes(status);
   const code = typeof cause === 'object' && cause !== null && 'code' in cause ? cause.code : undefined;
-  if (status === undefined && typeof code === 'string' && ['ETIMEDOUT', 'ECONNRESET', 'EAI_AGAIN', 'UND_ERR_CONNECT_TIMEOUT'].includes(code)) return 'retryable';
-  return 'blocked';
+  return status === undefined && typeof code === 'string' && ['ETIMEDOUT', 'ECONNRESET', 'EAI_AGAIN', 'UND_ERR_CONNECT_TIMEOUT'].includes(code);
 }
 
 export function clientSender(client: Client): Sender {
@@ -167,7 +173,7 @@ export function clientSender(client: Client): Sender {
     async channelSend(channelId, payload, maySendActivity) {
       let ch;
       try { ch = await client.channels.fetch(channelId); }
-      catch (cause) { throw new ChannelNotSent('Could not open the notification channel', { cause }); }
+      catch (cause) { throw new ChannelSetupError('Could not open the notification channel', { cause }); }
       if (!ch || !ch.isTextBased() || !('send' in ch)) throw new ChannelNotSent('channel not sendable');
       if (!maySendActivity) {
         await ch.send(payload);

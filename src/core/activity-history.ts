@@ -1,4 +1,4 @@
-import { and, desc, eq, gt, inArray, lte } from 'drizzle-orm';
+import { and, desc, eq, gt, inArray, isNull, lte } from 'drizzle-orm';
 import type { Ctx } from './context.js';
 import { DAY_MS } from './clock.js';
 import { schema } from './db/index.js';
@@ -39,8 +39,17 @@ export async function recordActivityDelivery(
     const expired = now - readyAt > DAY_MS;
     if (prior) {
       const postponed = (prior.deliveryState === 'obsolete' || prior.deliveryState === 'expired') && readyAt !== prior.firedForMs;
-      const retryDue = prior.deliveryState === 'retryable' && prior.attempts === 1 && now - prior.sentAt >= RETRY_DELAY;
-      if (!postponed && !retryDue) return;
+      const retryPending = prior.deliveryState === 'retryable' && prior.attempts === 1;
+      if (!postponed && !retryPending) return;
+      const retryAt = prior.sentAt + RETRY_DELAY;
+      if (retryPending && !expired && now < retryAt) {
+        // An admin fast-forward can move the scheduled retry before the safe delay.
+        const timers = schema.timers;
+        const pending = ctx.db.select({ id: timers.id }).from(timers).where(and(eq(timers.kind, kind),
+          eq(timers.userId, t.userId), eq(timers.refId, t.refId), eq(timers.firesAt, retryAt), isNull(timers.handledAt))).get();
+        if (!pending) ctx.scheduler.enqueue({ kind, firesAt: retryAt, refId: t.refId, userId: t.userId, originGuildId: t.originGuildId });
+        return;
+      }
     }
     const previousAttempts = prior?.deliveryState === 'retryable' ? prior.attempts : 0;
     const attempts = previousAttempts + (expired ? 0 : 1);
@@ -63,7 +72,12 @@ export async function recordActivityDelivery(
       deliveryState: state, sentAt: now,
     }).where(and(key, eq(records.deliveryState, 'uncertain'), eq(records.attempts, reservation.attempts),
       eq(records.sentAt, reservation.started), eq(records.firedForMs, readyAt))).run();
-    if (result.changes && retry) ctx.scheduler.enqueue({ kind, userId: t.userId, refId: t.refId, originGuildId: t.originGuildId, firesAt: retryAt });
+    if (!result.changes) return;
+    const current = outcome === 'obsolete' ? currentReadyAt() : null;
+    // Another scheduler can consume the postponed timer while this reservation is
+    // still uncertain. Once we know no send occurred, queue its new occurrence.
+    const postponed = current != null && current > readyAt;
+    if (retry || postponed) ctx.scheduler.enqueue({ kind, userId: t.userId, refId: t.refId, originGuildId: t.originGuildId, firesAt: postponed ? current : retryAt });
   }, { behavior: 'immediate' });
 }
 
