@@ -90,7 +90,10 @@ function coverLowerTiers(ctx: Ctx, userId: string, key: CareAlertKey, now: numbe
   for (const lower of ESCAPE_TIERS.slice(from + 1)) {
     const covered = { ...key, tier: lower.tier };
     const row = matchingRecord(ctx, userId, covered);
-    if (!row || (finalize && (row.deliveryState === 'retryable' || row.deliveryState === 'uncertain'))) writeRecord(ctx, userId, covered, 'covered', row?.attempts ?? 0, now);
+    const cover = finalize
+      ? row?.deliveryState === 'retryable' || row?.deliveryState === 'uncertain'
+      : !row;
+    if (cover) writeRecord(ctx, userId, covered, 'covered', row?.attempts ?? 0, now);
   }
 }
 
