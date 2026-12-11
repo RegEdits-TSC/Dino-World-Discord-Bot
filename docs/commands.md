@@ -81,7 +81,7 @@ drive, and `/help` walks you through your first ten minutes in Discord.
 
 | Command | What it does | Notes |
 | --- | --- | --- |
-| `/trade offer` | Privately offer a trade to another player | The bot attempts a DM. The recipient can find pending offers in their private trade list. Autocomplete on all six give/want fields |
+| `/trade offer` | Privately offer a trade to another player | The recipient can receive one new-offer DM per rolling 24 hours. They can find pending offers in their private trade list. Autocomplete on all six give/want fields |
 | `/trade list` | Your private list of pending trades, incoming and outgoing | Paginated, 10 per page |
 | `/trade accept` | Accept a trade offered to you | Autocomplete: id |
 | `/trade decline` | Decline a trade offered to you | Autocomplete: id |
