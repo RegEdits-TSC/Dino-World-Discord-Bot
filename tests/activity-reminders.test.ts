@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { Client, RESTEvents, Routes } from 'discord.js';
+import { AttachmentBuilder, Client, EmbedBuilder, MessagePayload, RESTEvents, Routes } from 'discord.js';
 import { makeCtx } from './harness.js';
 import { schema } from '../src/core/db/index.js';
 import {
@@ -43,6 +43,8 @@ it('all three completion handlers skip a second ping after a lost acknowledgemen
 describe('Discord activity reminder transport', () => {
   it.each([
     { statuses: [403], dms: 1 },
+    { statuses: [415], dms: 1 },
+    { statuses: [503, 415], dms: 0 },
     { statuses: [503, 403], dms: 0 },
     { statuses: [503, 503], dms: 0 },
     { statuses: [200], dms: 0 },
@@ -64,19 +66,69 @@ describe('Discord activity reminder transport', () => {
     const client = new Client({ intents: [], rest: { retries: 1, makeRequest: transport } });
     client.rest.setToken('fixture');
     const channelId = '123456789012345678';
-    const send = vi.fn(async (payload: Exclude<NotifyPayload, string>) => {
-      await client.rest.post(Routes.channelMessages(channelId), { body: payload });
+    const send = vi.fn(async (message: MessagePayload) => {
+      await client.rest.post(Routes.channelMessages(channelId), { body: message.body, files: message.files ?? [] });
     });
-    vi.spyOn(client.channels, 'fetch').mockResolvedValue({ isTextBased: () => true, send } as never);
+    vi.spyOn(client.channels, 'fetch').mockResolvedValue({ client, isTextBased: () => true, send } as never);
     const dmSend = vi.fn(async () => {});
     const listeners = client.rest.listenerCount(RESTEvents.Response);
     try {
       await deliverNotification({ ...clientSender(client), dmSend }, ctx, 'u1', 'g1', 'Ready', 'activity-ready');
       expect(transport).toHaveBeenCalledTimes(statuses.length);
-      expect(send).toHaveBeenCalledWith(expect.objectContaining({ enforceNonce: true, nonce: expect.any(String), allowedMentions: { users: ['u1'] } }));
+      expect(send.mock.calls[0][0].body).toMatchObject({ enforce_nonce: true, nonce: expect.any(String), allowed_mentions: { users: ['u1'] } });
       expect(dmSend).toHaveBeenCalledTimes(dms);
-      if (dms) expect(dmSend).toHaveBeenCalledWith('u1', 'Ready');
+      if (dms) expect(dmSend).toHaveBeenCalledWith('u1', 'Ready', 'activity-ready');
       expect(client.rest.listenerCount(RESTEvents.Response)).toBe(listeners);
+    } finally {
+      await client.destroy();
+    }
+  });
+
+  it('sends a usable private reminder when artwork cannot be prepared before the channel POST', async () => {
+    const ctx = park();
+    const client = new Client({ intents: [] });
+    const send = vi.fn();
+    vi.spyOn(client.channels, 'fetch').mockResolvedValue({ client, isTextBased: () => true, send } as never);
+    const dm = vi.fn(async () => {});
+    vi.spyOn(client.users, 'createDM').mockResolvedValue({ send: dm } as never);
+    try {
+      await deliverNotification(clientSender(client), ctx, 'u1', 'g1', {
+        files: [new AttachmentBuilder('missing-fixture-art.webp')],
+        embeds: [new EmbedBuilder().setTitle('Egg ready').setDescription('Use /hatch.').setImage('attachment://missing-fixture-art.webp')],
+      }, 'activity-ready');
+      expect(send).not.toHaveBeenCalled();
+      expect(dm).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+        content: 'Egg ready\nUse /hatch.', nonce: expect.any(String), enforceNonce: true, allowedMentions: { parse: [] },
+      }));
+      expect(dm.mock.calls[0]).not.toContainEqual(expect.objectContaining({ files: expect.anything() }));
+    } finally {
+      await client.destroy();
+    }
+  });
+
+  it('a direct activity DM keeps one enforced nonce through a Discord retry', async () => {
+    const ctx = park();
+    const bodies: Array<{ nonce: string; enforce_nonce: boolean }> = [];
+    const client = new Client({ intents: [], rest: { retries: 1, makeRequest: async (_url, init) => {
+      bodies.push(JSON.parse(String(init.body)));
+      const status = bodies.length === 1 ? 503 : 200;
+      return {
+        status, statusText: 'Fixture', ok: status === 200, body: null, bodyUsed: false,
+        headers: new Headers({ 'Content-Type': 'application/json' }),
+        json: async () => ({}), text: async () => '{}', arrayBuffer: async () => new ArrayBuffer(0),
+      };
+    } } });
+    client.rest.setToken('fixture');
+    const channel = { client, send: async (payload: Exclude<NotifyPayload, string>) => {
+      const message = MessagePayload.create(channel as never, payload).resolveBody();
+      await client.rest.post(Routes.channelMessages('123456789012345678'), { body: message.body });
+    } };
+    vi.spyOn(client.users, 'createDM').mockResolvedValue(channel as never);
+    try {
+      await deliverNotification(clientSender(client), ctx, 'u1', null, 'Ready', 'activity-ready');
+      expect(bodies).toHaveLength(2);
+      expect(bodies[0]).toMatchObject({ nonce: expect.any(String), enforce_nonce: true });
+      expect(bodies[1]).toEqual(bodies[0]);
     } finally {
       await client.destroy();
     }
@@ -87,6 +139,6 @@ describe('Discord activity reminder transport', () => {
     const sender = clientSender({ channels: { fetch: async () => { throw new Error('Unknown channel'); } } } as never);
     const dmSend = vi.fn(async () => {});
     await deliverNotification({ ...sender, dmSend }, ctx, 'u1', 'g1', 'Ready', 'activity-ready');
-    expect(dmSend).toHaveBeenCalledExactlyOnceWith('u1', 'Ready');
+    expect(dmSend).toHaveBeenCalledExactlyOnceWith('u1', 'Ready', 'activity-ready');
   });
 });
