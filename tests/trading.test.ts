@@ -336,6 +336,28 @@ describe('trade notifications', () => {
     expect(ctx.notifications[0].originGuildId).toBeNull();
     expect(ctx.notifications[0].message).toContain('/trade accept');
   });
+  it('shares a rolling recipient DM window across senders, servers and restarted handlers', async () => {
+    for (const id of ['c', 'd']) getOrCreateUser(ctx, id, id);
+    ctx.db.update(schema.users).set({ parkRating: TRADE_MIN_RATING }).run();
+    const offer = async (c: typeof ctx, from: string, to: string, guild: string) => {
+      const i = fakeCommand({ name: 'trade', sub: 'offer', user: from, guild, options: { user: to, 'give-cash': 1 } });
+      await tradingModule.commands[0].execute(c, i.asChatInput());
+      expect(i.replies[0]).toMatchObject({ flags: MessageFlags.Ephemeral });
+    };
+    const start = 135_000;
+    ctx.setNow(start);
+    await Promise.all([offer(ctx, 'a', 'b', 'one'), offer(ctx, 'c', 'b', 'two')]);
+    expect(ctx.notifications.map(n => n.userId)).toEqual(['b']);
+    expect(listTrades(ctx, 'b')).toHaveLength(2);
+    const restarted = makeCtx({ db: ctx.db, nowMs: start + 86_400_000 - 1 });
+    await offer(restarted, 'd', 'b', 'three');
+    await offer(restarted, 'c', 'a', 'two');
+    expect(restarted.notifications.map(n => n.userId)).toEqual(['a']);
+    expect(listTrades(restarted, 'b')).toHaveLength(3);
+    restarted.setNow(start + 86_400_000);
+    await offer(restarted, 'a', 'b', 'one');
+    expect(restarted.notifications.map(n => [n.userId, n.originGuildId])).toEqual([['a', null], ['b', null]]);
+  });
   it('keeps a new offer in the recipient’s private list when their DM fails', async () => {
     const channels: string[] = [], dms: string[] = [];
     const sender = {
@@ -349,7 +371,10 @@ describe('trade notifications', () => {
     await routeInteraction(ctx, testRegistry, makeOffer.asInteraction());
     expect(makeOffer.replies[0]).toMatchObject({ flags: MessageFlags.Ephemeral });
     expect(channels).toEqual([]);
+    const another = fakeCommand({ name: 'trade', sub: 'offer', user: 'a', guild: 'g2', options: { user: 'b', 'give-cash': 3 } });
+    await routeInteraction(ctx, testRegistry, another.asInteraction());
     expect(dms).toEqual(['b']);
+    expect(listTrades(ctx, 'b')).toHaveLength(2);
     for (const user of ['b', 'outsider']) {
       const list = fakeCommand({ name: 'trade', sub: 'list', user, guild: 'elsewhere' });
       await routeInteraction(ctx, testRegistry, list.asInteraction());

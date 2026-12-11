@@ -1139,7 +1139,7 @@ DM, and if that also fails, the notification is simply dropped. The channel
 used is always the one configured in the server where you started the
 timer — not wherever you happen to be when it eventually fires — and if you
 started the incubation or expedition inside a DM, the notification arrives
-by DM regardless. The bot attempts to DM the recipient when you send an offer. Both players can see it in their private `/trade list` while it is pending, including when the DM fails. If the recipient accepts or declines, the bot attempts to DM the sender. Completed, declined and cancelled offers leave the pending list.
+by DM regardless. The first new offer starts a rolling 24-hour window for the recipient across servers. During that window, later offers go straight to their private trade list. A new offer after the window can trigger the next DM. Both players can see it in their private `/trade list` while it is pending, including when the DM fails. If the recipient accepts or declines, the bot attempts to DM the sender. Completed, declined and cancelled offers leave the pending list.
 
 Notifications are checked roughly every 30 seconds, so one can land up to
 about half a minute after it technically came due. Alerts run on their own,
