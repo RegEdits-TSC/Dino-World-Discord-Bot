@@ -476,7 +476,7 @@ export function hubView(ctx: Ctx, userId: string): HubSignal[] {
       out.push({
         id: 'first-expedition', section: 'goals', lossAtMs: null,
         text: `Find your first egg at ${site.name}. A crew costs ${fee} cash and returns in ${duration}.`,
-        control: { customId: `exp:again:${userId}:${site.id}`, label: 'Preview Coastal Dig', style: ButtonStyle.Primary },
+        control: { customId: `exp:again:${userId}:${site.id}:first`, label: 'Preview Coastal Dig', style: ButtonStyle.Primary },
       });
     }
   }

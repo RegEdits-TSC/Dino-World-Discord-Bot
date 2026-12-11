@@ -286,7 +286,7 @@ describe('Dig again — the confirm click', () => {
     await routeInteraction(ctx, testRegistry, click.asInteraction());
 
     expect(replyText(click.replies[0])).toBe(
-      'Coastal Dig costs 400 cash now, not 200 — open the Dig again card for the current price.');
+      'Coastal Dig costs 400 cash now, not 200 — reopen the expedition preview for the current price.');
     expect((click.replies[0] as { flags?: number }).flags).toBe(MessageFlags.Ephemeral);
     expect(cashOf(ctx, 'u1')).toBe(before);
     expect(digRows(ctx)).toHaveLength(beforeRows);

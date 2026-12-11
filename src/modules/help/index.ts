@@ -14,12 +14,12 @@ interface HelpTopic { title: string; body: string; art?: { kind: 'eggs' | 'sites
 function gettingStarted(modules: Ctx['config']['modules']): string {
   const steps: string[] = [];
   if (modules.expeditions) {
-    const start = modules.hub ? 'Open `/hub` and preview Coastal Dig' : 'Choose Coastal Dig in `/expedition start`';
+    const start = modules.hub ? 'Open `/hub` and preview Coastal Dig' : 'Choose Coastal Dig in `/expedition start`. Submitting the command pays the current fee and sends the crew';
     steps.push(`**On your first visit** — ${start}. Check the fee before sending your crew. The base trip takes 15 minutes. World events can change the fee and return time.`);
     steps.push('**When the crew returns** — Collect the egg with `/expedition claim`.');
   }
-  if (modules.hatchery) steps.push('Use `/eggs` to choose an egg to incubate. It has its own hatch timer. Come back when it is ready.');
-  if (modules.park) steps.push('**After the hatch** — Check the dinosaur’s diet. Save for a Herbivore Paddock or Carnivore Paddock to match it, then use `/dino assign` to start earning park income.'
+  if (modules.hatchery) steps.push('Use `/eggs` to find the egg ID, then `/incubate egg:<id>` to start its own hatch timer. When it is ready, use `/hatch egg:<id>`.');
+  if (modules.park) steps.push('**After the hatch** — Check the dinosaur’s diet. Save for a Herbivore Paddock or Carnivore Paddock to match it. Construct it with `/build`, then use `/dino assign` to start earning park income.'
     + (modules.battles ? ' Wins in `/battle fight` can help pay for the paddock.' : ''));
   if (modules.care) steps.push('Use `/feed all` to care for your dinosaurs.');
   if (modules.hub) steps.push('Open `/hub` to see what is ready next.');
