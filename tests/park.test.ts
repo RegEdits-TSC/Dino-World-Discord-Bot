@@ -209,6 +209,7 @@ describe('park service', () => {
       userId: 'u1', lotId: paddock.id, speciesId: 'triceratops', hunger: 100, lastFedAt: 0, hatchedAt: 0,
     }).run();
     const attendanceRecord = () => ctx.db.select().from(schema.users).get()!.attendanceHighWater;
+    expect(attendanceRecord()).toBe(0);
     const center = buildLot(ctx, 'u1', 'visitor_center');
     const afterBuild = attendanceRecord();
     expect(afterBuild).toBeGreaterThan(0);
