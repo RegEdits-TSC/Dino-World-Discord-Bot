@@ -164,7 +164,7 @@ export const leaderboardsModule: ModuleManifest = {
             let joinedAt: number | undefined;
             try { joinedAt = (await currentMemberJoins(guild, [member.userId])).get(member.userId); }
             catch { /* The previous enrollment stays in effect on an unavailable lookup. */ }
-            if (joinedAt === undefined || !Number.isFinite(i.createdTimestamp) || joinedAt > i.createdTimestamp) {
+            if (joinedAt === undefined || !Number.isFinite(i.createdTimestamp) || joinedAt >= i.createdTimestamp) {
               ctx.db.update(schema.leaderboardMembers).set({ joinRequestId: null }).where(reservation).run();
               await i.followUp(retry);
               return;

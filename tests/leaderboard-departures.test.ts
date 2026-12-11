@@ -235,6 +235,11 @@ it('binds each Join to its own click, including across departure, Leave and conc
     ctx.db.insert(schema.users).values({ discordId: 'u', createdAt: 0, lastCollectAt: 0 }).run();
     await click('before-return', 150, guild(200));
     expect(viewed()).toBeNull();
+    await click('ambiguous-millisecond', 200, guild(200));
+    expect(viewed()).toBeNull();
+    await click('after-return', 201, guild(200));
+    expect(viewed()).toBe(200);
+    await routeInteraction(ctx, testRegistry, fakeButton({ customId: 'top:leave:g', user: 'u', guild: 'g' }).asInteraction());
     const first = delayed(100), second = delayed(200);
     const older = click('older', 150, first.current);
     await first.started;
