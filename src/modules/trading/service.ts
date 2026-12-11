@@ -150,14 +150,9 @@ export function acceptTrade(context: Ctx, userId: string, tradeId: number): Trad
       if (moves) {
         track(ctx, trade.fromUser, 'trades_completed', 1);
         track(ctx, trade.toUser, 'trades_completed', 1);
-        // trade.fromUser is not the dispatching user (trade.toUser is, by calling
-        // acceptTrade), so no postDispatch hook will run for them off this interaction —
-        // their season points just moved with nothing to stamp the capstone badge. Without
-        // this, a sender who crosses the capstone on this trade alone and never dispatches
-        // again before the season rolls loses the badge permanently: points are never
-        // derived for a past season. A write context, so stamping another player's row here
-        // does not bend the read-path rule stampSeasonBadge's own comment documents.
+        // A Discord acknowledgement can cross midnight before the recipient's post-dispatch hook.
         stampSeasonBadge(ctx, trade.fromUser);
+        if (ctx.config.modules.daily) stampSeasonBadge(ctx, trade.toUser);
       }
       return ctx.db.update(schema.trades).set({ status: 'accepted', resolvedAt: ctx.now() })
         .where(eq(schema.trades.id, tradeId)).returning().get();
