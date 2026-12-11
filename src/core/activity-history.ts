@@ -28,19 +28,21 @@ export function closeMissingRetry(ctx: Ctx, t: ActivityTimer, kind: ActivityKind
 // One row per owned activity, even if two timers were enqueued for it.
 // An interrupted reservation stays uncertain and therefore cannot send again.
 export async function recordActivityDelivery(
-  ctx: Ctx, t: ActivityTimer, kind: ActivityKind, readyAt: number,
-  currentReadyAt: () => number | null | undefined, send: () => Promise<ActivityOutcome>,
+  ctx: Ctx, t: ActivityTimer, kind: ActivityKind,
+  currentReadyAt: () => number | null | undefined, send: (readyAt: number) => Promise<ActivityOutcome>,
 ): Promise<void> {
   const key = recordKey(t, kind);
   const reservation = ctx.db.transaction(() => {
     const now = ctx.now();
-    if (currentReadyAt() !== readyAt || now < readyAt) return;
+    const readyAt = currentReadyAt();
+    if (readyAt == null) { closeMissingRetry(ctx, t, kind); return; }
+    if (now < readyAt) return;
     const prior = ctx.db.select().from(records).where(key).get();
     const expired = now - readyAt > DAY_MS;
     if (prior) {
       const postponed = (prior.deliveryState === 'obsolete' || prior.deliveryState === 'expired') && readyAt !== prior.firedForMs;
-      const retryPending = prior.deliveryState === 'retryable';
-      if (!postponed && !retryPending) return;
+      const retryPending = prior.deliveryState === 'retryable' && readyAt <= prior.firedForMs;
+      if (!postponed && prior.deliveryState !== 'retryable') return;
       const retryAt = prior.sentAt + RETRY_DELAY;
       if (retryPending && !expired && now < retryAt) {
         // An admin fast-forward can move the scheduled retry before the safe delay.
@@ -57,10 +59,11 @@ export async function recordActivityDelivery(
     const update = { firedForMs: readyAt, deliveryState, attempts, sentAt: now };
     ctx.db.insert(records).values({ userId: t.userId, refId: t.refId, kind, tier: '', ...update })
       .onConflictDoUpdate({ target: [records.userId, records.kind, records.refId, records.tier], set: update }).run();
-    if (!expired) return { attempts, started: now, isRetry: prior?.deliveryState === 'retryable' };
+    if (!expired) return { readyAt, attempts, started: now, isRetry: prior?.deliveryState === 'retryable' && readyAt <= prior.firedForMs };
   }, { behavior: 'immediate' });
   if (!reservation) return;
-  const outcome = await send();
+  const { readyAt } = reservation;
+  const outcome = await send(readyAt);
   ctx.db.transaction(() => {
     const now = ctx.now();
     const retryAt = now + RETRY_DELAY;

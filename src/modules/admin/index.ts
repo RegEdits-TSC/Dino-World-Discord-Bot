@@ -157,6 +157,8 @@ export const adminModule: ModuleManifest = {
             throw new AdminError('Unknown subcommand.');
           }
         } catch (e) {
+          // A Discord error can carry the rendered private history in its request body.
+          if (sub === 'reminders') throw new Error('Activity reminder lookup failed');
           if (e instanceof AdminError) await i.reply({ content: e.message, flags: MessageFlags.Ephemeral });
           else throw e;
         }
