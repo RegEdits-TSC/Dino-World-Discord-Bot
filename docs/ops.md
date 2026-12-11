@@ -271,6 +271,7 @@ After `npm run deploy-commands`, confirm the new command set is live by exercisi
 - `/trade offer user:@someone give-cash:10` then the recipient runs `/trade accept id:<n>` — the escrow swap completes; `/trade list`, `/trade decline`, `/trade cancel` respond.
 - `/top metric:rating` and `/top metric:collection scope:global` — leaderboards render.
 - `/guests view` — attendance and the attraction catalog render; `/guests build attraction:picnic_lawn` responds.
+- `/admin reminders user:@player` shows the latest recorded outcome and attempt count per egg, expedition or breeding reminder. Use the optional page number for earlier results. The bot owner receives a private response. Discord acceptance confirms submission, and an interrupted or ambiguous send appears as unconfirmed. Earlier releases have no activity delivery evidence. Support lookup hides records at 30 days. Cleanup runs at startup and every 15 minutes while the bot is running. A player reset removes their records. The existing timer queue and previously created backups have separate lifetimes.
 - `/admin inspect user:@you` — returns your raw state (owner only).
 - `/world` — today's event, season, and turnover countdown render, with the event banner image; `/settings world-news state:on` — confirms the opt-in bulletin toggle (run as a user with Manage Guild permission).
 

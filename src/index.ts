@@ -8,6 +8,7 @@ import { logger } from './core/logger.js';
 import { ModuleRegistry } from './core/modules.js';
 import { clientSender, deliverNotification, eggHatchHandler, expeditionReturnHandler, breedingReadyHandler } from './core/notify.js';
 import { routeInteraction } from './core/router.js';
+import { pruneActivityHistory } from './core/activity-history.js';
 import { Scheduler } from './core/scheduler.js';
 import { ALL_MODULES } from './core/module-list.js';
 import { dailyRouterHooks } from './modules/daily/hooks.js';
@@ -60,6 +61,14 @@ scheduler.register('expedition_return', expeditionReturnHandler(sender, ctx));
 scheduler.register('breeding_ready', breedingReadyHandler(sender, ctx));
 scheduler.register('world_broadcast', worldBroadcastHandler(sender, ctx));
 registerCareSweep(ctx, sender);
+
+// Activity history expires even when care sweeps are disabled or no player logs in.
+function expireReminderHistory(): void {
+  try { pruneActivityHistory(ctx); }
+  catch { logger.error('Activity reminder history cleanup failed'); }
+}
+expireReminderHistory();
+setInterval(expireReminderHistory, 15 * 60_000);
 
 setInterval(() => { scheduler.tick(Date.now()).catch((e) => logger.error({ err: e }, 'scheduler tick failed')); }, 30_000);
 
