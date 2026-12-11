@@ -121,7 +121,7 @@ export const adminModule: ModuleManifest = {
               delivered: 'Discord accepted the reminder', blocked: 'Delivery blocked', uncertain: 'Delivery unconfirmed',
               expired: 'Skipped after 24 hours', obsolete: 'No longer ready', retryable: 'Retry scheduled', exhausted: 'Retry limit or deadline reached',
             };
-            const lines = rows.map(r => `<t:${Math.floor(r.at / 1000)}:f> · ${labels[r.kind]} · ${outcomes[r.outcome] ?? 'Outcome unavailable'}${r.attempts > 1 ? ' (second attempt)' : ''}`);
+            const lines = rows.map(r => `<t:${Math.floor(r.at / 1000)}:f> · ${labels[r.kind]} · ${outcomes[r.outcome] ?? 'Outcome unavailable'} · ${r.attempts} attempt${r.attempts === 1 ? '' : 's'}`);
             await i.reply({ content: `**Activity reminders · page ${page}**\n${lines.join('\n') || 'No recorded outcomes on this page in the last 30 days.'}`, flags: MessageFlags.Ephemeral });
           } else if (sub === 'ledger') {
             const page = i.options.getInteger('page') ?? 1;

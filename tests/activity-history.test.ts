@@ -10,8 +10,9 @@ import { DAY_MS } from '../src/core/clock.js';
 import { Scheduler } from '../src/core/scheduler.js';
 import { activityHistory, HISTORY_TTL, pruneActivityHistory } from '../src/core/activity-history.js';
 import { clientSender, eggHatchHandler } from '../src/core/notify.js';
+import { pruneAlertRecords } from '../src/modules/park/alert-record.js';
 import { adminModule } from '../src/modules/admin/index.js';
-import { adminReset } from '../src/modules/admin/service.js';
+import { adminFastForward, adminReset } from '../src/modules/admin/service.js';
 
 function readyEgg(ctx: ReturnType<typeof makeCtx>) {
   ctx.db.insert(schema.users).values({ discordId: 'player', createdAt: 0, lastCollectAt: 0 }).run();
@@ -83,6 +84,83 @@ describe('activity reminder support history', () => {
     } finally { await client.destroy(); }
   });
 
+  it.each([1, 25])('an admin fast-forward of %i hours preserves the retry delay and activity expiry', async hours => {
+    const ctx = makeCtx({ nowMs: 20 });
+    const t = readyEgg(ctx);
+    const client = new Client({ intents: [] });
+    const open = vi.spyOn(client.users, 'createDM').mockRejectedValue(Object.assign(new Error('fixture'), { status: 503 }));
+    const handler = eggHatchHandler(clientSender(client), ctx);
+    ctx.scheduler.register('egg_hatch', handler);
+    try {
+      await handler(t);
+      adminFastForward(ctx, 'player', hours);
+      await ctx.scheduler.tick(ctx.now());
+      expect(open).toHaveBeenCalledOnce();
+      const retry = 20 + 15 * 60_000;
+      ctx.setNow(retry);
+      const send = vi.fn();
+      open.mockResolvedValue({ client, send } as never);
+      await ctx.scheduler.tick(retry);
+      expect(send).toHaveBeenCalledTimes(hours === 1 ? 1 : 0);
+      expect(activityHistory(ctx, 'player', 1)[0]).toMatchObject({
+        outcome: hours === 1 ? 'delivered' : 'expired', attempts: hours === 1 ? 2 : 1,
+      });
+    } finally { await client.destroy(); }
+  });
+
+  it('rearms a postponed egg if another scheduler consumed the later timer during setup', async () => {
+    const ctx = makeCtx({ nowMs: 20 });
+    const t = readyEgg(ctx);
+    const client = new Client({ intents: [] });
+    const send = vi.fn();
+    let release!: () => void;
+    const gate = new Promise<void>(resolve => { release = resolve; });
+    const open = vi.spyOn(client.users, 'createDM').mockImplementationOnce(async () => {
+      await gate;
+      return { client, send } as never;
+    }).mockResolvedValue({ client, send } as never);
+    const first = ctx.scheduler;
+    const other = new Scheduler(ctx.db);
+    const handler = eggHatchHandler(clientSender(client), ctx);
+    first.register('egg_hatch', handler);
+    other.register('egg_hatch', handler);
+    first.enqueue({ ...t, kind: 'egg_hatch', firesAt: 10 });
+    try {
+      const pending = first.tick(20);
+      expect(open).toHaveBeenCalledOnce();
+      ctx.db.update(schema.eggs).set({ hatchesAt: 21 }).run();
+      ctx.db.update(schema.timers).set({ firesAt: 21 }).run();
+      ctx.setNow(22);
+      expect(await other.tick(22)).toBe(1);
+      release();
+      await pending;
+      expect(send).not.toHaveBeenCalled();
+      await other.tick(23);
+      await first.tick(24);
+      expect(send).toHaveBeenCalledOnce();
+      expect(activityHistory(ctx, 'player', 1)[0].outcome).toBe('delivered');
+    } finally {
+      release();
+      await client.destroy();
+    }
+  });
+
+  it.each([true, false])('retries a temporary channel setup failure only when the DM definitely failed (%s)', async definite => {
+    const ctx = makeCtx({ nowMs: 20 });
+    const t = { ...readyEgg(ctx), originGuildId: 'g1' };
+    ctx.db.insert(schema.guildSettings).values({ guildId: 'g1', notifyChannelId: '123456789012345678' }).run();
+    const client = new Client({ intents: [] });
+    vi.spyOn(client.channels, 'fetch').mockRejectedValue(Object.assign(new Error('setup'), { status: 503 }));
+    const open = vi.spyOn(client.users, 'createDM');
+    if (definite) open.mockRejectedValue(Object.assign(new Error('setup'), { status: 403 }));
+    else open.mockResolvedValue({ client, send: async () => { throw new Error('DM acknowledgement lost'); } } as never);
+    try {
+      await eggHatchHandler(clientSender(client), ctx)(t);
+      expect(activityHistory(ctx, 'player', 1)[0].outcome).toBe(definite ? 'retryable' : 'uncertain');
+      expect(ctx.db.select().from(schema.timers).all()).toHaveLength(definite ? 1 : 0);
+    } finally { await client.destroy(); }
+  });
+
   it.each([{ codes: [403], result: 'blocked' }, { codes: [503, 403], result: 'uncertain' }])(
     'records the acknowledgement history of a private POST: $codes', async ({ codes, result }) => {
       const ctx = makeCtx({ nowMs: 20 });
@@ -119,7 +197,11 @@ describe('activity reminder support history', () => {
     const recorded = ctx.now();
     expect(activityHistory(ctx, 'player', 1)[0].outcome).toBe('expired');
     ctx.db.insert(schema.alertsSent).values({ userId: 'player', kind: 'income_cap', refId: 0, tier: '', firedForMs: 0, sentAt: 0 }).run();
+    const cmd = fakeCommand({ user: 'owner', name: 'admin', sub: 'reminders', options: { user: 'player' } });
+    await adminModule.commands[0].execute(ctx, cmd.asChatInput());
+    expect(replyText(cmd.replies[0])).toContain('0 attempts');
     ctx.setNow(recorded + HISTORY_TTL - 1);
+    pruneAlertRecords(ctx);
     pruneActivityHistory(ctx);
     expect(activityHistory(ctx, 'player', 1)).toHaveLength(1);
     ctx.setNow(recorded + HISTORY_TTL);
@@ -144,6 +226,7 @@ describe('activity reminder support history', () => {
       await adminModule.commands[0].execute(ctx, cmd.asChatInput());
       expect(cmd.replies[0]).toMatchObject({ flags: MessageFlags.Ephemeral });
       expect(replyText(cmd.replies[0]).includes('Discord accepted the reminder')).toBe(visible);
+      expect(replyText(cmd.replies[0]).includes('1 attempt')).toBe(visible);
     }
   });
 });
