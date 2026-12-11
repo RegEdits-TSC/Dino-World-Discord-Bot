@@ -7,6 +7,7 @@ import type { CommandDef, ComponentDef } from '../src/core/modules.js';
 import { makeCtx, fakeCommand, fakeButton, fakeAutocomplete, replyText, testRegistry } from './harness.js';
 import { schema } from '../src/core/db/index.js';
 import { dayKeyUTC } from '../src/core/clock.js';
+import { buyFood } from '../src/modules/shop/service.js';
 import { track } from '../src/core/stats.js';
 import { getOrCreateUser } from '../src/modules/park/service.js';
 import { rollDailyQuests, questProgress } from '../src/modules/daily/service.js';
@@ -167,6 +168,18 @@ describe('dailyRouterHooks', () => {
     const rows = ctx.db.select().from(schema.seasonProgress).all();
     expect(rows.map(r => r.seasonIndex).sort()).toEqual([0, 1]);
     expect(rows.every(r => r.baselines.shop_purchases === 0)).toBe(true);
+  });
+
+  it('dates the purchase and its progress to the same instant across season rollover', () => {
+    const boundary = 30 * 86_400_000;
+    const ctx = makeCtx({ nowMs: boundary - 1 });
+    getOrCreateUser(ctx, 'buyer', 'Buyer');
+    const operation = dailyRouterHooks.preDispatch!(ctx, 'buyer')!;
+    const apply = ctx.economy.apply.bind(ctx.economy);
+    ctx.economy.apply = (...args) => { ctx.setNow(boundary); return apply(...args); };
+    buyFood(operation, 'buyer', 'ferns', 2);
+    expect(seasonPoints({ ...ctx, now: () => boundary - 1 }, 'buyer')).toBe(1);
+    expect(ctx.db.select().from(schema.seasonProgress).all().map(r => r.seasonIndex)).toEqual([0]);
   });
 
   it('protects the first order in a pre-existing park if its season write fails', async () => {

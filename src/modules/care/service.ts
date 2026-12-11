@@ -186,7 +186,7 @@ export function rescueDino(ctx: Ctx, userId: string, dinoId: number): { fee: num
     ctx.economy.apply(userId, { cash: -fee }, `rescue:${species.id}`, ctx.now());
     ctx.db.update(schema.dinos).set({ hunger: newHunger, lastFedAt: now, escapedAt: null })
       .where(eq(schema.dinos.id, dinoId)).run();
-    track(ctx, userId, 'dinos_rescued', 1);
+    track({ ...ctx, now: () => now }, userId, 'dinos_rescued', 1);
     recomputeRating(ctx, userId);
     return { fee, species };
   });

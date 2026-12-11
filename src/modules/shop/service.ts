@@ -148,7 +148,7 @@ export function buyFood(ctx: Ctx, userId: string, foodId: string, units: number)
     const now = ctx.now();
     const total = units * foodPriceAt(food, now);
     ctx.economy.apply(userId, { cash: -total, foods: { [food.id]: units } }, `shop-food:${food.id}:${units}`, now);
-    track(ctx, userId, 'shop_purchases', 1);
+    track({ ...ctx, now: () => now }, userId, 'shop_purchases', 1);
     return { food, total };
   }, { behavior: 'immediate' });
 }
