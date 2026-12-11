@@ -600,7 +600,7 @@ To re-check all of this, run the assertion script in the final task of
 
 ## Trade listings after a restore or rollback
 
-Before running a version older than migration 0027, disable trading. An older version can disclose unlisted items or transfer an item with its old owner's listing still attached. After restoring a snapshot, keep trading disabled until an operator reconciles each listing with its owner's current consent. If that consent is unavailable, clear only the `dinos.trade_listed`, `eggs.trade_listed` and `food_inventory.listed_qty` values to zero in one transaction on the upgraded database. Verify all three counts of nonzero values are zero before inviting players to list again. Preserve holdings, quantities, balances and pending offers with their original deadlines. Enable trading on the version that enforces opt-in listings and sync its slash commands.
+Before running a version older than migration 0027, disable trading. An older version can disclose unlisted items or transfer an item with its old owner's listing still attached. After restoring a snapshot or running any older version that could change inventory, keep trading disabled until an operator reconciles each listing with its owner's current consent. If that consent is unavailable, clear only the `dinos.trade_listed`, `eggs.trade_listed` and `food_inventory.listed_qty` values to zero in one transaction on the upgraded database. Verify all three counts of nonzero values are zero before inviting players to list again. Preserve holdings, quantities, balances and pending offers with their original deadlines. Enable trading on the version that enforces opt-in listings and sync its slash commands.
 
 ## Server rankings after a restore or rollback
 

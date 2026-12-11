@@ -76,7 +76,6 @@ export const tradingModule: ModuleManifest = {
           .addIntegerOption((o) => o.setName('id').setDescription('Trade — type to search').setRequired(true).setAutocomplete(true))),
       async execute(ctx, i) {
         getOrCreateUser(ctx, i.user.id, i.user.displayName);
-        expireStale(ctx, i.user.id);
         const sub = i.options.getSubcommand();
         try {
           if (sub === 'availability') {
@@ -87,6 +86,7 @@ export const tradingModule: ModuleManifest = {
               : 'Withdrawn from new requests. Existing offers keep their original deadline.', flags: MessageFlags.Ephemeral });
             return;
           }
+          expireStale(ctx, i.user.id);
           if (sub === 'offer') {
             const target = i.options.getUser('user', true);
             if (target.bot) { await i.reply({ content: 'You cannot trade with a bot.', flags: MessageFlags.Ephemeral }); return; }
