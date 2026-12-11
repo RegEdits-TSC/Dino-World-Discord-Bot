@@ -1,5 +1,6 @@
 import { describe, it, expect, beforeEach } from 'vitest';
-import { makeCtx, fakeButton, replyText } from './harness.js';
+import { MessageFlags } from 'discord.js';
+import { makeCtx, fakeButton, fakeCommand, replyText, testRegistry } from './harness.js';
 import { getOrCreateUser } from '../src/modules/park/service.js';
 import { createTrade, acceptTrade, TradeError } from '../src/modules/trading/service.js';
 import { declineTrade, cancelTrade, expireStale, listTrades } from '../src/modules/trading/service.js';
@@ -7,7 +8,7 @@ import { schema } from '../src/core/db/index.js';
 import { locksFor } from '../src/core/locks.js';
 import { eq } from 'drizzle-orm';
 import { tradingModule } from '../src/modules/trading/index.js';
-import { fakeCommand } from './harness.js';
+import { routeInteraction } from '../src/core/router.js';
 import { TRADE_MIN_RATING } from '../src/data/trade.js';
 import { track } from '../src/core/stats.js';
 import { rollSeason, seasonBadges } from '../src/modules/daily/season.js';
@@ -231,6 +232,17 @@ describe('trade lifecycle', () => {
 });
 
 describe('trading module', () => {
+  it('rejects an offer to a nonplayer without opening a park or notifying them', async () => {
+    const i = fakeCommand({ name: 'trade', sub: 'offer', user: 'a', guild: 'guild',
+      options: { user: 'nonplayer', 'give-cash': 1 } });
+    await routeInteraction(ctx, testRegistry, i.asInteraction());
+    expect(replyText(i.replies[0])).toContain('That player needs a 4★ park rating');
+    expect(i.replies[0]).toMatchObject({ flags: MessageFlags.Ephemeral });
+    expect(ctx.db.select().from(schema.users).where(eq(schema.users.discordId, 'nonplayer')).get()).toBeUndefined();
+    expect(ctx.db.select().from(schema.foodInventory).where(eq(schema.foodInventory.userId, 'nonplayer')).all()).toEqual([]);
+    expect(ctx.db.select().from(schema.trades).all()).toEqual([]);
+    expect(ctx.notifications).toEqual([]);
+  });
   it('/trade offer then /trade accept moves the dino', async () => {
     ctx.db.update(schema.users).set({ parkRating: TRADE_MIN_RATING }).run();   // both 4★ (beforeEach may already do this)
     const d = addDino('a');
