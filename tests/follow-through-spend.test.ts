@@ -255,6 +255,21 @@ describe('Dig again — the confirm click', () => {
   const digRows = (c: ReturnType<typeof makeCtx>) =>
     c.db.select().from(schema.txLog).all().filter((r) => r.reason === 'expedition:coastal_dig');
 
+  it('honors the displayed fee if the event changes while the purchase waits for its transaction', async () => {
+    const ctx = makeCtx({ nowMs: 9 * DAY });
+    seedDigger(ctx);
+    const confirmId = await openCard(ctx);
+    const before = cashOf(ctx, 'u1');
+    const beforeRows = digRows(ctx).length;
+    ctx.now = () => (ctx.db.$client.inTransaction ? 10 : 9) * DAY;
+    const click = fakeButton({ customId: confirmId, user: 'u1' });
+    await routeInteraction(ctx, testRegistry, click.asInteraction());
+    expect(replyText(click.replies[0])).toContain('costs 400 cash now, not 200');
+    expect(cashOf(ctx, 'u1')).toBe(before);
+    expect(digRows(ctx)).toHaveLength(beforeRows);
+    expect(activeExpedition(ctx, 'u1')).toBeUndefined();
+  });
+
   it('REFUSES the confirm when one UTC rollover has moved the fee under it', async () => {
     // Minted on day 9 (Heat Wave, fee x1 -> 200). Clicked on day 10 (Amber Storm, fee x2 ->
     // 400). The clock crossing one midnight is what moves the price — nothing here writes a

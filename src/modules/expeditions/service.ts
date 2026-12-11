@@ -80,9 +80,10 @@ export function shiftOdds(
 export function activeExpedition(ctx: Ctx, userId: string, expeditionId?: number): Expedition | undefined {
   return ctx.db.select().from(schema.expeditions)
     .where(and(eq(schema.expeditions.userId, userId), isNull(schema.expeditions.claimedAt),
-      expeditionId === undefined ? undefined : eq(schema.expeditions.id, expeditionId))).get();
+      expeditionId === undefined ? undefined : eq(schema.expeditions.id, expeditionId)))
+    .orderBy(schema.expeditions.returnsAt, schema.expeditions.id).get();
 }
-export function startExpedition(ctx: Ctx, userId: string, siteId: string, guildId: string | null): Expedition {
+export function startExpedition(ctx: Ctx, userId: string, siteId: string, guildId: string | null, quotedFee?: number): Expedition {
   const site = EXPEDITION_SITES[siteId];
   if (!site) throw new ExpeditionError('Unknown site.');
   return ctx.db.transaction(() => {
@@ -94,7 +95,11 @@ export function startExpedition(ctx: Ctx, userId: string, siteId: string, guildI
     // ending (or starting) mid-flight must never retroactively move it.
     const mods = eventMods(now);
     const returnsAt = now + Math.round(site.durationMs * mods.expeditionMs);
-    ctx.economy.apply(userId, { cash: -expeditionFeeFor(site.cost, mods.expeditionFee) }, `expedition:${siteId}`, now);
+    const fee = expeditionFeeFor(site.cost, mods.expeditionFee);
+    if (quotedFee !== undefined && fee !== quotedFee) {
+      throw new ExpeditionError(`${site.name} costs ${fee.toLocaleString('en-US')} cash now, not ${quotedFee.toLocaleString('en-US')} — open the Dig again card for the current price.`);
+    }
+    ctx.economy.apply(userId, { cash: -fee }, `expedition:${siteId}`, now);
     const exp = ctx.db.insert(schema.expeditions).values({
       userId, siteId, departedAt: now, returnsAt, loot: null, claimedAt: null,
     }).returning().get();
