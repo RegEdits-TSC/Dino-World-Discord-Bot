@@ -1,5 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
-import { MessageFlags, type Guild } from 'discord.js';
+import { gatewayGuild } from './leaderboard-guild.js';
+import { MessageFlags } from 'discord.js';
+import { eq } from 'drizzle-orm';
 import { schema } from '../src/core/db/index.js';
 import { routeInteraction } from '../src/core/router.js';
 import { fakeButton, fakeCommand, makeCtx, testRegistry } from './harness.js';
@@ -16,7 +18,7 @@ describe('fresh server leaderboard membership', () => {
       }
       return records;
     });
-    const guild = { id: 'home', members: { fetch } } as unknown as Guild;
+    const guild = gatewayGuild('home', fetch);
     expect(await currentMemberJoins(guild, [])).toEqual(new Map());
     expect(fetch).not.toHaveBeenCalled();
     const joins = await currentMemberJoins(guild, ids);
@@ -31,8 +33,8 @@ describe('fresh server leaderboard membership', () => {
   });
 
   it('does not return a partial roster when a later lookup times out', async () => {
-    const guild = { id: 'g', members: { fetch: vi.fn().mockResolvedValueOnce(new Map())
-      .mockRejectedValueOnce(new Error('synthetic timeout')) } } as unknown as Guild;
+    const guild = gatewayGuild('g', vi.fn().mockResolvedValueOnce(new Map())
+      .mockRejectedValueOnce(new Error('synthetic timeout')));
     await expect(currentMemberJoins(guild, Array.from({ length: 101 }, (_, i) => String(i)))).rejects.toThrow('synthetic timeout');
   });
 });
@@ -54,7 +56,7 @@ describe('Visit from an existing local leaderboard message', () => {
           guild: { id: 'home' }, joinedTimestamp: reason === 'rejoined' ? 200 : 100,
         }]]);
       });
-      Object.assign(visit.asInteraction(), { guild: { id: 'home', members: { fetch } } });
+      Object.assign(visit.asInteraction(), { guild: gatewayGuild('home', fetch) });
       await routeInteraction(ctx, testRegistry, visit.asInteraction());
       expect(fetch).toHaveBeenCalledTimes(reason === 'left during rendering' || reason === 'stayed' ? 2 : 1);
       expect(visit.replyKinds).toEqual(['followUp']);
@@ -76,8 +78,9 @@ describe('server ranking after leaving Discord', () => {
     const guildId = 'server';
     const owner = 'owner';
     let epoch: number | undefined = 100;
-    const guild = { id: guildId, members: { fetch: vi.fn(async () => epoch === undefined ? new Map() :
-      new Map([[owner, { guild: { id: guildId }, joinedTimestamp: epoch }]])) } };
+    const fetch = vi.fn(async () => epoch === undefined ? new Map() :
+      new Map([[owner, { guild: { id: guildId }, joinedTimestamp: epoch }]]));
+    const guild = gatewayGuild(guildId, fetch);
     const board = async (scope: string) => {
       const i = fakeCommand({ name: 'top', user: owner, guild: guildId, options: { scope, metric: 'cash' } });
       Object.assign(i.asInteraction(), { guild });
@@ -98,7 +101,7 @@ describe('server ranking after leaving Discord', () => {
         { guildId, userId: owner }, { guildId: 'second', userId: owner },
       ]).run();
       expect(await board('server')).not.toContain('owner');
-      expect(guild.members.fetch).not.toHaveBeenCalled();
+      expect(fetch).not.toHaveBeenCalled();
       expect(await board('global')).toContain('owner — 1,234');
       await join();
       expect(ctx.db.select().from(schema.leaderboardMembers).all()).toEqual(expect.arrayContaining([
@@ -113,7 +116,7 @@ describe('server ranking after leaving Discord', () => {
       expect(await board('global')).toContain('owner — 1,234');
       await join();
       expect(await board('server')).toContain('owner — 1,234');
-      guild.members.fetch.mockRejectedValueOnce(new Error('synthetic timeout'));
+      fetch.mockRejectedValueOnce(new Error('synthetic timeout'));
       expect(await board('server')).toContain('could not verify');
       expect(await board('server')).toContain('owner — 1,234');
     } finally { ctx.db.$client.close(); }
@@ -133,7 +136,7 @@ it.each([true, false])('rechecks visible players and avoids stale exact footer r
       return result;
     });
     const board = fakeCommand({ name: 'top', user: '101', guild: 'g', options: { metric: 'cash' } });
-    Object.assign(board.asInteraction(), { guild: { id: 'g', members: { fetch } } });
+    Object.assign(board.asInteraction(), { guild: gatewayGuild('g', fetch) });
     await routeInteraction(ctx, testRegistry, board.asInteraction());
     expect(fetch.mock.calls.map(([request]) => request.user.length)).toEqual([100, 1, 11]);
     const message = board.replies[0] as { embeds: Array<{ data: { description: string; footer?: unknown } }> };
@@ -151,8 +154,34 @@ it('limits elapsed time for the whole lookup and withholds partial results', asy
   const now = vi.spyOn(performance, 'now').mockReturnValueOnce(0).mockReturnValueOnce(0).mockReturnValueOnce(10_001);
   try {
     const fetch = vi.fn().mockResolvedValue(new Map());
-    const guild = { id: 'g', members: { fetch } } as unknown as Guild;
+    const guild = gatewayGuild('g', fetch);
     await expect(currentMemberJoins(guild, Array.from({ length: 101 }, (_, i) => String(i)))).rejects.toThrow('timed out');
     expect(fetch).toHaveBeenCalledOnce();
   } finally { now.mockRestore(); }
+});
+
+
+it('retires only definitively stale opt-ins and preserves a fresh Join during lookup', async () => {
+  const ctx = makeCtx();
+  try {
+    const ids = ['departed', 'rejoined', 'renewed', 'unknown'];
+    ctx.db.insert(schema.users).values(ids.map(discordId => ({ discordId, createdAt: 0, lastCollectAt: 0 }))).run();
+    ctx.db.insert(schema.leaderboardMembers).values(ids.map(userId => ({ guildId: 'g', userId, discordJoinedAt: 100 }))).run();
+    const lookup = async () => {
+      ctx.db.update(schema.leaderboardMembers).set({ discordJoinedAt: 200 })
+        .where(eq(schema.leaderboardMembers.userId, 'renewed')).run();
+      return new Map(['rejoined', 'renewed', 'unknown'].map(id => [id, {
+        guild: { id: 'g' }, joinedTimestamp: id === 'unknown' ? null : 200,
+      }]));
+    };
+    const board = fakeCommand({ name: 'top', user: 'visitor', guild: 'g', options: { metric: 'cash' } });
+    Object.assign(board.asInteraction(), { guild: gatewayGuild('g', lookup) });
+    await routeInteraction(ctx, testRegistry, board.asInteraction());
+    const rows = ctx.db.select().from(schema.leaderboardMembers).all();
+    expect(rows).toHaveLength(2);
+    expect(rows).toEqual(expect.arrayContaining([
+      { guildId: 'g', userId: 'renewed', discordJoinedAt: 200 },
+      { guildId: 'g', userId: 'unknown', discordJoinedAt: 100 },
+    ]));
+  } finally { ctx.db.$client.close(); }
 });

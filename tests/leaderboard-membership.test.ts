@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { gatewayGuild } from './leaderboard-guild.js';
 import { MessageFlags } from 'discord.js';
 import { schema } from '../src/core/db/index.js';
 import { routeInteraction } from '../src/core/router.js';
@@ -13,9 +14,8 @@ describe('server leaderboard consent', () => {
     const dispatch = (i: ReturnType<typeof fakeButton>) => routeInteraction(ctx, testRegistry, i.asInteraction(), dailyRouterHooks);
     const board = async (guild: string) => {
       const i = fakeCommand({ name: 'top', guild, user, options: { metric: 'cash', scope: 'server' } });
-      Object.assign(i.asInteraction(), { guild: { id: guild, members: {
-        fetch: async () => new Map([[user, { guild: { id: guild }, joinedTimestamp: Date.UTC(2026, 0, 1) }]]),
-      } } });
+      Object.assign(i.asInteraction(), { guild: gatewayGuild(guild, async () =>
+        new Map([[user, { guild: { id: guild }, joinedTimestamp: Date.UTC(2026, 0, 1) }]])) });
       await dispatch(i);
       const payload = i.replies[0] as { components: Array<{ toJSON(): { components: Array<{ custom_id: string }> } }> };
       return payload.components.flatMap(row => row.toJSON().components.map(b => b.custom_id));

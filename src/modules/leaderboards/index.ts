@@ -66,13 +66,26 @@ export const leaderboardsModule: ModuleManifest = {
         let unavailable = false;
         let multipleBatches = false;
         if (scope === 'server' && i.guildId) {
-          const candidates = ctx.db.select({ id: schema.leaderboardMembers.userId }).from(schema.leaderboardMembers)
+          const candidates = ctx.db.select({ id: schema.leaderboardMembers.userId, joined: schema.leaderboardMembers.discordJoinedAt }).from(schema.leaderboardMembers)
             .where(and(eq(schema.leaderboardMembers.guildId, i.guildId), isNotNull(schema.leaderboardMembers.discordJoinedAt))).all();
           if (candidates.length) {
             multipleBatches = candidates.length > 100;
             await i.deferReply();
             if (i.guild?.id === i.guildId) {
-              try { verified = await currentMemberJoins(i.guild, candidates.map(member => member.id), deadline); }
+              const absent = new Set<string>();
+              try {
+                verified = await currentMemberJoins(i.guild, candidates.map(member => member.id), deadline, absent);
+                const stale = candidates.filter(row => absent.has(row.id) || (verified.has(row.id) && verified.get(row.id) !== row.joined));
+                if (stale.length) {
+                  const guildId = i.guild.id;
+                  ctx.db.transaction(tx => {
+                    for (const row of stale) {
+                      tx.delete(schema.leaderboardMembers).where(and(eq(schema.leaderboardMembers.guildId, guildId),
+                        eq(schema.leaderboardMembers.userId, row.id), eq(schema.leaderboardMembers.discordJoinedAt, row.joined!))).run();
+                    }
+                  });
+                }
+              }
               catch { unavailable = true; }
             } else { unavailable = true; }
           }
