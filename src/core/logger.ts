@@ -7,7 +7,7 @@ import { pino, multistream, destination } from 'pino';
 const level = process.env.LOG_LEVEL ?? (process.env.VITEST ? 'silent' : 'info');
 
 export class InteractionFailure extends Error {
-  constructor(readonly operation: string, readonly stage: 'execute' | 'confirmation', cause: unknown) {
+  constructor(readonly operation: string, readonly stage: 'execute' | 'confirmation' | 'rejection', cause: unknown) {
     super('Interaction failed', { cause });
   }
 }
