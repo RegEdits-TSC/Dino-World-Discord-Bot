@@ -44,6 +44,7 @@ export function getOrCreateUser(ctx: Ctx, userId: string, displayName: string): 
     .where(eq(schema.users.discordId, userId)).get();
   if (existing) return existing;
   return ctx.db.transaction(() => {
+    ctx.db.delete(schema.accountDeletionRequests).where(eq(schema.accountDeletionRequests.userId, userId)).run();
     const u = ctx.db.insert(schema.users).values({
       discordId: userId, displayName, lastCollectAt: ctx.now(), createdAt: ctx.now(),
     }).returning().get();

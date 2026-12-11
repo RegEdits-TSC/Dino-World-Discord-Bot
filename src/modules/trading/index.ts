@@ -90,7 +90,8 @@ export const tradingModule: ModuleManifest = {
           if (sub === 'offer') {
             const target = i.options.getUser('user', true);
             if (target.bot) { await i.reply({ content: 'You cannot trade with a bot.', flags: MessageFlags.Ephemeral }); return; }
-            getOrCreateUser(ctx, target.id, target.displayName);   // ensure the recipient has a park row
+            if (!ctx.db.select({ id: schema.users.discordId }).from(schema.users)
+              .where(eq(schema.users.discordId, target.id)).get()) throw new TradeError('That player needs to open their own park first.');
             const sideFoods = (item: string | null, qty: number | null): Record<string, number> => {
               if (!item && !qty) return {};
               if (!item || !qty) throw new TradeError('Set both the food item and its qty, or neither.');

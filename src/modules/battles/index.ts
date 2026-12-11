@@ -57,6 +57,12 @@ function queueEdit(entry: Presentation, guard: () => boolean, send: () => Promis
 // here. Empty after a restart -> the button degrades to an ephemeral nudge.
 const lastSquads = new Map<string, number[]>();
 
+export function forgetBattleSquads(userId: string): void {
+  for (const key of lastSquads.keys()) {
+    if (key.startsWith(userId + ':')) lastSquads.delete(key);
+  }
+}
+
 // entry.final (the F4 payload) has two possible send sites: presentFight's own
 // closing editReply below, and — if a Skip lands in the narrow window while
 // that editReply is already in flight — the skip button handler's i.update,

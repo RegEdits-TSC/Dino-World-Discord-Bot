@@ -47,12 +47,15 @@ export async function routeInteraction(
   // guards, not an assumption that this branch already covers it.
   if (!isCommand && !isButton && !isSelect) return;
   try {
-    ctx.db.update(schema.users).set({ displayName: interaction.user.displayName })
-      .where(eq(schema.users.discordId, interaction.user.id)).run();
-    try {
-      hooks?.preDispatch?.(ctx, interaction.user.id);
-    } catch (err) {
-      logger.warn({ err }, 'preDispatch hook failed');
+    const accountAction = isCommand ? interaction.commandName === 'account' : interaction.customId.startsWith('account:');
+    if (!accountAction) {
+      ctx.db.update(schema.users).set({ displayName: interaction.user.displayName })
+        .where(eq(schema.users.discordId, interaction.user.id)).run();
+      try {
+        hooks?.preDispatch?.(ctx, interaction.user.id);
+      } catch (err) {
+        logger.warn({ err }, 'preDispatch hook failed');
+      }
     }
     if (isCommand) {
       const cmd = registry.findCommand((interaction as ChatInputCommandInteraction).commandName);
@@ -124,7 +127,8 @@ export async function routeInteraction(
           // signal a legitimate flow was rejected in a shape nobody anticipated. Two
           // benign shapes are expected: pager double-clicks and a late battle:skip.
           logger.warn(
-            { customId: b.customId, userId: b.user.id, messageId: b.message?.id },
+            accountAction ? { operation: 'account.delete', stage: 'stale-control' }
+              : { customId: b.customId, userId: b.user.id, messageId: b.message?.id },
             'component id not present on its message',
           );
           // deferUpdate, never a bare return: a bare return paints "This interaction
@@ -143,6 +147,7 @@ export async function routeInteraction(
         await comp.execute(ctx, b);
       }
     }
+    if (accountAction) return;
     try {
       const source = isCommand
         ? { command: (interaction as ChatInputCommandInteraction).commandName }
