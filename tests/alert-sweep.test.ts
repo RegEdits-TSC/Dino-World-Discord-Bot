@@ -260,6 +260,27 @@ describe('alert sweep', () => {
     expect(JSON.stringify(hub.replies[0])).toContain('earnings hit the Visitor Center cap');
   });
 
+  it('records a care alert withheld during DM setup and can send it after the player unmutes', async () => {
+    const ctx = makeCtx({ nowMs: ESCAPE_AT - ESCAPE_WARN_MS });
+    seedAtRiskPlayer(ctx);
+    let sends = 0;
+    const sender: Sender = {
+      channelSend: async () => {},
+      dmSend: async (_user, _payload, maySend) => {
+        ctx.db.update(schema.users).set({ alertsEnabled: false }).run();
+        if (!maySend || maySend()) sends++;
+      },
+    };
+    await alertSweepHandler(sender, ctx)(timer(ctx.now()));
+    expect(sends).toBe(0);
+    expect(ctx.db.select().from(schema.alertsSent).all().map(r => r.deliveryState)).toEqual(['muted', 'muted']);
+    ctx.db.update(schema.users).set({ alertsEnabled: true }).run();
+    ctx.setNow(ctx.now() + SWEEP_MS);
+    const next = capture();
+    await alertSweepHandler(next.sender, ctx)(timer(ctx.now()));
+    expect(ctx.db.select().from(schema.alertsSent).all().map(r => r.deliveryState)).toEqual(['delivered', 'delivered']);
+  });
+
   it.each([true, false])('bounds retries after DM setup fails (second attempt succeeds: %s)', async recovers => {
     const ctx = makeCtx({ nowMs: ESCAPE_AT - ESCAPE_WARN_MS });
     seedAtRiskPlayer(ctx);

@@ -113,13 +113,19 @@ export function alertSweepHandler(sender: Sender, ctx: Ctx) {
         const { now, payload, reserved } = message;
         // The SDK may retry the HTTP request. Reuse one Discord nonce throughout this attempt.
         const nonce = createHash('sha256').update(JSON.stringify([u.discordId, now, reserved])).digest('hex').slice(0, 24);
+        const currentPark = () => ctx.db.select({ instance: schema.users.parkInstance, enabled: schema.users.alertsEnabled })
+          .from(schema.users).where(eq(schema.users.discordId, u.discordId)).get();
+        let mutedBeforeSend = false;
         const maySend = () => {
-          const park = ctx.db.select({ instance: schema.users.parkInstance, enabled: schema.users.alertsEnabled })
-            .from(schema.users).where(eq(schema.users.discordId, u.discordId)).get();
-          return park?.enabled === true && park.instance === message.parkInstance;
+          const park = currentPark();
+          if (park?.instance !== message.parkInstance) return false;
+          if (!park.enabled) mutedBeforeSend = true;
+          return park.enabled;
         };
         const outcome = await sendCareDm(sender, u.discordId, { ...payload, nonce, enforceNonce: true }, maySend);
-        if (maySend()) finishCareDm(ctx, u.discordId, reserved, now, outcome);
+        if (currentPark()?.instance === message.parkInstance) {
+          finishCareDm(ctx, u.discordId, reserved, now, mutedBeforeSend ? 'muted' : outcome);
+        }
 
         // Throttle only AFTER the send is fully recorded, never before the first send and
         // never for a skipped user (the `continue`s above never reach this line). This

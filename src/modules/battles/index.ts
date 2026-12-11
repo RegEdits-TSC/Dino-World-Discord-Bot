@@ -88,9 +88,11 @@ function skipRow(userId: string, presentationId: string) {
     new ButtonBuilder().setCustomId(`battle:skip:${userId}:${presentationId}`)
       .setLabel('⏭️ Skip').setStyle(ButtonStyle.Secondary));
 }
-function againRow(userId: string, stageId: string) {
+const battleCardKey = (park: string | null) => park?.replaceAll('-', '').slice(0, 24) ?? '';
+
+function againRow(userId: string, stageId: string, park: string | null) {
   return new ActionRowBuilder<ButtonBuilder>().addComponents(
-    new ButtonBuilder().setCustomId(`battle:again:${userId}:${stageId}`)
+    new ButtonBuilder().setCustomId(`battle:again:${userId}:${stageId}${park ? ':' + battleCardKey(park) : ''}`)
       .setLabel('⚔️ Fight again').setStyle(ButtonStyle.Primary));
 }
 
@@ -103,7 +105,7 @@ async function presentFight(ctx: Ctx, i: ChatInputCommandInteraction | ButtonInt
     // reward before we ever got here, so a throw anywhere in this block is a
     // presentation-layer failure only, never a reason to imply nothing happened.
     const frames = fightFrames(outcome, () => skipRow(userId, pid), userId);
-    frames[3].components.push(againRow(userId, outcome.stageId));
+    frames[3].components.push(againRow(userId, outcome.stageId, park));
     const entry: Presentation = { userId, isCurrentPark: () => parkKey(ctx, userId) === park, final: frames[3], skipped: false, lock: Promise.resolve() };
     presentations.set(pid, entry);
     const unskipped = () => !entry.skipped;
@@ -231,7 +233,7 @@ export const battlesModule: ModuleManifest = {
   ],
   components: [
     { prefix: 'battle', async execute(ctx, i) {
-        const [, action, ownerId, arg] = i.customId.split(':');
+        const [, action, ownerId, arg, cardKey = ''] = i.customId.split(':');
         if (i.user.id !== ownerId) { await i.reply({ content: 'Not your battle.', flags: MessageFlags.Ephemeral }); return; }
         if (action === 'skip') {
           const entry = presentations.get(arg);
@@ -247,7 +249,7 @@ export const battlesModule: ModuleManifest = {
           await queueEdit(entry, () => true, () => i.update(finalPayload(entry)));
         } else if (action === 'again') {
           const squad = lastSquads.get(`${i.user.id}:${arg}`);
-          if (!squad || parkKey(ctx, i.user.id) !== squad.park) { await i.reply({ content: 'That battle expired — start a new one with /battle fight.', flags: MessageFlags.Ephemeral }); return; }
+          if (!squad || cardKey !== battleCardKey(squad.park) || parkKey(ctx, i.user.id) !== squad.park) { await i.reply({ content: 'That battle expired — start a new one with /battle fight.', flags: MessageFlags.Ephemeral }); return; }
           let outcome: FightOutcome;
           try {
             outcome = runFight(ctx, i.user.id, arg, squad.dinos);   // full pipeline incl. energy check
