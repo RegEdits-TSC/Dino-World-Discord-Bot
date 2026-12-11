@@ -327,7 +327,7 @@ export const achievementClaims = sqliteTable('achievement_claims', {
 }, (t) => [primaryKey({ columns: [t.userId, t.trackId, t.tier] })]);
 
 // A grouped care DM reserves one row per condition before reaching Discord.
-export type CareDeliveryState = 'legacy' | 'uncertain' | 'delivered' | 'blocked' | 'retryable' | 'exhausted' | 'covered';
+export type CareDeliveryState = 'legacy' | 'uncertain' | 'delivered' | 'blocked' | 'retryable' | 'exhausted' | 'covered' | 'muted';
 export const alertsSent = sqliteTable('alerts_sent', {
   userId: text('user_id').notNull().references(() => users.discordId),
   kind: text('kind').notNull(),

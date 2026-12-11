@@ -233,6 +233,7 @@ export function adminReset(ctx: Ctx, targetId: string): void {
     // exists. The columns below matter as much as the rows: SQLite reuses row ids after
     // a delete, so a surviving duel_squad could silently field dinos this account
     // hatches next — the same argument the featuredDinoId comment makes.
+    ctx.db.delete(schema.personalOfferUsage).where(eq(schema.personalOfferUsage.userId, targetId)).run();
     ctx.db.delete(schema.personalDuelResults).where(eq(schema.personalDuelResults.userId, targetId)).run();
     ctx.db.delete(schema.duels)
       .where(or(eq(schema.duels.challengerId, targetId), eq(schema.duels.defenderId, targetId))).run();

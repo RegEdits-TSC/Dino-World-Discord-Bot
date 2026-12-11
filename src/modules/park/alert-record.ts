@@ -59,7 +59,7 @@ function nextAttempt(ctx: Ctx, userId: string, key: CareAlertKey, now: number): 
   // A delivered heads-up may predate a last call for a slightly shifted escape.
   if (key.kind === 'escape' && key.tier === 'heads_up' && matchingRecord(ctx, userId, { ...key, tier: 'last_call' })) return null;
   const row = matchingRecord(ctx, userId, key);
-  if (!row) return 1;
+  if (!row || row.deliveryState === 'muted') return 1;
   if (row.deliveryState === 'retryable' && row.attempts < MAX_ATTEMPTS && now - row.sentAt >= CARE_RETRY_DELAY_MS) return row.attempts + 1;
   return null;
 }
@@ -108,7 +108,7 @@ export function reserveCareDm(ctx: Ctx, userId: string, keys: CareAlertKey[], no
 }
 
 /** An older send may resolve after a newer alert for the same dinosaur or after a reset. */
-export function finishCareDm(ctx: Ctx, userId: string, keys: Array<CareAlertKey & { attempts: number }>, now: number, outcome: CareDeliveryOutcome) {
+export function finishCareDm(ctx: Ctx, userId: string, keys: Array<CareAlertKey & { attempts: number }>, now: number, outcome: CareDeliveryOutcome | 'muted') {
   ctx.db.transaction(() => {
     for (const key of keys) {
       const deliveryState = outcome === 'retryable' && key.attempts >= MAX_ATTEMPTS ? 'exhausted' : outcome;

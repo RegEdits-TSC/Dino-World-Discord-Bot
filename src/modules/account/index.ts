@@ -21,7 +21,7 @@ export const accountModule: ModuleManifest = {
         '**Delete your Dino World account across all servers?**',
         'This permanently removes your park, dinosaurs, currency, progress, reminders and leaderboard entries from the active game. Pending trades close and reserved items are released.',
         'Partners keep their own items, amounts and duel results. Your identity and shared deal terms are removed from those game records.',
-        'Earlier Discord messages and offline backups are outside this action. You can start a new park later. This confirmation expires in five minutes.',
+        'Discord messages already submitted can still arrive. Earlier messages and offline backups are outside this action. You can start a new park later. This confirmation expires in five minutes.',
       ].join('\n\n') });
     },
   }],
