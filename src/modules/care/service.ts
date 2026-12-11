@@ -104,9 +104,10 @@ export function feedDino(ctx: Ctx, userId: string, dinoId: number, foodId?: stri
   });
 }
 
-export function feedAll(ctx: Ctx, userId: string):
+export function feedAll(context: Ctx, userId: string):
     { fed: number[]; skipped: FeedSkip[]; spent: Partial<Record<FoodId, number>> } {
-  return withIncomeChange(ctx, [userId], now => {
+  return withIncomeChange(context, [userId], now => {
+    const ctx = { ...context, now: () => now };
     const { clockDinos, dinos } = toClockDinos(ctx, userId);
     const candidates = dinos
       .map((d, i) => ({
