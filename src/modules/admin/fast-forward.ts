@@ -141,7 +141,11 @@ export function previewFastForward(ctx: Ctx, target: string, hours: number) {
       elapsedDeadline: performance.now() + PREVIEW_MS };
     const rows = readPage(ctx, preview, 0);
     if (!rows) throw new AdminError('Could not read the preview. Open it again.');
-    clearTimeout(previews.get(ctx.db)?.cleanup);
+    const replaced = previews.get(ctx.db);
+    if (replaced) {
+      clearTimeout(replaced.cleanup);
+      replaced.pages = [];
+    }
     preview.cleanup = setTimeout(() => {
       preview.pages = [];
       if (previews.get(ctx.db) === preview) previews.delete(ctx.db);
@@ -177,6 +181,8 @@ export async function fastForwardButton(ctx: Ctx, i: ButtonInteraction) {
   }
   const expired = () => ctx.now() >= p.expiresAt || performance.now() >= p.elapsedDeadline;
   if (expired()) {
+    clearTimeout(p.cleanup);
+    p.pages = [];
     previews.delete(ctx.db);
     await editPreview(i, () => closed('Preview expired. Check the park before requesting another preview.'));
     return;
