@@ -131,6 +131,9 @@ describe('activity reminder support history', () => {
     const command = cmd.asChatInput();
     vi.spyOn(command, 'reply').mockRejectedValueOnce(error);
     await expect(adminModule.commands[0].execute(ctx, command)).rejects.toThrow('Activity reminder lookup failed');
+    const denied = fakeCommand({ user: 'ordinary', name: 'admin', sub: 'reminders', options: { user: 'player' } }).asChatInput();
+    vi.spyOn(denied, 'reply').mockRejectedValueOnce(error);
+    await expect(adminModule.commands[0].execute(ctx, denied)).rejects.toThrow('Could not acknowledge owner-only command');
     const log = vi.spyOn(logger, 'error').mockImplementation(() => {});
     try {
       ctx.scheduler.enqueue({ ...t, kind: 'egg_hatch', firesAt: 10 });
@@ -138,6 +141,28 @@ describe('activity reminder support history', () => {
       await ctx.scheduler.tick(20);
       expect(log).toHaveBeenCalledExactlyOnceWith({ timerId: expect.any(Number), kind: 'egg_hatch' }, 'timer failed');
     } finally { log.mockRestore(); }
+  });
+
+  it.each([403, 503])('allows a later deadline after terminal setup failure %s', async status => {
+    const ctx = makeCtx({ nowMs: 20 });
+    const t = readyEgg(ctx);
+    const client = new Client({ intents: [] });
+    const open = vi.spyOn(client.users, 'createDM').mockRejectedValue(Object.assign(new Error('setup'), { status }));
+    const handler = eggHatchHandler(clientSender(client), ctx);
+    ctx.scheduler.register('egg_hatch', handler);
+    try {
+      await handler(t);
+      ctx.setNow(20 + 15 * 60_000);
+      await ctx.scheduler.tick(ctx.now());
+      expect(activityHistory(ctx, 'player', 1)[0].outcome).toBe(status === 403 ? 'blocked' : 'exhausted');
+      const send = vi.fn();
+      open.mockResolvedValue({ client, send } as never);
+      ctx.db.update(schema.eggs).set({ hatchesAt: ctx.now() }).run();
+      await handler(t);
+      await handler(t);
+      expect(send).toHaveBeenCalledOnce();
+      expect(activityHistory(ctx, 'player', 1)[0].attempts).toBe(status === 403 ? 2 : 3);
+    } finally { await client.destroy(); }
   });
 
   it('gives a postponed occurrence its own setup retry and preserves the total attempt count', async () => {
