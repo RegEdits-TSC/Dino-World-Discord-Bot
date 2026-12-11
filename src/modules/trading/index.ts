@@ -118,23 +118,19 @@ export const tradingModule: ModuleManifest = {
             const offerEmbed = new EmbedBuilder().setColor(0x5865F2)
               .setTitle(`🤝 Trade #${t.id} sent`)
               .setDescription([
+                `Recipient: <@${target.id}>`,
                 `You give: ${summarize(offer, emojiTag)}`,
                 `You want: ${summarize(request, emojiTag)}`,
                 `They run \`/trade accept id:${t.id}\`.`,
               ].join('\n'));
-            // The ping goes in `content` AND in allowedMentions: the client-wide
-            // `allowedMentions: { parse: [] }` (src/index.ts) means a bare <@id> in
-            // content notifies nobody. A per-message value replaces that default, so
-            // whitelisting just the recipient pings them and nothing else.
-            const offerPayload: { content: string; embeds: EmbedBuilder[]; files?: AttachmentBuilder[]; allowedMentions: { users: string[] } } =
-              { content: `<@${target.id}>`, embeds: [offerEmbed], allowedMentions: { users: [target.id] } };
+            const offerPayload: { embeds: EmbedBuilder[]; files?: AttachmentBuilder[] } = { embeds: [offerEmbed] };
             attach(offerEmbed, offerPayload, 'image', assetImage('banners', 'trading'));
-            await i.reply(offerPayload);
-            // originGuildId is the acting user's guild, so delivery falls back to DM when the counterparty isn't in that guild's notify channel.
-            await ctx.notify(target.id, i.guildId,
+            await i.reply({ ...offerPayload, flags: MessageFlags.Ephemeral });
+            // A null origin selects direct delivery even if the server configured a public notification channel.
+            await ctx.notify(target.id, null,
               `📨 Trade #${t.id} from **${i.user.displayName}** — they give ${summarize(offer, emojiTag)}, they want ${summarize(request, emojiTag)}. Run \`/trade accept id:${t.id}\`.`);
           } else if (sub === 'list') {
-            await i.reply(tradeListPayload(ctx, i.user.id, 1));
+            await i.reply({ ...tradeListPayload(ctx, i.user.id, 1), flags: MessageFlags.Ephemeral });
           } else if (sub === 'accept') {
             const t = acceptTrade(ctx, i.user.id, i.options.getInteger('id', true));
             const acceptEmbed = new EmbedBuilder().setColor(0x2ecc71)
@@ -142,17 +138,17 @@ export const tradingModule: ModuleManifest = {
               .setDescription('Everything has changed hands — check `/dino list`, `/eggs`, or `/park view`.');
             const acceptPayload: { embeds: EmbedBuilder[]; files?: AttachmentBuilder[] } = { embeds: [acceptEmbed] };
             attach(acceptEmbed, acceptPayload, 'image', assetImage('banners', 'trading'));
-            await i.reply(acceptPayload);
-            await ctx.notify(t.fromUser, i.guildId, `✅ **${i.user.displayName}** accepted your trade #${t.id}!`);
+            await i.reply({ ...acceptPayload, flags: MessageFlags.Ephemeral });
+            await ctx.notify(t.fromUser, null, `✅ **${i.user.displayName}** accepted your trade #${t.id}!`);
           } else if (sub === 'decline') {
             const declineId = i.options.getInteger('id', true);
             const declined = ctx.db.select().from(schema.trades).where(eq(schema.trades.id, declineId)).get();
             declineTrade(ctx, i.user.id, declineId);
-            await i.reply({ content: '❌ Trade declined.' });
-            if (declined) await ctx.notify(declined.fromUser, i.guildId, `❌ Your trade #${declined.id} was declined.`);
+            await i.reply({ content: '❌ Trade declined.', flags: MessageFlags.Ephemeral });
+            if (declined) await ctx.notify(declined.fromUser, null, `❌ Your trade #${declined.id} was declined.`);
           } else {
             cancelTrade(ctx, i.user.id, i.options.getInteger('id', true));
-            await i.reply({ content: '🚫 Trade cancelled.' });
+            await i.reply({ content: '🚫 Trade cancelled.', flags: MessageFlags.Ephemeral });
           }
         } catch (e) {
           if (e instanceof TradeError) await i.reply({ content: e.message, flags: MessageFlags.Ephemeral });
@@ -244,7 +240,9 @@ export const tradingModule: ModuleManifest = {
         if (action !== 'list') return;
         if (i.user.id !== uid) { await i.reply({ content: 'Not your list.', flags: MessageFlags.Ephemeral }); return; }
         expireStale(ctx, i.user.id);
-        await i.update({ ...tradeListPayload(ctx, i.user.id, Number(pageStr)), attachments: [] });
+        const page = tradeListPayload(ctx, i.user.id, Number(pageStr));
+        if (i.message.flags?.has(MessageFlags.Ephemeral)) await i.update({ ...page, attachments: [] });
+        else await i.reply({ ...page, flags: MessageFlags.Ephemeral });
       } },
   ],
 };

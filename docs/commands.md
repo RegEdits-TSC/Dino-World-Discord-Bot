@@ -82,7 +82,7 @@ drive, and `/help` walks you through your first ten minutes in Discord.
 | Command | What it does | Notes |
 | --- | --- | --- |
 | `/trade offer` | Offer a trade to another player | Autocomplete on all six give/want fields |
-| `/trade list` | Your pending trades, incoming and outgoing | Paginated, 10 per page |
+| `/trade list` | Your private list of pending trades, incoming and outgoing | Paginated, 10 per page |
 | `/trade accept` | Accept a trade offered to you | Autocomplete: id |
 | `/trade decline` | Decline a trade offered to you | Autocomplete: id |
 | `/trade cancel` | Withdraw a trade you sent | Autocomplete: id |
@@ -142,7 +142,7 @@ drive, and `/help` walks you through your first ten minutes in Discord.
 
 | Command | What it does | Notes |
 | --- | --- | --- |
-| `/settings channel` | Set where the bot posts hatch, expedition, breeding, trade, and world-bulletin notifications | **Requires the Manage Server permission**. Doesn't cover the three proactive park alerts (escape warning, income cap, season ending) — those are always a DM, toggled per-player with `/park alerts` |
+| `/settings channel` | Set where the bot posts hatch, expedition, breeding, and world-bulletin notifications | **Requires the Manage Server permission**. Doesn't cover the three proactive park alerts (escape warning, income cap, season ending) — those are always a DM, toggled per-player with `/park alerts` |
 | `/settings world-news` | Turn the daily world bulletin on or off for this server | **Requires the Manage Server permission**. Posts to the channel set by `/settings channel` — needs one configured to actually post |
 | `/admin give` | Grant resources to a player | Autocomplete: dino-species. **Bot owner only** |
 | `/admin inspect` | Dump a player's raw state | **Bot owner only** |

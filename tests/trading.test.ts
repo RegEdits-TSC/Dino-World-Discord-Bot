@@ -1,4 +1,5 @@
 import { describe, it, expect, beforeEach } from 'vitest';
+import { deliverNotification } from '../src/core/notify.js';
 import { MessageFlags } from 'discord.js';
 import { makeCtx, fakeButton, fakeCommand, replyText, testRegistry } from './harness.js';
 import { getOrCreateUser } from '../src/modules/park/service.js';
@@ -263,25 +264,23 @@ describe('trading module', () => {
     const embed = (i.replies[0] as { embeds: Array<{ toJSON(): { description?: string } }> }).embeds[0].toJSON();
     expect(embed.description).toContain('10 Fish');
   });
-  it('/trade offer keeps the recipient ping in content and ships the trading banner', async () => {
-    // The mention must NOT move into the embed — Discord does not ping from embed
-    // text, and this reply is the counterparty's only in-channel signal.
+  it('/trade offer privately confirms the recipient and ships the trading banner', async () => {
     ctx.economy.apply('a', { foods: { fish: 10 } }, 'seed', 0);
     const i = fakeCommand({ name: 'trade', sub: 'offer', user: 'a',
       options: { user: 'b', 'give-food': 'fish', 'give-food-qty': 10 } });
     await tradingModule.commands[0].execute(ctx, i.asChatInput());
     const payload = i.replies[0] as {
       content?: string;
-      embeds: Array<{ toJSON(): { image?: { url: string } } }>;
+      embeds: Array<{ toJSON(): { description?: string; image?: { url: string } } }>;
       files?: Array<{ name?: string | null }>;
       allowedMentions?: { users?: string[] };
     };
-    expect(payload.content).toContain('<@b>');
+    expect(i.replies[0]).toMatchObject({ flags: MessageFlags.Ephemeral });
+    expect(payload.embeds[0].toJSON().description).toContain('<@b>');
+    expect(payload.content).toBeUndefined();
     expect(payload.embeds[0].toJSON().image?.url).toBe('attachment://trading.webp');
     expect(payload.files!.map((f) => f.name)).toContain('trading.webp');
-    // src/index.ts sets allowedMentions: { parse: [] } client-wide, so the bare
-    // <@b> above pings nobody unless this payload also whitelists the recipient.
-    expect(payload.allowedMentions).toEqual({ users: ['b'] });
+    expect(payload.allowedMentions).toBeUndefined();
   });
   it('/trade accept replies with an illustrated completion embed', async () => {
     ctx.economy.apply('a', { cash: 1_000 }, 'seed', 0);
@@ -322,22 +321,44 @@ describe('trade notifications', () => {
     await tradingModule.commands[0].execute(ctx, i.asChatInput());
     expect(ctx.notifications).toHaveLength(1);
     expect(ctx.notifications[0].userId).toBe('b');
-    expect(ctx.notifications[0].originGuildId).toBe('g1');
+    expect(ctx.notifications[0].originGuildId).toBeNull();
     expect(ctx.notifications[0].message).toContain('/trade accept');
+  });
+  it('keeps a new offer in the recipient’s private list when their DM fails', async () => {
+    const channels: string[] = [], dms: string[] = [];
+    const sender = {
+      channelSend: async (id: string) => { channels.push(id); },
+      dmSend: async (id: string) => { dms.push(id); throw new Error('synthetic closed DMs'); },
+    };
+    ctx.db.insert(schema.guildSettings).values({ guildId: 'g1', notifyChannelId: 'public' }).run();
+    ctx.notify = (user, guild, payload) => deliverNotification(sender, ctx, user, guild, payload);
+    ctx.economy.apply('a', { cash: 1000 }, 'seed', 0);
+    const makeOffer = fakeCommand({ name: 'trade', sub: 'offer', user: 'a', guild: 'g1', options: { user: 'b', 'give-cash': 127 } });
+    await routeInteraction(ctx, testRegistry, makeOffer.asInteraction());
+    expect(makeOffer.replies[0]).toMatchObject({ flags: MessageFlags.Ephemeral });
+    expect(channels).toEqual([]);
+    expect(dms).toEqual(['b']);
+    for (const user of ['b', 'outsider']) {
+      const list = fakeCommand({ name: 'trade', sub: 'list', user, guild: 'elsewhere' });
+      await routeInteraction(ctx, testRegistry, list.asInteraction());
+      const payload = list.replies[0] as { embeds: Array<{ toJSON(): { description?: string } }> };
+      expect(payload).toMatchObject({ flags: MessageFlags.Ephemeral });
+      expect(payload.embeds[0].toJSON().description).toContain(user === 'b' ? '127' : 'No pending trades');
+    }
   });
   it('accept pings the offerer', async () => {
     ctx.economy.apply('a', { cash: 1_000 }, 'seed', 0);
     const t = createTrade(ctx, 'a', 'b', { dinoIds: [], eggIds: [], cash: 100, foods: {} }, { dinoIds: [], eggIds: [], cash: 0, foods: {} });
     const i = fakeCommand({ name: 'trade', sub: 'accept', user: 'b', guild: 'g1', options: { id: t.id } });
     await tradingModule.commands[0].execute(ctx, i.asChatInput());
-    expect(ctx.notifications.some((n) => n.userId === 'a' && n.message.includes('accepted'))).toBe(true);
+    expect(ctx.notifications.some((n) => n.userId === 'a' && n.originGuildId === null && n.message.includes('accepted'))).toBe(true);
   });
   it('decline pings the offerer', async () => {
     ctx.economy.apply('a', { cash: 1_000 }, 'seed', 0);
     const t = createTrade(ctx, 'a', 'b', { dinoIds: [], eggIds: [], cash: 100, foods: {} }, { dinoIds: [], eggIds: [], cash: 0, foods: {} });
     const i = fakeCommand({ name: 'trade', sub: 'decline', user: 'b', guild: 'g1', options: { id: t.id } });
     await tradingModule.commands[0].execute(ctx, i.asChatInput());
-    expect(ctx.notifications.some((n) => n.userId === 'a' && n.message.includes('declined'))).toBe(true);
+    expect(ctx.notifications.some((n) => n.userId === 'a' && n.originGuildId === null && n.message.includes('declined'))).toBe(true);
   });
 });
 
@@ -357,6 +378,7 @@ describe('trade list pagination', () => {
     const i = fakeCommand({ name: 'trade', sub: 'list', user: 'a' });
     await tradingModule.commands[0].execute(ctx, i.asChatInput());
     const payload = i.replies[0] as { embeds: Array<{ toJSON(): { footer?: { text: string } } }> };
+    expect(i.replies[0]).toMatchObject({ flags: MessageFlags.Ephemeral });
     expect(payload.embeds[0].toJSON().footer?.text).toBe('Page 1/2');
   });
   it('a trade:list:a:2 click by \'a\' updates to page 2', async () => {
@@ -372,6 +394,14 @@ describe('trade list pagination', () => {
     await tradingModule.components[0].execute(ctx, b.asInteraction() as never);
     const payload = b.replies[0] as { embeds: Array<{ toJSON(): { footer?: { text: string } } }> };
     expect(payload.embeds[0].toJSON().footer?.text).toBe('Page 2/2');
+    expect(b.replyKinds).toEqual(['reply']);
+    expect(b.replies[0]).toMatchObject({ flags: MessageFlags.Ephemeral });
+    const privateClick = fakeButton({ customId: 'trade:list:a:2', user: 'a', guild: 'g1' });
+    Object.assign(privateClick.asInteraction() as object, { message: {
+      flags: { has: (flag: number) => flag === MessageFlags.Ephemeral },
+    } });
+    await tradingModule.components[0].execute(ctx, privateClick.asInteraction() as never);
+    expect(privateClick.replyKinds).toEqual(['update']);
   });
   it('rejects another user\'s click', async () => {
     const b = fakeButton({ customId: 'trade:list:a:2', user: 'b', guild: 'g1' });

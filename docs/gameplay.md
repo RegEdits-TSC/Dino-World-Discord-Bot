@@ -1139,7 +1139,7 @@ DM, and if that also fails, the notification is simply dropped. The channel
 used is always the one configured in the server where you started the
 timer — not wherever you happen to be when it eventually fires — and if you
 started the incubation or expedition inside a DM, the notification arrives
-by DM regardless. Trade notifications follow the same channel-then-DM rule.
+by DM regardless. Trade offers and updates go directly to the other player by DM. If a DM cannot be delivered, either player can open their private `/trade list` to see a pending offer.
 
 Notifications are checked roughly every 30 seconds, so one can land up to
 about half a minute after it technically came due. Alerts run on their own,
@@ -1151,7 +1151,7 @@ dropped.
 ### `/settings channel`
 
 Server admins with the Manage Server permission can run `/settings channel`
-to set where hatch, expedition, breeding, and trade notifications post in
+to set where hatch, expedition, and breeding notifications post in
 that server — it only accepts a normal text channel, and only works when
 run inside a server. Running it again simply replaces the previous
 channel; there's no way to clear or unset it once set. The same channel is
