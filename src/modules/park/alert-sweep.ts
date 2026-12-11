@@ -33,9 +33,55 @@ export function armAlertSweep(ctx: Ctx): void {
   });
 }
 
+export function registerCareSweep(ctx: Ctx, sender: Sender): void {
+  // A disabled process must leave any pending row available to an enabled process.
+  if (ctx.config.modules.park) ctx.scheduler.register(ALERT_TIMER, alertSweepHandler(sender, ctx));
+}
+
+function prepareCareMessage(ctx: Ctx, userId: string) {
+  // Select the condition and reserve it under the same SQLite writer lock.
+  // Release the lock before starting any network operation.
+  return ctx.db.transaction(() => {
+    const now = ctx.now();
+    const { clockDinos, lots, user, dinos } = toClockDinos(ctx, userId);
+    if (!user?.alertsEnabled || lots.length === 0) return null;
+
+    const escapes = escapeAlertsFor(clockDinos, dinos, now)
+      .filter((e) => !alreadySent(ctx, userId, 'escape', e.dinoId, e.tier, e.escapeAt, now));
+
+    const cap = incomeCapAlertFor(clockDinos, lots, user.lastCollectAt, now);
+    const income = cap && !alreadySent(ctx, userId, 'income_cap', 0, '', cap.capAt, now)
+      ? cap : null;
+
+    // Known, accepted gap: this sits behind the `lots.length === 0` guard above, so a
+    // player with season points but no park at all is never nudged here, even though
+    // reaching an unlocked rung with zero lots is reachable in principle (60 shop
+    // purchases alone clears rung 1) and they can still see it on /season. Not worth
+    // restructuring the sweep to reach a player who never built a park.
+    const seasonEnd = seasonEndAlertFor(seasonView(ctx, userId), now);
+    // firedForMs is the season's END instant, not `now` — so however many sweeps run
+    // inside the window, exactly one DM goes out per season.
+    const season = seasonEnd && !alreadySent(ctx, userId, 'season_end', 0, '', seasonEnd.endsAt, now)
+      ? seasonEnd : null;
+
+    if (escapes.length === 0 && !income && !season) return null;
+
+    const payload = alertPayload(userId, escapes, income, season, now, ctx.config.modules.hub);
+    if (!payload) return null;
+
+    const keys: CareAlertKey[] = escapes.map(e => ({
+      kind: 'escape', refId: e.dinoId, tier: e.tier, firedForMs: e.escapeAt,
+    }));
+    if (income) keys.push({ kind: 'income_cap', refId: 0, tier: '', firedForMs: income.capAt });
+    if (season) keys.push({ kind: 'season_end', refId: 0, tier: '', firedForMs: season.endsAt });
+    const reserved = reserveCareDm(ctx, userId, keys, now);
+    if (!reserved) return null;
+    return { now, payload, reserved };
+  }, { behavior: 'immediate' });
+}
+
 export function alertSweepHandler(sender: Sender, ctx: Ctx) {
   return async (t: Timer): Promise<void> => {
-    // A timer persisted before disablement retires without sending or rearming.
     if (!ctx.config.modules.park) return;
     const sweepStart = ctx.now();
 
@@ -62,40 +108,9 @@ export function alertSweepHandler(sender: Sender, ctx: Ctx) {
       // block the re-arm below. getSpecies throws on an unknown species id and
       // toClockDinos calls it per dino — that is the realistic thrower.
       try {
-        const now = ctx.now();
-        const { clockDinos, lots, user, dinos } = toClockDinos(ctx, u.discordId);
-        if (!user.alertsEnabled || lots.length === 0) continue;
-
-        const escapes = escapeAlertsFor(clockDinos, dinos, now)
-          .filter((e) => !alreadySent(ctx, u.discordId, 'escape', e.dinoId, e.tier, e.escapeAt, now));
-
-        const cap = incomeCapAlertFor(clockDinos, lots, user.lastCollectAt, now);
-        const income = cap && !alreadySent(ctx, u.discordId, 'income_cap', 0, '', cap.capAt, now)
-          ? cap : null;
-
-        // Known, accepted gap: this sits behind the `lots.length === 0` guard above, so a
-        // player with season points but no park at all is never nudged here, even though
-        // reaching an unlocked rung with zero lots is reachable in principle (60 shop
-        // purchases alone clears rung 1) and they can still see it on /season. Not worth
-        // restructuring the sweep to reach a player who never built a park.
-        const seasonEnd = seasonEndAlertFor(seasonView(ctx, u.discordId), now);
-        // firedForMs is the season's END instant, not `now` — so however many sweeps run
-        // inside the window, exactly one DM goes out per season.
-        const season = seasonEnd && !alreadySent(ctx, u.discordId, 'season_end', 0, '', seasonEnd.endsAt, now)
-          ? seasonEnd : null;
-
-        if (escapes.length === 0 && !income && !season) continue;
-
-        const payload = alertPayload(u.discordId, escapes, income, season, now, ctx.config.modules.hub);
-        if (!payload) continue;
-
-        const keys: CareAlertKey[] = escapes.map(e => ({
-          kind: 'escape', refId: e.dinoId, tier: e.tier, firedForMs: e.escapeAt,
-        }));
-        if (income) keys.push({ kind: 'income_cap', refId: 0, tier: '', firedForMs: income.capAt });
-        if (season) keys.push({ kind: 'season_end', refId: 0, tier: '', firedForMs: season.endsAt });
-        const reserved = reserveCareDm(ctx, u.discordId, keys, now);
-        if (!reserved) continue;
+        const message = prepareCareMessage(ctx, u.discordId);
+        if (!message) continue;
+        const { now, payload, reserved } = message;
         // The SDK may retry the HTTP request. Reuse one Discord nonce throughout this attempt.
         const nonce = createHash('sha256').update(JSON.stringify([u.discordId, now, reserved])).digest('hex').slice(0, 24);
         const outcome = await sendCareDm(sender, u.discordId, { ...payload, nonce, enforceNonce: true });

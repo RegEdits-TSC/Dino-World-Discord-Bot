@@ -1,11 +1,14 @@
 import { describe, it, expect } from 'vitest';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { join } from 'node:path';
+import { tmpdir } from 'node:os';
 import { and, eq, isNull } from 'drizzle-orm';
 import { makeCtx as makeTestCtx, fakeCommand, testRegistry } from './harness.js';
 import { routeInteraction } from '../src/core/router.js';
 import { clientSender } from '../src/core/notify.js';
-import { schema } from '../src/core/db/index.js';
+import { createDb, schema } from '../src/core/db/index.js';
 import type { NotifyPayload, Sender } from '../src/core/notify.js';
-import { armAlertSweep, alertSweepHandler, ALERT_TIMER, SWEEP_MS } from '../src/modules/park/alert-sweep.js';
+import { armAlertSweep, registerCareSweep, alertSweepHandler, ALERT_TIMER, SWEEP_MS } from '../src/modules/park/alert-sweep.js';
 import { ESCAPE_WARN_MS, GRACE_MS, HUNGER_DRAIN_MS } from '../src/core/clock.js';
 import { rollSeason } from '../src/modules/daily/season.js';
 import { track } from '../src/core/stats.js';
@@ -49,22 +52,67 @@ const timer = (firesAt: number) =>
   ({ id: 999, kind: ALERT_TIMER, userId: '0', refId: 0, originGuildId: null, firesAt, handledAt: null });
 
 describe('alert sweep', () => {
-  it('retires a pending sweep while the park module is disabled and rearms when enabled again', async () => {
-    const ctx = makeCtx({ nowMs: ESCAPE_AT - ESCAPE_WARN_MS });
-    seedAtRiskPlayer(ctx);
+  it('preserves the pending sweep when a disabled process ticks after an enabled restart', async () => {
+    const enabled = makeCtx({ nowMs: ESCAPE_AT - ESCAPE_WARN_MS });
+    const disabled = makeCtx({ db: enabled.db, nowMs: enabled.now() });
+    disabled.config.modules.park = false;
+    seedAtRiskPlayer(enabled);
     const { sender, dms } = capture();
-    ctx.scheduler.register(ALERT_TIMER, alertSweepHandler(sender, ctx));
-    armAlertSweep(ctx);
-    ctx.config.modules.park = false;
-    ctx.setNow(ctx.now() + SWEEP_MS);
-    await ctx.scheduler.tick(ctx.now());
-    armAlertSweep(ctx);
+    armAlertSweep(disabled);
+    expect(enabled.db.select().from(schema.timers).all()).toEqual([]);
+    armAlertSweep(enabled);
+    registerCareSweep(disabled, sender);
+    registerCareSweep(enabled, sender);
+    armAlertSweep(enabled);
+    enabled.setNow(enabled.now() + SWEEP_MS);
+    expect(await disabled.scheduler.tick(enabled.now())).toBe(0);
     expect(dms).toEqual([]);
-    expect(ctx.db.select().from(schema.alertsSent).all()).toEqual([]);
-    expect(ctx.db.select().from(schema.timers).where(isNull(schema.timers.handledAt)).all()).toEqual([]);
-    ctx.config.modules.park = true;
-    armAlertSweep(ctx);
-    expect(ctx.db.select().from(schema.timers).where(isNull(schema.timers.handledAt)).all()).toHaveLength(1);
+    expect(await enabled.scheduler.tick(enabled.now())).toBe(1);
+    expect(dms).toHaveLength(1);
+    expect(enabled.db.select().from(schema.timers).where(isNull(schema.timers.handledAt)).all()).toHaveLength(1);
+  });
+
+  it('serializes a changed cap with care selection and preserves its uncertain outcome', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'dw-care-cap-'));
+    const path = join(dir, 'test.db');
+    const ctx = makeCtx({ db: createDb(path), nowMs: ESCAPE_AT - ESCAPE_WARN_MS });
+    const other = createDb(path);
+    try {
+      seedAtRiskPlayer(ctx);
+      other.$client.pragma('busy_timeout = 0');
+      const shiftCap = () => other.update(schema.users).set({ lastCollectAt: 4 * 3_600_000 })
+        .where(eq(schema.users.discordId, 'u1')).run();
+      const now = ctx.now;
+      let reads = 0;
+      let writeError: unknown;
+      ctx.now = () => {
+        // First read starts the sweep. Second read selects this player's live conditions.
+        if (++reads === 2) {
+          try { shiftCap(); } catch (error) { writeError = error; }
+        }
+        return now();
+      };
+      const caps: number[] = [];
+      const sender = capture().sender;
+      sender.dmSend = async () => {
+        caps.push(other.select().from(schema.alertsSent).where(eq(schema.alertsSent.kind, 'income_cap')).get()!.firedForMs);
+        throw new Error('timed out after submission');
+      };
+      const sweep = () => alertSweepHandler(sender, ctx)(timer(now()));
+      await sweep();
+      expect(writeError).toMatchObject({ code: 'SQLITE_BUSY' });
+      shiftCap();
+      await sweep();
+      await sweep();
+      expect(caps).toHaveLength(2);
+      expect(caps[1] - caps[0]).toBe(4 * 3_600_000);
+      expect(other.select().from(schema.alertsSent).where(eq(schema.alertsSent.kind, 'income_cap')).get())
+        .toMatchObject({ firedForMs: caps[1], deliveryState: 'uncertain', attempts: 1 });
+    } finally {
+      other.$client.close();
+      ctx.db.$client.close();
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 
   it('arms one timer and is idempotent on a second call', () => {
