@@ -479,7 +479,7 @@ export function assignSelectRow(
 /**
  * The follow-through on a freshly built paddock: one button that opens a private menu of the
  * dinos that could move in. Minted by BOTH build paths — the /build slash reply and the
- * park:buildyes confirm behind the Lots tab's Build… dropdown — which is why the id and the
+ * park:construct confirm behind the Lots tab's Build… dropdown — which is why the id and the
  * label live here and are written nowhere else.
  *
  * A button rather than the menu itself, because the /build reply is a PUBLIC message: a
