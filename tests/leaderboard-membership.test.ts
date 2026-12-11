@@ -22,7 +22,9 @@ describe('server leaderboard consent', () => {
     };
     const click = async (customId: string, guild?: string, actor = user) => {
       const i = fakeButton({ customId, user: actor, guild });
-      Object.assign(i.asInteraction(), { member: guild ? { joined_at: '2026-01-01T00:00:00Z' } : null });
+      Object.assign(i.asInteraction(), { guild: guild ? gatewayGuild(guild, async () => new Map([
+        [actor, { guild: { id: guild }, joinedTimestamp: Date.UTC(2026, 0, 1) }],
+      ])) : null });
       await dispatch(i);
       return i;
     };

@@ -41,7 +41,7 @@ describe('fresh server leaderboard membership', () => {
 
 
 describe('Visit from an existing local leaderboard message', () => {
-  it.each(['left', 'rejoined', 'unavailable', 'withdrawn during lookup', 'left during rendering', 'stayed'])('rechecks the local Visit when the member has %s', async reason => {
+  it.each(['left', 'rejoined', 'unavailable', 'withdrawn during lookup', 'left during rendering', 'unknown date', 'stayed'])('rechecks the local Visit when the member has %s', async reason => {
     const ctx = makeCtx();
     try {
       ctx.db.insert(schema.users).values({ discordId: 'park-owner', lastCollectAt: 0, createdAt: 0 }).run();
@@ -53,7 +53,7 @@ describe('Visit from an existing local leaderboard message', () => {
         if (reason === 'unavailable') throw new Error('synthetic outage');
         if (reason === 'withdrawn during lookup') ctx.db.delete(schema.leaderboardMembers).run();
         return reason === 'left' || (reason === 'left during rendering' && lookups === 2) ? new Map() : new Map([['park-owner', {
-          guild: { id: 'home' }, joinedTimestamp: reason === 'rejoined' ? 200 : 100,
+          guild: { id: 'home' }, joinedTimestamp: reason === 'unknown date' ? null : reason === 'rejoined' ? 200 : 100,
         }]]);
       });
       Object.assign(visit.asInteraction(), { guild: gatewayGuild('home', fetch) });
@@ -66,7 +66,7 @@ describe('Visit from an existing local leaderboard message', () => {
       }
       expect(visit.replies).toEqual([{
         flags: MessageFlags.Ephemeral,
-        content: expect.stringContaining(reason === 'unavailable' ? 'Try Visit again' : 'no longer listed'),
+        content: expect.stringContaining(reason === 'unavailable' || reason === 'unknown date' ? 'Try Visit again' : 'no longer listed'),
       }]);
     } finally { ctx.db.$client.close(); }
   });
@@ -90,7 +90,7 @@ describe('server ranking after leaving Discord', () => {
     };
     const join = async () => {
       const i = fakeButton({ customId: 'top:join:server', user: owner, guild: guildId });
-      Object.assign(i.asInteraction(), { guild, member: { joinedTimestamp: epoch } });
+      Object.assign(i.asInteraction(), { guild, member: { joinedTimestamp: 1 } });
       await routeInteraction(ctx, testRegistry, i.asInteraction());
       expect(i.replies[0]).toMatchObject({ content: expect.stringContaining('has joined') });
     };
@@ -177,11 +177,34 @@ it('retires only definitively stale opt-ins and preserves a fresh Join during lo
     const board = fakeCommand({ name: 'top', user: 'visitor', guild: 'g', options: { metric: 'cash' } });
     Object.assign(board.asInteraction(), { guild: gatewayGuild('g', lookup) });
     await routeInteraction(ctx, testRegistry, board.asInteraction());
+    const message = board.replies[0] as { embeds: Array<{ data: { description: string } }> };
+    expect(message.embeds[0].data.description).toContain('could not verify');
     const rows = ctx.db.select().from(schema.leaderboardMembers).all();
     expect(rows).toHaveLength(2);
     expect(rows).toEqual(expect.arrayContaining([
       { guildId: 'g', userId: 'renewed', discordJoinedAt: 200 },
       { guildId: 'g', userId: 'unknown', discordJoinedAt: 100 },
     ]));
+  } finally { ctx.db.$client.close(); }
+});
+
+
+it.each(['missing', 'leave'])('does not confirm a Join from a cached timestamp when the fresh lookup yields %s', async reason => {
+  const ctx = makeCtx();
+  try {
+    ctx.db.insert(schema.users).values({ discordId: 'user', createdAt: 0, lastCollectAt: 0 }).run();
+    const guild = gatewayGuild('g', async () => {
+      if (reason === 'leave') {
+        const leave = fakeButton({ customId: 'top:leave:g', user: 'user', guild: 'g' });
+        await routeInteraction(ctx, testRegistry, leave.asInteraction());
+      }
+      return new Map([['user', { guild: { id: 'g' }, joinedTimestamp: reason === 'leave' ? 200 : null }]]);
+    });
+    const i = fakeButton({ customId: 'top:join:g', user: 'user', guild: 'g' });
+    Object.assign(i.asInteraction(), { guild, member: { joinedTimestamp: 100 } });
+    await routeInteraction(ctx, testRegistry, i.asInteraction());
+    expect(i.replies[0]).toMatchObject({ content: expect.stringContaining(reason === 'leave' ? 'listing changed' : 'try Join again') });
+    const rows = ctx.db.select().from(schema.leaderboardMembers).all();
+    expect(rows).toEqual(reason === 'leave' ? [] : [{ guildId: 'g', userId: 'user', discordJoinedAt: null }]);
   } finally { ctx.db.$client.close(); }
 });
