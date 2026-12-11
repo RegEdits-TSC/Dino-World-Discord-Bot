@@ -32,6 +32,7 @@ describe('one-step food orders', () => {
       expect(reply).toHaveBeenCalledTimes(2);
       expect(reply.mock.calls[1][0]).toMatchObject({ content: expect.stringContaining('/shop receipt'), flags: MessageFlags.Ephemeral });
       const original = lastFoodReceipt(second, 'buyer')!;
+      expect(reply.mock.calls[1][0]).toMatchObject({ content: `Food order #${original.id} was recorded for 20 cash. Check your park and balance, or open \`/shop receipt\` for your latest purchase.` });
       expect(original).toMatchObject({ name: 'Ferns', units: 2, total: 20, at: 0 });
       first.db.$client.close();
       first = makeCtx({ db: createDb(path), nowMs: 86_400_000 });
