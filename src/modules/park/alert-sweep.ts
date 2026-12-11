@@ -49,7 +49,7 @@ function prepareCareMessage(ctx: Ctx, userId: string) {
     const escapes = escapeAlertsFor(clockDinos, dinos, now)
       .filter((e) => !alreadySent(ctx, userId, 'escape', e.dinoId, e.tier, e.escapeAt, now));
 
-    const cap = incomeCapAlertFor(clockDinos, lots, user.lastCollectAt, now);
+    const cap = incomeCapAlertFor({ clockDinos, lots, user }, now);
     const income = cap && !alreadySent(ctx, userId, 'income_cap', 0, '', cap.capAt, now)
       ? cap : null;
 

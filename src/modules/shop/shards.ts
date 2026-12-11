@@ -1,3 +1,4 @@
+import { withIncomeChange } from '../park/income.js';
 import { and, eq } from 'drizzle-orm';
 import { schema } from '../../core/db/index.js';
 import type { Ctx } from '../../core/context.js';
@@ -71,8 +72,7 @@ export function previewSell(ctx: Ctx, userId: string, dinoId: number) {
 }
 
 export function sellDino(ctx: Ctx, userId: string, dinoId: number, expected?: SaleQuote) {
-  return ctx.db.transaction(() => {
-    const now = ctx.now();
+  return withIncomeChange(ctx, [userId], now => {
     const { species, viaTrade, quote, remaining, windowStart, earned } = saleState(ctx, userId, dinoId, now);
     if (species.rarity === 'mythic') throw new ShardError('Mythics cannot be sold.');
     if (locksFor(ctx, userId).dinos.has(dinoId)) throw new ShardError('That dino is locked (pending trade or breeding).');

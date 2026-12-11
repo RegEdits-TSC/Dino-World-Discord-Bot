@@ -2,7 +2,8 @@ import { SlashCommandBuilder, MessageFlags, EmbedBuilder, ActionRowBuilder, Butt
 import { eq, and } from 'drizzle-orm';
 import type { ModuleManifest } from '../../core/modules.js';
 import { schema } from '../../core/db/index.js';
-import { getOrCreateUser, buildLot, upgradeLot, upgradeCostFor, maxLevelFor, collectIncome, pendingIncome, capHours, LotLimitError, UnknownKindError, DuplicateFacilityError, StaleLevelError, toClockDinos, needsAttentionCount, type User, type Lot } from './service.js';
+import { getOrCreateUser, buildLot, upgradeLot, upgradeCostFor, maxLevelFor, collectIncome, pendingIncome, LotLimitError, UnknownKindError, DuplicateFacilityError, StaleLevelError, toClockDinos, needsAttentionCount, type User, type Lot } from './service.js';
+import { incomeCapAt } from './income.js';
 import { feedAll, feedSkipReport } from '../care/service.js';
 import { settleEscapes } from './escapes.js';
 import { assignDino, unassignDino, decorateLot, listDinos, paddockCapacity, eligiblePaddocks, assignableDinosFor, PADDOCK_FULL, DINO_ESCAPED, AssignError, DietMismatchError, renameDino } from './dinos.js';
@@ -325,7 +326,7 @@ export const parkModule: ModuleManifest = {
         const { clockDinos } = toClockDinos(ctx, i.user.id);
         const nowMs = ctx.now();
         const pending = pendingIncome(ctx, i.user.id);
-        const capped = pending > 0 && ctx.now() - user.lastCollectAt >= capHours(lots) * 3_600_000;
+        const capped = pending > 0 && ctx.now() >= incomeCapAt(user, lots);
         // needsAttentionCount (service.ts) is the single shared definition — DISTINCT dinos,
         // not distinct problems: at-risk and mismatch are independent predicates over the
         // same non-escaped dinos, so one dino can trip both (an off-diet paddock is
@@ -1306,7 +1307,7 @@ async function renderTab(
     const nowMs = ctx.now();
     const escaped = dinos.filter((d) => d.escapedAt !== null).length;
     const pending = visit ? 0 : pendingIncome(ctx, ownerId);
-    const capped = pending > 0 && ctx.now() - user.lastCollectAt >= capHours(lots) * 3_600_000;
+    const capped = pending > 0 && ctx.now() >= incomeCapAt(user, lots);
     const base = dashboardPayload(user, pending, {
       // needsAttentionCount is the SAME shared computation visitPayload uses (see its doc
       // comment in service.ts) — the one-pass-over-DISTINCT-dinos rule, not a sum of the

@@ -6,6 +6,7 @@ import { resolve } from 'node:path';
 import { closeSync, lstatSync, openSync } from 'node:fs';
 import { migrationsFolder, releaseHistory } from './release-schema.js';
 import * as schema from './schema.js';
+import { preserveLegacyIncome } from './income-cutover.js';
 
 export type Db = BetterSQLite3Database<typeof schema> & { $client: DatabaseType };
 export { schema, migrationsFolder };
@@ -76,4 +77,5 @@ export function migrateDb(db: Db): void {
   } finally {
     db.$client.pragma('foreign_keys = ON');
   }
+  preserveLegacyIncome(db);
 }

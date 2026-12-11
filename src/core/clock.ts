@@ -119,7 +119,11 @@ export function escapeMoment(d: ClockDino, from: number): number | null {
 export function accruedIncome(
   dinos: ClockDino[], facilityBonusPct: number, capHours: number, from: number, to: number,
 ): number {
-  const end = Math.min(to, from + capHours * 3_600_000);
+  return Math.floor(incomeBetween(dinos, facilityBonusPct, from, Math.min(to, from + capHours * 3_600_000)));
+}
+
+/** Integrate exactly the supplied interval. Settlement keeps fractions until Collect. */
+export function incomeBetween(dinos: ClockDino[], facilityBonusPct: number, from: number, end: number): number {
   if (end <= from) return 0;
   let total = 0;
   for (const d of dinos) {
@@ -162,5 +166,5 @@ export function accruedIncome(
     }
     total += RARITY[d.species.rarity].incomePerHr * modProduct(d.traits, 'income') * comfortHours;
   }
-  return Math.floor(total * (1 + facilityBonusPct / 100));
+  return total * (1 + facilityBonusPct / 100);
 }

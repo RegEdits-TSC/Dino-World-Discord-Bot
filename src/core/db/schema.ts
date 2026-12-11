@@ -1,4 +1,4 @@
-import { sqliteTable, text, integer, primaryKey, check, uniqueIndex, index } from 'drizzle-orm/sqlite-core';
+import { sqliteTable, text, integer, real, primaryKey, check, uniqueIndex, index } from 'drizzle-orm/sqlite-core';
 import { sql } from 'drizzle-orm';
 import { DUEL_START_RATING } from '../../data/battle/constants.js';
 
@@ -57,6 +57,10 @@ export const users = sqliteTable('users', {
   // than error. duelSquad() filters at read time; nothing sweeps this column.
   duelSquad: text('duel_squad', { mode: 'json' }).$type<number[]>().notNull().default([]),
   lastCollectAt: integer('last_collect_at_ms').notNull(),
+  pendingParkCash: real('pending_park_cash').notNull().default(0),
+  incomeSettledAt: integer('income_settled_at_ms'),
+  legacyIncomeUntil: integer('legacy_income_until_ms'),
+  incomeWindowStart: integer('income_window_start_ms'),
   createdAt: integer('created_at_ms').notNull(),
 }, (t) => [
   check('cash_nonneg', sql`${t.cash} >= 0`),

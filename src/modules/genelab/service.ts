@@ -7,6 +7,7 @@ import { locksFor, lockLabel } from '../../core/locks.js';
 import { hungerAt, drainMsFor } from '../../core/clock.js';
 import { eventMods } from '../../core/world.js';
 import { breedingSlots } from '../park/service.js';
+import { withIncomeChange } from '../park/income.js';
 import {
   modProduct, pickTrait, rollSlotCount, spliceTrait, TRAITS, BRED_SLOT_ODDS, type TraitDomain, type TraitId,
 } from '../../data/traits.js';
@@ -249,7 +250,7 @@ export function spliceDino(ctx: Ctx, userId: string, dinoId: number, slot: numbe
 
   const before = d.traits;
   const after = spliceTrait(before, slot, ctx.rng);
-  ctx.db.transaction(() => {
+  withIncomeChange(ctx, [userId], () => {
     // Throws InsufficientFundsError if the player cannot pay; the outer transaction
     // means a failed update can never leave them charged.
     ctx.economy.apply(userId, { shards: -SPLICE_SHARD_COST }, `splice:${dinoId}`, ctx.now());

@@ -3,7 +3,7 @@ import { eq } from 'drizzle-orm';
 import type { ButtonInteraction } from 'discord.js';
 import { makeCtx, fakeCommand, fakeButton, replyText } from './harness.js';
 import { schema } from '../src/core/db/index.js';
-import { getOrCreateUser, capHours, facilityBonusPct } from '../src/modules/park/service.js';
+import { getOrCreateUser, toClockDinos } from '../src/modules/park/service.js';
 import { parkModule } from '../src/modules/park/index.js';
 import { hatcheryModule } from '../src/modules/hatchery/index.js';
 import { careModule } from '../src/modules/care/index.js';
@@ -13,7 +13,7 @@ import { adminModule } from '../src/modules/admin/index.js';
 import { settingsModule } from '../src/modules/settings/index.js';
 import { eggHatchHandler, type Sender, type NotifyPayload } from '../src/core/notify.js';
 import { sellDino } from '../src/modules/shop/shards.js';
-import { accruedIncome, comfortAt, type ClockDino } from '../src/core/clock.js';
+import { accruedIncome, incomeBetween, comfortAt, type ClockDino } from '../src/core/clock.js';
 import { RARITY } from '../src/data/rarity.js';
 import { PADDOCKS } from '../src/data/paddocks.js';
 import { getSpecies } from '../src/data/species/index.js';
@@ -97,18 +97,7 @@ describe('journeys', () => {
       .toBeGreaterThan(collectFrom);
   });
 
-  it('feed inside an uncollected window: collect pays exactly what the current formula integrates', async () => {
-    // Pins coupling #1 (audit): collectIncome integrates [lastCollectAt, now] with the
-    // dino's CURRENT hungerAtFed/lastFedAt — a feed mid-window retroactively reprices
-    // the pre-feed segment. This is a characterization test of the shipped behavior;
-    // if the formula is ever made feed-aware, this expectation changes deliberately.
-    //
-    // Window-arithmetic note (see task-8-report.md for the full derivation): setting
-    // lastCollectAt=0 before the feed makes the collected window [0h, 8h-cap] sit
-    // entirely BEFORE the feed instant (30h) — hunger back-extrapolates above 150,
-    // comfortAt clamps it flat at 100, so a naive trapezoid coincidentally equals the
-    // piecewise result and the knee guard can't fire. Fix: stamp lastCollectAt to 28h
-    // AFTER the feed, so the collected window [28h, 35h] straddles the feed instant.
+  it('collect preserves the pre-feed segment and prices only later time at the new hunger', async () => {
     const ctx = makeCtx(); ctx.setNow(0);
     await dispatch(ctx, adminModule, 'admin', {
       name: 'admin', sub: 'give', user: 'owner',
@@ -118,27 +107,26 @@ describe('journeys', () => {
     await dispatch(ctx, parkModule, 'build', { name: 'build', user: 'p1', options: { kind: paddockKindFor('herbivore') } });
     const lot = ctx.db.select().from(schema.lots).all()[0];
     await dispatch(ctx, parkModule, 'dino', { name: 'dino', sub: 'assign', user: 'p1', options: { dino: dino.id, lot: lot.id } });
-    ctx.setNow(30 * H);   // hunger has drained well below 100
+    ctx.setNow(28 * H);
+    await click(ctx, parkModule, 'park:collect', 'p1');
+    const opening = toClockDinos(ctx, 'p1');
+    const preFeed = opening.user.pendingParkCash + incomeBetween(opening.clockDinos, 0, 28 * H, 30 * H);
+    ctx.setNow(30 * H);
     const feed = await dispatch(ctx, careModule, 'feed', {
       name: 'feed', sub: 'one', user: 'p1', options: { dino: dino.id, food: 'royal_greens' },
     });
     expect(embedText(feed.replies[0])).toContain('Fed');
-    // Stamp lastCollectAt AFTER the feed so the collected window straddles t=30h
-    // instead of sitting entirely before it (see note above).
-    ctx.db.update(schema.users).set({ lastCollectAt: 28 * H }).where(eq(schema.users.discordId, 'p1')).run();
     ctx.setNow(35 * H);
-    // Expected: what the service formula computes from the POST-feed row over the
-    // real collected window, using the real capHours/facilityBonusPct (not hardcoded).
     const row = ctx.db.select().from(schema.dinos).all()[0];
     const lotRow = ctx.db.select().from(schema.lots).all()[0];
-    const lots = ctx.db.select().from(schema.lots).all();
     const clockDino: ClockDino = {
       species: getSpecies(row.speciesId), paddock: PADDOCKS[lotRow.kind], decor: lotRow.decor,
       hungerAtFed: row.hunger, lastFedAt: row.lastFedAt, escapedAt: row.escapedAt,
       traits: row.traits,
     };
     const user = ctx.db.select().from(schema.users).all().find((u) => u.discordId === 'p1')!;
-    const expected = accruedIncome([clockDino], facilityBonusPct(lots), capHours(lots), user.lastCollectAt, ctx.now());
+    const expected = Math.floor(preFeed + incomeBetween([clockDino], 0, 30 * H, ctx.now()));
+    expect(expected).not.toBe(accruedIncome([clockDino], 0, 8, 28 * H, ctx.now()));
     const before = user.cash;
     const collect = await click(ctx, parkModule, 'park:collect', 'p1');
     expect(embedText(collect.replies[0])).toContain('Collected');
