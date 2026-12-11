@@ -1,5 +1,4 @@
-import { SnowflakeUtil, type Guild } from 'discord.js';
-import { GatewayDispatchEvents, type GatewayGuildMembersChunkDispatchData } from 'discord-api-types/v10';
+import { GatewayDispatchEvents, SnowflakeUtil, type GatewayGuildMembersChunkDispatchData, type Guild } from 'discord.js';
 
 // A cached GuildMember retains its old joinedTimestamp if a new packet omits
 // joined_at. Read the matching wire chunk before discord.js merges that cache.

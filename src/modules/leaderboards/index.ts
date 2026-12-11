@@ -1,6 +1,6 @@
 import { SlashCommandBuilder, EmbedBuilder, ActionRowBuilder, ButtonBuilder, ButtonStyle, MessageFlags } from 'discord.js';
 import type { AttachmentBuilder } from 'discord.js';
-import { and, eq, inArray, isNotNull } from 'drizzle-orm';
+import { and, eq, inArray, isNotNull, isNull } from 'drizzle-orm';
 import type { ModuleManifest } from '../../core/modules.js';
 import { schema } from '../../core/db/index.js';
 import { displayScores, type Metric, type Scope } from './service.js';
@@ -75,6 +75,7 @@ export const leaderboardsModule: ModuleManifest = {
               const absent = new Set<string>();
               try {
                 verified = await currentMemberJoins(i.guild, candidates.map(member => member.id), deadline, absent);
+                unavailable = candidates.some(row => !verified.has(row.id) && !absent.has(row.id));
                 const stale = candidates.filter(row => absent.has(row.id) || (verified.has(row.id) && verified.get(row.id) !== row.joined));
                 if (stale.length) {
                   const guildId = i.guild.id;
@@ -90,7 +91,7 @@ export const leaderboardsModule: ModuleManifest = {
             } else { unavailable = true; }
           }
         }
-        let scores = displayScores(ctx, metric, scope, i.guildId, verified);
+        let scores = unavailable ? [] : displayScores(ctx, metric, scope, i.guildId, verified);
         if (multipleBatches && scores.length && i.guild) {
           const visible = scores.slice(0, 10).map(row => row.userId);
           if (!visible.includes(i.user.id) && scores.some(row => row.userId === i.user.id)) visible.push(i.user.id);
@@ -148,23 +149,33 @@ export const leaderboardsModule: ModuleManifest = {
               await i.reply({ content: 'Open /hub to start your park, then choose Join server rankings.', flags: MessageFlags.Ephemeral });
               return;
             }
-            const discordMember = i.member;
-            const joinedAt = discordMember && ('joinedTimestamp' in discordMember
-              ? discordMember.joinedTimestamp : Date.parse(discordMember.joined_at ?? ''));
-            if (joinedAt === null || !Number.isFinite(joinedAt)) {
-              await i.reply({ content: 'Discord could not confirm your server membership. Please try Join again.', flags: MessageFlags.Ephemeral });
-              return;
-            }
-            ctx.db.insert(schema.leaderboardMembers).values({ ...member, discordJoinedAt: joinedAt }).onConflictDoUpdate({
-              target: [schema.leaderboardMembers.guildId, schema.leaderboardMembers.userId], set: { discordJoinedAt: joinedAt },
-            }).run();
+            const guild = i.guild;
+            const retry = { content: 'Discord could not confirm your server membership. Please try Join again.', flags: MessageFlags.Ephemeral } as const;
+            if (!guild || guild.id !== member.guildId) { await i.reply(retry); return; }
+            const key = and(eq(schema.leaderboardMembers.guildId, member.guildId), eq(schema.leaderboardMembers.userId, member.userId));
+            // Reserve this Join before waiting on Discord. A later Leave deletes
+            // the row; the completion only updates an existing reservation.
+            const prior = ctx.db.transaction(tx => {
+              tx.insert(schema.leaderboardMembers).values(member).onConflictDoNothing().run();
+              return tx.select().from(schema.leaderboardMembers).where(key).get()!.discordJoinedAt;
+            });
+            await i.deferUpdate();
+            let joinedAt: number | undefined;
+            try { joinedAt = (await currentMemberJoins(guild, [member.userId])).get(member.userId); }
+            catch { await i.followUp(retry); return; }
+            if (joinedAt === undefined) { await i.followUp(retry); return; }
+            const expected = prior === null ? isNull(schema.leaderboardMembers.discordJoinedAt) : eq(schema.leaderboardMembers.discordJoinedAt, prior);
+            ctx.db.update(schema.leaderboardMembers).set({ discordJoinedAt: joinedAt }).where(and(key, expected)).run();
+            const listed = ctx.db.select().from(schema.leaderboardMembers).where(key).get()?.discordJoinedAt === joinedAt;
+            await i.followUp({ content: listed ? 'Your park has joined this server’s rankings.' : 'Your listing changed. Open /top to check it.',
+              flags: MessageFlags.Ephemeral });
+            return;
           } else {
             ctx.db.delete(schema.leaderboardMembers).where(and(
               eq(schema.leaderboardMembers.guildId, member.guildId), eq(schema.leaderboardMembers.userId, member.userId),
             )).run();
           }
-          await i.reply({ content: action === 'join' ? 'Your park has joined this server’s rankings.'
-            : 'You’ve left this server’s rankings. Your park can still appear on global leaderboards.', flags: MessageFlags.Ephemeral });
+          await i.reply({ content: 'You’ve left this server’s rankings. Your park can still appear on global leaderboards.', flags: MessageFlags.Ephemeral });
           return;
         }
         if (action === 'visit') {
@@ -187,7 +198,9 @@ export const leaderboardsModule: ModuleManifest = {
           const deadline = performance.now() + 10_000;
           const eligible = async () => {
             try {
-              const current = (await currentMemberJoins(guild, [targetId], deadline)).get(targetId);
+              const absent = new Set<string>();
+              const current = (await currentMemberJoins(guild, [targetId], deadline, absent)).get(targetId);
+              if (current === undefined && !absent.has(targetId)) { await i.followUp(retry); return false; }
               if (current === enrolledAt && membership()?.discordJoinedAt === enrolledAt) return true;
             } catch {
               await i.followUp(retry);
