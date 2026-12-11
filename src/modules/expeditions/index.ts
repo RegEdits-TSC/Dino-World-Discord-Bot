@@ -230,15 +230,18 @@ export const expeditionsModule: ModuleManifest = {
         const site = EXPEDITION_SITES[siteId];
         if (action === 'again') {
           const now = ctx.now();
-          const price = expeditionFeeFor(site.cost, eventMods(now).expeditionFee);
+          const mods = eventMods(now);
+          const price = expeditionFeeFor(site.cost, mods.expeditionFee);
+          const duration = Math.round(site.durationMs * mods.expeditionMs);
+          const firstDig = parts[4] === 'first' ? `:first:${duration}` : '';
           const row = new ActionRowBuilder<ButtonBuilder>().addComponents(
-            new ButtonBuilder().setCustomId(`exp:againyes:${i.user.id}:${siteId}:${price}`)
+            new ButtonBuilder().setCustomId(`exp:againyes:${i.user.id}:${siteId}:${price}${firstDig}`)
               .setLabel(`Dig — ${price.toLocaleString('en-US')} cash`).setStyle(ButtonStyle.Success));
           await i.reply({
             // EXPEDITION_START_HEADER_KEYS, not the claim keys: this card is about to LOCK IN
             // a duration and a fee, which is exactly what those two keys cover, and it is what
             // tells a player why an Amber Storm doubled the number in front of them.
-            content: `${eventHeaderLine(now, EXPEDITION_START_HEADER_KEYS)}\n\nSend a crew to **${site.name}** for **${price.toLocaleString('en-US')}** cash?`,
+            content: `${eventHeaderLine(now, EXPEDITION_START_HEADER_KEYS)}\nCurrent trip time: ${fmtDuration(duration)}.\n\nSend a crew to **${site.name}** for **${price.toLocaleString('en-US')}** cash?`,
             components: [row],
             flags: MessageFlags.Ephemeral,
           });
@@ -247,7 +250,8 @@ export const expeditionsModule: ModuleManifest = {
         const quoted = Number(parts[4]);
         if (!Number.isInteger(quoted)) { await i.deferUpdate(); return; }
         try {
-          const exp = startExpedition(ctx, i.user.id, siteId, i.guildId, quoted);
+          const firstDigDuration = parts[5] === 'first' ? Number(parts[6]) : undefined;
+          const exp = startExpedition(ctx, i.user.id, siteId, i.guildId, quoted, firstDigDuration);
           await i.update({
             content: `🧭 Crew dispatched to **${site.name}** — back <t:${Math.floor(exp.returnsAt / 1000)}:R>.`,
             embeds: [], components: [], attachments: [],
