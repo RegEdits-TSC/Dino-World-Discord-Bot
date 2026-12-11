@@ -1,7 +1,8 @@
 import { describe, it, expect, beforeEach, vi } from 'vitest';
 import { logger } from '../src/core/logger.js';
 import { deliverNotification } from '../src/core/notify.js';
-import { MessageFlags } from 'discord.js';
+import { Client, MessageFlags, MessagePayload, type DMChannel } from 'discord.js';
+import { adminReset } from '../src/modules/admin/service.js';
 import { makeCtx, fakeButton, fakeCommand, replyText, testRegistry } from './harness.js';
 import { getOrCreateUser } from '../src/modules/park/service.js';
 import { createTrade, acceptTrade, TradeError } from '../src/modules/trading/service.js';
@@ -336,11 +337,44 @@ describe('trade notifications', () => {
     expect(ctx.notifications[0].originGuildId).toBeNull();
     expect(ctx.notifications[0].message).toContain('/trade accept');
   });
+  it('shares a rolling recipient DM window across senders, servers and restarted handlers', async () => {
+    for (const id of ['c', 'd']) getOrCreateUser(ctx, id, id);
+    ctx.db.update(schema.users).set({ parkRating: TRADE_MIN_RATING }).run();
+    const offer = async (c: typeof ctx, from: string, to: string, guild: string) => {
+      const i = fakeCommand({ name: 'trade', sub: 'offer', user: from, guild, options: { user: to, 'give-cash': 1 } });
+      await tradingModule.commands[0].execute(c, i.asChatInput());
+      expect(i.replies[0]).toMatchObject({ flags: MessageFlags.Ephemeral });
+    };
+    const start = 135_000;
+    ctx.setNow(start);
+    await Promise.all([offer(ctx, 'a', 'b', 'one'), offer(ctx, 'c', 'b', 'two')]);
+    expect(ctx.notifications.map(n => n.userId)).toEqual(['b']);
+    expect(listTrades(ctx, 'b')).toHaveLength(2);
+    const restarted = makeCtx({ db: ctx.db, nowMs: start + 86_400_000 - 1 });
+    await offer(restarted, 'd', 'b', 'three');
+    await offer(restarted, 'c', 'a', 'two');
+    expect(restarted.notifications.map(n => n.userId)).toEqual(['a']);
+    expect(listTrades(restarted, 'b')).toHaveLength(3);
+    adminReset(restarted, 'b');
+    restarted.db.update(schema.users).set({ parkRating: TRADE_MIN_RATING }).where(eq(schema.users.discordId, 'b')).run();
+    await offer(restarted, 'a', 'b', 'four');
+    expect(listTrades(restarted, 'b')).toMatchObject([{ fromUser: 'a', createdAt: restarted.now() }]);
+    expect(restarted.notifications.map(n => n.userId)).toEqual(['a']);
+    restarted.setNow(start + 86_400_000);
+    await offer(restarted, 'a', 'b', 'one');
+    expect(restarted.notifications.map(n => [n.userId, n.originGuildId])).toEqual([['a', null], ['b', null]]);
+  });
   it('keeps a new offer in the recipient’s private list when their DM fails', async () => {
     const channels: string[] = [], dms: string[] = [];
+    const target = { client: new Client({ intents: [] }) } as DMChannel;
+    const bodies: unknown[] = [];
     const sender = {
       channelSend: async (id: string) => { channels.push(id); },
-      dmSend: async (id: string) => { dms.push(id); throw new Error('synthetic closed DMs'); },
+      dmSend: async (id: string, payload: Parameters<typeof MessagePayload.create>[1]) => {
+        dms.push(id);
+        bodies.push(MessagePayload.create(target, payload).resolveBody().body);
+        throw new Error('synthetic closed DMs');
+      },
     };
     ctx.db.insert(schema.guildSettings).values({ guildId: 'g1', notifyChannelId: 'public' }).run();
     ctx.notify = (user, guild, payload) => deliverNotification(sender, ctx, user, guild, payload);
@@ -349,7 +383,13 @@ describe('trade notifications', () => {
     await routeInteraction(ctx, testRegistry, makeOffer.asInteraction());
     expect(makeOffer.replies[0]).toMatchObject({ flags: MessageFlags.Ephemeral });
     expect(channels).toEqual([]);
+    const [firstOffer] = listTrades(ctx, 'b');
+    const another = fakeCommand({ name: 'trade', sub: 'offer', user: 'a', guild: 'g2', options: { user: 'b', 'give-cash': 3 } });
+    await routeInteraction(ctx, testRegistry, another.asInteraction());
     expect(dms).toEqual(['b']);
+    const offers = listTrades(ctx, 'b');
+    expect(offers).toHaveLength(2);
+    expect(bodies).toEqual([expect.objectContaining({ nonce: `trade-${firstOffer.id}`, enforce_nonce: true })]);
     for (const user of ['b', 'outsider']) {
       const list = fakeCommand({ name: 'trade', sub: 'list', user, guild: 'elsewhere' });
       await routeInteraction(ctx, testRegistry, list.asInteraction());

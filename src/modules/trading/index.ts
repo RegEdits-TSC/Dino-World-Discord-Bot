@@ -1,6 +1,7 @@
 import { SlashCommandBuilder, MessageFlags, EmbedBuilder } from 'discord.js';
 import type { AttachmentBuilder } from 'discord.js';
-import { eq } from 'drizzle-orm';
+import { eq, lte } from 'drizzle-orm';
+import { DAY_MS } from '../../core/clock.js';
 import type { ModuleManifest } from '../../core/modules.js';
 import type { TradeSide } from '../../core/db/schema.js';
 import { schema } from '../../core/db/index.js';
@@ -50,6 +51,21 @@ function tradeableEggs(ctx: Ctx, userId: string): ListCandidate[] {
   return ctx.db.select().from(schema.eggs).where(eq(schema.eggs.userId, userId)).all()
     .filter((e) => !locks.eggs.has(e.id) && e.rarity !== 'mythic' && e.incubationStartedAt === null)
     .map((e) => ({ id: e.id, label: `🥚 ${e.rarity} egg` }));
+}
+
+// Reserve the recipient's window before contacting Discord. A timeout can mean the DM arrived.
+async function notifyNewOffer(ctx: Ctx, recipient: string, offerId: number, message: string): Promise<void> {
+  const alerts = schema.alertsSent;
+  const now = ctx.now();
+  const timestamps = { sentAt: now, firedForMs: now };
+  const reserved = ctx.db.insert(alerts)
+    .values({ userId: recipient, kind: 'trade_offer', refId: 0, tier: 'new', ...timestamps })
+    .onConflictDoUpdate({
+      target: [alerts.userId, alerts.kind, alerts.refId, alerts.tier],
+      set: timestamps,
+      setWhere: lte(alerts.sentAt, now - DAY_MS),
+    }).run();
+  if (reserved.changes) await ctx.notify(recipient, null, { content: message, nonce: `trade-${offerId}`, enforceNonce: true });
 }
 
 function tradeListPayload(ctx: Ctx, userId: string, page: number) {
@@ -131,8 +147,8 @@ export const tradingModule: ModuleManifest = {
             attach(offerEmbed, offerPayload, 'image', assetImage('banners', 'trading'));
             await Promise.all([
               i.reply({ ...offerPayload, flags: MessageFlags.Ephemeral }),
-              ctx.notify(target.id, null,
-                `📨 Trade #${t.id} from **${i.user.displayName}** — they give ${summarize(offer, emojiTag)}, they want ${summarize(request, emojiTag)}. Run \`/trade accept id:${t.id}\`.`),
+              notifyNewOffer(ctx, target.id, t.id,
+                `📨 Trade #${t.id} from **${i.user.displayName}** — they give ${summarize(offer, emojiTag)}, they want ${summarize(request, emojiTag)}. Run \`/trade accept id:${t.id}\` or open \`/trade list\` for all your offers. You can receive one new-offer DM every 24 hours.`),
             ]);
           } else if (sub === 'list') {
             await i.reply({ ...tradeListPayload(ctx, i.user.id, 1), flags: MessageFlags.Ephemeral });
