@@ -1,5 +1,5 @@
 import { eq } from 'drizzle-orm';
-import { EmbedBuilder, ActionRowBuilder, ButtonBuilder, ButtonStyle, RESTEvents, SnowflakeUtil, Routes } from 'discord.js';
+import { EmbedBuilder, ActionRowBuilder, ButtonBuilder, ButtonStyle, MessagePayload, RESTEvents, SnowflakeUtil, Routes } from 'discord.js';
 import type { Client, AttachmentBuilder, APIRequest, ResponseLike } from 'discord.js';
 import { schema } from './db/index.js';
 import type { Ctx } from './context.js';
@@ -22,7 +22,7 @@ export type NotifyPayload = string | {
 // Minimal send surface so tests can pass a fake.
 export interface Sender {
   channelSend(channelId: string, payload: NotifyPayload, purpose?: 'activity-ready'): Promise<void>;
-  dmSend(userId: string, payload: NotifyPayload): Promise<void>;
+  dmSend(userId: string, payload: NotifyPayload, purpose?: 'activity-ready'): Promise<void>;
 }
 
 // Channel deliveries ping the player; DMs do not (a DM already notifies).
@@ -43,6 +43,14 @@ export function withMention(userId: string, payload: NotifyPayload): NotifyPaylo
 }
 
 class ChannelNotSent extends Error {}
+class NotificationPreparationError extends ChannelNotSent {}
+
+// Keep the action and its explanation usable if Discord's local attachment preparation failed.
+function withoutArtwork(payload: NotifyPayload): NotifyPayload {
+  if (typeof payload === 'string') return payload;
+  const text = [payload.content, ...(payload.embeds ?? []).flatMap(embed => [embed.data.title, embed.data.description])];
+  return { content: text.filter(Boolean).join('\n'), components: payload.components, allowedMentions: { parse: [] } };
+}
 
 export async function deliverNotification(sender: Sender, ctx: Ctx, userId: string, originGuildId: string | null, payload: NotifyPayload, purpose?: 'activity-ready'): Promise<void> {
   try {
@@ -55,11 +63,16 @@ export async function deliverNotification(sender: Sender, ctx: Ctx, userId: stri
             logger.warn({ guild: originGuildId }, 'activity channel delivery uncertain, skipping DM');
             return;
           }
+          if (error instanceof NotificationPreparationError) payload = withoutArtwork(payload);
           logger.warn({ guild: originGuildId }, 'notify channel failed, trying DM');
         }
       }
     }
-    try { await sender.dmSend(userId, payload); return; }
+    try {
+      if (purpose === 'activity-ready') await sender.dmSend(userId, payload, purpose);
+      else await sender.dmSend(userId, payload);
+      return;
+    }
     catch (e) { logger.warn({ err: e, userId }, 'notify DM failed'); }
     // silent
   } catch (e) { logger.warn({ err: e, userId }, 'notify delivery failed'); }
@@ -95,7 +108,7 @@ export function clientSender(client: Client): Sender {
     if (request.method !== 'POST' || !body || typeof body !== 'object' || !('nonce' in body) || typeof body.nonce !== 'string') return;
     const attempt = pending.get(body.nonce);
     if (attempt && request.path === attempt.path) {
-      attempt.rejected = request.retries === 0 && [400, 401, 403, 404, 413].includes(response.status);
+      attempt.rejected = request.retries === 0 && response.status >= 400 && response.status < 500 && ![408, 425, 429, 499].includes(response.status);
     }
   }
   return {
@@ -110,10 +123,19 @@ export function clientSender(client: Client): Sender {
       }
       const nonce = SnowflakeUtil.generate().toString();
       const attempt = { path: Routes.channelMessages(channelId), rejected: false };
+      let message;
+      try {
+        message = MessagePayload.create(ch, {
+          ...(typeof payload === 'string' ? { content: payload } : payload), nonce, enforceNonce: true,
+        }).resolveBody();
+        await message.resolveFiles();
+      } catch (cause) {
+        throw new NotificationPreparationError('Could not prepare the channel reminder', { cause });
+      }
       if (pending.size === 0) client.rest.on(RESTEvents.Response, observeResponse);
       pending.set(nonce, attempt);
       try {
-        await ch.send({ ...(typeof payload === 'string' ? { content: payload } : payload), nonce, enforceNonce: true });
+        await ch.send(message);
       } catch (cause) {
         if (attempt.rejected) throw new ChannelNotSent('Discord rejected the notification', { cause });
         throw cause;
@@ -122,11 +144,15 @@ export function clientSender(client: Client): Sender {
         if (pending.size === 0) client.rest.off(RESTEvents.Response, observeResponse);
       }
     },
-    async dmSend(userId, payload) {
+    async dmSend(userId, payload, purpose) {
       let channel;
       try { channel = await client.users.createDM(userId); }
       catch (cause) { throw new DmSetupError('Could not open the DM channel', { cause }); }
-      await channel.send(payload);
+      if (purpose === 'activity-ready') {
+        await channel.send({ ...(typeof payload === 'string' ? { content: payload } : payload), nonce: SnowflakeUtil.generate().toString(), enforceNonce: true });
+      } else {
+        await channel.send(payload);
+      }
     },
   };
 }
