@@ -38,10 +38,10 @@ describe('topPlayers', () => {
     expect(top.map((r) => r.userId)).toEqual(['b', 'c', 'a']);   // 5500, 1400, 600
     expect(top[0].value).toBe(5_500);
   });
-  it('server scope only includes users seen in that guild', () => {
+  it('server scope only includes parks that joined that guild’s rankings', () => {
     // only a and c have interacted in guild g1
-    ctx.db.insert(schema.userGuilds).values({ userId: 'a', guildId: 'g1', lastSeenAt: 0 }).run();
-    ctx.db.insert(schema.userGuilds).values({ userId: 'c', guildId: 'g1', lastSeenAt: 0 }).run();
+    ctx.db.insert(schema.leaderboardMembers).values({ userId: 'a', guildId: 'g1' }).run();
+    ctx.db.insert(schema.leaderboardMembers).values({ userId: 'c', guildId: 'g1' }).run();
     const top = topPlayers(ctx, 'cash', 'server', 'g1');
     expect(top.map((r) => r.userId)).toEqual(['c', 'a']);        // b excluded (not in g1)
   });
@@ -208,7 +208,7 @@ function boardOf(size: number, guildId?: string) {
       .values({ userId: `p${n}`, stageId: 's1', stars: 3 }).run();
   }
   if (guildId) {
-    base.db.insert(schema.userGuilds).values({ userId: 'p0', guildId, lastSeenAt: 0 }).run();
+    base.db.insert(schema.leaderboardMembers).values({ userId: 'p0', guildId }).run();
   }
   return countingCtx(base);
 }
@@ -240,9 +240,9 @@ describe('leaderboard query cost', () => {
   });
 
   // The server path costs exactly one query more than the global case above: scored()
-  // reads user_guilds to resolve memberIds before it can even build the users slice.
+  // reads leaderboard_members to resolve memberIds before it can even build the users slice.
   // Both fixture sizes seed the SAME single guild member (see boardOf) — what varies is
-  // only the roster's non-member count, which is what proves the extra user_guilds read,
+  // only the roster's non-member count, which is what proves the extra leaderboard_members read,
   // the users slice, and the metric's own source-table read(s) all stay flat whether 1 of
   // 3 or 1 of 30 players is actually in the guild.
   const serverCost = (size: number, metric: 'cash' | 'collection' | 'legacy' | 'stars' | 'duels' | 'season' | 'attendance') => {
@@ -252,12 +252,12 @@ describe('leaderboard query cost', () => {
   };
 
   it.each([
-    ['cash', 2],           // user_guilds + the candidate scan
+    ['cash', 2],           // leaderboard_members + the candidate scan
     ['duels', 2],
     ['stars', 3],          // + battle_progress
     ['collection', 3],     // + dinos
     ['legacy', 5],         // + species_seen, achievement_claims, battle_progress
-    ['season', 4],          // + user_guilds
+    ['season', 4],          // + leaderboard_members
     ['attendance', 5],     // + dinos, lots, attractions
   ] as const)('costs a fixed %s queries for a server-scoped board whatever the roster size', (metric, expected) => {
     expect(serverCost(3, metric)).toBe(expected);
@@ -274,13 +274,13 @@ describe('leaderboard query cost', () => {
   // `memberIds` would still scan the whole table even then. Scoping to a guild with no
   // members at all is what actually exercises that branch.
   it.each([
-    ['cash', 1],           // user_guilds only — no candidates, no further reads
+    ['cash', 1],           // leaderboard_members only — no candidates, no further reads
     ['duels', 1],
     ['stars', 1],
     ['collection', 1],
     ['legacy', 1],
-    ['season', 1],          // user_guilds only — both season reads short-circuit on []
-    ['attendance', 1],      // user_guilds only — all three attendance reads short-circuit on []
+    ['season', 1],          // leaderboard_members only — both season reads short-circuit on []
+    ['attendance', 1],      // leaderboard_members only — all three attendance reads short-circuit on []
   ] as const)('costs no extra %s queries for a server-scoped board with zero guild members', (metric, expected) => {
     const board = boardOf(3, 'g1');   // seeds p0 into g1 — 'g2' below has no members at all
     expect(topPlayers(board.ctx, metric, 'server', 'g2')).toEqual([]);
@@ -309,7 +309,7 @@ describe('new metrics', () => {
 
   it('server scope still excludes users outside the guild on a new metric', () => {
     getOrCreateUser(ctx, 'a', 'A'); getOrCreateUser(ctx, 'b', 'B');
-    ctx.db.insert(schema.userGuilds).values({ userId: 'a', guildId: 'g1', lastSeenAt: 0 }).run();
+    ctx.db.insert(schema.leaderboardMembers).values({ userId: 'a', guildId: 'g1' }).run();
     ctx.db.insert(schema.battleProgress).values({ userId: 'a', stageId: 's1', stars: 2 }).run();
     ctx.db.insert(schema.battleProgress).values({ userId: 'b', stageId: 's1', stars: 3 }).run();
     expect(topPlayers(ctx, 'stars', 'server', 'g1').map((r) => r.userId)).toEqual(['a']);
@@ -474,23 +474,21 @@ describe('/top visit buttons', () => {
 
   it('mints one Visit button per row, capped at five', async () => {
     const i = await board(8);
-    const ids = JSON.stringify(i.replies[0]).match(/top:visit:p\d+/g)!;
+    const ids = JSON.stringify(i.replies[0]).match(/top:global:p\d+/g)!;
     // Discord allows five buttons per action row; the board shows ten.
-    expect(ids).toEqual(['top:visit:p0', 'top:visit:p1', 'top:visit:p2', 'top:visit:p3', 'top:visit:p4']);
+    expect(ids).toEqual(['top:global:p0', 'top:global:p1', 'top:global:p2', 'top:global:p3', 'top:global:p4']);
   });
 
   it('mints exactly as many buttons as there are rows when fewer than five', async () => {
     const i = await board(2);
-    expect(JSON.stringify(i.replies[0]).match(/top:visit:p\d+/g)).toEqual(['top:visit:p0', 'top:visit:p1']);
+    expect(JSON.stringify(i.replies[0]).match(/top:global:p\d+/g)).toEqual(['top:global:p0', 'top:global:p1']);
   });
 
-  it('always has at least the caller to visit, because /top creates their row', async () => {
+  it('keeps a spectator off an empty board', async () => {
     const i = fakeCommand({ name: 'top', user: 'nobody', options: { metric: 'cash', scope: 'global' } });
     await leaderboardsModule.commands[0].execute(ctx, i.asChatInput());
-    // `execute` opens with getOrCreateUser, so `rows` is never empty on a reachable path —
-    // the `rows.length ? [visitRow(rows)] : []` guard exists for the shape, not for a case
-    // a player can actually produce. Asserting the caller's own button is what pins that.
-    expect(JSON.stringify(i.replies[0])).toContain('top:visit:nobody');
+    expect(i.replies[0]).toMatchObject({ components: [] });
+    expect(ctx.db.select().from(schema.users).all()).toHaveLength(0);
   });
 });
 
@@ -506,7 +504,7 @@ describe('top:visit', () => {
   it('renders that park as a new message, leaving the board intact', async () => {
     getOrCreateUser(ctx, 'a', 'A');
     ctx.db.update(schema.users).set({ parkRating: 300 }).where(eq(schema.users.discordId, 'a')).run();
-    const i = await click('top:visit:a');
+    const i = await click('top:global:a');
     // deferReply + editReply, never i.update: the leaderboard the button sits on must
     // survive the click.
     expect(i.deferOpts).toHaveLength(1);
@@ -520,7 +518,7 @@ describe('top:visit', () => {
   });
 
   it('answers ephemerally for a target with no park, never publicly', async () => {
-    const i = await click('top:visit:ghost');
+    const i = await click('top:global:ghost');
     // The existence check runs ahead of the defer: deferReply commits the interaction to a
     // PUBLIC message, so answering after it broadcast the miss to the channel. Both sibling
     // surfaces (/park view user:, park:tour) answer this condition ephemerally.
@@ -532,7 +530,7 @@ describe('top:visit', () => {
   it('creates no user row for the clicker', async () => {
     getOrCreateUser(ctx, 'a', 'A');
     ctx.db.update(schema.users).set({ parkRating: 300 }).where(eq(schema.users.discordId, 'a')).run();
-    await click('top:visit:a', 'stranger');
+    await click('top:global:a', 'stranger');
     expect(ctx.db.select().from(schema.users).where(eq(schema.users.discordId, 'stranger')).get())
       .toBeUndefined();
   });

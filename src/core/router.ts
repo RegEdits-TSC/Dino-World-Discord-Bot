@@ -7,18 +7,6 @@ import { schema } from './db/index.js';
 import { logger } from './logger.js';
 import { clickedIdIsOnMessage, submittedValuesAreOnMessage } from './components.js';
 
-function touchPresence(ctx: Ctx, userId: string, displayName: string, guildId: string | null): void {
-  ctx.db.update(schema.users).set({ displayName }).where(eq(schema.users.discordId, userId)).run();
-  if (guildId) {
-    ctx.db.insert(schema.userGuilds)
-      .values({ userId, guildId, lastSeenAt: ctx.now() })
-      .onConflictDoUpdate({
-        target: [schema.userGuilds.userId, schema.userGuilds.guildId],
-        set: { lastSeenAt: ctx.now() },
-      }).run();
-  }
-}
-
 export interface RouterHooks {
   preDispatch?(ctx: Ctx, userId: string): void;
   // Safe to widen to include a select, unlike ComponentDef.execute (see the select branch
@@ -59,7 +47,8 @@ export async function routeInteraction(
   // guards, not an assumption that this branch already covers it.
   if (!isCommand && !isButton && !isSelect) return;
   try {
-    touchPresence(ctx, interaction.user.id, interaction.user.displayName, interaction.guildId);
+    ctx.db.update(schema.users).set({ displayName: interaction.user.displayName })
+      .where(eq(schema.users.discordId, interaction.user.id)).run();
     try {
       hooks?.preDispatch?.(ctx, interaction.user.id);
     } catch (err) {
