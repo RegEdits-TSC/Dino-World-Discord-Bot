@@ -1,3 +1,4 @@
+import { parkControlKey } from '../src/modules/park/control-key.js';
 import { describe, expect, it } from 'vitest';
 import { eq } from 'drizzle-orm';
 import { schema } from '../src/core/db/index.js';
@@ -78,7 +79,7 @@ describe('first-hatch paddock', () => {
     await routeInteraction(ctx, testRegistry, select.asInteraction());
     const quote = JSON.stringify(select.replies[0]);
     expect(quote).toContain('**0** cash');
-    const confirm = quote.match(/park:starteryes:player:carnivore_paddock:0:[A-Za-z0-9_-]+/)![0];
+    const confirm = quote.match(/park:construct:player:carnivore_paddock:0:0:[A-Za-z0-9_-]+/)![0];
     if (reset) adminReset(ctx, 'player');
     const click = fakeButton({ customId: confirm, user: 'player' });
     await routeInteraction(ctx, testRegistry, click.asInteraction());
@@ -91,7 +92,7 @@ describe('first-hatch paddock', () => {
   it('refuses a stale free construction quote without falling back to a paid build', async () => {
     const ctx = setup();
     ctx.economy.apply('player', { cash: 5000 }, 'fixture', 0);
-    const quote = 'park:starteryes:player:herbivore_paddock:0:outdated';
+    const quote = `park:construct:player:herbivore_paddock:0:0:${parkControlKey(ctx, 'player')}`;
     const button = fakeButton({ customId: quote, user: 'player', componentIds: [quote] });
     await routeInteraction(ctx, testRegistry, button.asInteraction());
     expect(JSON.stringify(button.replies)).toContain('free paddock is no longer available');
@@ -102,10 +103,26 @@ describe('first-hatch paddock', () => {
   it('requires a fresh confirmation if a paid quote becomes free', async () => {
     const ctx = setup();
     ctx.db.update(schema.users).set({ starterPaddock: 'carnivore_paddock' }).run();
-    const button = fakeButton({ customId: 'park:buildyes:player:carnivore_paddock:0', user: 'player' });
+    const button = fakeButton({ customId: `park:construct:player:carnivore_paddock:0:2000:${parkControlKey(ctx, 'player')}`, user: 'player' });
     await routeInteraction(ctx, testRegistry, button.asInteraction());
     expect(JSON.stringify(button.replies)).toContain('now free');
     expect(ctx.db.select().from(schema.users).get()?.starterPaddock).toBe('carnivore_paddock');
+    expect(ctx.db.select().from(schema.lots).all()).toHaveLength(0);
+  });
+
+  it('rejects an obsolete paid price and the previous unpriced confirmation', async () => {
+    const ctx = setup();
+    ctx.economy.apply('player', { cash: 5000 }, 'fixture', 0);
+    const key = parkControlKey(ctx, 'player');
+    for (const [id, hint] of [
+      [`park:construct:player:carnivore_paddock:0:1500:${key}`, 'price changed'],
+      ['park:buildyes:player:carnivore_paddock:0', 'fresh build quote'],
+    ]) {
+      const b = fakeButton({ customId: id, user: 'player' });
+      await routeInteraction(ctx, testRegistry, b.asInteraction());
+      expect(JSON.stringify(b.replies)).toContain(hint);
+    }
+    expect(ctx.db.select().from(schema.users).get()?.cash).toBe(5500);
     expect(ctx.db.select().from(schema.lots).all()).toHaveLength(0);
   });
 

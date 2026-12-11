@@ -26,7 +26,7 @@ export function maxLevelFor(kind: string): number {
   return FACILITIES[kind]?.maxLevel ?? PADDOCK_MAX_LEVEL;
 }
 export class LotLimitError extends Error {}
-export class NoStarterPaddockError extends Error {}
+export class BuildQuoteError extends Error {}
 export class UnknownKindError extends Error {}
 // Carries the facility's display name as its message so /build can name it in the reply.
 // LotLimitError has no message, which is why its text is hardcoded at the call site.
@@ -64,7 +64,7 @@ export function breedingSlots(lots: Lot[]): number {
   return levelValue(FACILITIES.gene_lab.breedingSlots, facilityLevel(lots, 'gene_lab'), 0);
 }
 
-export function buildLot(ctx: Ctx, userId: string, kind: string, options: { requireFree?: boolean; parkKey?: string } = {}): Lot {
+export function buildLot(ctx: Ctx, userId: string, kind: string, options: { requireFree?: boolean; quote?: { count: number; price: number; parkKey: string } } = {}): Lot {
   // Explicit, even though Task 0a's null-prototype tables already make the old
   // `!paddock && !facility` test sound: CLAUDE.md's rule is that boundaries get
   // validation, and a reader arriving here should see why this is safe without first
@@ -80,17 +80,20 @@ export function buildLot(ctx: Ctx, userId: string, kind: string, options: { requ
     // Checked before the slot cap: with 3 base slots and 4 facility kinds a player who owns
     // all four is already capped, and naming the facility is the more actionable message.
     if (facility && lots.some((l) => l.kind === kind)) throw new DuplicateFacilityError(facility.name);
-    const user = ctx.db.select().from(schema.users).where(eq(schema.users.discordId, userId)).get()!;
+    const user = ctx.db.select().from(schema.users).where(eq(schema.users.discordId, userId)).get();
+    if (!user) throw new BuildQuoteError('This park is no longer available.');
     const free = user.starterPaddock === kind;
-    if (options.requireFree !== undefined && free !== options.requireFree) {
-      throw new NoStarterPaddockError(free ? 'Your matching paddock is now free. Open the Lots tab for a fresh quote.'
-        : 'This free paddock is no longer available.');
+    const cost = free ? 0 : (paddock ?? facility!).buildCost;
+    const quote = options.quote;
+    if (quote && lots.length !== quote.count) {
+      throw new BuildQuoteError(`Your park has ${lots.length} lot${lots.length === 1 ? '' : 's'} now, not ${quote.count} — open \`/park view\` again to build.`);
     }
-    if (options.parkKey !== undefined && parkControlKey(ctx, userId) !== options.parkKey) {
-      throw new NoStarterPaddockError('Your park changed. Open the Lots tab for a fresh quote.');
-    }
+    if ((options.requireFree || quote?.price === 0) && !free) throw new BuildQuoteError('This free paddock is no longer available.');
+    if (quote && quote.price !== cost) throw new BuildQuoteError(free
+      ? 'Your matching paddock is now free. Open the Lots tab for a fresh quote.'
+      : 'The price changed. Open the Lots tab for a fresh quote.');
+    if (quote && parkControlKey(ctx, userId) !== quote.parkKey) throw new BuildQuoteError('Your park changed. Open the Lots tab for a fresh quote.');
     if (lots.length >= lotSlots(user.ratingHighWater)) throw new LotLimitError();
-    const cost = paddock ? paddock.buildCost : facility!.buildCost;
     // Charge + insert must be atomic: EconomyService.apply commits its own transaction,
     // so without this outer transaction a failed insert after a successful charge would
     // leave the user debited with no lot to show for it.
