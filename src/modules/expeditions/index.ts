@@ -188,18 +188,19 @@ export const expeditionsModule: ModuleManifest = {
           await i.deferUpdate();
           return;
         }
-        // Shared by all three arms. A customId is client-supplied and this handler is
-        // reachable from anywhere; both services behind it resolve against the CALLER —
-        // claimExpedition takes no id at all, and startExpedition dispatches the clicker's
-        // own crew — so without this check a bystander clicking someone else's public card
-        // would silently act on their OWN park rather than being refused.
+        // Every control acts on the player named on the card.
         if (i.user.id !== uid) {
           await i.reply({ content: 'That is not your expedition.', flags: MessageFlags.Ephemeral });
           return;
         }
         if (action === 'claim') {
+          const expeditionId = Number(parts[3]);
+          if (parts.length !== 4 || !Number.isSafeInteger(expeditionId) || expeditionId <= 0 || String(expeditionId) !== parts[3]) {
+            await i.reply({ content: 'Open `/expedition status` to check your current dig, or use `/expedition claim` to collect it.', flags: MessageFlags.Ephemeral });
+            return;
+          }
           try {
-            const { loot, site, egg } = claimExpedition(ctx, i.user.id);
+            const { loot, site, egg } = claimExpedition(ctx, i.user.id, expeditionId);
             // ONE named local, PUSHED into, never assigned: spec §3 puts two controls on this
             // message and an assignment would silently delete whichever one it did not name.
             const rows: ActionRowBuilder<ButtonBuilder>[] = [];

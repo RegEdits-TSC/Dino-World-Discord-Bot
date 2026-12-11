@@ -198,11 +198,11 @@ describe('hubView — the READY section', () => {
   });
 
   it('reports a returned expedition and offers Claim, but not one still out', () => {
-    ctx.db.insert(schema.expeditions).values({
+    const dig = ctx.db.insert(schema.expeditions).values({
       userId: 'u1', siteId: 'coastal_dig', departedAt: 0, returnsAt: 1_000_000,
-    }).run();
+    }).returning().get();
     const row = hubView(ctx, 'u1').find((s) => s.id === 'expedition-ready');
-    expect(row!.control!.customId).toBe('exp:claim:u1');
+    expect(row!.control!.customId).toBe(`exp:claim:u1:${dig.id}`);
 
     ctx.setNow(999_999);
     expect(ids()).not.toContain('expedition-ready');

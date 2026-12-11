@@ -356,7 +356,7 @@ const GRAPH: GraphRow[] = [
       seedOwner(ctx);
       const exp = startExpedition(ctx, OWNER, 'coastal_dig', null);
       ctx.setNow(exp.returnsAt);
-      const b = await clickSurface(ctx, `exp:claim:${OWNER}`, 'the exp:claim button');
+      const b = await clickSurface(ctx, `exp:claim:${OWNER}:${exp.id}`, 'the exp:claim button');
       const egg = onlyEgg(ctx);
       return {
         payload: b.replies[0],
