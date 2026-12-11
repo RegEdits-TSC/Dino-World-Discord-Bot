@@ -150,7 +150,7 @@ describe('clientSender', () => {
     const sent: unknown[] = [];
     const fakeClient = {
       channels: { fetch: async () => ({ isTextBased: () => true, send: async (p: unknown) => { sent.push(p); } }) },
-      users: { fetch: async () => ({ send: async (p: unknown) => { sent.push(`dm:${String(p)}`); } }) },
+      users: { createDM: async () => ({ send: async (p: unknown) => { sent.push(`dm:${String(p)}`); } }) },
     };
     const s = clientSender(fakeClient as never);
     await s.channelSend('c1', 'hello');
@@ -160,11 +160,11 @@ describe('clientSender', () => {
     const badClient = { channels: { fetch: async () => ({ isTextBased: () => false }) } };
     await expect(clientSender(badClient as never).channelSend('c1', 'x')).rejects.toThrow('not sendable');
   });
-  it('passes an object payload straight through to channel.send and user.send', async () => {
+  it('passes an object payload straight through to the configured channel and DM channel', async () => {
     const sent: unknown[] = [];
     const fakeClient = {
       channels: { fetch: async () => ({ isTextBased: () => true, send: async (p: unknown) => { sent.push(p); } }) },
-      users: { fetch: async () => ({ send: async (p: unknown) => { sent.push(p); } }) },
+      users: { createDM: async () => ({ send: async (p: unknown) => { sent.push(p); } }) },
     };
     const s = clientSender(fakeClient as never);
     const embed = new EmbedBuilder().setTitle('t');

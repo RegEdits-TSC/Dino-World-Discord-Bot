@@ -11,6 +11,8 @@ import { assetImage, attach } from './images.js';
 // Ctx.notify's `message: string` and every one of its call sites are unaffected.
 export type NotifyPayload = string | {
   content?: string;
+  nonce?: string;
+  enforceNonce?: boolean;
   embeds?: EmbedBuilder[];
   files?: AttachmentBuilder[];
   components?: ActionRowBuilder<ButtonBuilder>[];
@@ -55,6 +57,26 @@ export async function deliverNotification(sender: Sender, ctx: Ctx, userId: stri
   } catch (e) { logger.warn({ err: e, userId }, 'notify delivery failed'); }
 }
 
+class DmSetupError extends Error {}
+
+export type CareDeliveryOutcome = 'delivered' | 'blocked' | 'retryable' | 'uncertain';
+
+/** Care alerts are private. Once a message may have reached Discord, a timeout is ambiguous. */
+export async function sendCareDm(sender: Sender, userId: string, payload: NotifyPayload): Promise<CareDeliveryOutcome> {
+  try {
+    await sender.dmSend(userId, payload);
+    return 'delivered';
+  } catch (error) {
+    const cause = error instanceof DmSetupError ? error.cause : error;
+    const status = typeof cause === 'object' && cause !== null && 'status' in cause ? cause.status : undefined;
+    if (status === 400 || status === 401 || status === 403 || status === 404) return 'blocked';
+    // The transport can internally retry a submitted message. Only a setup error
+    // proves that this send never reached the message endpoint.
+    if (error instanceof DmSetupError) return 'retryable';
+    return 'uncertain';
+  }
+}
+
 export function clientSender(client: Client): Sender {
   return {
     async channelSend(channelId, payload) {
@@ -62,7 +84,12 @@ export function clientSender(client: Client): Sender {
       if (ch && ch.isTextBased() && 'send' in ch) await (ch as { send(p: NotifyPayload): Promise<unknown> }).send(payload);
       else throw new Error('channel not sendable');
     },
-    async dmSend(userId, payload) { const u = await client.users.fetch(userId); await u.send(payload); },
+    async dmSend(userId, payload) {
+      let channel;
+      try { channel = await client.users.createDM(userId); }
+      catch (cause) { throw new DmSetupError('Could not open the DM channel', { cause }); }
+      await channel.send(payload);
+    },
   };
 }
 
