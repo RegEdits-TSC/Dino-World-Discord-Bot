@@ -21,14 +21,21 @@ const EXEMPT_PREFIXES = new Set(['daily', 'ach', 'alert', 'season', 'hub']);
 // their own try/logger.warn (src/core/router.ts) — a throw here must never surface as
 // a command error, so this module never needs its own try/catch.
 export const dailyRouterHooks: RouterHooks = {
-  // Rolls BEFORE the command runs, so the day's first action counts toward its own
-  // quest. rollDailyQuests no-ops when today's rows already exist or the user row
-  // doesn't exist yet (brand-new player) — the latter case is covered below instead.
-  preDispatch: (ctx, userId) => { rollDailyQuests(ctx, userId); rollSeason(ctx, userId); },
+  preDispatch: (ctx, userId) => {
+    if (rollDailyQuests(ctx, userId)) {
+      rollSeason(ctx, userId);
+      return;
+    }
+    // A receipt, autocomplete or rejected click must not start a park. Wait for
+    // the handler to obtain this actor's park, before it can award progress.
+    return { ...ctx, onParkAvailable(ownerId) {
+      if (ownerId === userId) {
+        rollDailyQuests(ctx, ownerId);
+        rollSeason(ctx, ownerId);
+      }
+    } };
+  },
   postDispatch: async (ctx, i, source) => {
-    // Covers the brand-new player whose users row was just created mid-dispatch
-    // (preDispatch no-op'd on the missing row). Their first action does not count
-    // toward its own quest — the baseline snapshots after it — which is accepted.
     rollDailyQuests(ctx, i.user.id);
     rollSeason(ctx, i.user.id);
     // The badge stamp runs BEFORE the exemption returns below. Those exemptions suppress
