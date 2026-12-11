@@ -107,7 +107,7 @@ export const leaderboardsModule: ModuleManifest = {
             )).run();
           }
           await i.reply({ content: action === 'join' ? 'Your park has joined this server’s rankings.'
-            : 'Your park will be omitted from new leaderboards in this server.', flags: MessageFlags.Ephemeral });
+            : 'You’ve left this server’s rankings. Your park can still appear on global leaderboards.', flags: MessageFlags.Ephemeral });
           return;
         }
         if (action === 'visit') {

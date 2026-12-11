@@ -112,7 +112,7 @@ turn a board render into a write path, per candidate.
 
 A server board lists only parks whose owners chose **Join server rankings** there. **Leave server rankings** removes the caller from future boards there. Global boards use global player scores. Discord messages already posted can retain their original rankings. Server Visit buttons check current membership again at click time.
 
-Migration 0022 starts the membership table empty. Historical presence has no record of consent. On rollback, disable leaderboards before running a binary that ranks by historical presence. After a restore, reconcile withdrawals made after the snapshot before enabling the module. If withdrawals cannot be verified, keep server rankings offline pending fresh consent.
+Migration 0022 starts the membership table empty. Historical presence has no record of consent. On rollback, disable leaderboards before running a binary that ranks by historical presence. After a restore, reconcile withdrawals made after the snapshot before enabling the module. If withdrawals cannot be verified, keep server rankings offline pending fresh consent. The operations guide covers withdrawal after a player leaves a Discord server.
 
 ## displayname-injection-path-open
 

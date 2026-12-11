@@ -54,7 +54,11 @@ describe('server leaderboard consent', () => {
       await click('top:join:B', 'B');
       await click(leave, 'A', 'another-spectator');
       expect(ranked('A')).toEqual([user]);
-      await click(leave, 'A');
+      const withdrawn = await click(leave, 'A');
+      expect(withdrawn.replies[0]).toMatchObject({
+        content: 'You’ve left this server’s rankings. Your park can still appear on global leaderboards.',
+        flags: MessageFlags.Ephemeral,
+      });
       await click(leave, 'A');
       expect(ranked('A')).toEqual([]);
       expect(ranked('B')).toEqual([user]);

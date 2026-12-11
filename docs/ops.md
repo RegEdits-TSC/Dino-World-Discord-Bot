@@ -200,10 +200,6 @@ For disaster recovery, copy backups to a remote location (cloud storage, another
 0 5 * * * rsync -az /opt/dino-world/backups/ backup-server:/remote/dino-backups/
 ```
 
-### Server rankings after a restore or rollback
-
-Starting with migration 0022, each server’s rankings require an explicit Join. Historical presence rows do not establish consent. A restored snapshot can reinstate a membership that the player withdrew during the lost interval. Keep `leaderboards` disabled until withdrawals are reconciled or membership is rebuilt from fresh consent. For a rollback to an older binary that reads historical presence, disable `leaderboards` before starting it. Previously posted Discord messages retain their content.
-
 ## Enabling / Disabling Modules
 
 Dino World is a modular monolith. Gameplay features are toggled via `modules.json` at the repository root.
@@ -601,3 +597,9 @@ the ruleset survives the switch.
 
 To re-check all of this, run the assertion script in the final task of
 `docs/superpowers/plans/2026-07-26-private-repo-setup.md`.
+
+## Server rankings after a restore or rollback
+
+Starting with migration 0022, each server’s rankings require an explicit Join. Historical presence rows do not establish consent. A restored snapshot can reinstate a membership that the player withdrew during the lost interval. Keep `leaderboards` disabled until withdrawals are reconciled or membership is rebuilt from fresh consent. For a rollback to an older binary that reads historical presence, disable `leaderboards` before starting it. Previously posted Discord messages retain their content.
+
+If a player has left the Discord server, they can request withdrawal from the bot operator using their own Discord account. Verify the requesting account’s ID and the server ID privately. An authorized operator can remove that one membership using a bound statement on the game database: `DELETE FROM leaderboard_members WHERE guild_id = ? AND user_id = ?`. Verify that the same pair is absent and record the withdrawal for recovery reconciliation. Keep other memberships and global scores intact. Never accept a display name as proof of account ownership.
