@@ -436,7 +436,7 @@ describe('owner fast-forward previews', () => {
     seed();
     const a = await open();
     const id = a.id('1');
-    const button = fakeButton({ customId: id, user: 'owner', componentIds: [id] }).asInteraction();
+    const button = fakeButton({ customId: id, user: 'owner', componentIds: [id], messageId: 'old-preview' }).asInteraction();
     if (!button.isButton()) throw new Error('button fixture');
     let release!: () => void;
     let started!: () => void;
@@ -451,12 +451,33 @@ describe('owner fast-forward previews', () => {
     const paging = routeInteraction(ctx, testRegistry, button);
     await start;
     const b = await open();
-    const closing = click(a.id('apply')).then(text => { expect(text).toContain('closed'); order.push('closed'); });
+    const stale = a.id('apply');
+    const oldClick = fakeButton({ customId: stale, user: 'owner', componentIds: [stale], messageId: 'old-preview' });
+    const oldInteraction = oldClick.asInteraction();
+    if (!oldInteraction.isButton()) throw new Error('button fixture');
+    const close = oldInteraction.editReply.bind(oldInteraction);
+    oldInteraction.editReply = payload => { order.push('closed'); return close(payload); };
+    const closing = routeInteraction(ctx, testRegistry, oldInteraction);
+    await new Promise<void>(resolve => setImmediate(resolve));
+    expect(oldInteraction.deferred).toBe(true);
+    expect(order).toEqual([]);
     release();
     await Promise.all([paging, closing]);
     expect(order).toEqual(['page', 'closed']);
     expect(clock()).toBe(0);
     expect(await click(b.id('apply'))).toContain('Fast-forwarded');
+  });
+
+  it('checks monotonic elapsed time before writing even if the wall clock rolled back', async () => {
+    const elapsed = vi.spyOn(performance, 'now').mockReturnValue(0);
+    try {
+      seed();
+      const p = await open();
+      ctx.setNow(-100);
+      elapsed.mockReturnValueOnce(299_999).mockReturnValueOnce(299_999).mockReturnValue(300_000);
+      expect(await click(p.id('apply'))).toContain('expired');
+      expect(clock()).toBe(0);
+    } finally { elapsed.mockRestore(); }
   });
 
   it('checks expiry again immediately before writing after validation', async () => {

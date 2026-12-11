@@ -9,6 +9,7 @@ import { getOrCreateUser } from '../park/service.js';
 import { AdminError, adminFastForward, RESET_MARKER_REASON } from './service.js';
 
 const PAGE_SIZE = 6;
+const PREVIEW_MS = 5 * 60_000;
 const timestamp = (ms: number) => `<t:${Math.floor(ms / 1000)}:f>`;
 
 const TRADE_SQL = "SELECT id, from_user AS a, to_user AS b, created_at_ms AS at, offer, request FROM trades WHERE status = 'pending' AND (from_user = ? OR to_user = ?) ORDER BY id";
@@ -88,6 +89,7 @@ interface Preview extends Counts {
   name: string;
   hours: number;
   expiresAt: number;
+  elapsedDeadline: number;
   digest: string;
   result?: string;
 }
@@ -124,14 +126,15 @@ export function previewFastForward(ctx: Ctx, target: string, name: string, hours
   if (!Number.isInteger(hours) || hours < 1 || hours > 720) throw new AdminError('Choose 1 to 720 whole hours.');
   return ctx.db.transaction(() => {
     const state = sharedState(ctx, target, true);
-    const preview: Preview = { ...state, token: randomUUID(), target, name, hours, expiresAt: ctx.now() + 5 * 60_000 };
+    const preview: Preview = { ...state, token: randomUUID(), target, name, hours, expiresAt: ctx.now() + PREVIEW_MS,
+      elapsedDeadline: performance.now() + PREVIEW_MS };
     const rows = readPage(ctx, preview, 0);
     if (!rows) throw new AdminError('Could not read the preview. Open it again.');
     clearTimeout(previews.get(ctx.db)?.cleanup);
     preview.cleanup = setTimeout(() => {
       preview.pages = [];
       preview.result ??= 'Preview expired. Run /admin fast-forward again.';
-    }, 5 * 60_000);
+    }, PREVIEW_MS);
     preview.cleanup.unref();
     previews.set(ctx.db, preview);
     return pagePayload(preview, rows, 0);
@@ -161,16 +164,17 @@ export async function fastForwardButton(ctx: Ctx, i: ButtonInteraction) {
     await editPreview(i, () => closed('This preview is closed. Check the park before requesting a new preview.'));
     return;
   }
-  if (!p.result && ctx.now() >= p.expiresAt) p.result = 'Preview expired. Run /admin fast-forward again.';
+  const expired = () => ctx.now() >= p.expiresAt || performance.now() >= p.elapsedDeadline;
+  if (!p.result && expired()) p.result = 'Preview expired. Run /admin fast-forward again.';
   if (!p.result && action === 'cancel') p.result = 'Cancelled. The park clock stayed in place.';
   if (!p.result && action === 'apply') {
     try {
       p.result = ctx.db.transaction(() => {
-        if (ctx.now() >= p.expiresAt) return 'Preview expired. Run /admin fast-forward again.';
+        if (expired()) return 'Preview expired. Run /admin fast-forward again.';
         if (sharedState(ctx, p.target, false).digest !== p.digest) {
           return 'The park, pending trades or duel records changed. Run /admin fast-forward for a fresh preview.';
         }
-        if (ctx.now() >= p.expiresAt) return 'Preview expired. Run /admin fast-forward again.';
+        if (expired()) return 'Preview expired. Run /admin fast-forward again.';
         getOrCreateUser(ctx, p.target, p.name);
         const escaped = adminFastForward(ctx, p.target, p.hours);
         return `Fast-forwarded <@${p.target}> by ${p.hours} hours. ${escaped} dino(s) escaped.`;
