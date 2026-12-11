@@ -413,6 +413,15 @@ describe('owner fast-forward previews', () => {
     expect(clock()).toBe(300_000 - DAY_MS);
   });
 
+  it('checks expiry again immediately before writing after validation', async () => {
+    seed();
+    const p = await open();
+    let reads = 0;
+    ctx.now = () => ++reads >= 3 ? 300_000 : 299_999;
+    expect(await click(p.id('apply'))).toContain('expired');
+    expect(clock()).toBe(0);
+  });
+
   it('rolls the entire change back on a failed duel update', async () => {
     seed();
     const p = await open();

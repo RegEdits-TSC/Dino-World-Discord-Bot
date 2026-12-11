@@ -143,7 +143,10 @@ export const adminModule: ModuleManifest = {
             throw new AdminError('Unknown subcommand.');
           }
         } catch (e) {
-          if (e instanceof AdminError) await i.reply({ content: e.message, flags: MessageFlags.Ephemeral });
+          if (e instanceof AdminError) {
+            if (i.deferred) await i.editReply({ content: e.message, components: [] });
+            else await i.reply({ content: e.message, flags: MessageFlags.Ephemeral });
+          }
           else throw e;
         }
       },

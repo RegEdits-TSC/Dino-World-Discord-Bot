@@ -11,42 +11,64 @@ import { AdminError, adminFastForward, RESET_MARKER_REASON } from './service.js'
 const PAGE_SIZE = 6;
 const timestamp = (ms: number) => `<t:${Math.floor(ms / 1000)}:f>`;
 
-// Stream the shared rows in primary-key order. Keep one digest and one Discord
-// page in memory even when the player has years of duel history.
-function sharedState(ctx: Ctx, target: string, hours: number, page: number) {
+const TRADE_SQL = "SELECT id, from_user AS a, to_user AS b, created_at_ms AS at, offer, request FROM trades WHERE status = 'pending' AND (from_user = ? OR to_user = ?) ORDER BY id";
+const DUEL_SQL = 'SELECT id, challenger_id AS a, defender_id AS b, created_at_ms AS at, mode, result, elo_delta FROM duels WHERE challenger_id = ? OR defender_id = ? ORDER BY id';
+interface HistoryRow { id: number; a: string; b: string; at: number }
+interface Counts { park: boolean; offers: number; records: number }
+
+function sharedState(ctx: Ctx, target: string, savePages: boolean) {
   const { users, txLog } = schema;
   const park = !!ctx.db.select({ id: users.discordId }).from(users).where(eq(users.discordId, target)).get();
   const reset = ctx.db.select({ id: txLog.id }).from(txLog)
     .where(and(eq(txLog.userId, target), eq(txLog.reason, RESET_MARKER_REASON))).orderBy(desc(txLog.id)).limit(1).get();
   const hash = createHash('sha256').update(JSON.stringify([park, reset?.id ?? null]));
-  const lines: string[] = [];
-  const shift = hours * 3_600_000;
-  let offers = 0;
-  let records = 0;
-  const visible = (idx: number) => idx >= page * PAGE_SIZE && idx < (page + 1) * PAGE_SIZE;
-  const pending = ctx.db.$client.prepare<[string, string], { id: number; sender: string; recipient: string; at: number }>(
-    "SELECT id, from_user AS sender, to_user AS recipient, created_at_ms AS at, offer, request FROM trades WHERE status = 'pending' AND (from_user = ? OR to_user = ?) ORDER BY id");
-  for (const t of pending.iterate(target, target)) {
-    hash.update(JSON.stringify(['trade', t]));
-    if (visible(offers)) {
-      const expiry = t.at + TRADE_EXPIRY_MS;
-      lines.push(`Trade #${t.id} with <@${t.sender === target ? t.recipient : t.sender}> expires ${timestamp(expiry)} → ${timestamp(expiry - shift)}`);
+  const pageKeys: string[] = [];
+  let page = createHash('sha256');
+  let size = 0;
+  const count = (query: string, kind: string) => {
+    let n = 0;
+    for (const row of ctx.db.$client.prepare<[string, string], HistoryRow>(query).iterate(target, target)) {
+      const value = JSON.stringify([kind, row]);
+      hash.update(value);
+      if (savePages) {
+        page.update(value);
+        if (++size === PAGE_SIZE) { pageKeys.push(page.digest('hex')); page = createHash('sha256'); size = 0; }
+      }
+      n++;
     }
-    offers++;
-  }
-  const duels = ctx.db.$client.prepare<[string, string], { id: number; challenger: string; defender: string; at: number }>(
-    'SELECT id, challenger_id AS challenger, defender_id AS defender, created_at_ms AS at, mode, result, elo_delta FROM duels WHERE challenger_id = ? OR defender_id = ? ORDER BY id');
-  for (const d of duels.iterate(target, target)) {
-    hash.update(JSON.stringify(['duel', d]));
-    if (visible(offers + records)) {
-      lines.push(`Duel #${d.id} with <@${d.challenger === target ? d.defender : d.challenger}> recorded ${timestamp(d.at)} → ${timestamp(d.at - shift)}`);
-    }
-    records++;
-  }
-  return { park, offers, records, lines, digest: hash.digest('hex') };
+    return n;
+  };
+  const offers = count(TRADE_SQL, 'trade');
+  const records = count(DUEL_SQL, 'duel');
+  if (savePages && (size || !pageKeys.length)) pageKeys.push(page.digest('hex'));
+  return { park, offers, records, pageKeys, digest: hash.digest('hex') };
 }
 
-interface Preview {
+// Retrieve only the six rows shown. Their fingerprint also prevents paging into
+// changed records. Confirmation separately checks the entire original snapshot.
+function readPage(ctx: Ctx, p: Preview, page: number) {
+  if (!p.pageKeys[page]) return;
+  const first = page * PAGE_SIZE;
+  const tradeCount = Math.min(PAGE_SIZE, Math.max(0, p.offers - first));
+  const hash = createHash('sha256');
+  const lines: string[] = [];
+  const add = (query: string, trade: boolean, limit: number, offset: number) => {
+    if (!limit) return;
+    const rows = ctx.db.$client.prepare<[string, string, number, number], HistoryRow>(query + ' LIMIT ? OFFSET ?');
+    for (const row of rows.iterate(p.target, p.target, limit, offset)) {
+      hash.update(JSON.stringify([trade ? 'trade' : 'duel', row]));
+      const at = row.at + (trade ? TRADE_EXPIRY_MS : 0);
+      const peer = row.a === p.target ? row.b : row.a;
+      lines.push(`${trade ? 'Trade' : 'Duel'} #${row.id} with <@${peer}> ${trade ? 'expires' : 'recorded'} ${timestamp(at)} → ${timestamp(at - p.hours * 3_600_000)}`);
+    }
+  };
+  add(TRADE_SQL, true, tradeCount, first);
+  add(DUEL_SQL, false, PAGE_SIZE - tradeCount, Math.max(0, first - p.offers));
+  if (hash.digest('hex') === p.pageKeys[page]) return lines;
+}
+
+interface Preview extends Counts {
+  pageKeys: string[];
   token: string;
   target: string;
   name: string;
@@ -61,14 +83,14 @@ interface Preview {
 const previews = new WeakMap<Ctx['db'], Preview>();
 const closed = (content: string) => ({ content, components: [], allowedMentions: { parse: [] } });
 
-function pagePayload(p: Preview, state: ReturnType<typeof sharedState>, page: number) {
-  const pages = Math.max(1, Math.ceil((state.offers + state.records) / PAGE_SIZE));
+function pagePayload(p: Preview, rows: string[], page: number) {
+  const pages = Math.max(1, Math.ceil((p.offers + p.records) / PAGE_SIZE));
   const lines = [
     `Advance <@${p.target}> by **${p.hours} hours**? Personal timers will shift and hungry dinosaurs may escape.`,
-    ...(state.park ? [] : ['Confirming also creates a park for this player.']),
-    `**${state.offers} pending trades** may expire earlier. **${state.records} duel records** move earlier for both players and can shorten pair cooldowns.`,
+    ...(p.park ? [] : ['Confirming also creates a park for this player.']),
+    `**${p.offers} pending trades** may expire earlier. **${p.records} duel records** move earlier for both players and can shorten pair cooldowns.`,
   ];
-  lines.push(...state.lines);
+  lines.push(...rows);
   lines.push(`Page ${page + 1}/${pages} · Preview expires <t:${Math.floor(p.expiresAt / 1000)}:R>.`);
   const row = new ActionRowBuilder<ButtonBuilder>();
   function button(action: string, label: string, style: ButtonStyle, disabled = false) {
@@ -86,10 +108,14 @@ function pagePayload(p: Preview, state: ReturnType<typeof sharedState>, page: nu
 
 export function previewFastForward(ctx: Ctx, target: string, name: string, hours: number) {
   if (!Number.isInteger(hours) || hours < 1 || hours > 720) throw new AdminError('Choose 1 to 720 whole hours.');
-  const state = ctx.db.transaction(() => sharedState(ctx, target, hours, 0));
-  const preview: Preview = { token: randomUUID(), target, name, hours, digest: state.digest, expiresAt: ctx.now() + 5 * 60_000 };
-  previews.set(ctx.db, preview);
-  return pagePayload(preview, state, 0);
+  return ctx.db.transaction(() => {
+    const state = sharedState(ctx, target, true);
+    const preview: Preview = { ...state, token: randomUUID(), target, name, hours, expiresAt: ctx.now() + 5 * 60_000 };
+    const rows = readPage(ctx, preview, 0);
+    if (!rows) throw new AdminError('Could not read the preview. Open it again.');
+    previews.set(ctx.db, preview);
+    return pagePayload(preview, rows, 0);
+  });
 }
 
 export async function fastForwardButton(ctx: Ctx, i: ButtonInteraction) {
@@ -108,9 +134,10 @@ export async function fastForwardButton(ctx: Ctx, i: ButtonInteraction) {
     try {
       p.result = ctx.db.transaction(() => {
         if (ctx.now() >= p.expiresAt) return 'Preview expired. Run /admin fast-forward again.';
-        if (sharedState(ctx, p.target, p.hours, 0).digest !== p.digest) {
+        if (sharedState(ctx, p.target, false).digest !== p.digest) {
           return 'The park, pending trades or duel records changed. Run /admin fast-forward for a fresh preview.';
         }
+        if (ctx.now() >= p.expiresAt) return 'Preview expired. Run /admin fast-forward again.';
         getOrCreateUser(ctx, p.target, p.name);
         const escaped = adminFastForward(ctx, p.target, p.hours);
         return `Fast-forwarded <@${p.target}> by ${p.hours} hours. ${escaped} dino(s) escaped.`;
@@ -123,10 +150,11 @@ export async function fastForwardButton(ctx: Ctx, i: ButtonInteraction) {
   let page;
   if (!p.result) {
     const n = /^\d{1,8}$/.test(action ?? '') ? Number(action) : 0;
-    const state = ctx.db.transaction(() => sharedState(ctx, p.target, p.hours, n));
-    if (state.digest !== p.digest) p.result = 'Shared records changed. Run /admin fast-forward for a fresh preview.';
-    else if (n < Math.max(1, Math.ceil((state.offers + state.records) / PAGE_SIZE))) page = pagePayload(p, state, n);
+    const rows = ctx.db.transaction(() => readPage(ctx, p, n));
+    if (rows) page = pagePayload(p, rows, n);
+    else p.result = 'The page changed or closed. Run /admin fast-forward for a fresh preview.';
   }
+  if (p.result) p.pageKeys = [];
   try {
     await i.editReply(page ?? closed(p.result ?? 'Invalid page. Run /admin fast-forward for a fresh preview.'));
   } catch {
