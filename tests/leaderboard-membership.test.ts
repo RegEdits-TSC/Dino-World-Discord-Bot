@@ -1,9 +1,10 @@
 import { describe, expect, it } from 'vitest';
+import { gatewayGuild } from './leaderboard-guild.js';
 import { MessageFlags } from 'discord.js';
 import { schema } from '../src/core/db/index.js';
 import { routeInteraction } from '../src/core/router.js';
 import { dailyRouterHooks } from '../src/modules/daily/hooks.js';
-import { topPlayers, playerRank } from '../src/modules/leaderboards/service.js';
+import { displayScores, topPlayers, playerRank } from '../src/modules/leaderboards/service.js';
 import { fakeButton, fakeCommand, makeCtx, testRegistry } from './harness.js';
 
 describe('server leaderboard consent', () => {
@@ -13,16 +14,21 @@ describe('server leaderboard consent', () => {
     const dispatch = (i: ReturnType<typeof fakeButton>) => routeInteraction(ctx, testRegistry, i.asInteraction(), dailyRouterHooks);
     const board = async (guild: string) => {
       const i = fakeCommand({ name: 'top', guild, user, options: { metric: 'cash', scope: 'server' } });
+      Object.assign(i.asInteraction(), { guild: gatewayGuild(guild, async () =>
+        new Map([[user, { guild: { id: guild }, joinedTimestamp: Date.UTC(2026, 0, 1) }]])) });
       await dispatch(i);
       const payload = i.replies[0] as { components: Array<{ toJSON(): { components: Array<{ custom_id: string }> } }> };
       return payload.components.flatMap(row => row.toJSON().components.map(b => b.custom_id));
     };
     const click = async (customId: string, guild?: string, actor = user) => {
       const i = fakeButton({ customId, user: actor, guild });
+      Object.assign(i.asInteraction(), { id: 'click', createdTimestamp: Date.UTC(2026, 1, 1), guild: guild ? gatewayGuild(guild, async () => new Map([
+        [actor, { guild: { id: guild }, joinedTimestamp: Date.UTC(2026, 0, 1) }],
+      ])) : null });
       await dispatch(i);
       return i;
     };
-    const ranked = (guild: string) => topPlayers(ctx, 'cash', 'server', guild).map(row => row.userId);
+    const ranked = (guild: string) => displayScores(ctx, 'cash', 'server', guild, new Map([[user, Date.UTC(2026, 0, 1)]])).map(row => row.userId);
     try {
       const rejected = await click('hub:open:other', 'A');
       expect(rejected.replies[0]).toMatchObject({ content: 'Not your hub.' });
@@ -48,6 +54,9 @@ describe('server leaderboard consent', () => {
       }
       expect(ranked('A')).toEqual([user]);
       expect(ranked('B')).toEqual([]);
+      expect(ctx.db.select().from(schema.leaderboardMembers).all()).toEqual([
+        { guildId: 'A', userId: user, discordJoinedAt: Date.UTC(2026, 0, 1), joinRequestId: null },
+      ]);
       const joinedBoard = await board('A');
       const visit = joinedBoard.find(id => id === 'top:local:A:spectator')!;
       expect(visit).toBeTruthy();
