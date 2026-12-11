@@ -1,4 +1,4 @@
-import { and, eq, isNull } from 'drizzle-orm';
+import { and, eq, isNotNull, isNull } from 'drizzle-orm';
 import { EmbedBuilder, ActionRowBuilder, ButtonBuilder, ButtonStyle, MessagePayload, RESTEvents, SnowflakeUtil, Routes } from 'discord.js';
 import type { Client, AttachmentBuilder, APIRequest, ResponseLike } from 'discord.js';
 import { schema } from './db/index.js';
@@ -199,7 +199,7 @@ export function eggHatchHandler(sender: Sender, ctx: Ctx) {
   return async (t: { userId: string; refId: number; originGuildId: string | null }) => {
     try {
       const find = () => ctx.db.select().from(schema.eggs).where(and(
-        eq(schema.eggs.id, t.refId), eq(schema.eggs.userId, t.userId),
+        eq(schema.eggs.id, t.refId), eq(schema.eggs.userId, t.userId), isNotNull(schema.eggs.incubationStartedAt),
       )).get();
       const egg = find();
       if (!egg || !inReminderWindow(egg.hatchesAt, ctx.now())) return;
