@@ -169,19 +169,19 @@ describe('clientSender', () => {
     const badClient = { channels: { fetch: async () => ({ isTextBased: () => false }) } };
     await expect(clientSender(badClient as never).channelSend('c1', 'x', 'g1')).rejects.toThrow('not sendable');
   });
-  it('keeps bulletin fields readable in a text-only notification channel', async () => {
+  it.each([PermissionFlagsBits.AttachFiles, PermissionFlagsBits.EmbedLinks])('keeps bulletin fields and footer when permission %s is missing', async missing => {
     const sent: NotifyPayload[] = [];
     const client = {
       user: { id: 'bot' },
       channels: { fetch: async () => ({ type: ChannelType.GuildText, guildId: 'g1',
-        permissionsFor: () => ({ has: (flag: bigint) => flag !== PermissionFlagsBits.AttachFiles }),
+        permissionsFor: () => ({ has: (flag: bigint) => flag !== missing }),
         send: async (p: NotifyPayload) => { sent.push(p); } }) },
     };
-    const embed = new EmbedBuilder().setTitle('Cold snap').addFields({ name: 'Today', value: 'Feed cost changes' });
+    const embed = new EmbedBuilder().setTitle('Cold snap').addFields({ name: 'Today', value: 'Feed cost changes' }).setFooter({ text: 'Tomorrow: Clear skies' });
     await clientSender(client as never).channelSend('c1', {
       embeds: [embed], files: [new AttachmentBuilder(Buffer.from('fixture'), { name: 'art.webp' })],
     }, 'g1');
-    expect(sent).toEqual([{ content: 'Cold snap\nToday\nFeed cost changes', allowedMentions: { parse: [] } }]);
+    expect(sent).toEqual([{ content: 'Cold snap\nToday\nFeed cost changes\nTomorrow: Clear skies', allowedMentions: { parse: [] } }]);
   });
   it('uses the player DM fallback for a historical destination belonging to another server', async () => {
     const ctx = makeCtx();
