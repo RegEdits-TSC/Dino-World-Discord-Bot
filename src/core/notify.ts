@@ -43,7 +43,7 @@ export function withMention(userId: string, payload: NotifyPayload): NotifyPaylo
 }
 
 class ChannelNotSent extends Error {}
-class NotificationPreparationError extends ChannelNotSent {}
+class ArtworkUnavailable extends ChannelNotSent {}
 
 // Keep the action and its explanation usable if Discord's local attachment preparation failed.
 function withoutArtwork(payload: NotifyPayload): NotifyPayload {
@@ -63,7 +63,7 @@ export async function deliverNotification(sender: Sender, ctx: Ctx, userId: stri
             logger.warn({ guild: originGuildId }, 'activity channel delivery uncertain, skipping DM');
             return;
           }
-          if (error instanceof NotificationPreparationError) payload = withoutArtwork(payload);
+          if (error instanceof ArtworkUnavailable) payload = withoutArtwork(payload);
           logger.warn({ guild: originGuildId }, 'notify channel failed, trying DM');
         }
       }
@@ -102,13 +102,16 @@ export async function sendCareDm(sender: Sender, userId: string, payload: Notify
 export function clientSender(client: Client): Sender {
   // Discord's REST client can retry a POST after losing its response. A final
   // 403 alone cannot tell us whether an earlier attempt created the message.
-  const pending = new Map<string, { path: string; rejected: boolean }>();
+  type ChannelAttempt = { path: string; rejection: number | null };
+  const pending = new Map<string, ChannelAttempt>();
   function observeResponse(request: APIRequest, response: ResponseLike): void {
     const body = request.data.body;
     if (request.method !== 'POST' || !body || typeof body !== 'object' || !('nonce' in body) || typeof body.nonce !== 'string') return;
     const attempt = pending.get(body.nonce);
     if (attempt && request.path === attempt.path) {
-      attempt.rejected = request.retries === 0 && response.status >= 400 && response.status < 500 && ![408, 425, 429, 499].includes(response.status);
+      const definite = request.retries === 0 && response.status >= 400 && response.status < 500
+        && ![408, 425, 429, 499].includes(response.status);
+      attempt.rejection = definite ? response.status : null;
     }
   }
   return {
@@ -122,7 +125,7 @@ export function clientSender(client: Client): Sender {
         return;
       }
       const nonce = SnowflakeUtil.generate().toString();
-      const attempt = { path: Routes.channelMessages(channelId), rejected: false };
+      const attempt: ChannelAttempt = { path: Routes.channelMessages(channelId), rejection: null };
       let message;
       try {
         message = MessagePayload.create(ch, {
@@ -130,14 +133,15 @@ export function clientSender(client: Client): Sender {
         }).resolveBody();
         await message.resolveFiles();
       } catch (cause) {
-        throw new NotificationPreparationError('Could not prepare the channel reminder', { cause });
+        throw new ArtworkUnavailable('Could not prepare the channel reminder', { cause });
       }
       if (pending.size === 0) client.rest.on(RESTEvents.Response, observeResponse);
       pending.set(nonce, attempt);
       try {
         await ch.send(message);
       } catch (cause) {
-        if (attempt.rejected) throw new ChannelNotSent('Discord rejected the notification', { cause });
+        if (attempt.rejection === 413) throw new ArtworkUnavailable('Discord rejected the upload size', { cause });
+        if (attempt.rejection !== null) throw new ChannelNotSent('Discord rejected the notification', { cause });
         throw cause;
       } finally {
         pending.delete(nonce);
@@ -149,7 +153,19 @@ export function clientSender(client: Client): Sender {
       try { channel = await client.users.createDM(userId); }
       catch (cause) { throw new DmSetupError('Could not open the DM channel', { cause }); }
       if (purpose === 'activity-ready') {
-        await channel.send({ ...(typeof payload === 'string' ? { content: payload } : payload), nonce: SnowflakeUtil.generate().toString(), enforceNonce: true });
+        const nonce = SnowflakeUtil.generate().toString();
+        const message = MessagePayload.create(channel, {
+          ...(typeof payload === 'string' ? { content: payload } : payload), nonce, enforceNonce: true,
+        });
+        try {
+          message.resolveBody();
+          await message.resolveFiles();
+        } catch {
+          const text = withoutArtwork(payload);
+          await channel.send({ ...(typeof text === 'string' ? { content: text } : text), nonce, enforceNonce: true });
+          return;
+        }
+        await channel.send(message);
       } else {
         await channel.send(payload);
       }
