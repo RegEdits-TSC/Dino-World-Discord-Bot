@@ -3,7 +3,7 @@ import { MessageFlags } from 'discord.js';
 import { schema } from '../src/core/db/index.js';
 import { routeInteraction } from '../src/core/router.js';
 import { dailyRouterHooks } from '../src/modules/daily/hooks.js';
-import { topPlayers, playerRank } from '../src/modules/leaderboards/service.js';
+import { displayScores, topPlayers, playerRank } from '../src/modules/leaderboards/service.js';
 import { fakeButton, fakeCommand, makeCtx, testRegistry } from './harness.js';
 
 describe('server leaderboard consent', () => {
@@ -26,7 +26,7 @@ describe('server leaderboard consent', () => {
       await dispatch(i);
       return i;
     };
-    const ranked = (guild: string) => topPlayers(ctx, 'cash', 'server', guild).map(row => row.userId);
+    const ranked = (guild: string) => displayScores(ctx, 'cash', 'server', guild, new Map([[user, Date.UTC(2026, 0, 1)]])).map(row => row.userId);
     try {
       const rejected = await click('hub:open:other', 'A');
       expect(rejected.replies[0]).toMatchObject({ content: 'Not your hub.' });

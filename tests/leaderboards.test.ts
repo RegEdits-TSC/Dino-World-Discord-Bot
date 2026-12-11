@@ -5,7 +5,7 @@ import { makeCtx, fakeCommand, fakeButton, replyText } from './harness.js';
 import { getOrCreateUser, buildLot } from '../src/modules/park/service.js';
 import { recomputeRating } from '../src/modules/park/rating.js';
 import { attendanceOf } from '../src/modules/park/attendance.js';
-import { topPlayers, collectionScore, playerRank, collectionScores, starScores, legacyScores } from '../src/modules/leaderboards/service.js';
+import { displayScores, topPlayers, collectionScore, playerRank, collectionScores, starScores, legacyScores } from '../src/modules/leaderboards/service.js';
 import { leaderboardsModule } from '../src/modules/leaderboards/index.js';
 import { schema } from '../src/core/db/index.js';
 import { legacyPoints } from '../src/modules/park/ranks.js';
@@ -40,9 +40,9 @@ describe('topPlayers', () => {
   });
   it('server scope only includes parks that joined that guild’s rankings', () => {
     // only a and c have interacted in guild g1
-    ctx.db.insert(schema.leaderboardMembers).values({ userId: 'a', guildId: 'g1' }).run();
-    ctx.db.insert(schema.leaderboardMembers).values({ userId: 'c', guildId: 'g1' }).run();
-    const top = topPlayers(ctx, 'cash', 'server', 'g1');
+    ctx.db.insert(schema.leaderboardMembers).values({ userId: 'a', guildId: 'g1', discordJoinedAt: 100 }).run();
+    ctx.db.insert(schema.leaderboardMembers).values({ userId: 'c', guildId: 'g1', discordJoinedAt: 100 }).run();
+    const top = displayScores(ctx, 'cash', 'server', 'g1', new Map([['a', 100], ['c', 100]]));
     expect(top.map((r) => r.userId)).toEqual(['c', 'a']);        // b excluded (not in g1)
   });
   it('server scope with no guild returns empty (not a global ranking)', () => {
@@ -208,7 +208,7 @@ function boardOf(size: number, guildId?: string) {
       .values({ userId: `p${n}`, stageId: 's1', stars: 3 }).run();
   }
   if (guildId) {
-    base.db.insert(schema.leaderboardMembers).values({ userId: 'p0', guildId }).run();
+    base.db.insert(schema.leaderboardMembers).values({ userId: 'p0', guildId, discordJoinedAt: 100 }).run();
   }
   return countingCtx(base);
 }
@@ -247,7 +247,7 @@ describe('leaderboard query cost', () => {
   // 3 or 1 of 30 players is actually in the guild.
   const serverCost = (size: number, metric: 'cash' | 'collection' | 'legacy' | 'stars' | 'duels' | 'season' | 'attendance') => {
     const board = boardOf(size, 'g1');
-    topPlayers(board.ctx, metric, 'server', 'g1');
+    displayScores(board.ctx, metric, 'server', 'g1', new Map([['p0', 100]]));
     return board.queries();
   };
 
@@ -309,10 +309,10 @@ describe('new metrics', () => {
 
   it('server scope still excludes users outside the guild on a new metric', () => {
     getOrCreateUser(ctx, 'a', 'A'); getOrCreateUser(ctx, 'b', 'B');
-    ctx.db.insert(schema.leaderboardMembers).values({ userId: 'a', guildId: 'g1' }).run();
+    ctx.db.insert(schema.leaderboardMembers).values({ userId: 'a', guildId: 'g1', discordJoinedAt: 100 }).run();
     ctx.db.insert(schema.battleProgress).values({ userId: 'a', stageId: 's1', stars: 2 }).run();
     ctx.db.insert(schema.battleProgress).values({ userId: 'b', stageId: 's1', stars: 3 }).run();
-    expect(topPlayers(ctx, 'stars', 'server', 'g1').map((r) => r.userId)).toEqual(['a']);
+    expect(displayScores(ctx, 'stars', 'server', 'g1', new Map([['a', 100]])).map((r) => r.userId)).toEqual(['a']);
   });
 
   it('/top legacy renders a ranking with an integer value', async () => {

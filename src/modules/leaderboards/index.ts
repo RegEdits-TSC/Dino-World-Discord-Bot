@@ -63,10 +63,12 @@ export const leaderboardsModule: ModuleManifest = {
         const scope = (i.options.getString('scope') as Scope | null) ?? (i.guildId ? 'server' : 'global');
         let verified = new Map<string, number>();
         let unavailable = false;
+        let multipleBatches = false;
         if (scope === 'server' && i.guildId) {
           const candidates = ctx.db.select({ id: schema.leaderboardMembers.userId }).from(schema.leaderboardMembers)
             .where(and(eq(schema.leaderboardMembers.guildId, i.guildId), isNotNull(schema.leaderboardMembers.discordJoinedAt))).all();
           if (candidates.length) {
+            multipleBatches = candidates.length > 100;
             await i.deferReply();
             if (i.guild?.id === i.guildId) {
               try { verified = await currentMemberJoins(i.guild, candidates.map(member => member.id)); }
@@ -74,7 +76,21 @@ export const leaderboardsModule: ModuleManifest = {
             } else { unavailable = true; }
           }
         }
-        const scores = displayScores(ctx, metric, scope, i.guildId, verified);
+        let scores = displayScores(ctx, metric, scope, i.guildId, verified);
+        if (multipleBatches && scores.length && i.guild) {
+          const visible = scores.slice(0, 10).map(row => row.userId);
+          if (!visible.includes(i.user.id) && scores.some(row => row.userId === i.user.id)) visible.push(i.user.id);
+          try {
+            const latest = await currentMemberJoins(i.guild, visible);
+            unavailable = visible.some(id => latest.get(id) !== verified.get(id));
+            // A Leave can also arrive while this final Discord request is pending.
+            const optIns = ctx.db.select().from(schema.leaderboardMembers)
+              .where(eq(schema.leaderboardMembers.guildId, i.guild.id)).all();
+            const stillListed = new Map(optIns.map(row => [row.userId, row.discordJoinedAt]));
+            unavailable ||= visible.some(id => stillListed.get(id) !== verified.get(id));
+          } catch { unavailable = true; }
+          if (unavailable) scores = [];
+        }
         const rows = scores.slice(0, 10);
         const body = rows.length
           ? rows.map((r, idx) => `**${idx + 1}.** ${r.displayName} — ${formatValue(metric, r.value)}`).join('\n')
@@ -151,19 +167,21 @@ export const leaderboardsModule: ModuleManifest = {
           await i.deferUpdate();
           const retry = { content: 'Discord could not verify this listing. Try Visit again.', flags: MessageFlags.Ephemeral } as const;
           if (!guild || guild.id !== id) { await i.followUp(retry); return; }
-          let current;
-          try {
-            current = (await currentMemberJoins(guild, [targetId])).get(targetId);
-          } catch {
-            await i.followUp(retry);
-            return;
-          }
-          if (current !== enrolledAt || membership()?.discordJoinedAt !== enrolledAt) {
+          const eligible = async () => {
+            try {
+              const current = (await currentMemberJoins(guild, [targetId])).get(targetId);
+              if (current === enrolledAt && membership()?.discordJoinedAt === enrolledAt) return true;
+            } catch {
+              await i.followUp(retry);
+              return false;
+            }
             await i.followUp(unavailable);
-            return;
-          }
+            return false;
+          };
+          if (!await eligible()) return;
           const park = await visitPayload(ctx, targetId);
-          if (!park || membership()?.discordJoinedAt !== enrolledAt) { await i.followUp(unavailable); return; }
+          if (!park) { await i.followUp(unavailable); return; }
+          if (!await eligible()) return;
           await i.followUp(park);
           return;
         } else if (action === 'global' && parts.length === 3) {
