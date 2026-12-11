@@ -7,10 +7,13 @@ import { schema } from '../src/core/db/index.js';
 import { locksFor } from '../src/core/locks.js';
 import { eq } from 'drizzle-orm';
 import { tradingModule } from '../src/modules/trading/index.js';
+import { rollDailyQuests, questProgress } from '../src/modules/daily/service.js';
+import { DAY_MS } from '../src/core/clock.js';
+import { SEASON_DAYS } from '../src/core/world.js';
 import { fakeCommand } from './harness.js';
 import { TRADE_MIN_RATING } from '../src/data/trade.js';
 import { track } from '../src/core/stats.js';
-import { rollSeason, seasonBadges } from '../src/modules/daily/season.js';
+import { rollSeason, seasonBadges, seasonView } from '../src/modules/daily/season.js';
 
 let ctx: ReturnType<typeof makeCtx>;
 beforeEach(() => { ctx = makeCtx();
@@ -173,6 +176,49 @@ describe('acceptTrade', () => {
     expect(() => createTrade(ctx, 'a', 'b', { ...empty, foods: { goat: 1 } }, empty)).toThrow(TradeError);  // a holds no goat
     const ids = [1, 2, 3, 4, 5];
     expect(() => createTrade(ctx, 'a', 'b', { ...empty, dinoIds: ids, foods: { goat: 1 } }, empty)).toThrow(TradeError);
+  });
+
+  it.each([false, true])('credits both sides across UTC and season rollover when sender checked in first: %s', checkedIn => {
+    ctx.config.modules.daily = true;
+    const boundary = SEASON_DAYS * DAY_MS;
+    const players = ['park1', 'park2'] as const; // Both seeded day-30 boards offer trade_1.
+    ctx.setNow(boundary - 1);
+    for (const id of players) {
+      getOrCreateUser(ctx, id, id);
+      ctx.db.update(schema.users).set({ parkRating: TRADE_MIN_RATING, ratingHighWater: TRADE_MIN_RATING })
+        .where(eq(schema.users.discordId, id)).run();
+      track(ctx, id, 'trades_completed', 2);
+      rollSeason(ctx, id);
+      rollDailyQuests(ctx, id);
+    }
+    const [sender, recipient] = players;
+    const trade = createTrade(ctx, sender, recipient, { ...empty, cash: 1 }, empty);
+    ctx.setNow(boundary);
+    const checkIn = (id: string) => { rollDailyQuests(ctx, id); rollSeason(ctx, id); };
+    checkIn(recipient);
+    if (checkedIn) checkIn(sender);
+    acceptTrade(ctx, recipient, trade.id);
+    expect(() => acceptTrade(ctx, recipient, trade.id)).toThrow(TradeError);
+    checkIn(sender);
+    for (const id of players) {
+      const quest = questProgress(ctx, id).find(q => q.row.questId === 'trade_1');
+      expect(quest).toMatchObject({ progress: 1, complete: true, row: { baseline: 2 } });
+      expect(seasonView(ctx, id)?.points).toBe(15);
+    }
+  });
+
+  it.each(['empty', 'disabled', 'failed'])('skips new progression rows for a %s acceptance', mode => {
+    ctx.config.modules.daily = mode !== 'disabled';
+    const trade = createTrade(ctx, 'a', 'b', { ...empty, cash: mode === 'empty' ? 0 : 1 }, empty);
+    if (mode === 'failed') {
+      ctx.db.$client.exec("CREATE TRIGGER fail_credit BEFORE INSERT ON user_stats BEGIN SELECT RAISE(ABORT, 'test rollback'); END;");
+      expect(() => acceptTrade(ctx, 'b', trade.id)).toThrow();
+      expect(listTrades(ctx, 'a').map(t => t.id)).toContain(trade.id);
+    } else {
+      expect(acceptTrade(ctx, 'b', trade.id).status).toBe('accepted');
+    }
+    expect(ctx.db.select().from(schema.dailyQuests).all()).toHaveLength(0);
+    expect(ctx.db.select().from(schema.seasonProgress).all()).toHaveLength(0);
   });
 
   // trade.fromUser is not the one dispatching /trade accept — trade.toUser is. Without a
