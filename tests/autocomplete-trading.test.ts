@@ -1,3 +1,4 @@
+import { setAvailability } from '../src/modules/trading/listings.js';
 import { describe, it, expect } from 'vitest';
 import { makeCtx, fakeAutocomplete } from './harness.js';
 import { tradingModule } from '../src/modules/trading/index.js';
@@ -127,6 +128,8 @@ describe('/trade offer id-list autocomplete', () => {
     seedInventory(ctx, 'u1');
     const theirs = seedInventory(ctx, 'u2');
     const target = theirs.dino({});
+    theirs.dino({}); // This other dino stays private.
+    setAvailability(ctx, 'u2', `dino:${target.id}`, 1);
     const i = fakeAutocomplete({
       name: 'trade', sub: 'offer', user: 'u1',
       focused: { name: 'want-dinos', value: '' },
@@ -154,6 +157,7 @@ describe('/trade offer id-list autocomplete', () => {
     getOrCreateUser(ctx, 'u3', 'u3');
     ctx.db.update(schema.users).set({ parkRating: TRADE_MIN_RATING }).run();
     const target = theirs.dino({});
+    setAvailability(ctx, 'u2', `dino:${target.id}`, 1);
     createTrade(ctx, 'u2', 'u3', { dinoIds: [target.id], eggIds: [], cash: 0, foods: {} },
       { dinoIds: [], eggIds: [], cash: 0, foods: {} });
     ctx.setNow(ctx.now() + 25 * H);   // past TRADE_EXPIRY_MS (24h)
@@ -202,15 +206,16 @@ describe('/trade offer food autocomplete', () => {
     const choices = fa.replies[0] as Array<{ value: unknown }>;
     expect(choices.map((c) => c.value)).toContain(tradeId);
   });
-  it('want-food with the user option set lists the counterparty inventory', async () => {
+  it('want-food with the user option set shows the advertised food quantity', async () => {
     const ctx = makeCtx();
     getOrCreateUser(ctx, 'a', 'a'); getOrCreateUser(ctx, 'b', 'b');
+    setAvailability(ctx, 'b', 'food:ferns', 2);
     const fa = fakeAutocomplete({
       name: 'trade', sub: 'offer', user: 'a',
       focused: { name: 'want-food', value: '' }, options: { user: 'b' },
     });
     await tradingModule.commands.find((c) => c.data.name === 'trade')!.autocomplete!(ctx, fa.asAutocomplete());
     const names = (fa.replies[0] as Array<{ name: string }>).map((c) => c.name);
-    expect(names.some((n) => n.includes('they hold'))).toBe(true);
+    expect(names).toEqual(['🌿 Ferns — 2 available']);
   });
 });

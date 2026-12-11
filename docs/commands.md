@@ -82,6 +82,7 @@ drive, and `/help` walks you through your first ten minutes in Discord.
 
 | Command | What it does | Notes |
 | --- | --- | --- |
+| `/trade availability` | Choose what players across servers may request | Search your items. Set food units or list a dinosaur or egg with 1. Use 0 to withdraw. |
 | `/trade offer` | Privately offer a trade to another player | The bot attempts a DM. The recipient can find pending offers in their private trade list. Autocomplete on all six give/want fields |
 | `/trade list` | Your private list of pending trades, incoming and outgoing | Paginated, 10 per page |
 | `/trade accept` | Accept a trade offered to you | Autocomplete: id |
