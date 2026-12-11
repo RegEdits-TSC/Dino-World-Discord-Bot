@@ -18,7 +18,8 @@ export type Trade = typeof schema.trades.$inferSelect;
 // The stored parkRating IS the live rating (maintained by every recompute-triggering action, unlike
 // ratingHighWater). Read it directly — do NOT recompute here.
 export function liveRating(ctx: Ctx, userId: string): number {
-  return ctx.db.select().from(schema.users).where(eq(schema.users.discordId, userId)).get()!.parkRating;
+  return ctx.db.select({ rating: schema.users.parkRating }).from(schema.users)
+    .where(eq(schema.users.discordId, userId)).get()?.rating ?? 0;
 }
 
 // Verify a user owns every dino/egg in a side, none Mythic, none escrowed, no escaped dino, and has the cash/food.
