@@ -108,7 +108,7 @@ describe('activity reminder support history', () => {
     } finally { await client.destroy(); }
   });
 
-  it('rearms a postponed egg if another scheduler consumed the later timer during setup', async () => {
+  it.each([false, true])('rearms a postponed egg even when the earlier setup rejects (%s)', async blocked => {
     const ctx = makeCtx({ nowMs: 20 });
     const t = readyEgg(ctx);
     const client = new Client({ intents: [] });
@@ -117,6 +117,7 @@ describe('activity reminder support history', () => {
     const gate = new Promise<void>(resolve => { release = resolve; });
     const open = vi.spyOn(client.users, 'createDM').mockImplementationOnce(async () => {
       await gate;
+      if (blocked) throw Object.assign(new Error('denied'), { status: 403 });
       return { client, send } as never;
     }).mockResolvedValue({ client, send } as never);
     const first = ctx.scheduler;
@@ -138,11 +139,27 @@ describe('activity reminder support history', () => {
       await other.tick(23);
       await first.tick(24);
       expect(send).toHaveBeenCalledOnce();
-      expect(activityHistory(ctx, 'player', 1)[0].outcome).toBe('delivered');
+      expect(activityHistory(ctx, 'player', 1)[0]).toMatchObject({ outcome: 'delivered', attempts: 2 });
     } finally {
       release();
       await client.destroy();
     }
+  });
+
+  it('records expiry when the activity is fast-forwarded during DM setup', async () => {
+    const ctx = makeCtx({ nowMs: 20 });
+    const t = readyEgg(ctx);
+    const client = new Client({ intents: [] });
+    const send = vi.fn();
+    vi.spyOn(client.users, 'createDM').mockImplementationOnce(async () => {
+      adminFastForward(ctx, 'player', 25);
+      return { client, send } as never;
+    });
+    try {
+      await eggHatchHandler(clientSender(client), ctx)(t);
+      expect(send).not.toHaveBeenCalled();
+      expect(activityHistory(ctx, 'player', 1)[0]).toMatchObject({ outcome: 'expired', attempts: 1 });
+    } finally { await client.destroy(); }
   });
 
   it.each([true, false])('retries a temporary channel setup failure only when the DM definitely failed (%s)', async definite => {

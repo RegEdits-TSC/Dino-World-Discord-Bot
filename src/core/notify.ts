@@ -99,12 +99,12 @@ async function routeNotification(sender: Sender, ctx: Ctx, userId: string, origi
     }
     catch (error) {
       if (error instanceof ActivitySkipped) return 'obsolete';
-      logger.warn({ status: deliveryStatus(error), userId }, 'notify DM failed');
+      logger.warn({ status: deliveryStatus(error) }, 'notify DM failed');
       const outcome = dmFailureOutcome(error);
       return retryChannel && outcome === 'blocked' ? 'retryable' : outcome;
     }
     // silent
-  } catch { logger.warn({ userId }, 'notify delivery failed'); return 'uncertain'; }
+  } catch { logger.warn('notify delivery failed'); return 'uncertain'; }
 }
 
 class DmSetupError extends Error {}
