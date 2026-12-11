@@ -28,17 +28,18 @@ export const accountModule: ModuleManifest = {
   components: [{
     prefix: 'account',
     async execute(ctx, i) {
+      await i.deferUpdate();
       const [, action, token, extra] = i.customId.split(':');
       const result = !extra && token && (action === 'delete' || action === 'cancel')
         ? resolveDeletion(ctx, i.user.id, token, action === 'delete') : 'expired';
       if (result === 'expired') {
-        await i.reply({ content: 'This confirmation is no longer available. Open `/account delete` for a fresh one.', flags: MessageFlags.Ephemeral });
+        await i.followUp({ content: 'This confirmation is no longer available. Open `/account delete` for a fresh one.', flags: MessageFlags.Ephemeral });
         return;
       }
       const content = result === 'deleted'
         ? 'Your Dino World account has been deleted. You can start fresh whenever you choose.'
         : 'Your park is safe. Deletion was cancelled.';
-      await i.update({ components: [], content }).catch(async () => {
+      await i.editReply({ components: [], content }).catch(async () => {
         await i.followUp({ content, flags: MessageFlags.Ephemeral }).catch(() => {});
       });
     },

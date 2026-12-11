@@ -46,8 +46,8 @@ export async function routeInteraction(
   // other kinds needs its own predicate, its own registry namespace, and its own pair of
   // guards, not an assumption that this branch already covers it.
   if (!isCommand && !isButton && !isSelect) return;
+  const accountAction = isCommand ? interaction.commandName === 'account' : interaction.customId.startsWith('account:');
   try {
-    const accountAction = isCommand ? interaction.commandName === 'account' : interaction.customId.startsWith('account:');
     if (!accountAction) {
       ctx.db.update(schema.users).set({ displayName: interaction.user.displayName })
         .where(eq(schema.users.discordId, interaction.user.id)).run();
@@ -159,9 +159,11 @@ export async function routeInteraction(
     }
   } catch (err) {
     const i = interaction as ChatInputCommandInteraction | ButtonInteraction | StringSelectMenuInteraction;
-    const payload: InteractionReplyOptions = { content: 'Something went wrong — nothing was charged. Try again.', flags: MessageFlags.Ephemeral };
+    const content = accountAction ? 'Open `/account delete` to check your current account status.'
+      : 'Something went wrong — nothing was charged. Try again.';
+    const payload: InteractionReplyOptions = { content, flags: MessageFlags.Ephemeral };
     if (i.deferred || i.replied) await i.followUp(payload).catch(() => {});
     else await i.reply(payload).catch(() => {});
-    logger.error({ err }, 'interaction handling failed');
+    logger.error(accountAction ? { operation: 'account.delete' } : { err }, 'interaction handling failed');
   }
 }

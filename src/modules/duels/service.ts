@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { and, eq, inArray, or } from 'drizzle-orm';
 import { schema } from '../../core/db/index.js';
 import type { Ctx } from '../../core/context.js';
@@ -207,8 +208,14 @@ export function resolveDuel(
   // Omitting challengeExpiresAtMs on the live path silently disables the
   // double-accept guard: there is no expiry to match a prior duel against. Every
   // live call site must pass the value from the button's customId.
-  challengeExpiresAtMs?: number,
+  challengeExpiresAtMs?: number, cardKey?: string,
 ): DuelOutcome {
+  return ctx.db.transaction(() => resolveMatch(ctx, challengerId, defenderId, mode, challengeExpiresAtMs, cardKey),
+    { behavior: 'immediate' });
+}
+
+function resolveMatch(ctx: Ctx, challengerId: string, defenderId: string, mode: DuelMode,
+  challengeExpiresAtMs?: number, cardKey?: string): DuelOutcome {
   // Defence in depth: the command surfaces reject this, but a self-duel would
   // collide both squads on one finalHp key scheme AND apply both rating updates
   // to one row — the second write wins, so a loss would ADD rating.
@@ -220,6 +227,10 @@ export function resolveDuel(
   const defender = ctx.db.select().from(schema.users)
     .where(eq(schema.users.discordId, defenderId)).get();
   if (!defender) throw new DuelError('That player has no park yet.');
+
+  if (mode === 'live' && cardKey !== undefined && cardKey !== duelCardKey(challenger.parkInstance, defender.parkInstance)) {
+    throw new DuelError('This challenge belonged to an earlier park. Send a fresh challenge.');
+  }
 
   if (mode === 'ghost') {
     const until = cooldownUntil(ctx, challengerId, defenderId);
@@ -272,15 +283,13 @@ export function resolveDuel(
   };
   const now = ctx.now();
 
-  const duelId = ctx.db.transaction(() => {
-    ctx.db.update(schema.users).set({ duelRating: ratingAfter.challenger })
-      .where(eq(schema.users.discordId, challengerId)).run();
-    ctx.db.update(schema.users).set({ duelRating: ratingAfter.defender })
-      .where(eq(schema.users.discordId, defenderId)).run();
-    return ctx.db.insert(schema.duels).values({
-      challengerId, defenderId, mode, result, eloDelta: delta, createdAt: now,
-    }).returning({ id: schema.duels.id }).get().id;
-  });
+  ctx.db.update(schema.users).set({ duelRating: ratingAfter.challenger })
+    .where(eq(schema.users.discordId, challengerId)).run();
+  ctx.db.update(schema.users).set({ duelRating: ratingAfter.defender })
+    .where(eq(schema.users.discordId, defenderId)).run();
+  const duelId = ctx.db.insert(schema.duels).values({
+    challengerId, defenderId, mode, result, eloDelta: delta, createdAt: now,
+  }).returning({ id: schema.duels.id }).get().id;
 
   return {
     duelId, challengerId, defenderId, mode,
@@ -310,14 +319,15 @@ export async function notifyDefender(
   ctx: Ctx, outcome: DuelOutcome, originGuildId: string | null,
 ): Promise<void> {
   if (outcome.mode !== 'ghost' || !outcome.defenderAlertsEnabled) return;
-  if (!ctx.db.select({ id: schema.duels.id }).from(schema.duels).where(eq(schema.duels.id, outcome.duelId)).get()) return;
+  const maySend = () => !!ctx.db.select({ id: schema.duels.id }).from(schema.duels).where(eq(schema.duels.id, outcome.duelId)).get();
+  if (!maySend()) return;
   const verb = outcome.result === 'win' ? 'and won'
     : outcome.result === 'loss' ? 'and your squad held them off'
     : 'and it ended in a draw';
   await ctx.notify(outcome.defenderId, originGuildId,
     `⚔️ ${outcome.names.challenger} duelled your park ${verb}. `
     + `Your duel rating: ${outcome.ratingBefore.defender} → ${outcome.ratingAfter.defender}. `
-    + 'See `/duel record`.');
+    + 'See `/duel record`.', maySend);
 }
 
 export interface DuelRecordEntry {
@@ -326,6 +336,12 @@ export interface DuelRecordEntry {
 }
 export interface DuelRecord {
   rating: number; wins: number; losses: number; draws: number; recent: DuelRecordEntry[];
+}
+
+// Two legacy parks can finish a pre-migration card. Every new park has a random instance key.
+export function duelCardKey(challenger: string | null, defender: string | null): string {
+  if (challenger === null && defender === null) return '';
+  return createHash('sha256').update(JSON.stringify([challenger, defender])).digest('base64url').slice(0, 20);
 }
 
 const FLIP: Record<DuelResult, DuelResult> = { win: 'loss', loss: 'win', draw: 'draw' };

@@ -45,7 +45,7 @@ const ctx: Ctx = {
   db, economy: new EconomyService(db), config, scheduler,
   now: () => Date.now(), rng: Math.random,
   sleep: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
-  notify: (userId, originGuildId, message) => deliverNotification(sender, ctx, userId, originGuildId, message),
+  notify: (userId, originGuildId, message, maySend) => deliverNotification(sender, ctx, userId, originGuildId, message, maySend),
 };
 const registry = new ModuleRegistry(ALL_MODULES, config.modules);
 // parse: [] — nothing in a message ever pings from parsed text. Several commands echo

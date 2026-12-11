@@ -22,7 +22,7 @@ export type NotifyPayload = string | {
 // Minimal send surface so tests can pass a fake.
 export interface Sender {
   channelSend(channelId: string, payload: NotifyPayload, guildId?: string, maySend?: () => boolean): Promise<void>;
-  dmSend(userId: string, payload: NotifyPayload): Promise<void>;
+  dmSend(userId: string, payload: NotifyPayload, maySend?: () => boolean): Promise<void>;
 }
 
 // Channel deliveries ping the player; DMs do not (a DM already notifies).
@@ -42,16 +42,26 @@ export function withMention(userId: string, payload: NotifyPayload): NotifyPaylo
   return { ...payload, content: payload.content ? `${mention} ${payload.content}` : mention, allowedMentions };
 }
 
-export async function deliverNotification(sender: Sender, ctx: Ctx, userId: string, originGuildId: string | null, payload: NotifyPayload): Promise<void> {
+export async function deliverNotification(sender: Sender, ctx: Ctx, userId: string, originGuildId: string | null, payload: NotifyPayload, maySend?: () => boolean): Promise<void> {
   try {
+    if (maySend && !maySend()) return;
     if (originGuildId) {
       const gs = ctx.db.select().from(schema.guildSettings).where(eq(schema.guildSettings.guildId, originGuildId)).get();
       if (gs?.notifyChannelId) {
-        try { await sender.channelSend(gs.notifyChannelId, withMention(userId, payload)); return; }
+        try {
+          if (maySend) await sender.channelSend(gs.notifyChannelId, withMention(userId, payload), originGuildId, maySend);
+          else await sender.channelSend(gs.notifyChannelId, withMention(userId, payload));
+          return;
+        }
         catch (e) { logger.warn({ err: e, guild: originGuildId }, 'notify channel send failed'); }
       }
     }
-    try { await sender.dmSend(userId, payload); return; }
+    try {
+      if (maySend && !maySend()) return;
+      if (maySend) await sender.dmSend(userId, payload, maySend);
+      else await sender.dmSend(userId, payload);
+      return;
+    }
     catch (e) { logger.warn({ err: e, userId }, 'notify DM failed'); }
     // silent
   } catch (e) { logger.warn({ err: e, userId }, 'notify delivery failed'); }
@@ -62,9 +72,10 @@ class DmSetupError extends Error {}
 export type CareDeliveryOutcome = 'delivered' | 'blocked' | 'retryable' | 'uncertain';
 
 /** Care alerts are private. Once a message may have reached Discord, a timeout is ambiguous. */
-export async function sendCareDm(sender: Sender, userId: string, payload: NotifyPayload): Promise<CareDeliveryOutcome> {
+export async function sendCareDm(sender: Sender, userId: string, payload: NotifyPayload, maySend?: () => boolean): Promise<CareDeliveryOutcome> {
   try {
-    await sender.dmSend(userId, payload);
+    if (maySend) await sender.dmSend(userId, payload, maySend);
+    else await sender.dmSend(userId, payload);
     return 'delivered';
   } catch (error) {
     // A final HTTP rejection may follow an earlier uncertain POST inside the SDK.
@@ -92,10 +103,11 @@ export function clientSender(client: Client): Sender {
       if (ch && ch.isTextBased() && 'send' in ch) await (ch as { send(p: NotifyPayload): Promise<unknown> }).send(payload);
       else throw new Error('channel not sendable');
     },
-    async dmSend(userId, payload) {
+    async dmSend(userId, payload, maySend) {
       let channel;
       try { channel = await client.users.createDM(userId); }
       catch (cause) { throw new DmSetupError('Could not open the DM channel', { cause }); }
+      if (maySend && !maySend()) return;
       await channel.send(payload);
     },
   };

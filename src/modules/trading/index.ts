@@ -33,6 +33,10 @@ function summarize(side: TradeSide, e: (name: string) => string = (n) => EMOJI_F
   return parts.join(' + ') || 'nothing';
 }
 
+function tradeStillExists(ctx: Ctx, id: number): () => boolean {
+  return () => !!ctx.db.select({ id: schema.trades.id }).from(schema.trades).where(eq(schema.trades.id, id)).get();
+}
+
 function tradeListPayload(ctx: Ctx, userId: string, page: number) {
   const all = listTrades(ctx, userId);
   const { items, page: p, pages } = paginate(all, page);
@@ -90,8 +94,6 @@ export const tradingModule: ModuleManifest = {
           if (sub === 'offer') {
             const target = i.options.getUser('user', true);
             if (target.bot) { await i.reply({ content: 'You cannot trade with a bot.', flags: MessageFlags.Ephemeral }); return; }
-            if (!ctx.db.select({ id: schema.users.discordId }).from(schema.users)
-              .where(eq(schema.users.discordId, target.id)).get()) throw new TradeError('That player needs to open their own park first.');
             const sideFoods = (item: string | null, qty: number | null): Record<string, number> => {
               if (!item && !qty) return {};
               if (!item || !qty) throw new TradeError('Set both the food item and its qty, or neither.');
@@ -127,7 +129,7 @@ export const tradingModule: ModuleManifest = {
             await i.reply(offerPayload);
             // originGuildId is the acting user's guild, so delivery falls back to DM when the counterparty isn't in that guild's notify channel.
             await ctx.notify(target.id, i.guildId,
-              `📨 Trade #${t.id} from **${i.user.displayName}** — they give ${summarize(offer, emojiTag)}, they want ${summarize(request, emojiTag)}. Run \`/trade accept id:${t.id}\`.`);
+              `📨 Trade #${t.id} from **${i.user.displayName}** — they give ${summarize(offer, emojiTag)}, they want ${summarize(request, emojiTag)}. Run \`/trade accept id:${t.id}\`.`, tradeStillExists(ctx, t.id));
           } else if (sub === 'list') {
             await i.reply(tradeListPayload(ctx, i.user.id, 1));
           } else if (sub === 'accept') {
@@ -138,13 +140,13 @@ export const tradingModule: ModuleManifest = {
             const acceptPayload: { embeds: EmbedBuilder[]; files?: AttachmentBuilder[] } = { embeds: [acceptEmbed] };
             attach(acceptEmbed, acceptPayload, 'image', assetImage('banners', 'trading'));
             await i.reply(acceptPayload);
-            await ctx.notify(t.fromUser, i.guildId, `✅ **${i.user.displayName}** accepted your trade #${t.id}!`);
+            await ctx.notify(t.fromUser, i.guildId, `✅ **${i.user.displayName}** accepted your trade #${t.id}!`, tradeStillExists(ctx, t.id));
           } else if (sub === 'decline') {
             const declineId = i.options.getInteger('id', true);
             const declined = ctx.db.select().from(schema.trades).where(eq(schema.trades.id, declineId)).get();
             declineTrade(ctx, i.user.id, declineId);
             await i.reply({ content: '❌ Trade declined.' });
-            if (declined) await ctx.notify(declined.fromUser, i.guildId, `❌ Your trade #${declined.id} was declined.`);
+            if (declined) await ctx.notify(declined.fromUser, i.guildId, `❌ Your trade #${declined.id} was declined.`, tradeStillExists(ctx, declined.id));
           } else {
             cancelTrade(ctx, i.user.id, i.options.getInteger('id', true));
             await i.reply({ content: '🚫 Trade cancelled.' });

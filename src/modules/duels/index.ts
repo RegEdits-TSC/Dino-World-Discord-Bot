@@ -7,7 +7,7 @@ import { clickedIdIsOnMessage } from '../../core/components.js';
 import { getOrCreateUser } from '../park/service.js';
 import { settleEscapes } from '../park/escapes.js';
 import {
-  resolveDuel, requireDuellable, duelSquad, setDuelSquad, eligibleForDuel, duelRecord, notifyDefender, DuelError,
+  resolveDuel, duelCardKey, requireDuellable, duelSquad, setDuelSquad, eligibleForDuel, duelRecord, notifyDefender, DuelError,
   type DuelSquadMember,
 } from './service.js';
 import { duelResultPayload, challengePayload, recordPayload, DUEL_PREFIX } from './embeds.js';
@@ -29,7 +29,7 @@ export const duelsModule: ModuleManifest = {
         .addSubcommand((s) => s.setName('record').setDescription('Duel rating, record and recent opponents')
           .addUserOption((o) => o.setName('player').setDescription('Whose record — defaults to yours'))),
       async execute(ctx, i) {
-        getOrCreateUser(ctx, i.user.id, i.user.displayName);
+        const currentPark = getOrCreateUser(ctx, i.user.id, i.user.displayName);
         const sub = i.options.getSubcommand();
         if (sub === 'squad') {
           const ids = ['dino1', 'dino2', 'dino3']
@@ -117,7 +117,8 @@ export const duelsModule: ModuleManifest = {
             const defender = requireDuellable(ctx, target.id);
             const expiresAtMs = ctx.now() + DUEL_CHALLENGE_TTL_MS;
             await i.reply(challengePayload(
-              i.user.id, target.id, i.user.displayName, defender.displayName || target.id, expiresAtMs));
+              i.user.id, target.id, i.user.displayName, defender.displayName || target.id, expiresAtMs,
+              duelCardKey(currentPark.parkInstance, defender.parkInstance)));
           } catch (e) {
             if (e instanceof DuelError) {
               await i.reply({ content: e.message, flags: MessageFlags.Ephemeral });
@@ -158,7 +159,7 @@ export const duelsModule: ModuleManifest = {
     {
       prefix: DUEL_PREFIX,
       async execute(ctx, i) {
-        const [, action, challengerId, defenderId, expiresRaw] = i.customId.split(':');
+        const [, action, challengerId, defenderId, expiresRaw, cardKey = ''] = i.customId.split(':');
         if (action !== 'accept' && action !== 'decline') { await i.deferUpdate(); return; }
         // The id segment names the CHALLENGED player: only they may answer.
         if (i.user.id !== defenderId) {
@@ -226,7 +227,7 @@ export const duelsModule: ModuleManifest = {
         }
         settleEscapes(ctx, i.user.id);   // the accepting player is the one clicking
         try {
-          const outcome = resolveDuel(ctx, challengerId, defenderId, 'live', expiresAtMs);
+          const outcome = resolveDuel(ctx, challengerId, defenderId, 'live', expiresAtMs, cardKey);
           // i.update replaces the challenge card with its own result, so one challenge
           // never accumulates messages.
           await i.update({ ...duelResultPayload(outcome), attachments: [] });
