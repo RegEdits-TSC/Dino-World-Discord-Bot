@@ -385,6 +385,10 @@ describe('trade notifications', () => {
       const list = fakeCommand({ name: 'trade', sub: 'list', user: 'b', guild: 'g' });
       Object.assign(list.asInteraction(), { reply: async () => { throw failure; } });
       await routeInteraction(ctx, testRegistry, list.asInteraction());
+      const bad = fakeCommand({ name: 'trade', sub: 'accept', user: 'b', guild: 'g', options: { id: 999 } });
+      Object.assign(bad.asInteraction(), { reply: async () => { throw failure; } });
+      await routeInteraction(ctx, testRegistry, bad.asInteraction());
+      expect(error).toHaveBeenCalledWith({ operation: 'trade.accept', stage: 'rejection', status: 403, code: 50007 }, 'interaction handling failed');
       expect(warn).toHaveBeenCalledWith({ status: 403, code: 50007 }, 'notify DM failed');
       expect(error).toHaveBeenCalledWith({ operation: 'trade.list', stage: 'execute', status: 403, code: 50007 }, 'interaction handling failed');
     } finally { warn.mockRestore(); error.mockRestore(); }

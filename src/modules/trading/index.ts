@@ -91,11 +91,12 @@ export const tradingModule: ModuleManifest = {
         .addSubcommand((s) => s.setName('cancel').setDescription('Cancel a trade you sent')
           .addIntegerOption((o) => o.setName('id').setDescription('Trade — type to search').setRequired(true).setAutocomplete(true))),
       async execute(ctx, i) {
-        getOrCreateUser(ctx, i.user.id, i.user.displayName);
-        expireStale(ctx, i.user.id);
         const sub = i.options.getSubcommand();
+        const operation = ['offer', 'accept', 'decline', 'cancel', 'list'].includes(sub) ? `trade.${sub}` : 'trade';
         let committed = false;
         try {
+          getOrCreateUser(ctx, i.user.id, i.user.displayName);
+          expireStale(ctx, i.user.id);
           if (sub === 'offer') {
             const target = i.options.getUser('user', true);
             if (target.bot) { await i.reply({ content: 'You cannot trade with a bot.', flags: MessageFlags.Ephemeral }); return; }
@@ -161,30 +162,17 @@ export const tradingModule: ModuleManifest = {
             await i.reply({ content: '🚫 Trade cancelled.', flags: MessageFlags.Ephemeral });
           }
         } catch (e) {
-          if (e instanceof TradeError) await i.reply({ content: e.message, flags: MessageFlags.Ephemeral });
+          let message: string;
+          if (e instanceof TradeError) message = e.message;
           else if (e instanceof InsufficientFundsError) {
-            // Backstop only: acceptTrade runs verifySide over BOTH sides before its
-            // transaction, and verifySide already refuses a side that cannot cover its own
-            // cash and food with a TradeError. Each side's net is bounded below by what it
-            // gives, which verifySide proved it holds, so neither apply can overdraw.
-            //
-            // shortfallLine is deliberately NOT used here — the one place in this sweep that
-            // skips it. acceptTrade applies to trade.fromUser first, so if this ever did fire
-            // the numbers could describe the SENDER's wallet while the reply is shown to the
-            // recipient, and shortfallLine says "you have", which would then be a false
-            // statement about the reader's own balance. The gap is quoted without claiming
-            // whose it is.
             const what = e.foodId ? FOODS[e.foodId].name : e.wallet;
             const short = (e.needed - e.held).toLocaleString('en-US');
-            await i.reply({
-              content: `Not enough ${what} for that trade — one side is ${short} short.`,
-              flags: MessageFlags.Ephemeral,
-            });
-          }
-          else {
-            const operation = ['offer', 'accept', 'decline', 'cancel', 'list'].includes(sub) ? `trade.${sub}` : 'trade';
+            message = `Not enough ${what} for that trade — one side is ${short} short.`;
+          } else {
             throw new InteractionFailure(operation, committed ? 'confirmation' : 'execute', e);
           }
+          try { await i.reply({ content: message, flags: MessageFlags.Ephemeral }); }
+          catch (error) { throw new InteractionFailure(operation, 'rejection', error); }
         }
       },
       async autocomplete(ctx, i) {
