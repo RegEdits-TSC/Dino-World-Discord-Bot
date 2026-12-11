@@ -107,7 +107,8 @@ describe('one-step food orders', () => {
     const { receiptId } = buyFood(ctx, 'buyer', 'ferns', 2, '100');
     ctx.economy.reverse(receiptId, 10);
     expect(buyFood(ctx, 'buyer', 'ferns', 2, '100')).toMatchObject({ receiptId, replay: true });
-    expect(() => buyFood(ctx, 'buyer', 'fish', 1, '100')).toThrow('already in use');
+    expect(() => buyFood(ctx, 'buyer', 'fish', 2, '100')).toThrow('already in use');
+    expect(() => buyFood(ctx, 'buyer', 'ferns', 1, '100')).toThrow('already in use');
     expect(() => buyFood(ctx, 'new', 'ferns', 2, '100')).toThrow('already in use');
     expect(lastFoodReceipt(ctx, 'new')).toBeNull();
     adminReset(ctx, 'buyer');
