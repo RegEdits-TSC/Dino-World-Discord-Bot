@@ -19,6 +19,16 @@ const seed = (ctx: ReturnType<typeof makeCtx>) =>
   ctx.db.insert(schema.users).values({ discordId: 'u1', lastCollectAt: 0, createdAt: 0 }).run();
 
 describe('alert record', () => {
+  it('suppresses a heads-up within tolerance of the most recent last call', () => {
+    const ctx = makeCtx(); seed(ctx);
+    const instant = 80_000_000;
+    const shift = 90 * 60_000;
+    recordSent(ctx, 'u1', 'escape', 7, 'heads_up', instant);
+    recordSent(ctx, 'u1', 'escape', 7, 'last_call', instant + shift);
+    expect(alreadySent(ctx, 'u1', 'escape', 7, 'heads_up', instant + 2 * shift)).toBe(true);
+    expect(alreadySent(ctx, 'u1', 'escape', 7, 'heads_up', instant + 3 * shift)).toBe(false);
+  });
+
   it('keeps a higher tier authoritative if the earlier DM setup fails late', () => {
     const ctx = makeCtx(); seed(ctx);
     const headsUp = { kind: 'escape' as const, refId: 7, tier: 'heads_up', firedForMs: 80_000_000 };
