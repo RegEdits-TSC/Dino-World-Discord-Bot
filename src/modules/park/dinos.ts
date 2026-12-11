@@ -73,19 +73,19 @@ function ownedPaddock(ctx: Ctx, userId: string, lotId: number): Lot {
 }
 
 export function assignDino(ctx: Ctx, userId: string, dinoId: number, lotId: number, opts: { allowMismatch?: boolean } = {}): void {
-  const dino = ctx.db.select().from(schema.dinos)
-    .where(and(eq(schema.dinos.id, dinoId), eq(schema.dinos.userId, userId))).get();
-  if (!dino) throw new AssignError('You do not own that dino.');
-  if (dino.escapedAt !== null) throw new AssignError(DINO_ESCAPED);
-  const lot = ownedPaddock(ctx, userId, lotId);
-  const occupants = ctx.db.select().from(schema.dinos)
-    .where(and(eq(schema.dinos.userId, userId), eq(schema.dinos.lotId, lotId), ne(schema.dinos.id, dinoId))).all().length;
-  if (occupants >= paddockCapacity(lot.level)) throw new AssignError(PADDOCK_FULL);
-  const species = getSpecies(dino.speciesId);
-  const paddock = PADDOCKS[lot.kind];
-  if (!opts.allowMismatch && paddock.diet !== species.diet)
-    throw new DietMismatchError(species.name, species.diet, paddock.name);
   withIncomeChange(ctx, [userId], () => {
+    const dino = ctx.db.select().from(schema.dinos)
+      .where(and(eq(schema.dinos.id, dinoId), eq(schema.dinos.userId, userId))).get();
+    if (!dino) throw new AssignError('You do not own that dino.');
+    if (dino.escapedAt !== null) throw new AssignError(DINO_ESCAPED);
+    const lot = ownedPaddock(ctx, userId, lotId);
+    const occupants = ctx.db.select().from(schema.dinos)
+      .where(and(eq(schema.dinos.userId, userId), eq(schema.dinos.lotId, lotId), ne(schema.dinos.id, dinoId))).all().length;
+    if (occupants >= paddockCapacity(lot.level)) throw new AssignError(PADDOCK_FULL);
+    const species = getSpecies(dino.speciesId);
+    const paddock = PADDOCKS[lot.kind];
+    if (!opts.allowMismatch && paddock.diet !== species.diet)
+      throw new DietMismatchError(species.name, species.diet, paddock.name);
     ctx.db.update(schema.dinos).set({ lotId }).where(eq(schema.dinos.id, dinoId)).run();
     recomputeRating(ctx, userId);
   });
@@ -120,25 +120,25 @@ export function eligiblePaddocks(ctx: Ctx, userId: string, dinoId: number): Lot[
 }
 
 export function unassignDino(ctx: Ctx, userId: string, dinoId: number): void {
-  const dino = ctx.db.select().from(schema.dinos)
-    .where(and(eq(schema.dinos.id, dinoId), eq(schema.dinos.userId, userId))).get();
-  if (!dino) throw new AssignError('You do not own that dino.');
   withIncomeChange(ctx, [userId], () => {
+    const dino = ctx.db.select().from(schema.dinos)
+      .where(and(eq(schema.dinos.id, dinoId), eq(schema.dinos.userId, userId))).get();
+    if (!dino) throw new AssignError('You do not own that dino.');
     ctx.db.update(schema.dinos).set({ lotId: null }).where(eq(schema.dinos.id, dinoId)).run();
     recomputeRating(ctx, userId);
   });
 }
 
 export function decorateLot(ctx: Ctx, userId: string, lotId: number, decorKind: string): void {
-  const lot = ownedPaddock(ctx, userId, lotId);
-  const def = DECOR[decorKind];
-  if (!def) throw new AssignError('Unknown decoration.');
   withIncomeChange(ctx, [userId], () => {
+    const lot = ownedPaddock(ctx, userId, lotId);
+    const def = DECOR[decorKind];
+    if (!def) throw new AssignError('Unknown decoration.');
     ctx.economy.apply(userId, { cash: -def.cost }, `decorate:${decorKind}`, ctx.now());
     ctx.db.update(schema.lots).set({ decor: [...lot.decor, decorKind] })
       .where(eq(schema.lots.id, lotId)).run();
+    recomputeRating(ctx, userId);
   });
-  recomputeRating(ctx, userId);
 }
 
 export const MAX_NICKNAME = 32;

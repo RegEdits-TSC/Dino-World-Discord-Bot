@@ -104,57 +104,58 @@ function moveItems(ctx: Ctx, side: TradeSide, toUser: string): void {
 }
 
 export function acceptTrade(ctx: Ctx, userId: string, tradeId: number): Trade {
-  const trade = ctx.db.select().from(schema.trades).where(eq(schema.trades.id, tradeId)).get();
-  if (!trade) throw new TradeError('No such trade.');
-  if (trade.status !== 'pending') throw new TradeError('That trade is no longer open.');
-  if (trade.toUser !== userId) throw new TradeError('Only the recipient can accept this trade.');
-  if (trade.createdAt + TRADE_EXPIRY_MS <= ctx.now()) throw new TradeError('That trade has expired.');
-  // Re-verify against current state (reads, outside the transaction — a failed verify leaves the trade
-  // pending with the offer's items still locked, so the sender can still /trade cancel).
-  // The offer's items are locked BY THIS trade → waive that one lock and nothing else, so a second
-  // pending trade or an unclaimed breeding still blocks the transfer. The request side is verified
-  // with no waiver at all.
-  verifySide(ctx, trade.fromUser, trade.offer, { forTradeId: trade.id });
-  verifySide(ctx, trade.toUser, trade.request);
-  if (liveRating(ctx, trade.fromUser) < TRADE_MIN_RATING || liveRating(ctx, trade.toUser) < TRADE_MIN_RATING)
-    throw new TradeError('Both players must be at 4★ to complete the trade.');
-  // An empty-for-empty trade is legal at creation (no minimum content is enforced), so
-  // credit trades_completed only when something real actually moves — otherwise two
-  // players could farm the daily quest with no-op trades.
-  const moves = sideItemCount(trade.offer) + sideItemCount(trade.request)
-    + trade.offer.cash + trade.request.cash > 0;
-  const owners = trade.offer.dinoIds.length || trade.request.dinoIds.length ? [trade.fromUser, trade.toUser] : [];
-  const done = withIncomeChange(ctx, owners, () => {
-    moveItems(ctx, trade.offer, trade.toUser);      // offer → recipient
-    moveItems(ctx, trade.request, trade.fromUser);  // request → sender
-    // cash/food net: sender pays offer.*, receives request.*; recipient the inverse (sums to zero → no money created)
-    const foodNet = (get: TradeSide, give: TradeSide): Partial<Record<FoodId, number>> => {
-      const out: Record<string, number> = {};
-      for (const [id, q] of Object.entries(get.foods)) out[id] = (out[id] ?? 0) + q;
-      for (const [id, q] of Object.entries(give.foods)) out[id] = (out[id] ?? 0) - q;
-      for (const id of Object.keys(out)) if (out[id] === 0) delete out[id];
-      return out;
-    };
-    ctx.economy.apply(trade.fromUser, { cash: trade.request.cash - trade.offer.cash, foods: foodNet(trade.request, trade.offer) }, `trade:${trade.id}`, ctx.now());
-    ctx.economy.apply(trade.toUser, { cash: trade.offer.cash - trade.request.cash, foods: foodNet(trade.offer, trade.request) }, `trade:${trade.id}`, ctx.now());
-    if (moves) {
-      track(ctx, trade.fromUser, 'trades_completed', 1);
-      track(ctx, trade.toUser, 'trades_completed', 1);
-      // trade.fromUser is not the dispatching user (trade.toUser is, by calling
-      // acceptTrade), so no postDispatch hook will run for them off this interaction —
-      // their season points just moved with nothing to stamp the capstone badge. Without
-      // this, a sender who crosses the capstone on this trade alone and never dispatches
-      // again before the season rolls loses the badge permanently: points are never
-      // derived for a past season. A write context, so stamping another player's row here
-      // does not bend the read-path rule stampSeasonBadge's own comment documents.
-      stampSeasonBadge(ctx, trade.fromUser);
-    }
-    return ctx.db.update(schema.trades).set({ status: 'accepted', resolvedAt: ctx.now() })
-      .where(eq(schema.trades.id, tradeId)).returning().get();
-  });
-  recomputeRating(ctx, trade.fromUser);
-  recomputeRating(ctx, trade.toUser);
-  return done;
+  return ctx.db.transaction(() => {
+    const trade = ctx.db.select().from(schema.trades).where(eq(schema.trades.id, tradeId)).get();
+    if (!trade) throw new TradeError('No such trade.');
+    if (trade.status !== 'pending') throw new TradeError('That trade is no longer open.');
+    if (trade.toUser !== userId) throw new TradeError('Only the recipient can accept this trade.');
+    if (trade.createdAt + TRADE_EXPIRY_MS <= ctx.now()) throw new TradeError('That trade has expired.');
+    // Validate inside the same writer transaction as ownership transfer.
+    // The offer's items are locked BY THIS trade → waive that one lock and nothing else, so a second
+    // pending trade or an unclaimed breeding still blocks the transfer. The request side is verified
+    // with no waiver at all.
+    verifySide(ctx, trade.fromUser, trade.offer, { forTradeId: trade.id });
+    verifySide(ctx, trade.toUser, trade.request);
+    if (liveRating(ctx, trade.fromUser) < TRADE_MIN_RATING || liveRating(ctx, trade.toUser) < TRADE_MIN_RATING)
+      throw new TradeError('Both players must be at 4★ to complete the trade.');
+    // An empty-for-empty trade is legal at creation (no minimum content is enforced), so
+    // credit trades_completed only when something real actually moves — otherwise two
+    // players could farm the daily quest with no-op trades.
+    const moves = sideItemCount(trade.offer) + sideItemCount(trade.request)
+      + trade.offer.cash + trade.request.cash > 0;
+    const owners = trade.offer.dinoIds.length || trade.request.dinoIds.length ? [trade.fromUser, trade.toUser] : [];
+    const done = withIncomeChange(ctx, owners, () => {
+      moveItems(ctx, trade.offer, trade.toUser);      // offer → recipient
+      moveItems(ctx, trade.request, trade.fromUser);  // request → sender
+      // cash/food net: sender pays offer.*, receives request.*; recipient the inverse (sums to zero → no money created)
+      const foodNet = (get: TradeSide, give: TradeSide): Partial<Record<FoodId, number>> => {
+        const out: Record<string, number> = {};
+        for (const [id, q] of Object.entries(get.foods)) out[id] = (out[id] ?? 0) + q;
+        for (const [id, q] of Object.entries(give.foods)) out[id] = (out[id] ?? 0) - q;
+        for (const id of Object.keys(out)) if (out[id] === 0) delete out[id];
+        return out;
+      };
+      ctx.economy.apply(trade.fromUser, { cash: trade.request.cash - trade.offer.cash, foods: foodNet(trade.request, trade.offer) }, `trade:${trade.id}`, ctx.now());
+      ctx.economy.apply(trade.toUser, { cash: trade.offer.cash - trade.request.cash, foods: foodNet(trade.offer, trade.request) }, `trade:${trade.id}`, ctx.now());
+      if (moves) {
+        track(ctx, trade.fromUser, 'trades_completed', 1);
+        track(ctx, trade.toUser, 'trades_completed', 1);
+        // trade.fromUser is not the dispatching user (trade.toUser is, by calling
+        // acceptTrade), so no postDispatch hook will run for them off this interaction —
+        // their season points just moved with nothing to stamp the capstone badge. Without
+        // this, a sender who crosses the capstone on this trade alone and never dispatches
+        // again before the season rolls loses the badge permanently: points are never
+        // derived for a past season. A write context, so stamping another player's row here
+        // does not bend the read-path rule stampSeasonBadge's own comment documents.
+        stampSeasonBadge(ctx, trade.fromUser);
+      }
+      return ctx.db.update(schema.trades).set({ status: 'accepted', resolvedAt: ctx.now() })
+        .where(eq(schema.trades.id, tradeId)).returning().get();
+    });
+    recomputeRating(ctx, trade.fromUser);
+    recomputeRating(ctx, trade.toUser);
+    return done;
+  }, { behavior: 'immediate' });
 }
 
 // Closing the trade IS the unlock: locksFor only counts pending, unexpired rows.
