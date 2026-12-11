@@ -83,7 +83,6 @@ function readPage(ctx: Ctx, p: Preview, page: number) {
 interface Preview extends Counts {
   pages: PageRef[];
   cleanup?: ReturnType<typeof setTimeout>;
-  edit?: Promise<void>;
   token: string;
   target: string;
   name: string;
@@ -129,11 +128,27 @@ export function previewFastForward(ctx: Ctx, target: string, name: string, hours
     const rows = readPage(ctx, preview, 0);
     if (!rows) throw new AdminError('Could not read the preview. Open it again.');
     clearTimeout(previews.get(ctx.db)?.cleanup);
-    preview.cleanup = setTimeout(() => { preview.pages = []; }, 5 * 60_000);
+    preview.cleanup = setTimeout(() => {
+      preview.pages = [];
+      preview.result ??= 'Preview expired. Run /admin fast-forward again.';
+    }, 5 * 60_000);
     preview.cleanup.unref();
     previews.set(ctx.db, preview);
     return pagePayload(preview, rows, 0);
   });
+}
+
+// Key by message so replacing a preview cannot let a delayed page edit reopen its controls.
+const messageEdits = new Map<string, Promise<void>>();
+async function editPreview(i: ButtonInteraction, render: () => ReturnType<typeof closed> | ReturnType<typeof pagePayload>) {
+  const id = i.message.id;
+  const queued = (messageEdits.get(id) ?? Promise.resolve()).then(async () => {
+    try { await i.editReply(render()); }
+    catch { logger.warn('Could not update the private admin fast-forward preview'); }
+  });
+  messageEdits.set(id, queued);
+  try { await queued; }
+  finally { if (messageEdits.get(id) === queued) messageEdits.delete(id); }
 }
 
 export async function fastForwardButton(ctx: Ctx, i: ButtonInteraction) {
@@ -143,7 +158,7 @@ export async function fastForwardButton(ctx: Ctx, i: ButtonInteraction) {
   const [, , token, action] = i.customId.split(':');
   const p = previews.get(ctx.db);
   if (!p || p.token !== token) {
-    await i.editReply(closed('This preview is closed. Check the park before requesting a new preview.'));
+    await editPreview(i, () => closed('This preview is closed. Check the park before requesting a new preview.'));
     return;
   }
   if (!p.result && ctx.now() >= p.expiresAt) p.result = 'Preview expired. Run /admin fast-forward again.';
@@ -176,14 +191,6 @@ export async function fastForwardButton(ctx: Ctx, i: ButtonInteraction) {
     p.pages = [];
     clearTimeout(p.cleanup);
   }
-  // A slow page edit must finish before a later confirmation removes the controls.
-  const queued = (p.edit ?? Promise.resolve()).then(async () => {
-    try {
-      await i.editReply(p.result ? closed(p.result) : page!);
-    } catch {
-      logger.warn('Could not update the private admin fast-forward preview');
-    }
-  });
-  p.edit = queued;
-  await queued;
+  const visiblePage = page;
+  await editPreview(i, () => p.result ? closed(p.result) : visiblePage!);
 }
