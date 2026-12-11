@@ -110,6 +110,31 @@ describe('24-hour reminder window', () => {
     }
   });
 
+  it('sends once if an egg and its timer are postponed during DM setup', async () => {
+    const ctx = park();
+    const { egg } = readyActivities(ctx, 10);
+    const client = new Client({ intents: [] });
+    const send = vi.fn();
+    const dm = { client, send } as never;
+    vi.spyOn(client.users, 'createDM').mockImplementationOnce(async () => {
+      ctx.db.update(schema.eggs).set({ hatchesAt: 21 }).run();
+      ctx.db.update(schema.timers).set({ firesAt: 21 }).run();
+      ctx.setNow(22);
+      return dm;
+    }).mockResolvedValue(dm);
+    ctx.scheduler.register('egg_hatch', eggHatchHandler(clientSender(client), ctx));
+    ctx.scheduler.enqueue({ kind: 'egg_hatch', userId: 'u1', refId: egg.id, originGuildId: null, firesAt: 10 });
+    try {
+      await ctx.scheduler.tick(20);
+      expect(send).not.toHaveBeenCalled();
+      await ctx.scheduler.tick(22);
+      await ctx.scheduler.tick(23);
+      expect(send).toHaveBeenCalledOnce();
+    } finally {
+      await client.destroy();
+    }
+  });
+
   it.each(['channel', 'dm', 'fallback'] as const)('rechecks expiry after %s destination setup', async (route) => {
     const ctx = park();
     const { egg } = readyActivities(ctx, 10);

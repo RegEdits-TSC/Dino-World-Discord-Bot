@@ -191,8 +191,11 @@ export function clientSender(client: Client): Sender {
   };
 }
 
-function inReminderWindow(readyAt: number | null | undefined, now: number): boolean {
-  return readyAt != null && now >= readyAt && now - readyAt <= DAY_MS;
+function inReminderWindow(readyAt: number | null | undefined, now: number, originalReadyAt?: number): boolean {
+  // A postponed activity belongs to a later dispatch even if its new deadline
+  // passes during Discord setup. An admin fast-forward may move it earlier.
+  return readyAt != null && (originalReadyAt === undefined || readyAt <= originalReadyAt)
+    && now >= readyAt && now - readyAt <= DAY_MS;
 }
 
 export function eggHatchHandler(sender: Sender, ctx: Ctx) {
@@ -202,7 +205,8 @@ export function eggHatchHandler(sender: Sender, ctx: Ctx) {
         eq(schema.eggs.id, t.refId), eq(schema.eggs.userId, t.userId), isNotNull(schema.eggs.incubationStartedAt),
       )).get();
       const egg = find();
-      if (!egg || !inReminderWindow(egg.hatchesAt, ctx.now())) return;
+      if (!egg || egg.hatchesAt === null || !inReminderWindow(egg.hatchesAt, ctx.now())) return;
+      const readyAt = egg.hatchesAt;
       const embed = new EmbedBuilder().setColor(0xf1c40f)
         .setTitle('🥚 Egg ready')
         .setDescription(`Your ${egg.rarity} egg is ready to hatch! Use \`/hatch egg:${egg.id}\`.`);
@@ -212,7 +216,7 @@ export function eggHatchHandler(sender: Sender, ctx: Ctx) {
         new ButtonBuilder().setCustomId(`hatch:crack:${egg.id}`)
           .setLabel('🥚 Hatch').setStyle(ButtonStyle.Primary))];
       await deliverNotification(sender, ctx, t.userId, t.originGuildId, payload,
-        () => inReminderWindow(find()?.hatchesAt, ctx.now()));
+        () => inReminderWindow(find()?.hatchesAt, ctx.now(), readyAt));
     } catch (e) { logger.warn({ err: e }, 'notify handler failed'); }
   };
 }
@@ -235,7 +239,7 @@ export function breedingReadyHandler(sender: Sender, ctx: Ctx) {
         new ButtonBuilder().setCustomId(`breed:claim:${b.id}`)
           .setLabel('🧬 Claim').setStyle(ButtonStyle.Primary))];
       await deliverNotification(sender, ctx, t.userId, t.originGuildId, payload,
-        () => inReminderWindow(find()?.readyAt, ctx.now()));
+        () => inReminderWindow(find()?.readyAt, ctx.now(), b.readyAt));
     } catch (e) { logger.warn({ err: e }, 'notify handler failed'); }
   };
 }
@@ -259,7 +263,7 @@ export function expeditionReturnHandler(sender: Sender, ctx: Ctx) {
         new ButtonBuilder().setCustomId(`exp:claim:${t.userId}`)
           .setLabel('🧭 Claim').setStyle(ButtonStyle.Primary))];
       await deliverNotification(sender, ctx, t.userId, t.originGuildId, payload,
-        () => inReminderWindow(find()?.returnsAt, ctx.now()));
+        () => inReminderWindow(find()?.returnsAt, ctx.now(), exp.returnsAt));
     } catch (e) { logger.warn({ err: e }, 'notify handler failed'); }
   };
 }
