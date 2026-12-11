@@ -1,6 +1,7 @@
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, vi } from 'vitest';
 import { SlashCommandBuilder, MessageFlags } from 'discord.js';
 import type { Interaction } from 'discord.js';
+import { logger } from '../src/core/logger.js';
 import { routeInteraction } from '../src/core/router.js';
 import { ModuleRegistry } from '../src/core/modules.js';
 import type { ComponentDef } from '../src/core/modules.js';
@@ -26,6 +27,20 @@ import { guestsPayload } from '../src/modules/guests/embeds.js';
 import { leaderboardsModule } from '../src/modules/leaderboards/index.js';
 
 describe('routeInteraction', () => {
+  it('records the registered operation when ordinary command errors have no numeric codes', async () => {
+    const ctx = makeCtx();
+    const log = vi.spyOn(logger, 'error');
+    try {
+      const registry = new ModuleRegistry([{ name: 'm', components: [], commands: ['one', 'two'].map(name => ({
+        data: new SlashCommandBuilder().setName(name).setDescription('fixture'),
+        execute: async () => { throw Object.assign(new Error('private message'), { requestBody: { content: 'private content' } }); },
+      })) }], { m: true });
+      for (const name of ['one', 'two']) {
+        await routeInteraction(ctx, registry, fakeCommand({ name, user: 'private-user' }).asInteraction());
+        expect(log).toHaveBeenLastCalledWith({ operation: name, stage: 'dispatch' }, 'interaction handling failed');
+      }
+    } finally { log.mockRestore(); ctx.db.$client.close(); }
+  });
   it('dispatches a command to the owning module and upserts user_guilds', async () => {
     const ctx = makeCtx();
     ctx.db.insert(schema.users).values({ discordId: 'u1', lastCollectAt: 0, createdAt: 0 }).run();
