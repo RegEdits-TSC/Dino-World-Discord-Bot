@@ -135,7 +135,8 @@ export async function routeInteraction(
           // signal a legitimate flow was rejected in a shape nobody anticipated. Two
           // benign shapes are expected: pager double-clicks and a late battle:skip.
           logger.warn(
-            { customId: b.customId, userId: b.user.id, messageId: b.message?.id },
+            b.customId.startsWith('trade:') ? { operation: 'trade.list', stage: 'stale-control' }
+              : { customId: b.customId, userId: b.user.id, messageId: b.message?.id },
             'component id not present on its message',
           );
           // deferUpdate, never a bare return: a bare return paints "This interaction

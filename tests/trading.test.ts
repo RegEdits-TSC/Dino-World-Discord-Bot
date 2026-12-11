@@ -389,6 +389,9 @@ describe('trade notifications', () => {
       Object.assign(bad.asInteraction(), { reply: async () => { throw failure; } });
       await routeInteraction(ctx, testRegistry, bad.asInteraction());
       expect(error).toHaveBeenCalledWith({ operation: 'trade.accept', stage: 'rejection', status: 403, code: 50007 }, 'interaction handling failed');
+      const stale = fakeButton({ customId: 'trade:list:private-owner:2', user: 'visitor', componentIds: [] });
+      await routeInteraction(ctx, testRegistry, stale.asInteraction());
+      expect(warn).toHaveBeenCalledWith({ operation: 'trade.list', stage: 'stale-control' }, 'component id not present on its message');
       expect(warn).toHaveBeenCalledWith({ status: 403, code: 50007 }, 'notify DM failed');
       expect(error).toHaveBeenCalledWith({ operation: 'trade.list', stage: 'execute', status: 403, code: 50007 }, 'interaction handling failed');
     } finally { warn.mockRestore(); error.mockRestore(); }
