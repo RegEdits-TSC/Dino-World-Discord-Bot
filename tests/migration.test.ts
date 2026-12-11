@@ -738,6 +738,7 @@ describe('0018 read indexes via the real drizzle migrator (production path)', ()
     sqlite.prepare(`INSERT INTO dinos (user_id, species_id, hunger, last_fed_at_ms, hatched_at_ms)
                     VALUES ('u1', 'triceratops', 100, 0, 0)`).run();
     sqlite.prepare(`INSERT INTO tx_log (user_id, reason, created_at_ms) VALUES ('u1', 'old-shop-charge', 1)`).run();
+    sqlite.prepare(`INSERT INTO user_guilds (user_id, guild_id, last_seen_at_ms) VALUES ('u1', 'old-guild', 0)`).run();
     // One handled and one live timer: the partial index must contain only the live one.
     sqlite.prepare(`INSERT INTO timers (kind, user_id, ref_id, fires_at_ms, handled_at_ms)
                     VALUES ('alert_sweep', '0', 0, 10, 5)`).run();
@@ -780,6 +781,9 @@ describe('0018 read indexes via the real drizzle migrator (production path)', ()
 
       expect(sqlite.prepare(`SELECT reason, purchase_message_id, purchased_egg_id FROM tx_log WHERE user_id = 'u1'`).all())
         .toEqual([{ reason: 'old-shop-charge', purchase_message_id: null, purchased_egg_id: null }]);
+
+      expect(sqlite.prepare(`SELECT * FROM leaderboard_members`).all()).toEqual([]);
+      expect(sqlite.prepare(`SELECT user_id FROM user_guilds WHERE guild_id = 'old-guild'`).get()).toEqual({ user_id: 'u1' });
 
       // timers_due is PARTIAL, and that is the whole point: nothing prunes handled timers, so an
       // index over every row would grow without bound while only the unhandled rows are ever read.
