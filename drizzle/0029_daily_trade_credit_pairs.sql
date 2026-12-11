@@ -7,13 +7,12 @@ CREATE TABLE `trade_credit_pairs` (
 	FOREIGN KEY (`second_user`) REFERENCES `users`(`discord_id`) ON UPDATE no action ON DELETE cascade
 );
 --> statement-breakpoint
--- Existing credits remain untouched. An accepted deal that moved assets today
--- consumes the pair's allowance for the rest of this UTC day.
+-- Reconstruct both retained days of allowances from settlements, without changing rewards.
 INSERT INTO trade_credit_pairs(day, first_user, second_user)
-SELECT DISTINCT unixepoch() / 86400, min(t.from_user, t.to_user), max(t.from_user, t.to_user)
+SELECT DISTINCT t.resolved_at_ms / 86400000, min(t.from_user, t.to_user), max(t.from_user, t.to_user)
 FROM trades AS t
 WHERE t.status = 'accepted'
-  AND t.resolved_at_ms >= (unixepoch() / 86400) * 86400000
+  AND t.resolved_at_ms >= (unixepoch() / 86400 - 1) * 86400000
   AND t.resolved_at_ms < (unixepoch() / 86400 + 1) * 86400000
   AND (
     json_array_length(t.offer, '$.dinoIds') + json_array_length(t.request, '$.dinoIds')

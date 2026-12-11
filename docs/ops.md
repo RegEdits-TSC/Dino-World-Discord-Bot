@@ -600,7 +600,7 @@ To re-check all of this, run the assertion script in the final task of
 
 ## Daily trade credit cutover
 
-Stop old writers before applying migration 0029. It records qualifying pairs from the current UTC day's surviving accepted trades and preserves all earned rewards. If a pre-upgrade park reset removed a current-day trade, that pair's earlier transfer cannot be reconstructed from the trade table. For a populated game with incomplete history, pause trades across a UTC day boundary and run the migration before opening trading for the new day. A fresh game starts with no pair marks. Progress resets after upgrade preserve the daily allowance. Qualifying acceptances prune marks older than yesterday.
+Stop old writers before applying migration 0029. It records qualifying pairs from the current and previous UTC days’ surviving accepted trades and preserves all earned rewards. If a pre-upgrade park reset removed a current-day trade, that pair's earlier transfer cannot be reconstructed from the trade table. For a populated game with incomplete history, pause trades across a UTC day boundary and run the migration before opening trading for the new day. A fresh game starts with no pair marks. Progress resets after upgrade preserve the daily allowance. Qualifying acceptances prune marks older than yesterday.
 
 ## Daily world news after an upgrade or restore
 

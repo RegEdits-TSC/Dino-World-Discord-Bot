@@ -20,7 +20,7 @@ function execFile(db: InstanceType<typeof Database>, file: string): void {
 }
 
 describe('0029 UTC trade credit cutover', () => {
-  it('carries over only pairs whose accepted deals moved assets today and preserves earned stats', () => {
+  it('carries over only real movements on both retained UTC days and preserves earned stats', () => {
     const db = new Database(':memory:');
     try {
       for (const file of sqlFiles.filter(f => f < '0029')) execFile(db, file);
@@ -37,11 +37,12 @@ describe('0029 UTC trade credit cutover', () => {
       add.run('c', side(1, { fish: 3 }), side(1, { ferns: 3 }), 'accepted', midnight, midnight);
       add.run('d', side(2, { fish: 1 }), side(2, { fish: 1 }), 'accepted', midnight, midnight);
       add.run('e', side(3), side(0), 'accepted', midnight - 2, midnight - 1);
+      add.run('f', side(3), side(0), 'accepted', midnight - 86_400_002, midnight - 86_400_001);
       add.run('f', side(3), side(0), 'declined', midnight, midnight);
       add.run('g', side(0), side(0, {}, [1]), 'accepted', midnight, midnight);
       execFile(db, '0029_daily_trade_credit_pairs.sql');
       expect(db.prepare('SELECT day,first_user,second_user FROM trade_credit_pairs ORDER BY first_user,second_user').all())
-        .toEqual([{ day, first_user: 'a', second_user: 'b' }, { day, first_user: 'b', second_user: 'c' }, { day, first_user: 'b', second_user: 'g' }]);
+        .toEqual([{ day, first_user: 'a', second_user: 'b' }, { day, first_user: 'b', second_user: 'c' }, { day: day - 1, first_user: 'b', second_user: 'e' }, { day, first_user: 'b', second_user: 'g' }]);
       expect(db.prepare("SELECT value FROM user_stats WHERE user_id='b'").pluck().get()).toBe(11);
     } finally { db.close(); }
   });
