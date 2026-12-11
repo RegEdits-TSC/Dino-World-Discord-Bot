@@ -43,7 +43,7 @@ export function getOrCreateUser(ctx: Ctx, userId: string, displayName: string): 
   const existing = ctx.db.select().from(schema.users)
     .where(eq(schema.users.discordId, userId)).get();
   if (existing) {
-    ctx.onParkAvailable?.(userId);
+    ctx.preparePlayerProgress?.(ctx, userId);
     return existing;
   }
   return ctx.db.transaction(() => {
@@ -53,7 +53,7 @@ export function getOrCreateUser(ctx: Ctx, userId: string, displayName: string): 
     for (const [foodId, qty] of Object.entries(STARTER_FOOD)) {
       ctx.db.insert(schema.foodInventory).values({ userId, foodId, qty }).run();
     }
-    ctx.onParkAvailable?.(userId);
+    ctx.preparePlayerProgress?.(ctx, userId);
     return u;
   });
 }

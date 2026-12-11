@@ -140,6 +140,48 @@ describe('dailyRouterHooks', () => {
     }
   });
 
+  it.each([['park', 'view', 'user'], ['duel', 'record', 'player']])('keeps a first %s spectator lookup passive', async (name, sub, option) => {
+    const ctx = makeCtx();
+    const visit = fakeCommand({ name, sub, user: 'viewer', options: { [option]: 'missing' } });
+    await routeInteraction(ctx, testRegistry, visit.asInteraction(), dailyRouterHooks);
+    expect(ctx.db.select().from(schema.users).all()).toHaveLength(0);
+    expect(ctx.db.select().from(schema.dailyQuests).all()).toHaveLength(0);
+    expect(ctx.db.select().from(schema.seasonProgress).all()).toHaveLength(0);
+  });
+
+  it('establishes the new period before a delayed first progress write', async () => {
+    const boundary = 30 * 86_400_000;
+    const ctx = makeCtx({ nowMs: boundary - 1 });
+    const delayed: CommandDef = {
+      data: sc('delayed'),
+      async execute(c, i) {
+        getOrCreateUser(c, i.user.id, i.user.displayName);
+        ctx.setNow(boundary);
+        track(c, i.user.id, 'shop_purchases', 1);
+        await i.reply('ok');
+      },
+    };
+    await routeInteraction(ctx, regWith([delayed]), fakeCommand({ name: 'delayed', user: 'new' }).asInteraction(), dailyRouterHooks);
+    expect(seasonPoints(ctx, 'new')).toBe(1);
+    const rows = ctx.db.select().from(schema.seasonProgress).all();
+    expect(rows.map(r => r.seasonIndex).sort()).toEqual([0, 1]);
+    expect(rows.every(r => r.baselines.shop_purchases === 0)).toBe(true);
+  });
+
+  it('protects the first order in a pre-existing park if its season write fails', async () => {
+    const ctx = makeCtx();
+    const user = getOrCreateUser(ctx, 'buyer', 'Buyer');
+    const run = () => routeInteraction(ctx, testRegistry, fakeCommand({ name: 'shop', sub: 'food', user: 'buyer',
+      options: { item: 'ferns', units: 2 } }).asInteraction(), dailyRouterHooks);
+    ctx.db.$client.exec("CREATE TRIGGER fail_season BEFORE INSERT ON season_progress BEGIN SELECT RAISE(ABORT, 'fixture'); END");
+    await run();
+    expect(ctx.db.select().from(schema.users).get()?.cash).toBe(user.cash);
+    expect(ctx.db.select().from(schema.userStats).all()).toHaveLength(0);
+    ctx.db.$client.exec('DROP TRIGGER fail_season');
+    await run();
+    expect(seasonPoints(ctx, 'buyer')).toBe(1);
+  });
+
   it('rolls back a new park if its opening quest baseline cannot be recorded', async () => {
     const ctx = makeCtx();
     const run = () => routeInteraction(ctx, regWith([newUserCmd]),
