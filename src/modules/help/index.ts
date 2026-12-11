@@ -1,4 +1,5 @@
 import { SlashCommandBuilder, EmbedBuilder, type AttachmentBuilder } from 'discord.js';
+import type { Ctx } from '../../core/context.js';
 import type { ModuleManifest } from '../../core/modules.js';
 import { assetImage, attach } from '../../core/images.js';
 import { renderPark } from '../../core/render/client.js';
@@ -10,17 +11,23 @@ import { SPLICE_SHARD_COST } from '../../data/breeding.js';
 // AttachmentBuilder per call and this map is module-level.
 interface HelpTopic { title: string; body: string; art?: { kind: 'eggs' | 'sites' | 'banners'; name: string } }
 
+function gettingStarted(modules: Ctx['config']['modules']): string {
+  const steps: string[] = [];
+  if (modules.expeditions) {
+    const start = modules.hub ? 'Open `/hub` and preview Coastal Dig' : 'Choose Coastal Dig in `/expedition start`';
+    steps.push(`**On your first visit** — ${start}. Check the fee before sending your crew. The base trip takes 15 minutes. World events can change the fee and return time.`);
+    steps.push('**When the crew returns** — Collect the egg with `/expedition claim`.');
+  }
+  if (modules.hatchery) steps.push('Use `/eggs` to choose an egg to incubate. It has its own hatch timer. Come back when it is ready.');
+  if (modules.park) steps.push('**After the hatch** — Check the dinosaur’s diet. Save for a Herbivore Paddock or Carnivore Paddock to match it, then use `/dino assign` to start earning park income.'
+    + (modules.battles ? ' Wins in `/battle fight` can help pay for the paddock.' : ''));
+  if (modules.care) steps.push('Use `/feed all` to care for your dinosaurs.');
+  if (modules.hub) steps.push('Open `/hub` to see what is ready next.');
+  return steps.join('\n') || 'Open the Discord command picker to see which Dino World activities are available here.';
+}
+
 export const HELP_TOPICS: Record<string, HelpTopic> = {
-  'getting-started': { title: '🦕 Getting started', art: { kind: 'banners', name: 'help' }, body: [
-    'Your first 10 minutes:',
-    '1. `/park view` — see your park and the Collect button.',
-    '2. `/expedition start site:coastal_dig` — send a dig crew (15 min).',
-    '3. `/expedition claim` when it returns — you get an egg + cash + food.',
-    '4. `/incubate egg:<id>`, then `/hatch egg:<id>` when ready.',
-    '5. `/build kind:herbivore_paddock`, then `/dino assign` — unassigned dinos earn nothing.',
-    '6. `/feed all` regularly — hungry dinos get uncomfortable and eventually escape.',
-    'Not sure what to do next at any point after that? `/hub` lays out what\'s ready, what needs you, and what you can claim, with a button for each on one screen.',
-  ].join('\n') },
+  'getting-started': { title: '🦕 Getting started', art: { kind: 'banners', name: 'help' }, body: gettingStarted({ hub: true, expeditions: true, hatchery: true, park: true, care: true, battles: true }) },
   park: { title: '🏞️ Park', body: [
     '`/park view [user]` — dashboard, park map, Collect button. Add `user` to visit someone else\'s park, read-only, with a Next park ▶ button to keep browsing.',
     '`/park rename name:<text>` — rename your park.',
@@ -126,7 +133,7 @@ export const helpModule: ModuleManifest = {
         const topic = i.options.getString('topic');
         if (topic && HELP_TOPICS[topic]) {
           const t = HELP_TOPICS[topic];
-          const embed = new EmbedBuilder().setTitle(t.title).setDescription(t.body).setColor(0x5865F2);
+          const embed = new EmbedBuilder().setTitle(t.title).setDescription(topic === 'getting-started' ? gettingStarted(ctx.config.modules) : t.body).setColor(0x5865F2);
           const payload: { embeds: EmbedBuilder[]; files?: AttachmentBuilder[] } = { embeds: [embed] };
           // i.user.id seeds the topic art — the viewer, same rule as every other
           // banner/site call. A base with no variants (most of these) is a contract
@@ -147,9 +154,9 @@ export const helpModule: ModuleManifest = {
           await i.reply(payload);
           return;
         }
-        // The no-topic overview must itself contain the first-10-minutes walkthrough (spec QoL item 1).
+        // The no-topic overview must itself contain the same first-visit guidance as the getting-started topic.
         const overview = new EmbedBuilder().setTitle('🦕 Dino World — help').setColor(0x5865F2)
-          .setDescription(`Hatch dinos, build a park, keep them fed.\n\n${HELP_TOPICS['getting-started'].body}`)
+          .setDescription(`Hatch dinos, build a park, keep them fed.\n\n${gettingStarted(ctx.config.modules)}`)
           .addFields(Object.entries(HELP_TOPICS).map(([key, t]) => ({
             name: t.title, value: `\`/help topic:${key}\``, inline: true,
           })));

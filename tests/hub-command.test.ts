@@ -1,6 +1,6 @@
 import { describe, it, expect, beforeEach } from 'vitest';
 import { MessageFlags } from 'discord.js';
-import { makeCtx, fakeCommand, testRegistry } from './harness.js';
+import { makeCtx, fakeButton, fakeCommand, testRegistry } from './harness.js';
 import { routeInteraction } from '../src/core/router.js';
 import { getOrCreateUser } from '../src/modules/park/service.js';
 import { schema } from '../src/core/db/index.js';
@@ -28,6 +28,27 @@ describe('/hub', () => {
     await routeInteraction(ctx, testRegistry, i.asInteraction());
     expect(i.replies, 'the /hub command answered nothing').toHaveLength(1);
     expect((i.replies[0] as { flags?: number }).flags).toBe(MessageFlags.Ephemeral);
+  });
+
+  it('opens a priced first dig from the Hub without spending until confirmed', async () => {
+    const i = fakeCommand({ name: 'hub', user: 'new-player' });
+    await routeInteraction(ctx, testRegistry, i.asInteraction());
+    const id = 'exp:again:new-player:coastal_dig';
+    expect(JSON.stringify(i.replies[0])).toContain(id);
+    const b = fakeButton({ customId: id, user: 'new-player', componentIds: [id] });
+    await routeInteraction(ctx, testRegistry, b.asInteraction());
+    expect(b.replies[0]).toMatchObject({ flags: MessageFlags.Ephemeral });
+    const confirm = JSON.stringify(b.replies[0]).match(/exp:againyes:new-player:coastal_dig:\d+/)![0];
+    const cash = () => ctx.db.select().from(schema.users).get()!.cash;
+    expect(cash()).toBe(500);
+    expect(ctx.db.select().from(schema.expeditions).all()).toHaveLength(0);
+    const send = fakeButton({ customId: confirm, user: 'new-player', componentIds: [confirm] });
+    await routeInteraction(ctx, testRegistry, send.asInteraction());
+    expect(cash()).toBe(500 - Number(confirm.split(':').pop()));
+    expect(ctx.db.select().from(schema.expeditions).all()).toHaveLength(1);
+    const next = fakeCommand({ name: 'hub', user: 'new-player' });
+    await routeInteraction(ctx, testRegistry, next.asInteraction());
+    expect(JSON.stringify(next.replies[0])).not.toContain(id);
   });
 
   it('mints the users row for a first-time caller rather than throwing', () => {
