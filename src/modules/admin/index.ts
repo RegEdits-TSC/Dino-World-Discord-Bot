@@ -86,7 +86,7 @@ export const adminModule: ModuleManifest = {
               await i.reply({ content: 'Set both food-item and food-qty, or neither.', flags: MessageFlags.Ephemeral });
               return;
             }
-            adminGive(ctx, target.id, target.displayName, {
+            adminGive(ctx, target.id, {
               cash: i.options.getInteger('cash') ?? 0,
               food: foodItem && foodQty ? { foodId: foodItem, qty: foodQty } : undefined,
               shards: i.options.getInteger('shards') ?? 0,
@@ -137,7 +137,7 @@ export const adminModule: ModuleManifest = {
             });
           } else if (sub === 'fast-forward') {
             await i.deferReply({ flags: MessageFlags.Ephemeral });
-            const preview = previewFastForward(ctx, target.id, target.displayName, i.options.getInteger('hours', true));
+            const preview = previewFastForward(ctx, target.id, i.options.getInteger('hours', true));
             await i.editReply(preview);
           } else {
             throw new AdminError('Unknown subcommand.');

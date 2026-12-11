@@ -5,8 +5,7 @@ import type { Ctx } from '../../core/context.js';
 import { schema } from '../../core/db/index.js';
 import { logger } from '../../core/logger.js';
 import { TRADE_EXPIRY_MS } from '../../data/trade.js';
-import { getOrCreateUser } from '../park/service.js';
-import { AdminError, adminFastForward, RESET_MARKER_REASON } from './service.js';
+import { AdminError, adminFastForward, requireExistingPark, RESET_MARKER_REASON } from './service.js';
 
 const PAGE_SIZE = 6;
 const PREVIEW_MS = 5 * 60_000;
@@ -17,14 +16,14 @@ const DUEL_SQL = 'SELECT id, challenger_id AS a, defender_id AS b, created_at_ms
 interface HistoryRow { id: number; a: string; b: string; at: number }
 interface PageRef { key: string; trades: number[]; duels: number[] }
 const emptyPage = (): PageRef => ({ key: '', trades: [], duels: [] });
-interface Counts { park: boolean; offers: number; records: number }
+interface Counts { offers: number; records: number }
 
 function sharedState(ctx: Ctx, target: string, savePages: boolean) {
-  const { users, txLog } = schema;
-  const park = !!ctx.db.select({ id: users.discordId }).from(users).where(eq(users.discordId, target)).get();
+  const { txLog } = schema;
+  const { instance } = requireExistingPark(ctx, target);
   const reset = ctx.db.select({ id: txLog.id }).from(txLog)
     .where(and(eq(txLog.userId, target), eq(txLog.reason, RESET_MARKER_REASON))).orderBy(desc(txLog.id)).limit(1).get();
-  const hash = createHash('sha256').update(JSON.stringify([park, reset?.id ?? null]));
+  const hash = createHash('sha256').update(JSON.stringify([instance, reset?.id ?? null]));
   const pages: PageRef[] = [];
   let ref = emptyPage();
   let page = createHash('sha256');
@@ -55,7 +54,7 @@ function sharedState(ctx: Ctx, target: string, savePages: boolean) {
     ref.key = page.digest('hex');
     pages.push(ref);
   }
-  return { park, offers, records, pages, digest: hash.digest('hex') };
+  return { offers, records, pages, digest: hash.digest('hex') };
 }
 
 // Retrieve only the six rows shown. Their fingerprint also prevents paging into
@@ -86,7 +85,6 @@ interface Preview extends Counts {
   cleanup?: ReturnType<typeof setTimeout>;
   token: string;
   target: string;
-  name: string;
   hours: number;
   expiresAt: number;
   elapsedDeadline: number;
@@ -103,7 +101,6 @@ function pagePayload(p: Preview, rows: string[], page: number) {
   const pages = Math.max(1, Math.ceil((p.offers + p.records) / PAGE_SIZE));
   const lines = [
     `Advance <@${p.target}> by **${p.hours} hours**? Personal timers will shift and hungry dinosaurs may escape.`,
-    ...(p.park ? [] : ['Confirming also creates a park for this player.']),
     `**${p.offers} pending trades** may expire earlier. **${p.records} duel records** move earlier for both players and can shorten pair cooldowns.`,
   ];
   lines.push(...rows);
@@ -122,11 +119,11 @@ function pagePayload(p: Preview, rows: string[], page: number) {
   return { content: lines.join('\n'), components: [row], allowedMentions: { parse: [] } };
 }
 
-export function previewFastForward(ctx: Ctx, target: string, name: string, hours: number) {
+export function previewFastForward(ctx: Ctx, target: string, hours: number) {
   if (!Number.isInteger(hours) || hours < 1 || hours > 720) throw new AdminError('Choose 1 to 720 whole hours.');
   return ctx.db.transaction(() => {
     const state = sharedState(ctx, target, true);
-    const preview: Preview = { ...state, token: randomUUID(), target, name, hours, expiresAt: ctx.now() + PREVIEW_MS,
+    const preview: Preview = { ...state, token: randomUUID(), target, hours, expiresAt: ctx.now() + PREVIEW_MS,
       elapsedDeadline: performance.now() + PREVIEW_MS };
     const rows = readPage(ctx, preview, 0);
     if (!rows) throw new AdminError('Could not read the preview. Open it again.');
@@ -175,13 +172,15 @@ export async function fastForwardButton(ctx: Ctx, i: ButtonInteraction) {
           return 'The park, pending trades or duel records changed. Run /admin fast-forward for a fresh preview.';
         }
         if (expired()) return 'Preview expired. Run /admin fast-forward again.';
-        getOrCreateUser(ctx, p.target, p.name);
         const escaped = adminFastForward(ctx, p.target, p.hours);
         return `Fast-forwarded <@${p.target}> by ${p.hours} hours. ${escaped} dino(s) escaped.`;
       }, { behavior: 'immediate' });
-    } catch {
-      logger.warn('Admin fast-forward transaction rolled back');
-      p.result = 'The clock change failed and was rolled back. Run /admin fast-forward to try again.';
+    } catch (err) {
+      if (err instanceof AdminError) p.result = err.message;
+      else {
+        logger.warn('Admin fast-forward transaction rolled back');
+        p.result = 'The clock change failed and was rolled back. Run /admin fast-forward to try again.';
+      }
     }
   }
   let page;
