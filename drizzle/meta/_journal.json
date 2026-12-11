@@ -183,6 +183,13 @@
       "when": 1796999361768,
       "tag": "0025_ledger_player_lookup",
       "breakpoints": true
+    },
+    {
+      "idx": 26,
+      "version": "6",
+      "when": 1797014491288,
+      "tag": "0026_leaderboard_membership_epoch",
+      "breakpoints": true
     }
   ]
 }

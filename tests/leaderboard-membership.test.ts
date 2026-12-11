@@ -13,12 +13,16 @@ describe('server leaderboard consent', () => {
     const dispatch = (i: ReturnType<typeof fakeButton>) => routeInteraction(ctx, testRegistry, i.asInteraction(), dailyRouterHooks);
     const board = async (guild: string) => {
       const i = fakeCommand({ name: 'top', guild, user, options: { metric: 'cash', scope: 'server' } });
+      Object.assign(i.asInteraction(), { guild: { id: guild, members: {
+        fetch: async () => new Map([[user, { guild: { id: guild }, joinedTimestamp: Date.UTC(2026, 0, 1) }]]),
+      } } });
       await dispatch(i);
       const payload = i.replies[0] as { components: Array<{ toJSON(): { components: Array<{ custom_id: string }> } }> };
       return payload.components.flatMap(row => row.toJSON().components.map(b => b.custom_id));
     };
     const click = async (customId: string, guild?: string, actor = user) => {
       const i = fakeButton({ customId, user: actor, guild });
+      Object.assign(i.asInteraction(), { member: guild ? { joined_at: '2026-01-01T00:00:00Z' } : null });
       await dispatch(i);
       return i;
     };
@@ -48,6 +52,9 @@ describe('server leaderboard consent', () => {
       }
       expect(ranked('A')).toEqual([user]);
       expect(ranked('B')).toEqual([]);
+      expect(ctx.db.select().from(schema.leaderboardMembers).all()).toEqual([
+        { guildId: 'A', userId: user, discordJoinedAt: Date.UTC(2026, 0, 1) },
+      ]);
       const joinedBoard = await board('A');
       const visit = joinedBoard.find(id => id === 'top:local:A:spectator')!;
       expect(visit).toBeTruthy();

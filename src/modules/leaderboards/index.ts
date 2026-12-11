@@ -1,11 +1,12 @@
 import { SlashCommandBuilder, EmbedBuilder, ActionRowBuilder, ButtonBuilder, ButtonStyle, MessageFlags } from 'discord.js';
 import type { AttachmentBuilder } from 'discord.js';
-import { and, eq } from 'drizzle-orm';
+import { and, eq, isNotNull } from 'drizzle-orm';
 import type { ModuleManifest } from '../../core/modules.js';
 import { schema } from '../../core/db/index.js';
-import { topPlayers, playerRank, type Metric, type Scope } from './service.js';
+import { displayScores, type Metric, type Scope } from './service.js';
 import { assetImage, attach } from '../../core/images.js';
 import { emojiTag } from '../../core/emojis.js';
+import { currentMemberJoins } from './membership.js';
 import { visitPayload } from '../park/visit.js';
 
 // Never call emojiTag at module scope — the app-emoji map loads after the
@@ -60,17 +61,30 @@ export const leaderboardsModule: ModuleManifest = {
       async execute(ctx, i) {
         const metric = i.options.getString('metric', true) as Metric;
         const scope = (i.options.getString('scope') as Scope | null) ?? (i.guildId ? 'server' : 'global');
-        const rows = topPlayers(ctx, metric, scope, i.guildId);
+        let verified = new Map<string, number>();
+        let unavailable = false;
+        if (scope === 'server' && i.guildId) {
+          const candidates = ctx.db.select({ id: schema.leaderboardMembers.userId }).from(schema.leaderboardMembers)
+            .where(and(eq(schema.leaderboardMembers.guildId, i.guildId), isNotNull(schema.leaderboardMembers.discordJoinedAt))).all();
+          if (candidates.length) {
+            await i.deferReply();
+            if (i.guild?.id === i.guildId) {
+              try { verified = await currentMemberJoins(i.guild, candidates.map(member => member.id)); }
+              catch { unavailable = true; }
+            } else { unavailable = true; }
+          }
+        }
+        const scores = displayScores(ctx, metric, scope, i.guildId, verified);
+        const rows = scores.slice(0, 10);
         const body = rows.length
           ? rows.map((r, idx) => `**${idx + 1}.** ${r.displayName} — ${formatValue(metric, r.value)}`).join('\n')
-          : scope === 'server' && i.guildId ? 'No parks have joined this server’s rankings yet.' : 'No players yet.';
+          : unavailable ? 'Discord could not verify the server rankings. Try /top again.'
+          : scope === 'server' && i.guildId ? 'No parks are listed yet. Choose Join server rankings to show yours here.' : 'No players yet.';
         const embed = new EmbedBuilder()
           .setTitle(`🏆 Top ${metricLabel(metric)} — ${scope}`)
           .setDescription(body).setColor(0xf1c40f);
-        if (!rows.some((r) => r.userId === i.user.id)) {
-          const mine = playerRank(ctx, metric, scope, i.guildId, i.user.id);
-          if (mine) embed.setFooter({ text: `Your rank: #${mine.rank} — ${formatValue(metric, mine.value)}` });
-        }
+        const myIndex = scores.findIndex(row => row.userId === i.user.id);
+        if (myIndex >= rows.length) embed.setFooter({ text: `Your rank: #${myIndex + 1} — ${formatValue(metric, scores[myIndex].value)}` });
         const payload: {
           embeds: EmbedBuilder[];
           components: ActionRowBuilder<ButtonBuilder>[];
@@ -83,7 +97,8 @@ export const leaderboardsModule: ModuleManifest = {
           ));
         }
         attach(embed, payload, 'image', assetImage('banners', 'leaderboards'));
-        await i.reply(payload);
+        if (i.deferred) await i.editReply(payload);
+        else await i.reply(payload);
       } },
   ],
   components: [
@@ -100,7 +115,16 @@ export const leaderboardsModule: ModuleManifest = {
               await i.reply({ content: 'Open /hub to start your park, then choose Join server rankings.', flags: MessageFlags.Ephemeral });
               return;
             }
-            ctx.db.insert(schema.leaderboardMembers).values(member).onConflictDoNothing().run();
+            const discordMember = i.member;
+            const joinedAt = discordMember && ('joinedTimestamp' in discordMember
+              ? discordMember.joinedTimestamp : Date.parse(discordMember.joined_at ?? ''));
+            if (joinedAt === null || !Number.isFinite(joinedAt)) {
+              await i.reply({ content: 'Discord could not confirm your server membership. Please try Join again.', flags: MessageFlags.Ephemeral });
+              return;
+            }
+            ctx.db.insert(schema.leaderboardMembers).values({ ...member, discordJoinedAt: joinedAt }).onConflictDoUpdate({
+              target: [schema.leaderboardMembers.guildId, schema.leaderboardMembers.userId], set: { discordJoinedAt: joinedAt },
+            }).run();
           } else {
             ctx.db.delete(schema.leaderboardMembers).where(and(
               eq(schema.leaderboardMembers.guildId, member.guildId), eq(schema.leaderboardMembers.userId, member.userId),
@@ -117,13 +141,31 @@ export const leaderboardsModule: ModuleManifest = {
         let targetId: string;
         if (action === 'local' && parts.length === 4 && i.guildId && id === i.guildId) {
           targetId = parts[3];
-          const listed = ctx.db.select().from(schema.leaderboardMembers).where(and(
-            eq(schema.leaderboardMembers.guildId, i.guildId), eq(schema.leaderboardMembers.userId, targetId),
+          const guild = i.guild;
+          const membership = () => ctx.db.select().from(schema.leaderboardMembers).where(and(
+            eq(schema.leaderboardMembers.guildId, id), eq(schema.leaderboardMembers.userId, targetId),
           )).get();
-          if (!listed) {
-            await i.reply({ content: 'This park is no longer listed on this server’s leaderboard.', flags: MessageFlags.Ephemeral });
+          const unavailable = { content: 'This park is no longer listed on this server’s leaderboard.', flags: MessageFlags.Ephemeral } as const;
+          const enrolledAt = membership()?.discordJoinedAt;
+          if (enrolledAt == null) { await i.reply(unavailable); return; }
+          await i.deferUpdate();
+          const retry = { content: 'Discord could not verify this listing. Try Visit again.', flags: MessageFlags.Ephemeral } as const;
+          if (!guild || guild.id !== id) { await i.followUp(retry); return; }
+          let current;
+          try {
+            current = (await currentMemberJoins(guild, [targetId])).get(targetId);
+          } catch {
+            await i.followUp(retry);
             return;
           }
+          if (current !== enrolledAt || membership()?.discordJoinedAt !== enrolledAt) {
+            await i.followUp(unavailable);
+            return;
+          }
+          const park = await visitPayload(ctx, targetId);
+          if (!park || membership()?.discordJoinedAt !== enrolledAt) { await i.followUp(unavailable); return; }
+          await i.followUp(park);
+          return;
         } else if (action === 'global' && parts.length === 3) {
           targetId = id;
         } else { await i.deferUpdate(); return; }
