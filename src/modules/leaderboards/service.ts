@@ -232,7 +232,7 @@ export function attendanceScores(ctx: Ctx, userIds?: string[]): Map<string, numb
 }
 
 function scored(
-  ctx: Ctx, metric: Metric, scope: Scope, guildId: string | null,
+  ctx: Ctx, metric: Metric, scope: Scope, guildId: string | null, verifiedJoins?: ReadonlyMap<string, number>,
 ): Array<{ userId: string; displayName: string; value: number }> {
   // Candidate set: server scope = players who joined this guild's board; global = all users.
   // memberIds stays undefined for a global board, which is what tells the score builders
@@ -243,7 +243,9 @@ function scored(
     if (!guildId) { users = []; memberIds = []; }
     else {
       memberIds = ctx.db.select().from(schema.leaderboardMembers)
-        .where(eq(schema.leaderboardMembers.guildId, guildId)).all().map((g) => g.userId);
+        .where(eq(schema.leaderboardMembers.guildId, guildId)).all()
+        .filter(member => !verifiedJoins || verifiedJoins.get(member.userId) === member.discordJoinedAt)
+        .map(member => member.userId);
       users = memberIds.length
         ? ctx.db.select().from(schema.users).where(inArray(schema.users.discordId, memberIds)).all()
         : [];
@@ -274,6 +276,11 @@ function scored(
   }));
   rows.sort((a, b) => b.value - a.value);
   return rows;
+}
+
+// Re-read opt-ins after the Discord lookup so a concurrent Leave is respected.
+export function displayScores(ctx: Ctx, metric: Metric, scope: Scope, guildId: string | null, verifiedJoins: ReadonlyMap<string, number>) {
+  return scored(ctx, metric, scope, guildId, verifiedJoins);
 }
 
 export function topPlayers(

@@ -1,0 +1,115 @@
+import { describe, expect, it, vi } from 'vitest';
+import { MessageFlags, type Guild } from 'discord.js';
+import { schema } from '../src/core/db/index.js';
+import { routeInteraction } from '../src/core/router.js';
+import { fakeButton, fakeCommand, makeCtx, testRegistry } from './harness.js';
+import { currentMemberJoins } from '../src/modules/leaderboards/membership.js';
+
+describe('fresh server leaderboard membership', () => {
+  it('requests only enrolled IDs in batches and omits missing, unknown and foreign memberships', async () => {
+    const ids = Array.from({ length: 201 }, (_, n) => String(n + 1));
+    const fetch = vi.fn(async ({ user }: { user: string[] }) => {
+      const records = new Map<string, { guild: { id: string }; joinedTimestamp: number | null }>();
+      for (const id of user) {
+        if (id === '12') continue;
+        records.set(id, { guild: { id: id === '8' ? 'elsewhere' : 'home' }, joinedTimestamp: id === '9' ? null : 100 });
+      }
+      return records;
+    });
+    const guild = { id: 'home', members: { fetch } } as unknown as Guild;
+    expect(await currentMemberJoins(guild, [])).toEqual(new Map());
+    expect(fetch).not.toHaveBeenCalled();
+    const joins = await currentMemberJoins(guild, ids);
+    expect(joins.size).toBe(198);
+    expect(joins.has('12')).toBe(false);
+    expect(joins.has('8')).toBe(false);
+    expect(joins.has('9')).toBe(false);
+    expect(joins.get('201')).toBe(100);
+    expect(fetch.mock.calls.map(([request]) => request.user.length)).toEqual([100, 100, 1]);
+    expect(fetch.mock.calls.flatMap(([request]) => request.user)).toEqual(ids);
+    expect(fetch.mock.calls[2][0]).toMatchObject({ user: ['201'], withPresences: false });
+  });
+
+  it('does not return a partial roster when a later lookup times out', async () => {
+    const guild = { id: 'g', members: { fetch: vi.fn().mockResolvedValueOnce(new Map())
+      .mockRejectedValueOnce(new Error('synthetic timeout')) } } as unknown as Guild;
+    await expect(currentMemberJoins(guild, Array.from({ length: 101 }, (_, i) => String(i)))).rejects.toThrow('synthetic timeout');
+  });
+});
+
+
+describe('Visit from an existing local leaderboard message', () => {
+  it.each(['left', 'rejoined', 'unavailable', 'withdrawn during lookup'])('withholds the park when the member has %s', async reason => {
+    const ctx = makeCtx();
+    try {
+      ctx.db.insert(schema.users).values({ discordId: 'park-owner', lastCollectAt: 0, createdAt: 0 }).run();
+      ctx.db.insert(schema.leaderboardMembers).values({ guildId: 'home', userId: 'park-owner', discordJoinedAt: 100 }).run();
+      const visit = fakeButton({ customId: 'top:local:home:park-owner', user: 'visitor', guild: 'home' });
+      const fetch = vi.fn(async () => {
+        if (reason === 'unavailable') throw new Error('synthetic outage');
+        if (reason === 'withdrawn during lookup') ctx.db.delete(schema.leaderboardMembers).run();
+        return reason === 'left' ? new Map() : new Map([['park-owner', {
+          guild: { id: 'home' }, joinedTimestamp: reason === 'rejoined' ? 200 : 100,
+        }]]);
+      });
+      Object.assign(visit.asInteraction(), { guild: { id: 'home', members: { fetch } } });
+      await routeInteraction(ctx, testRegistry, visit.asInteraction());
+      expect(fetch).toHaveBeenCalledOnce();
+      expect(visit.replyKinds).toEqual(['followUp']);
+      expect(visit.replies).toEqual([{
+        flags: MessageFlags.Ephemeral,
+        content: expect.stringContaining(reason === 'unavailable' ? 'Try Visit again' : 'no longer listed'),
+      }]);
+    } finally { ctx.db.$client.close(); }
+  });
+});
+
+describe('server ranking after leaving Discord', () => {
+  it('hides a departed park, requires a new Join after reentry and preserves its score', async () => {
+    const ctx = makeCtx();
+    const guildId = 'server';
+    const owner = 'owner';
+    let epoch: number | undefined = 100;
+    const guild = { id: guildId, members: { fetch: vi.fn(async () => epoch === undefined ? new Map() :
+      new Map([[owner, { guild: { id: guildId }, joinedTimestamp: epoch }]])) } };
+    const board = async (scope: string) => {
+      const i = fakeCommand({ name: 'top', user: owner, guild: guildId, options: { scope, metric: 'cash' } });
+      Object.assign(i.asInteraction(), { guild });
+      await routeInteraction(ctx, testRegistry, i.asInteraction());
+      const payload = i.replies[0] as { embeds: Array<{ data: { description: string } }> };
+      return payload.embeds[0].data.description;
+    };
+    const join = async () => {
+      const i = fakeButton({ customId: 'top:join:server', user: owner, guild: guildId });
+      Object.assign(i.asInteraction(), { guild, member: { joinedTimestamp: epoch } });
+      await routeInteraction(ctx, testRegistry, i.asInteraction());
+      expect(i.replies[0]).toMatchObject({ content: expect.stringContaining('has joined') });
+    };
+    try {
+      ctx.db.insert(schema.users).values({ discordId: owner, cash: 1234, lastCollectAt: 0, createdAt: 0 }).run();
+      // Rows written by #78 carry no Discord join timestamp in either guild.
+      ctx.db.insert(schema.leaderboardMembers).values([
+        { guildId, userId: owner }, { guildId: 'second', userId: owner },
+      ]).run();
+      expect(await board('server')).not.toContain('owner');
+      expect(guild.members.fetch).not.toHaveBeenCalled();
+      expect(await board('global')).toContain('owner — 1,234');
+      await join();
+      expect(ctx.db.select().from(schema.leaderboardMembers).all()).toEqual(expect.arrayContaining([
+        { guildId, userId: owner, discordJoinedAt: 100 },
+        { guildId: 'second', userId: owner, discordJoinedAt: null },
+      ]));
+      expect(await board('server')).toContain('owner — 1,234');
+      epoch = undefined;
+      expect(await board('server')).not.toContain('owner');
+      epoch = 200;
+      expect(await board('server')).not.toContain('owner');
+      expect(await board('global')).toContain('owner — 1,234');
+      await join();
+      expect(await board('server')).toContain('owner — 1,234');
+      guild.members.fetch.mockRejectedValueOnce(new Error('synthetic timeout'));
+      expect(await board('server')).toContain('could not verify');
+      expect(await board('server')).toContain('owner — 1,234');
+    } finally { ctx.db.$client.close(); }
+  });
+});

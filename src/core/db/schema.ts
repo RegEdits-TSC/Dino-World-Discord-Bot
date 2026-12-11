@@ -249,6 +249,7 @@ export const userGuilds = sqliteTable('user_guilds', {
 }, (t) => [primaryKey({ columns: [t.userId, t.guildId] }), index('user_guilds_guild').on(t.guildId)]);
 
 export const leaderboardMembers = sqliteTable('leaderboard_members', {
+  discordJoinedAt: integer('discord_joined_at'),
   guildId: text('guild_id').notNull(),
   userId: text('user_id').notNull().references(() => users.discordId, { onDelete: 'cascade' }),
 }, (t) => [primaryKey({ columns: [t.guildId, t.userId] })]);

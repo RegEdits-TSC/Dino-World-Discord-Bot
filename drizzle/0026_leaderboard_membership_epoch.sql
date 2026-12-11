@@ -1,0 +1,1 @@
+ALTER TABLE `leaderboard_members` ADD `discord_joined_at` integer;
