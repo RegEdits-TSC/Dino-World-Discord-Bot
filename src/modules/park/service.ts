@@ -50,6 +50,7 @@ export function getOrCreateUser(ctx: Ctx, userId: string, displayName: string): 
     for (const [foodId, qty] of Object.entries(STARTER_FOOD)) {
       ctx.db.insert(schema.foodInventory).values({ userId, foodId, qty }).run();
     }
+    ctx.preparePlayerProgress?.(ctx, userId);
     return u;
   });
 }

@@ -18,6 +18,7 @@ export type StatId = keyof typeof STATS;
 
 export function track(ctx: Ctx, userId: string, stat: StatId, delta: number): void {
   if (delta <= 0) return;
+  ctx.preparePlayerProgress?.(ctx, userId);
   ctx.db.insert(schema.userStats).values({ userId, stat, value: delta })
     .onConflictDoUpdate({
       target: [schema.userStats.userId, schema.userStats.stat],

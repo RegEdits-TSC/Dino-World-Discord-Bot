@@ -65,9 +65,10 @@ function stockPhrase(stock: { food: FoodDef; qty: number }, diet: Diet): string 
 // every surface able to print only a count.
 export interface FeedSkip { id: number; name: string; diet: Diet; cost: number }
 
-export function feedDino(ctx: Ctx, userId: string, dinoId: number, foodId?: string):
+export function feedDino(context: Ctx, userId: string, dinoId: number, foodId?: string):
     { species: Species; food: FoodDef; cost: number } {
-  return withIncomeChange(ctx, [userId], now => {
+  return withIncomeChange(context, [userId], now => {
+    const ctx = { ...context, now: () => now };
     const dino = ctx.db.select().from(schema.dinos)
       .where(and(eq(schema.dinos.id, dinoId), eq(schema.dinos.userId, userId))).get();
     if (!dino) throw new CareError('You do not own that dino.');
@@ -104,9 +105,10 @@ export function feedDino(ctx: Ctx, userId: string, dinoId: number, foodId?: stri
   });
 }
 
-export function feedAll(ctx: Ctx, userId: string):
+export function feedAll(context: Ctx, userId: string):
     { fed: number[]; skipped: FeedSkip[]; spent: Partial<Record<FoodId, number>> } {
-  return withIncomeChange(ctx, [userId], now => {
+  return withIncomeChange(context, [userId], now => {
+    const ctx = { ...context, now: () => now };
     const { clockDinos, dinos } = toClockDinos(ctx, userId);
     const candidates = dinos
       .map((d, i) => ({
@@ -168,8 +170,9 @@ export function feedSkipReport(ctx: Ctx, userId: string, skipped: FeedSkip[]): s
   return lines.join('\n');
 }
 
-export function rescueDino(ctx: Ctx, userId: string, dinoId: number): { fee: number; species: Species } {
-  return withIncomeChange(ctx, [userId], now => {
+export function rescueDino(context: Ctx, userId: string, dinoId: number): { fee: number; species: Species } {
+  return withIncomeChange(context, [userId], now => {
+    const ctx = { ...context, now: () => now };
     const dino = ctx.db.select().from(schema.dinos)
       .where(and(eq(schema.dinos.id, dinoId), eq(schema.dinos.userId, userId))).get();
     if (!dino) throw new CareError('You do not own that dino.');

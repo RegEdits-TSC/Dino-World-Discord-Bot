@@ -59,7 +59,7 @@ export function sellDino(ctx: Ctx, userId: string, dinoId: number): { cash: numb
       .set({ shardsWindowStart: windowStart, shardsWindowEarned: windowEarned + shards })
       .where(eq(schema.users.discordId, userId)).run();
     ctx.db.delete(schema.dinos).where(eq(schema.dinos.id, dinoId)).run();
-    track(ctx, userId, 'dinos_sold', 1);
+    track({ ...ctx, now: () => now }, userId, 'dinos_sold', 1);
     recomputeRating(ctx, userId);
     return { cash, shards, capped: shards < rolled };
   });

@@ -27,23 +27,25 @@ export function incubatingCount(ctx: Ctx, userId: string): number {
 }
 
 export function incubateEgg(ctx: Ctx, userId: string, eggId: number, guildId: string | null): Egg {
-  const egg = ctx.db.select().from(schema.eggs)
-    .where(and(eq(schema.eggs.id, eggId), eq(schema.eggs.userId, userId))).get();
-  if (!egg) throw new HatcheryError('You do not own that egg.');
-  // Trade escrow: hatching CONSUMES the egg, so unlike battling a locked dino
-  // (src/modules/battles/service.ts) it would make the pending trade unfulfillable.
-  if (locksFor(ctx, userId).eggs.has(eggId)) throw new HatcheryError('That egg is locked in a pending trade.');
-  if (egg.incubationStartedAt !== null) throw new HatcheryError('That egg is already incubating.');
-  const lots = ctx.db.select().from(schema.lots).where(eq(schema.lots.userId, userId)).all();
-  if (incubatingCount(ctx, userId) >= incubatorSlots(lots))
-    throw new HatcheryError('All incubator slots are full. Upgrade the Hatchery Lab for more.');
-  const now = ctx.now();
-  const hatchesAt = now + RARITY[egg.rarity].incubationMs;
-  ctx.db.update(schema.eggs).set({ incubationStartedAt: now, hatchesAt })
-    .where(eq(schema.eggs.id, eggId)).run();
-  track(ctx, userId, 'eggs_incubated', 1);
-  ctx.scheduler.enqueue({ kind: 'egg_hatch', userId, refId: eggId, originGuildId: guildId, firesAt: hatchesAt });
-  return { ...egg, incubationStartedAt: now, hatchesAt };
+  return ctx.db.transaction(() => {
+    const egg = ctx.db.select().from(schema.eggs)
+      .where(and(eq(schema.eggs.id, eggId), eq(schema.eggs.userId, userId))).get();
+    if (!egg) throw new HatcheryError('You do not own that egg.');
+    // Trade escrow: hatching CONSUMES the egg, so unlike battling a locked dino
+    // (src/modules/battles/service.ts) it would make the pending trade unfulfillable.
+    if (locksFor(ctx, userId).eggs.has(eggId)) throw new HatcheryError('That egg is locked in a pending trade.');
+    if (egg.incubationStartedAt !== null) throw new HatcheryError('That egg is already incubating.');
+    const lots = ctx.db.select().from(schema.lots).where(eq(schema.lots.userId, userId)).all();
+    if (incubatingCount(ctx, userId) >= incubatorSlots(lots))
+      throw new HatcheryError('All incubator slots are full. Upgrade the Hatchery Lab for more.');
+    const now = ctx.now();
+    const hatchesAt = now + RARITY[egg.rarity].incubationMs;
+    ctx.db.update(schema.eggs).set({ incubationStartedAt: now, hatchesAt })
+      .where(eq(schema.eggs.id, eggId)).run();
+    track({ ...ctx, now: () => now }, userId, 'eggs_incubated', 1);
+    ctx.scheduler.enqueue({ kind: 'egg_hatch', userId, refId: eggId, originGuildId: guildId, firesAt: hatchesAt });
+    return { ...egg, incubationStartedAt: now, hatchesAt };
+  }, { behavior: 'immediate' });
 }
 
 export function hatchEgg(ctx: Ctx, userId: string, eggId: number): { species: Species; dinoId: number; traits: string[] } {

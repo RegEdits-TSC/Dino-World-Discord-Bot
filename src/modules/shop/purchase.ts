@@ -42,7 +42,7 @@ export function purchaseEgg(ctx: Ctx, userId: string, confirmation: EggConfirmat
       tx.update(schema.txLog).set({ purchaseMessageId: confirmation.messageId, purchasedEggId: egg.id })
         .where(eq(schema.txLog.id, order.chargeId)).run();
     }
-    track(ctx, userId, 'shop_purchases', 1);
+    track({ ...ctx, now: () => now }, userId, 'shop_purchases', 1);
     return egg;
   }, { behavior: 'immediate' });
 }
