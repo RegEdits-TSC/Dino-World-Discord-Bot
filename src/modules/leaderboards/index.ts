@@ -1,6 +1,6 @@
 import { SlashCommandBuilder, EmbedBuilder, ActionRowBuilder, ButtonBuilder, ButtonStyle, MessageFlags } from 'discord.js';
 import type { AttachmentBuilder } from 'discord.js';
-import { and, eq, isNotNull } from 'drizzle-orm';
+import { and, eq, inArray, isNotNull } from 'drizzle-orm';
 import type { ModuleManifest } from '../../core/modules.js';
 import { schema } from '../../core/db/index.js';
 import { displayScores, type Metric, type Scope } from './service.js';
@@ -61,6 +61,7 @@ export const leaderboardsModule: ModuleManifest = {
       async execute(ctx, i) {
         const metric = i.options.getString('metric', true) as Metric;
         const scope = (i.options.getString('scope') as Scope | null) ?? (i.guildId ? 'server' : 'global');
+        const deadline = performance.now() + 10_000;
         let verified = new Map<string, number>();
         let unavailable = false;
         let multipleBatches = false;
@@ -71,7 +72,7 @@ export const leaderboardsModule: ModuleManifest = {
             multipleBatches = candidates.length > 100;
             await i.deferReply();
             if (i.guild?.id === i.guildId) {
-              try { verified = await currentMemberJoins(i.guild, candidates.map(member => member.id)); }
+              try { verified = await currentMemberJoins(i.guild, candidates.map(member => member.id), deadline); }
               catch { unavailable = true; }
             } else { unavailable = true; }
           }
@@ -81,11 +82,11 @@ export const leaderboardsModule: ModuleManifest = {
           const visible = scores.slice(0, 10).map(row => row.userId);
           if (!visible.includes(i.user.id) && scores.some(row => row.userId === i.user.id)) visible.push(i.user.id);
           try {
-            const latest = await currentMemberJoins(i.guild, visible);
+            const latest = await currentMemberJoins(i.guild, visible, deadline);
             unavailable = visible.some(id => latest.get(id) !== verified.get(id));
             // A Leave can also arrive while this final Discord request is pending.
             const optIns = ctx.db.select().from(schema.leaderboardMembers)
-              .where(eq(schema.leaderboardMembers.guildId, i.guild.id)).all();
+              .where(and(eq(schema.leaderboardMembers.guildId, i.guild.id), inArray(schema.leaderboardMembers.userId, visible))).all();
             const stillListed = new Map(optIns.map(row => [row.userId, row.discordJoinedAt]));
             unavailable ||= visible.some(id => stillListed.get(id) !== verified.get(id));
           } catch { unavailable = true; }
@@ -100,7 +101,10 @@ export const leaderboardsModule: ModuleManifest = {
           .setTitle(`🏆 Top ${metricLabel(metric)} — ${scope}`)
           .setDescription(body).setColor(0xf1c40f);
         const myIndex = scores.findIndex(row => row.userId === i.user.id);
-        if (myIndex >= rows.length) embed.setFooter({ text: `Your rank: #${myIndex + 1} — ${formatValue(metric, scores[myIndex].value)}` });
+        if (myIndex >= rows.length) {
+          const value = formatValue(metric, scores[myIndex].value);
+          embed.setFooter({ text: multipleBatches ? `Your score: ${value} · outside the top 10` : `Your rank: #${myIndex + 1} — ${value}` });
+        }
         const payload: {
           embeds: EmbedBuilder[];
           components: ActionRowBuilder<ButtonBuilder>[];
@@ -167,9 +171,10 @@ export const leaderboardsModule: ModuleManifest = {
           await i.deferUpdate();
           const retry = { content: 'Discord could not verify this listing. Try Visit again.', flags: MessageFlags.Ephemeral } as const;
           if (!guild || guild.id !== id) { await i.followUp(retry); return; }
+          const deadline = performance.now() + 10_000;
           const eligible = async () => {
             try {
-              const current = (await currentMemberJoins(guild, [targetId])).get(targetId);
+              const current = (await currentMemberJoins(guild, [targetId], deadline)).get(targetId);
               if (current === enrolledAt && membership()?.discordJoinedAt === enrolledAt) return true;
             } catch {
               await i.followUp(retry);
