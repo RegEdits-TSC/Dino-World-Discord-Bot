@@ -19,6 +19,28 @@ function execFile(db: InstanceType<typeof Database>, file: string): void {
   }
 }
 
+describe('0028 world news attempt day', () => {
+  it.each(['finished', 'interrupted', 'future', 'yesterday'] as const)(
+    'preserves server settings and accounts for a %s legacy broadcast', state => {
+      const db = new Database(':memory:');
+      try {
+        for (const file of sqlFiles.filter(f => f < '0028')) execFile(db, file);
+        db.exec("INSERT INTO guild_settings(guild_id, world_broadcast, notify_channel_id) VALUES ('on',1,'news'),('off',0,'other'),('unset',1,NULL)");
+        const today = db.prepare('SELECT unixepoch() / 86400').pluck().get() as number;
+        const midnight = today * 86_400_000;
+        const handled = state === 'finished' ? midnight : state === 'yesterday' ? midnight - 1 : null;
+        db.prepare("INSERT INTO timers(kind,user_id,ref_id,fires_at_ms,handled_at_ms) VALUES ('world_broadcast','0',0,?,?)")
+          .run(state === 'future' ? midnight + 86_400_000 : midnight - 1, handled);
+        execFile(db, '0028_world_news_attempt_day.sql');
+        expect(db.prepare('SELECT world_news_attempt_day FROM guild_settings WHERE guild_id=?').pluck().get('on'))
+          .toBe(state === 'interrupted' || state === 'finished' ? today : null);
+        expect(db.prepare('SELECT world_news_attempt_day FROM guild_settings WHERE guild_id != ?').pluck().all('on')).toEqual([null, null]);
+        expect(db.prepare('SELECT world_broadcast,notify_channel_id FROM guild_settings WHERE guild_id=?').get('on'))
+          .toEqual({ world_broadcast: 1, notify_channel_id: 'news' });
+      } finally { db.close(); }
+    });
+});
+
 describe('0027 opt-in trade listings', () => {
   it('starts existing inventory private and preserves pending offers and their original deadline', () => {
     const sqlite = new Database(':memory:');

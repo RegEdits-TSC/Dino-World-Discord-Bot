@@ -1074,6 +1074,8 @@ those work and how to turn them off.
   ways: there's no DM fallback (if the server hasn't set a notification
   channel yet, the bulletin simply has nowhere to post that day), and it
   carries no `@`-ping, since it isn't addressed to any one player.
+  The bot reserves one attempt per server per UTC day. If Discord times out,
+  members can use `/world` to read the bulletin. The next day has its own attempt.
 
 Any of these four timer-based, per-player things — egg, expedition,
 breeding, and the alerts sweep — is simply skipped (or, for an alert,
