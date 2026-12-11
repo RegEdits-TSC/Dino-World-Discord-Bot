@@ -83,7 +83,7 @@ export function activeExpedition(ctx: Ctx, userId: string, expeditionId?: number
       expeditionId === undefined ? undefined : eq(schema.expeditions.id, expeditionId)))
     .orderBy(schema.expeditions.returnsAt, schema.expeditions.id).get();
 }
-export function startExpedition(ctx: Ctx, userId: string, siteId: string, guildId: string | null, quotedFee?: number): Expedition {
+export function startExpedition(ctx: Ctx, userId: string, siteId: string, guildId: string | null, quotedFee?: number, firstDigDuration?: number): Expedition {
   const site = EXPEDITION_SITES[siteId];
   if (!site) throw new ExpeditionError('Unknown site.');
   return ctx.db.transaction(() => {
@@ -97,7 +97,13 @@ export function startExpedition(ctx: Ctx, userId: string, siteId: string, guildI
     const returnsAt = now + Math.round(site.durationMs * mods.expeditionMs);
     const fee = expeditionFeeFor(site.cost, mods.expeditionFee);
     if (quotedFee !== undefined && fee !== quotedFee) {
-      throw new ExpeditionError(`${site.name} costs ${fee.toLocaleString('en-US')} cash now, not ${quotedFee.toLocaleString('en-US')} — open the Dig again card for the current price.`);
+      throw new ExpeditionError(`${site.name} costs ${fee.toLocaleString('en-US')} cash now, not ${quotedFee.toLocaleString('en-US')} — reopen the expedition preview for the current price.`);
+    }
+    if (firstDigDuration !== undefined) {
+      if (returnsAt - now !== firstDigDuration) throw new ExpeditionError('The trip time changed. Reopen the expedition preview.');
+      const previous = ctx.db.select({ id: schema.expeditions.id }).from(schema.expeditions)
+        .where(eq(schema.expeditions.userId, userId)).limit(1).get();
+      if (previous) throw new ExpeditionError('Your first dig already started. Use `/expedition status` or open a new dig.');
     }
     ctx.economy.apply(userId, { cash: -fee }, `expedition:${siteId}`, now);
     const exp = ctx.db.insert(schema.expeditions).values({
