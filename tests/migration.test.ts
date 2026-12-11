@@ -19,6 +19,34 @@ function execFile(db: InstanceType<typeof Database>, file: string): void {
   }
 }
 
+describe('0029 UTC trade credit cutover', () => {
+  it('carries over only pairs whose accepted deals moved assets today and preserves earned stats', () => {
+    const db = new Database(':memory:');
+    try {
+      for (const file of sqlFiles.filter(f => f < '0029')) execFile(db, file);
+      const day = 20_000, midnight = day * 86_400_000;
+      db.function('unixepoch', () => BigInt(midnight / 1000 + 60));
+      for (const id of ['a', 'b', 'c', 'd', 'e', 'f', 'g'])
+        db.prepare('INSERT INTO users(discord_id,last_collect_at_ms,created_at_ms) VALUES (?,0,0)').run(id);
+      db.exec("INSERT INTO user_stats(user_id,stat,value) VALUES ('b','trades_completed',11)");
+      const side = (cash: number, foods: Record<string, number> = {}, eggIds: number[] = []) =>
+        JSON.stringify({ dinoIds: [], eggIds, cash, foods });
+      const add = db.prepare("INSERT INTO trades(from_user,to_user,offer,request,status,created_at_ms,resolved_at_ms) VALUES ('b',?,?,?, ?,?,?)");
+      add.run('a', side(1), side(0), 'accepted', midnight - 2, midnight);
+      add.run('a', side(1), side(0), 'accepted', midnight, midnight + 1);
+      add.run('c', side(1, { fish: 3 }), side(1, { ferns: 3 }), 'accepted', midnight, midnight);
+      add.run('d', side(2, { fish: 1 }), side(2, { fish: 1 }), 'accepted', midnight, midnight);
+      add.run('e', side(3), side(0), 'accepted', midnight - 2, midnight - 1);
+      add.run('f', side(3), side(0), 'declined', midnight, midnight);
+      add.run('g', side(0), side(0, {}, [1]), 'accepted', midnight, midnight);
+      execFile(db, '0029_daily_trade_credit_pairs.sql');
+      expect(db.prepare('SELECT day,first_user,second_user FROM trade_credit_pairs ORDER BY first_user,second_user').all())
+        .toEqual([{ day, first_user: 'a', second_user: 'b' }, { day, first_user: 'b', second_user: 'c' }, { day, first_user: 'b', second_user: 'g' }]);
+      expect(db.prepare("SELECT value FROM user_stats WHERE user_id='b'").pluck().get()).toBe(11);
+    } finally { db.close(); }
+  });
+});
+
 describe('0028 world news attempt day', () => {
   it.each(['finished', 'interrupted', 'future', 'yesterday'] as const)(
     'preserves server settings and accounts for a %s legacy broadcast', state => {
