@@ -12,6 +12,7 @@ import { FOODS } from '../../data/foods.js';
 import { matches, respondRanked, fmtDuration } from '../../core/autocomplete.js';
 import { assetImage, attach } from '../../core/images.js';
 import { emojiTag, rarityEmoji } from '../../core/emojis.js';
+import { parkControlKey } from '../park/control-key.js';
 import { eventMods } from '../../core/world.js';
 import { eventHeaderLine } from '../world/embeds.js';
 import { incubateRow } from '../hatchery/embeds.js';
@@ -184,7 +185,7 @@ export const expeditionsModule: ModuleManifest = {
         // exactly here. The ordering is pinned by tests/alert-buttons.test.ts's 'exp defers
         // before the owner check on an unknown action, even with a mismatched uid'. Any
         // future exp action needs its own arm below or it lands here silently.
-        if (action !== 'claim' && action !== 'again' && action !== 'againyes') {
+        if (action !== 'claim' && action !== 'again' && action !== 'againyes' && action !== 'firstyes') {
           await i.deferUpdate();
           return;
         }
@@ -233,15 +234,22 @@ export const expeditionsModule: ModuleManifest = {
           const mods = eventMods(now);
           const price = expeditionFeeFor(site.cost, mods.expeditionFee);
           const duration = Math.round(site.durationMs * mods.expeditionMs);
-          const firstDig = parts[4] === 'first' ? `:first:${duration}` : '';
+          const firstDig = parts[4] === 'first';
+          const key = firstDig ? parkControlKey(ctx, uid) : undefined;
+          if (firstDig && !key) {
+            await i.reply({ content: 'Open your park before previewing your first dig.', flags: MessageFlags.Ephemeral });
+            return;
+          }
+          const confirmId = firstDig ? `exp:firstyes:${uid}:${siteId}:${price}:${duration}:${key}`
+            : `exp:againyes:${uid}:${siteId}:${price}`;
           const row = new ActionRowBuilder<ButtonBuilder>().addComponents(
-            new ButtonBuilder().setCustomId(`exp:againyes:${i.user.id}:${siteId}:${price}${firstDig}`)
+            new ButtonBuilder().setCustomId(confirmId)
               .setLabel(`Dig — ${price.toLocaleString('en-US')} cash`).setStyle(ButtonStyle.Success));
           await i.reply({
             // EXPEDITION_START_HEADER_KEYS, not the claim keys: this card is about to LOCK IN
             // a duration and a fee, which is exactly what those two keys cover, and it is what
             // tells a player why an Amber Storm doubled the number in front of them.
-            content: `${eventHeaderLine(now, EXPEDITION_START_HEADER_KEYS)}\nCurrent trip time: ${fmtDuration(duration)}.\n\nSend a crew to **${site.name}** for **${price.toLocaleString('en-US')}** cash?`,
+            content: `${eventHeaderLine(now, EXPEDITION_START_HEADER_KEYS)}${firstDig ? `\nTrip time: ${fmtDuration(duration)}.` : ''}\n\nSend a crew to **${site.name}** for **${price.toLocaleString('en-US')}** cash?`,
             components: [row],
             flags: MessageFlags.Ephemeral,
           });
@@ -250,8 +258,9 @@ export const expeditionsModule: ModuleManifest = {
         const quoted = Number(parts[4]);
         if (!Number.isInteger(quoted)) { await i.deferUpdate(); return; }
         try {
-          const firstDigDuration = parts[5] === 'first' ? Number(parts[6]) : undefined;
-          const exp = startExpedition(ctx, i.user.id, siteId, i.guildId, quoted, firstDigDuration);
+          if (action === 'againyes' && parts.length !== 5) throw new ExpeditionError('Open a new expedition preview to check the terms.');
+          const firstDig = action === 'firstyes' ? { duration: Number(parts[5]), parkKey: parts[6] ?? '' } : undefined;
+          const exp = startExpedition(ctx, i.user.id, siteId, i.guildId, quoted, firstDig);
           await i.update({
             content: `🧭 Crew dispatched to **${site.name}** — back <t:${Math.floor(exp.returnsAt / 1000)}:R>.`,
             embeds: [], components: [], attachments: [],

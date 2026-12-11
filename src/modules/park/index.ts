@@ -3,6 +3,7 @@ import { eq, and } from 'drizzle-orm';
 import type { ModuleManifest } from '../../core/modules.js';
 import { schema } from '../../core/db/index.js';
 import { getOrCreateUser, buildLot, upgradeLot, upgradeCostFor, maxLevelFor, collectIncome, pendingIncome, LotLimitError, NoStarterPaddockError, UnknownKindError, DuplicateFacilityError, StaleLevelError, toClockDinos, needsAttentionCount, type User, type Lot } from './service.js';
+import { parkControlKey } from './control-key.js';
 import { incomeCapAt } from './income.js';
 import { feedAll, feedSkipReport } from '../care/service.js';
 import { settleEscapes } from './escapes.js';
@@ -642,7 +643,8 @@ export const parkModule: ModuleManifest = {
           await i.update(confirmPayload(
             user,
             `Build **${def.name}** for **${(free ? 0 : def.buildCost).toLocaleString('en-US')}** cash?`,
-            `park:buildyes:${i.user.id}:${value}:${lotCount}${free ? ':free' : ''}`, `park:buildno:${i.user.id}`,
+            free ? `park:starteryes:${i.user.id}:${value}:${lotCount}:${parkControlKey(ctx, i.user.id)}`
+              : `park:buildyes:${i.user.id}:${value}:${lotCount}`, `park:buildno:${i.user.id}`,
             `Build ${def.name}`,
           ));
           return;
@@ -1045,6 +1047,7 @@ export const parkModule: ModuleManifest = {
             await renderTab(ctx, i, i.user.id, 'lots', false);
             return;
           }
+          case 'starteryes':
           case 'buildyes': {
             if (i.user.id !== uid) {
               await i.reply({ content: 'Not your park.', flags: MessageFlags.Ephemeral });
@@ -1067,7 +1070,7 @@ export const parkModule: ModuleManifest = {
             // landing before the first repaint would build a second one, and lotSlots caps
             // at 10 with no demolish path short of adminReset — the slot is gone for good.
             const offeredCount = Number(parts[4]);
-            if (!Number.isInteger(offeredCount)) {
+            if (!Number.isInteger(offeredCount) || parts.length !== (action === 'starteryes' ? 6 : 5)) {
               await i.reply({
                 content: 'That build button is no longer valid — open `/park view` again.',
                 flags: MessageFlags.Ephemeral,
@@ -1088,7 +1091,8 @@ export const parkModule: ModuleManifest = {
               return;
             }
             try {
-              const lot = buildLot(ctx, i.user.id, kind, { requireFree: parts[5] === 'free' });
+              const lot = buildLot(ctx, i.user.id, kind, { requireFree: action === 'starteryes',
+                parkKey: action === 'starteryes' ? parts[5] ?? '' : undefined });
               await renderTab(ctx, i, i.user.id, 'lots', false, `🏗️ Built **${lot.name}** (lot #${lot.id}).`);
               // The Lots tab's Build… dropdown is the path /park view actively pushes players
               // toward, so this confirm owes the same follow-through the /build slash reply
@@ -1112,7 +1116,7 @@ export const parkModule: ModuleManifest = {
               // overloaded. Reusing /upgrade's mapping would tell a player "already max
               // level" when they meant "all lots full".
               if (e instanceof NoStarterPaddockError) {
-                await i.reply({ content: 'This free paddock is no longer available.', flags: MessageFlags.Ephemeral });
+                await i.reply({ content: e.message, flags: MessageFlags.Ephemeral });
               } else if (e instanceof DuplicateFacilityError) {
                 await i.reply({ content: `You already have a ${e.message} — upgrade it instead.`, flags: MessageFlags.Ephemeral });
               } else if (e instanceof LotLimitError) {

@@ -1,6 +1,9 @@
 import { describe, it, expect, beforeEach } from 'vitest';
 import { MessageFlags } from 'discord.js';
 import { makeCtx, fakeButton, fakeCommand, testRegistry } from './harness.js';
+import { adminReset } from '../src/modules/admin/service.js';
+import { beginDeletion, resolveDeletion } from '../src/modules/account/service.js';
+import { parkControlKey } from '../src/modules/park/control-key.js';
 import { routeInteraction } from '../src/core/router.js';
 import { getOrCreateUser } from '../src/modules/park/service.js';
 import { schema } from '../src/core/db/index.js';
@@ -38,7 +41,7 @@ describe('/hub', () => {
     const b = fakeButton({ customId: id, user: 'new-player', componentIds: [id] });
     await routeInteraction(ctx, testRegistry, b.asInteraction());
     expect(b.replies[0]).toMatchObject({ flags: MessageFlags.Ephemeral });
-    const confirm = JSON.stringify(b.replies[0]).match(/exp:againyes:new-player:coastal_dig:\d+:first:\d+/)![0];
+    const confirm = JSON.stringify(b.replies[0]).match(/exp:firstyes:new-player:coastal_dig:\d+:\d+:[A-Za-z0-9_-]+/)![0];
     const cash = () => ctx.db.select().from(schema.users).get()!.cash;
     expect(cash()).toBe(500);
     expect(ctx.db.select().from(schema.expeditions).all()).toHaveLength(0);
@@ -61,11 +64,29 @@ describe('/hub', () => {
     expect(ctx.db.select().from(schema.expeditions).all()).toHaveLength(1);
   });
 
+  it.each(['reset','delete'])('refuses a first-dig quote from before a same-instant %s', async operation => {
+    ctx.setNow(9 * 86_400_000);
+    getOrCreateUser(ctx, 'new-player', 'Player');
+    const open = fakeButton({ customId: 'exp:again:new-player:coastal_dig:first', user: 'new-player' });
+    await routeInteraction(ctx, testRegistry, open.asInteraction());
+    const id = JSON.stringify(open.replies[0]).match(/exp:firstyes:new-player:coastal_dig:200:900000:[A-Za-z0-9_-]+/)![0];
+    if (operation === 'reset') adminReset(ctx, 'new-player');
+    else {
+      expect(resolveDeletion(ctx, 'new-player', beginDeletion(ctx, 'new-player')!, true)).toBe('deleted');
+      getOrCreateUser(ctx, 'new-player', 'Replacement');
+    }
+    const click = fakeButton({ customId: id, user: 'new-player' });
+    await routeInteraction(ctx, testRegistry, click.asInteraction());
+    expect(JSON.stringify(click.replies[0])).toContain('park changed');
+    expect(ctx.db.select().from(schema.users).get()?.cash).toBe(500);
+    expect(ctx.db.select().from(schema.expeditions).all()).toHaveLength(0);
+  });
+
   it('refuses an outdated first-trip duration even when the price still matches', async () => {
     ctx.setNow(9 * 86_400_000);
     getOrCreateUser(ctx, 'new-player', 'New player');
     // Simulates a site rebalance that changed duration alone after the player opened the card.
-    const previous = 'exp:againyes:new-player:coastal_dig:200:first:600000';
+    const previous = `exp:firstyes:new-player:coastal_dig:200:600000:${parkControlKey(ctx, 'new-player')}`;
     const click = fakeButton({ customId: previous, user: 'new-player', componentIds: [previous] });
     await routeInteraction(ctx, testRegistry, click.asInteraction());
     expect(JSON.stringify(click.replies[0])).toContain('trip time changed');
@@ -81,7 +102,7 @@ describe('/hub', () => {
     const openId = JSON.stringify(i.replies[0]).match(/exp:again:new-player:coastal_dig:first/)![0];
     const open = fakeButton({ customId: openId, user: 'new-player' });
     await routeInteraction(ctx, testRegistry, open.asInteraction());
-    const confirm = JSON.stringify(open.replies[0]).match(/exp:againyes:new-player:coastal_dig:200:first:900000/)![0];
+    const confirm = JSON.stringify(open.replies[0]).match(/exp:firstyes:new-player:coastal_dig:200:900000:[A-Za-z0-9_-]+/)![0];
     ctx.setNow(midnight);
     const click = fakeButton({ customId: confirm, user: 'new-player' });
     await routeInteraction(ctx, testRegistry, click.asInteraction());

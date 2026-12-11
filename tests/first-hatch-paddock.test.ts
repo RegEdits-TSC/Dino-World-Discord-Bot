@@ -7,7 +7,7 @@ import { LOT_SLOT_THRESHOLDS } from '../src/data/progression.js';
 import { hatchEgg } from '../src/modules/hatchery/service.js';
 import { adminReset } from '../src/modules/admin/service.js';
 import { getOrCreateUser } from '../src/modules/park/service.js';
-import { fakeButton, fakeCommand, makeCtx, testRegistry } from './harness.js';
+import { fakeButton, fakeCommand, fakeSelect, makeCtx, testRegistry } from './harness.js';
 
 function setup() {
   const ctx = makeCtx();
@@ -70,14 +70,42 @@ describe('first-hatch paddock', () => {
     expect(ctx.db.select().from(schema.users).get()?.cash).toBe(500);
   });
 
+  it.each([false, true])('the Lots menu binds its zero-cash price to the park (reset: %s)', async reset => {
+    const ctx = setup();
+    ctx.db.update(schema.users).set({ starterPaddock: 'carnivore_paddock' }).run();
+    const select = fakeSelect({ customId: 'park:build:player', user: 'player',
+      values: ['carnivore_paddock'], options: ['carnivore_paddock'] });
+    await routeInteraction(ctx, testRegistry, select.asInteraction());
+    const quote = JSON.stringify(select.replies[0]);
+    expect(quote).toContain('**0** cash');
+    const confirm = quote.match(/park:starteryes:player:carnivore_paddock:0:[A-Za-z0-9_-]+/)![0];
+    if (reset) adminReset(ctx, 'player');
+    const click = fakeButton({ customId: confirm, user: 'player' });
+    await routeInteraction(ctx, testRegistry, click.asInteraction());
+    expect(ctx.db.select().from(schema.lots).all()).toHaveLength(reset ? 0 : 1);
+    expect(ctx.db.select().from(schema.users).get()?.cash).toBe(500);
+    expect(ctx.db.select().from(schema.users).get()?.starterPaddock).toBe(reset ? 'carnivore_paddock' : null);
+    expect(readStat(ctx, 'player', 'lots_built')).toBe(0);
+  });
+
   it('refuses a stale free construction quote without falling back to a paid build', async () => {
     const ctx = setup();
     ctx.economy.apply('player', { cash: 5000 }, 'fixture', 0);
-    const quote = 'park:buildyes:player:herbivore_paddock:0:free';
+    const quote = 'park:starteryes:player:herbivore_paddock:0:outdated';
     const button = fakeButton({ customId: quote, user: 'player', componentIds: [quote] });
     await routeInteraction(ctx, testRegistry, button.asInteraction());
     expect(JSON.stringify(button.replies)).toContain('free paddock is no longer available');
     expect(ctx.db.select().from(schema.users).get()?.cash).toBe(5500);
+    expect(ctx.db.select().from(schema.lots).all()).toHaveLength(0);
+  });
+
+  it('requires a fresh confirmation if a paid quote becomes free', async () => {
+    const ctx = setup();
+    ctx.db.update(schema.users).set({ starterPaddock: 'carnivore_paddock' }).run();
+    const button = fakeButton({ customId: 'park:buildyes:player:carnivore_paddock:0', user: 'player' });
+    await routeInteraction(ctx, testRegistry, button.asInteraction());
+    expect(JSON.stringify(button.replies)).toContain('now free');
+    expect(ctx.db.select().from(schema.users).get()?.starterPaddock).toBe('carnivore_paddock');
     expect(ctx.db.select().from(schema.lots).all()).toHaveLength(0);
   });
 
