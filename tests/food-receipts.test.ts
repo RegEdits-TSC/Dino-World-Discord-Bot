@@ -80,6 +80,21 @@ describe('one-step food orders', () => {
     expect(readStat(ctx, 'buyer', 'shop_purchases')).toBe(1);
   });
 
+  it('acknowledges a paid order after its food leaves the catalogue', async () => {
+    const ctx = makeCtx();
+    getOrCreateUser(ctx, 'buyer', 'Buyer');
+    ctx.db.insert(schema.txLog).values({ userId: 'buyer', reason: 'shop-food:retired_food:2', cashDelta: -20,
+      purchaseMessageId: 'food:100', createdAt: 0 }).run();
+    const replay = fakeCommand({ name: 'shop', sub: 'food', user: 'buyer', interactionId: '100',
+      options: { item: 'retired_food', units: 2 } });
+    await routeInteraction(ctx, testRegistry, replay.asInteraction());
+    expect(replay.replies[0]).toMatchObject({ flags: MessageFlags.Ephemeral, content: expect.stringContaining('already processed') });
+    expect(ctx.db.select().from(schema.txLog).all()).toHaveLength(1);
+    expect(ctx.db.select().from(schema.users).get()?.cash).toBe(500);
+    expect(ctx.economy.getFoodInventory('buyer').ferns).toBe(10);
+    expect(readStat(ctx, 'buyer', 'shop_purchases')).toBe(0);
+  });
+
   it('keeps lookup private, reads legacy purchases, and respects resets and refunds', async () => {
     const ctx = makeCtx();
     const unseen = fakeCommand({ name: 'shop', sub: 'receipt', user: 'new' });

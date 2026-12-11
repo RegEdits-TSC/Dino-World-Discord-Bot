@@ -156,10 +156,13 @@ export function lastFoodReceipt(ctx: Ctx, userId: string) {
   return { id: row.id, name, units: Number(quantity), total: -row.cash, at: row.at };
 }
 
-export function buyFood(ctx: Ctx, userId: string, foodId: string, units: number, interactionId?: string) {
+type FoodPurchase = { food: FoodDef; total: number; receiptId: number; replay: false };
+type ReplayedFoodPurchase = { food: null; total: number; receiptId: number; replay: true };
+
+export function buyFood(ctx: Ctx, userId: string, foodId: string, units: number): FoodPurchase;
+export function buyFood(ctx: Ctx, userId: string, foodId: string, units: number, interactionId: string): FoodPurchase | ReplayedFoodPurchase;
+export function buyFood(ctx: Ctx, userId: string, foodId: string, units: number, interactionId?: string): FoodPurchase | ReplayedFoodPurchase {
   if (!Number.isSafeInteger(units) || units <= 0) throw new ShopError('Amount must be positive.');
-  if (!Object.hasOwn(FOODS, foodId)) throw new ShopError('Unknown food.');
-  const food = FOODS[foodId as FoodId];
   const log = schema.txLog;
   return ctx.db.transaction(() => {
     // The same slash invocation keeps its ID across deliveries. A deliberate
@@ -168,16 +171,18 @@ export function buyFood(ctx: Ctx, userId: string, foodId: string, units: number,
     if (key !== null) {
       const prior = ctx.db.select().from(log).where(eq(log.purchaseMessageId, key)).get();
       if (prior) {
-        if (prior.userId !== userId || prior.reason !== `shop-food:${food.id}:${units}`) throw new ShopError('This food order ID is already in use.');
-        return { food, total: -prior.cashDelta, receiptId: prior.id, replay: true };
+        if (prior.userId !== userId || prior.reason !== `shop-food:${foodId}:${units}`) throw new ShopError('This food order ID is already in use.');
+        return { food: null, total: -prior.cashDelta, receiptId: prior.id, replay: true as const };
       }
     }
+    if (!Object.hasOwn(FOODS, foodId)) throw new ShopError('Unknown food.');
+    const food = FOODS[foodId as FoodId];
     const now = ctx.now();
     const total = units * foodPriceAt(food, now);
     if (!Number.isSafeInteger(total)) throw new ShopError('That food order is too large.');
     const receiptId = ctx.economy.apply(userId, { cash: -total, foods: { [food.id]: units } }, `shop-food:${food.id}:${units}`, now);
     if (key !== null) ctx.db.update(log).set({ purchaseMessageId: key }).where(eq(log.id, receiptId)).run();
     track(ctx, userId, 'shop_purchases', 1);
-    return { food, total, receiptId, replay: false };
+    return { food, total, receiptId, replay: false as const };
   }, { behavior: 'immediate' });
 }
