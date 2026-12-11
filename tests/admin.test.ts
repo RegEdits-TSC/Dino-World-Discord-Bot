@@ -317,20 +317,99 @@ describe('admin module', () => {
     const cmd = await run('owner', 'reset', { user: 'ghost', confirm: 'ghost' });
     expect((cmd.replies[0] as { content: string }).content).toContain('no park to reset');
   });
-  it('/admin fast-forward shifts time through the command layer', async () => {
-    const ctx = makeCtx();
-    getOrCreateUser(ctx, 'target', 'target');
-    const cmd = adminModule.commands[0];
-    const i = fakeCommand({ name: 'admin', sub: 'fast-forward', user: 'owner', options: { user: 'target', hours: 24 } });
-    await cmd.execute(ctx, i.asChatInput());
-    expect(replyText(i.replies[0])).toContain('Fast-forwarded');
-  });
   it('/admin give rejects half-set food pairing', async () => {
     const ctx = makeCtx();
     const cmd = adminModule.commands[0];
     const i = fakeCommand({ name: 'admin', sub: 'give', user: 'owner', options: { user: 'target', 'food-item': 'ferns' } });
     await cmd.execute(ctx, i.asChatInput());
     expect(replyText(i.replies[0])).toContain('Set both food-item and food-qty');
+  });
+});
+
+describe('owner fast-forward previews', () => {
+  async function open() {
+    const i = fakeCommand({ name: 'admin', sub: 'fast-forward', user: 'owner', options: { user: 'target', hours: 24 } });
+    await routeInteraction(ctx, testRegistry, i.asInteraction());
+    const payload = i.replies[0] as { flags: number };
+    expect(payload.flags).toBe(MessageFlags.Ephemeral);
+    const token = JSON.stringify(payload).match(/admin:time:([a-f0-9-]+):apply/)![1];
+    return { text: replyText(payload), id: (action: string) => `admin:time:${token}:${action}` };
+  }
+  async function click(id: string, user = 'owner') {
+    const b = fakeButton({ customId: id, user, componentIds: [id] });
+    await routeInteraction(ctx, testRegistry, b.asInteraction());
+    return replyText(b.replies[0]);
+  }
+  function seed() {
+    for (const id of ['target', 'peer']) getOrCreateUser(ctx, id, id);
+    ctx.db.insert(schema.trades).values({ fromUser: 'peer', toUser: 'target', createdAt: 0,
+      offer: { dinoIds: [], eggIds: [], foods: {}, cash: 1 }, request: { dinoIds: [], eggIds: [], foods: {}, cash: 2 } }).run();
+    for (let n = 0; n < 7; n++) ctx.db.insert(schema.duels).values({ challengerId: 'target', defenderId: 'peer',
+      mode: 'ghost', result: 'draw', eloDelta: 0, createdAt: n }).run();
+  }
+  const clock = () => ctx.db.select().from(schema.users).where(eq(schema.users.discordId, 'target')).get()?.lastCollectAt;
+
+  it('pages through both parties’ changes privately and applies once even on a repeated click', async () => {
+    seed();
+    const p = await open();
+    expect(p.text).toContain('Trade #1 with <@peer> expires <t:86400:f> → <t:0:f>');
+    expect(p.text).toContain('7 duel records');
+    expect(await click(p.id('1'))).toContain('Duel #7 with <@peer>');
+    await click(p.id('apply'), 'peer');
+    expect(clock()).toBe(0);
+    expect(ctx.db.select().from(schema.trades).get()?.createdAt).toBe(0);
+    const result = await click(p.id('apply'));
+    expect(result).toContain('Fast-forwarded');
+    expect(await click(p.id('apply'))).toBe(result);
+    expect(clock()).toBe(-DAY_MS);
+    expect(ctx.db.select().from(schema.trades).get()?.createdAt).toBe(-DAY_MS);
+    expect(ctx.db.select().from(schema.duels).all().map(d => d.createdAt)).toEqual(Array.from({ length: 7 }, (_, n) => n - DAY_MS));
+  });
+
+  it.each(['trade', 'duel'])('rejects a changed %s before moving personal timers', async kind => {
+    seed();
+    const p = await open();
+    if (kind === 'trade') ctx.db.update(schema.trades).set({ status: 'accepted' }).run();
+    else ctx.db.update(schema.duels).set({ createdAt: 99 }).run();
+    expect(await click(p.id('apply'))).toContain('fresh preview');
+    expect(clock()).toBe(0);
+  });
+
+  it('leaves an absent park untouched after replacement, cancellation or expiration', async () => {
+    const replaced = await open();
+    const cancelled = await open();
+    expect(replaced.text).toContain('creates a park');
+    expect(await click(replaced.id('apply'))).toContain('closed');
+    await click(cancelled.id('cancel'));
+    expect(await click(cancelled.id('apply'))).toContain('Cancelled');
+    const expired = await open();
+    ctx.setNow(300_000);
+    expect(await click(expired.id('apply'))).toContain('expired');
+    expect(clock()).toBeUndefined();
+    const current = await open();
+    expect(await click(current.id('apply'))).toContain('Fast-forwarded');
+    expect(clock()).toBe(300_000 - DAY_MS);
+  });
+
+  it('rolls the entire change back on a failed duel update', async () => {
+    seed();
+    const p = await open();
+    ctx.db.$client.exec("CREATE TRIGGER reject_clock BEFORE UPDATE ON duels BEGIN SELECT RAISE(ABORT, 'fixture'); END");
+    expect(await click(p.id('apply'))).toContain('rolled back');
+    expect(clock()).toBe(0);
+    expect(ctx.db.select().from(schema.trades).get()?.createdAt).toBe(0);
+  });
+
+  it('keeps the committed outcome available after Discord loses the confirmation edit', async () => {
+    seed();
+    const p = await open();
+    const id = p.id('apply');
+    const b = fakeButton({ customId: id, user: 'owner', componentIds: [id] }).asInteraction();
+    if (!b.isButton()) throw new Error('button fixture');
+    b.editReply = async () => { throw new Error('fixture'); };
+    await routeInteraction(ctx, testRegistry, b);
+    expect(await click(id)).toContain('Fast-forwarded');
+    expect(clock()).toBe(-DAY_MS);
   });
 });
 

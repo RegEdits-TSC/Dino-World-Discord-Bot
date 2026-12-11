@@ -4,12 +4,12 @@ import type { ModuleManifest } from '../../core/modules.js';
 import type { Ctx } from '../../core/context.js';
 import type { Rarity } from '../../data/types.js';
 import { schema } from '../../core/db/index.js';
-import { getOrCreateUser } from '../park/service.js';
+import { fastForwardButton, previewFastForward } from './fast-forward.js';
 import { settleEscapes } from '../park/escapes.js';
 import { allSpecies } from '../../data/species/index.js';
 import { matches, respondRanked, emptyRow } from '../../core/autocomplete.js';
 import { requireOwner } from './guard.js';
-import { adminGive, adminReset, adminFastForward, adminReverse, AdminError, NOTE_MAX } from './service.js';
+import { adminGive, adminReset, adminReverse, AdminError, NOTE_MAX } from './service.js';
 import { FOODS, type FoodId } from '../../data/foods.js';
 import { emojiTag } from '../../core/emojis.js';
 import { ledgerPayload, parseShowAll } from './ledger.js';
@@ -136,9 +136,8 @@ export const adminModule: ModuleManifest = {
               flags: MessageFlags.Ephemeral,
             });
           } else if (sub === 'fast-forward') {
-            getOrCreateUser(ctx, target.id, target.displayName);
-            const escaped = adminFastForward(ctx, target.id, i.options.getInteger('hours', true));
-            await i.reply({ content: `⏩ Fast-forwarded <@${target.id}>. ${escaped} dino(s) escaped.`, flags: MessageFlags.Ephemeral });
+            const preview = previewFastForward(ctx, target.id, target.displayName, i.options.getInteger('hours', true));
+            await i.reply({ ...preview, flags: MessageFlags.Ephemeral });
           } else {
             throw new AdminError('Unknown subcommand.');
           }
@@ -171,6 +170,7 @@ export const adminModule: ModuleManifest = {
       prefix: 'admin',
       async execute(ctx, i) {
         const [, action, targetId, pageStr, showAllSlug] = i.customId.split(':');
+        if (action === 'time') { await fastForwardButton(ctx, i); return; }
         if (action !== 'ledger') { await i.deferUpdate(); return; }
         // The id segment is the TARGET, not the clicker — the park:tour precedent — so the
         // gate is ownership of the BOT, never a match against the segment.

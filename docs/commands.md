@@ -149,4 +149,4 @@ drive, and `/help` walks you through your first ten minutes in Discord.
 | `/admin ledger` | Read a player's transaction ledger | Rows that moved nothing — every feed writes one alongside its food row — are hidden by default and the footer says how many; `show-all: true` lists them. Hiding is display only: `/admin reverse` still takes a hidden row's id. **Bot owner only** |
 | `/admin reverse` | Reverse one ledger transaction | Names the player as a confirmation, and moves money only — whatever the charge bought stays. Refuses a charge from before a reset, and reversing a credit takes the cash back. **Bot owner only** |
 | `/admin reset` | Reset a player to a fresh start | **Bot owner only** |
-| `/admin fast-forward` | Advance a player's clock, for testing | **Bot owner only** |
+| `/admin fast-forward` | Privately preview the target’s pending trades and duel history, then confirm to advance the park clock. A preview expires after five minutes or when replaced. | **Bot owner only** |
