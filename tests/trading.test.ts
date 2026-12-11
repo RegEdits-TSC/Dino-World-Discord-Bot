@@ -358,6 +358,7 @@ describe('trade notifications', () => {
     adminReset(restarted, 'b');
     restarted.db.update(schema.users).set({ parkRating: TRADE_MIN_RATING }).where(eq(schema.users.discordId, 'b')).run();
     await offer(restarted, 'a', 'b', 'four');
+    expect(listTrades(restarted, 'b')).toMatchObject([{ fromUser: 'a', createdAt: restarted.now() }]);
     expect(restarted.notifications.map(n => n.userId)).toEqual(['a']);
     restarted.setNow(start + 86_400_000);
     await offer(restarted, 'a', 'b', 'one');
@@ -382,12 +383,13 @@ describe('trade notifications', () => {
     await routeInteraction(ctx, testRegistry, makeOffer.asInteraction());
     expect(makeOffer.replies[0]).toMatchObject({ flags: MessageFlags.Ephemeral });
     expect(channels).toEqual([]);
+    const [firstOffer] = listTrades(ctx, 'b');
     const another = fakeCommand({ name: 'trade', sub: 'offer', user: 'a', guild: 'g2', options: { user: 'b', 'give-cash': 3 } });
     await routeInteraction(ctx, testRegistry, another.asInteraction());
     expect(dms).toEqual(['b']);
     const offers = listTrades(ctx, 'b');
     expect(offers).toHaveLength(2);
-    expect(bodies).toEqual([expect.objectContaining({ nonce: `trade-${offers[0].id}`, enforce_nonce: true })]);
+    expect(bodies).toEqual([expect.objectContaining({ nonce: `trade-${firstOffer.id}`, enforce_nonce: true })]);
     for (const user of ['b', 'outsider']) {
       const list = fakeCommand({ name: 'trade', sub: 'list', user, guild: 'elsewhere' });
       await routeInteraction(ctx, testRegistry, list.asInteraction());
