@@ -19,7 +19,7 @@ export async function deliverReceipt(i: ButtonInteraction | ChatInputCommandInte
         catch (error) {
           // Discord can acknowledge the original response before the local flags update.
           if (typeof error !== 'object' || !error || !('code' in error) || error.code !== 40060) throw error;
-          await i.followUp(notice);
+          await i.webhook.send(notice);
         }
       }
     } catch {

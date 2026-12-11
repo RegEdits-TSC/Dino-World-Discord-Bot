@@ -60,11 +60,23 @@ describe('one-step food orders', () => {
     const interaction = cmd.asChatInput();
     vi.spyOn(interaction, 'reply').mockRejectedValueOnce(new Error('acknowledgement lost'))
       .mockRejectedValueOnce(Object.assign(new Error('acknowledged'), { code: 40060 }));
-    const followUp = vi.spyOn(interaction, 'followUp').mockResolvedValue({} as never);
+    const followUp = vi.fn().mockResolvedValue({});
+    Object.defineProperty(interaction, 'webhook', { value: { send: followUp } });
     await routeInteraction(ctx, testRegistry, cmd.asInteraction());
+    expect(interaction.replied || interaction.deferred).toBe(false);
     expect(followUp).toHaveBeenCalledExactlyOnceWith({
       content: expect.stringContaining('/shop receipt'), flags: MessageFlags.Ephemeral,
     });
+    expect(readStat(ctx, 'buyer', 'shop_purchases')).toBe(1);
+  });
+
+  it('directs a failed private lookup back to the receipt without suggesting a new purchase', async () => {
+    const ctx = makeCtx();
+    await routeInteraction(ctx, testRegistry, order('100').asInteraction());
+    const lookup = fakeCommand({ name: 'shop', sub: 'receipt', user: 'buyer' });
+    vi.spyOn(lookup.asChatInput(), 'reply').mockRejectedValueOnce(new Error('private payload'));
+    await routeInteraction(ctx, testRegistry, lookup.asInteraction());
+    expect(lookup.replies[0]).toEqual({ flags: MessageFlags.Ephemeral, content: 'Could not display your receipt. Try `/shop receipt` again.' });
     expect(readStat(ctx, 'buyer', 'shop_purchases')).toBe(1);
   });
 

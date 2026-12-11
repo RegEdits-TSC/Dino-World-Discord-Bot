@@ -60,13 +60,13 @@ export const shopModule: ModuleManifest = {
       async execute(ctx, i) {
         const sub = i.options.getSubcommand();
         if (sub === 'receipt') {
-          const receipt = lastFoodReceipt(ctx, i.user.id);
-          const content = receipt
-            ? `Food receipt #${receipt.id} · <t:${Math.floor(receipt.at / 1000)}:f>\n${receipt.units}× ${receipt.name} · Original charge: ${receipt.total.toLocaleString()} cash.`
-            : 'Your park has no recorded food purchases.';
-          // A rejected private reply can include the receipt in the SDK error.
-          try { await i.reply({ content, flags: MessageFlags.Ephemeral }); }
-          catch { throw new Error('Could not display private food receipt'); }
+          await deliverReceipt(i, 'Could not display your receipt. Try `/shop receipt` again.', async () => {
+            const receipt = lastFoodReceipt(ctx, i.user.id);
+            const content = receipt
+              ? `Food receipt #${receipt.id} · <t:${Math.floor(receipt.at / 1000)}:f>\n${receipt.units}× ${receipt.name} · Original charge: ${receipt.total.toLocaleString()} cash.`
+              : 'Your park has no recorded food purchases.';
+            await i.reply({ content, flags: MessageFlags.Ephemeral });
+          });
           return;
         }
         const user = getOrCreateUser(ctx, i.user.id, i.user.displayName);
