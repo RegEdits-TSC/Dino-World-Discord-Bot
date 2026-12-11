@@ -136,8 +136,9 @@ export const adminModule: ModuleManifest = {
               flags: MessageFlags.Ephemeral,
             });
           } else if (sub === 'fast-forward') {
+            await i.deferReply({ flags: MessageFlags.Ephemeral });
             const preview = previewFastForward(ctx, target.id, target.displayName, i.options.getInteger('hours', true));
-            await i.reply({ ...preview, flags: MessageFlags.Ephemeral });
+            await i.editReply(preview);
           } else {
             throw new AdminError('Unknown subcommand.');
           }

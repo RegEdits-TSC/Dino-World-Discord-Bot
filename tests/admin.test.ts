@@ -331,7 +331,7 @@ describe('owner fast-forward previews', () => {
     const i = fakeCommand({ name: 'admin', sub: 'fast-forward', user: 'owner', options: { user: 'target', hours: 24 } });
     await routeInteraction(ctx, testRegistry, i.asInteraction());
     const payload = i.replies[0] as { flags: number };
-    expect(payload.flags).toBe(MessageFlags.Ephemeral);
+    expect(i.deferOpts).toContainEqual({ flags: MessageFlags.Ephemeral });
     const token = JSON.stringify(payload).match(/admin:time:([a-f0-9-]+):apply/)![1];
     return { text: replyText(payload), id: (action: string) => `admin:time:${token}:${action}` };
   }
@@ -364,6 +364,28 @@ describe('owner fast-forward previews', () => {
     expect(clock()).toBe(-DAY_MS);
     expect(ctx.db.select().from(schema.trades).get()?.createdAt).toBe(-DAY_MS);
     expect(ctx.db.select().from(schema.duels).all().map(d => d.createdAt)).toEqual(Array.from({ length: 7 }, (_, n) => n - DAY_MS));
+  });
+
+  it('requires another preview after a same-instant reset of an empty park', async () => {
+    getOrCreateUser(ctx, 'target', 'Target');
+    const p = await open();
+    adminReset(ctx, 'target');
+    expect(await click(p.id('apply'))).toContain('fresh preview');
+    expect(clock()).toBe(0);
+  });
+
+  it('leaves owner gameplay hooks and stored name untouched when opening and cancelling a preview', async () => {
+    getOrCreateUser(ctx, 'owner', 'Stored name');
+    const i = fakeCommand({ name: 'admin', sub: 'fast-forward', user: 'owner', options: { user: 'owner', hours: 1 } });
+    let hookCalls = 0;
+    const hooks = { preDispatch: () => { hookCalls++; }, postDispatch: async () => { hookCalls++; } };
+    await routeInteraction(ctx, testRegistry, i.asInteraction(), hooks);
+    const id = JSON.stringify(i.replies[0]).match(/admin:time:[a-f0-9-]+:cancel/)![0];
+    const b = fakeButton({ customId: id, user: 'owner', componentIds: [id] });
+    await routeInteraction(ctx, testRegistry, b.asInteraction(), hooks);
+    expect(replyText(b.replies[0])).toContain('Cancelled');
+    expect(ctx.db.select().from(schema.users).get()?.displayName).toBe('Stored name');
+    expect(hookCalls).toBe(0);
   });
 
   it.each(['trade', 'duel'])('rejects a changed %s before moving personal timers', async kind => {
