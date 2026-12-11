@@ -6,10 +6,21 @@ import { pino, multistream, destination } from 'pino';
 // Silent under Vitest so intentional error-path tests keep pristine output; 'info' in production.
 const level = process.env.LOG_LEVEL ?? (process.env.VITEST ? 'silent' : 'info');
 
+export class InteractionFailure extends Error {
+  constructor(readonly operation: string, readonly stage: 'execute' | 'confirmation', cause: unknown) {
+    super('Interaction failed', { cause });
+  }
+}
+
 // Discord request errors can carry private messages, attachments and webhook URLs.
-export function deliveryErrorFields(error: unknown): { status?: number; code?: number } {
-  if (!error || typeof error !== 'object') return {};
-  const fields: { status?: number; code?: number } = {};
+export function deliveryErrorFields(error: unknown) {
+  const fields: { operation?: string; stage?: string; status?: number; code?: number } = {};
+  if (error instanceof InteractionFailure) {
+    fields.operation = error.operation;
+    fields.stage = error.stage;
+    error = error.cause;
+  }
+  if (!error || typeof error !== 'object') return fields;
   if ('status' in error && typeof error.status === 'number' && Number.isSafeInteger(error.status)) fields.status = error.status;
   if ('code' in error && typeof error.code === 'number' && Number.isSafeInteger(error.code)) fields.code = error.code;
   return fields;
