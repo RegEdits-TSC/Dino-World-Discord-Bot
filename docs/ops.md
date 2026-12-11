@@ -2,7 +2,7 @@
 
 ## Account deletion and restores
 
-Migration 0030 adds deletion confirmations and individual duel results. Stop older workers before migrating, then deploy the updated slash commands. Run a two-park deletion rehearsal on a disposable database. Confirm the partner's holdings and duel result, a fresh start for the returning player, and the absence of the old listing and reminders.
+Migrations 0030 and 0031 add deletion confirmations, individual duel results and a park identity for live duel challenges. Stop older workers before migrating, then deploy the updated slash commands. Run a two-park deletion rehearsal on a disposable database. Confirm the partner's holdings and duel result, a fresh start for the returning player, and the absence of the old listing and reminders.
 
 A snapshot carries the accounts, shared records and unexpired confirmations that existed when it was taken. Before reopening a restored game, discard outstanding deletion confirmations and verify that deletions since the recovery point have been reapplied. If the erased accounts cannot be reliably identified, use a verified post-deletion recovery point or keep the restored game offline. The live database retains no identity list of former players. Previously delivered Discord messages are managed separately.
 

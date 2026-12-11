@@ -7,6 +7,10 @@ import { routeInteraction } from '../src/core/router.js';
 import { ModuleRegistry } from '../src/core/modules.js';
 import { ALL_MODULES } from '../src/core/module-list.js';
 import { getOrCreateUser } from '../src/modules/park/service.js';
+import { locksFor } from '../src/core/locks.js';
+import { logger } from '../src/core/logger.js';
+import { clientSender, deliverNotification } from '../src/core/notify.js';
+import { duelsModule } from '../src/modules/duels/index.js';
 import { duelRecord } from '../src/modules/duels/service.js';
 import { beginDeletion, resolveDeletion } from '../src/modules/account/service.js';
 
@@ -80,7 +84,7 @@ describe('private account deletion', () => {
       ctx.db.insert(schema.trades).values({ fromUser, toUser, offer: { ...empty, cash: 15 },
         request: empty, status, createdAt: 0 }).returning().get();
     const shared = offer(actor, partner, 'accepted');
-    offer(partner, actor, 'pending');
+    const pending = offer(partner, actor, 'pending');
     const unrelated = offer(third, partner, 'accepted');
     const reason = 'trade:' + shared.id;
     ctx.economy.apply(actor, { cash: -15 }, reason, 1);
@@ -92,7 +96,9 @@ describe('private account deletion', () => {
     ctx.db.insert(schema.timers).values({ kind: 'example', userId: actor, refId: 4, firesAt: 8 }).run();
     ctx.db.insert(schema.alertsSent).values({ userId: actor, kind: 'trade', refId: 0, tier: '', firedForMs: 0, sentAt: 0 }).run();
     ctx.db.insert(schema.leaderboardMembers).values({ userId: actor, guildId: 'guild' }).run();
-    ctx.db.insert(schema.dinos).values({ userId: partner, viaTrade: true, speciesId: 'sample', lastFedAt: 0, hatchedAt: 0 }).run();
+    const animal = ctx.db.insert(schema.dinos).values({ userId: partner, viaTrade: true, speciesId: 'sample', lastFedAt: 0, hatchedAt: 0 }).returning().get();
+    ctx.db.update(schema.trades).set({ offer: { ...empty, dinoIds: [animal.id] } }).where(eq(schema.trades.id, pending.id)).run();
+    expect(locksFor(ctx, partner).dinos.has(animal.id)).toBe(true);
     const duel = (challengerId: string, defenderId: string, result: 'win' | 'loss' | 'draw', eloDelta: number, createdAt: number) =>
       ctx.db.insert(schema.duels).values({ challengerId, defenderId, mode: 'ghost', result, eloDelta, createdAt }).run();
     duel(actor, partner, 'win', 8, 1);
@@ -102,6 +108,7 @@ describe('private account deletion', () => {
     const before = duelRecord(ctx, partner);
     const park = ctx.db.select().from(schema.users).where(eq(schema.users.discordId, partner)).get();
     expect(resolveDeletion(ctx, actor, beginDeletion(ctx, actor)!, true)).toBe('deleted');
+    expect(locksFor(ctx, partner).dinos.has(animal.id)).toBe(false);
     const after = duelRecord(ctx, partner);
     expect(after).toEqual({ ...before, recent: before.recent.map(r => r.opponentId === actor
       ? { ...r, opponentId: null, opponentName: 'Former player' } : r) });
@@ -122,6 +129,59 @@ describe('private account deletion', () => {
     expect(duelRecord(ctx, actor).recent).toEqual([]);
     resolveDeletion(ctx, partner, beginDeletion(ctx, partner)!, true);
     expect(ctx.db.select().from(schema.personalDuelResults).all().map(r => r.userId)).toEqual([third]);
+  });
+
+  it('requires an acknowledged click and keeps tokens and SDK payloads out of error logs', async () => {
+    const ctx = makeCtx();
+    getOrCreateUser(ctx, actor, 'Synthetic');
+    const token = beginDeletion(ctx, actor)!;
+    const click = fakeButton({ customId: 'account:delete:' + token, user: actor }).asInteraction();
+    const log = vi.spyOn(logger, 'error').mockImplementation(() => {});
+    try {
+      if (!click.isButton()) throw Error('button expected');
+      vi.spyOn(click, 'deferUpdate').mockRejectedValue(Object.assign(new Error('private callback URL'),
+        { requestBody: { marker: token, actor } }));
+      await routeInteraction(ctx, registry, click);
+      expect(log).toHaveBeenCalled();
+      const output = JSON.stringify(log.mock.calls);
+      for (const secret of [token, actor, 'private callback URL']) expect(output).not.toContain(secret);
+      expect(resolveDeletion(ctx, actor, token, false)).toBe('cancelled');
+    } finally { log.mockRestore(); }
+  });
+
+  it('rejects an old live duel after either park is reopened at the same instant', async () => {
+    for (const departing of [actor, partner]) {
+      const ctx = makeCtx();
+      const openPark = (id: string) => {
+        getOrCreateUser(ctx, id, id);
+        ctx.db.insert(schema.dinos).values({ userId: id, speciesId: 'triceratops', lastFedAt: 0, hatchedAt: 0 }).run();
+      };
+      openPark(actor); openPark(partner);
+      const duel = fakeCommand({ name: 'duel', sub: 'challenge', user: actor, options: { opponent: partner } });
+      await duelsModule.commands[0]!.execute(ctx, duel.asChatInput());
+      const card = duel.replies[0] as { components: { toJSON(): { components: { custom_id: string }[] } }[] };
+      const id = card.components[0]!.toJSON().components[0]!.custom_id;
+      resolveDeletion(ctx, departing, beginDeletion(ctx, departing)!, true);
+      openPark(departing);
+      const button = fakeButton({ customId: id, user: partner }).asInteraction();
+      if (!button.isButton()) throw Error('button expected');
+      await duelsModule.components[0]!.execute(ctx, button);
+      expect(ctx.db.select().from(schema.duels).all()).toEqual([]);
+    }
+  });
+
+  it('withdraws a notification while Discord opens the DM, even after the player returns', async () => {
+    const ctx = makeCtx();
+    const park = getOrCreateUser(ctx, actor, actor);
+    const maySend = () => ctx.db.select().from(schema.users).where(eq(schema.users.discordId, actor)).get()?.parkInstance === park.parkInstance;
+    const send = vi.fn();
+    const client = { users: { createDM: async () => {
+      resolveDeletion(ctx, actor, beginDeletion(ctx, actor)!, true);
+      getOrCreateUser(ctx, actor, actor);
+      return { send };
+    } } };
+    await deliverNotification(clientSender(client as never), ctx, actor, null, 'synthetic', maySend);
+    expect(send).not.toHaveBeenCalled();
   });
 
   it('rolls back every change and keeps the confirmation usable if a late write fails', () => {

@@ -47,8 +47,8 @@ export async function routeInteraction(
   // guards, not an assumption that this branch already covers it.
   if (!isCommand && !isButton && !isSelect) return;
   let operation = 'interaction';
+  const accountAction = isCommand ? interaction.commandName === 'account' : interaction.customId.startsWith('account:');
   try {
-    const accountAction = isCommand ? interaction.commandName === 'account' : interaction.customId.startsWith('account:');
     const isClockTool = (isCommand && interaction.commandName === 'admin' && interaction.options.getSubcommand(false) === 'fast-forward')
       || (isButton && interaction.customId.startsWith('admin:time:'));
     if (!isClockTool && !accountAction) {
@@ -169,7 +169,8 @@ export async function routeInteraction(
     }
   } catch (err) {
     const i = interaction as ChatInputCommandInteraction | ButtonInteraction | StringSelectMenuInteraction;
-    let content = 'Something went wrong. Check your park and balance before trying again.';
+    let content = accountAction ? 'Open `/account delete` to check your current account status.'
+      : 'Something went wrong. Check your park and balance before trying again.';
     if (err instanceof InteractionFailure && err.stage === 'confirmation') {
       content = err.operation === 'trade.availability'
         ? 'Your listing change was saved. Search for the item in /trade availability to check its status.'

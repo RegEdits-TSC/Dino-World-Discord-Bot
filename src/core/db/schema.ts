@@ -4,6 +4,8 @@ import { DUEL_START_RATING } from '../../data/battle/constants.js';
 
 export const users = sqliteTable('users', {
   discordId: text('discord_id').primaryKey(),
+  // Old parks use the empty key until deleted. Each newly opened park gets a new identity for Discord controls.
+  parkInstance: text('park_instance'),
   displayName: text('display_name').notNull().default(''),
   parkName: text('park_name').notNull().default("New Park"),
   parkRating: integer('park_rating').notNull().default(0),

@@ -35,8 +35,14 @@ function summarize(side: TradeSide, e: (name: string) => string = (n) => EMOJI_F
   return parts.join(' + ') || 'nothing';
 }
 
+function tradeStillExists(ctx: Ctx, id: number): () => boolean {
+  return () => !!ctx.db.select({ id: schema.trades.id }).from(schema.trades).where(eq(schema.trades.id, id)).get();
+}
+
 // Reserve the recipient's window before contacting Discord. A timeout can mean the DM arrived.
 async function notifyNewOffer(ctx: Ctx, recipient: string, offerId: number, message: string): Promise<void> {
+  const maySend = tradeStillExists(ctx, offerId);
+  if (!maySend()) return;
   const alerts = schema.alertsSent;
   const now = ctx.now();
   const timestamps = { sentAt: now, firedForMs: now };
@@ -47,7 +53,7 @@ async function notifyNewOffer(ctx: Ctx, recipient: string, offerId: number, mess
       set: timestamps,
       setWhere: lte(alerts.sentAt, now - DAY_MS),
     }).run();
-  if (reserved.changes) await ctx.notify(recipient, null, { content: message, nonce: `trade-${offerId}`, enforceNonce: true });
+  if (reserved.changes) await ctx.notify(recipient, null, { content: message, nonce: `trade-${offerId}`, enforceNonce: true }, maySend);
 }
 
 function tradeListPayload(ctx: Ctx, userId: string, page: number) {
@@ -110,8 +116,6 @@ export const tradingModule: ModuleManifest = {
           if (sub === 'offer') {
             const target = i.options.getUser('user', true);
             if (target.bot) throw new TradeError('You cannot trade with a bot.');
-            if (!ctx.db.select({ id: schema.users.discordId }).from(schema.users)
-              .where(eq(schema.users.discordId, target.id)).get()) throw new TradeError('That player needs to open their own park first.');
             const sideFoods = (item: string | null, qty: number | null): Record<string, number> => {
               if (!item && !qty) return {};
               if (!item || !qty) throw new TradeError('Set both the food item and its qty, or neither.');
@@ -158,7 +162,7 @@ export const tradingModule: ModuleManifest = {
             attach(acceptEmbed, acceptPayload, 'image', assetImage('banners', 'trading'));
             await Promise.all([
               i.reply({ ...acceptPayload, flags: MessageFlags.Ephemeral }),
-              ctx.notify(t.fromUser, null, `✅ **${i.user.displayName}** accepted your trade #${t.id}!`),
+              ctx.notify(t.fromUser, null, `✅ **${i.user.displayName}** accepted your trade #${t.id}!`, tradeStillExists(ctx, t.id)),
             ]);
           } else if (sub === 'decline') {
             const declineId = i.options.getInteger('id', true);
@@ -166,7 +170,7 @@ export const tradingModule: ModuleManifest = {
             committed = true;
             await Promise.all([
               i.reply({ content: '❌ Trade declined.', flags: MessageFlags.Ephemeral }),
-              ctx.notify(senderId, null, `❌ Your trade #${declineId} was declined.`),
+              ctx.notify(senderId, null, `❌ Your trade #${declineId} was declined.`, tradeStillExists(ctx, declineId)),
             ]);
           } else {
             cancelTrade(ctx, i.user.id, i.options.getInteger('id', true));
