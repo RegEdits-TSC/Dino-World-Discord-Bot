@@ -171,6 +171,12 @@ export const expeditions = sqliteTable('expeditions', {
 
 export interface TradeSide { dinoIds: number[]; eggIds: number[]; cash: number; foods: Record<string, number> }
 
+export const tradeCreditPairs = sqliteTable('trade_credit_pairs', {
+  day: integer('day').notNull(),
+  firstUser: text('first_user').notNull().references(() => users.discordId, { onDelete: 'cascade' }),
+  secondUser: text('second_user').notNull().references(() => users.discordId, { onDelete: 'cascade' }),
+}, (t) => [primaryKey({ columns: [t.day, t.firstUser, t.secondUser] })]);
+
 export const trades = sqliteTable('trades', {
   id: integer('id').primaryKey({ autoIncrement: true }),
   fromUser: text('from_user').notNull().references(() => users.discordId),

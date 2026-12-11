@@ -85,7 +85,7 @@ export const QUESTS: QuestDef[] = [
   {
     id: 'trade_1', stat: 'trades_completed', target: 1,
     rewards: { cash: 500, shards: 5 },
-    description: 'Complete a trade.', requirement: 'trading',
+    description: 'Trade or give a gift that moves assets. Each partner counts once per UTC day.', requirement: 'trading',
   },
   {
     id: 'breed_start', stat: 'breedings_started', target: 1,

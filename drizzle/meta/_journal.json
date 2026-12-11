@@ -204,6 +204,13 @@
       "when": 1797023618326,
       "tag": "0028_world_news_attempt_day",
       "breakpoints": true
+    },
+    {
+      "idx": 29,
+      "version": "6",
+      "when": 1797024270709,
+      "tag": "0029_daily_trade_credit_pairs",
+      "breakpoints": true
     }
   ]
 }
