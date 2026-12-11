@@ -46,6 +46,7 @@ export async function routeInteraction(
   // other kinds needs its own predicate, its own registry namespace, and its own pair of
   // guards, not an assumption that this branch already covers it.
   if (!isCommand && !isButton && !isSelect) return;
+  let operation = 'interaction';
   try {
     const isClockTool = (isCommand && interaction.commandName === 'admin' && interaction.options.getSubcommand(false) === 'fast-forward')
       || (isButton && interaction.customId.startsWith('admin:time:'));
@@ -61,10 +62,14 @@ export async function routeInteraction(
     }
     if (isCommand) {
       const cmd = registry.findCommand((interaction as ChatInputCommandInteraction).commandName);
-      if (cmd) await cmd.execute(ctx, interaction as ChatInputCommandInteraction);
+      if (cmd) {
+        operation = cmd.data.name;
+        await cmd.execute(ctx, interaction as ChatInputCommandInteraction);
+      }
     } else if (isSelect) {
       const sel = registry.findSelect((interaction as StringSelectMenuInteraction).customId);
       if (sel) {
+        operation = sel.prefix;
         const s = interaction as StringSelectMenuInteraction;
         // Two guards, enforced centrally by the router — not left to individual select
         // handlers as their only proof. The Lots tab's Build/Upgrade menu
@@ -105,6 +110,7 @@ export async function routeInteraction(
     } else {
       const comp = registry.findComponent((interaction as ButtonInteraction).customId);
       if (comp) {
+        operation = comp.prefix;
         const b = interaction as ButtonInteraction;
         // Every clicked customId must actually be on the message it was clicked from.
         // A component interaction can be emitted straight at the gateway with any
@@ -167,6 +173,6 @@ export async function routeInteraction(
     const payload: InteractionReplyOptions = { content, flags: MessageFlags.Ephemeral };
     if (i.deferred || i.replied) await i.followUp(payload).catch(() => {});
     else await i.reply(payload).catch(() => {});
-    logger.error(deliveryErrorFields(err), 'interaction handling failed');
+    logger.error({ operation, stage: 'dispatch', ...deliveryErrorFields(err) }, 'interaction handling failed');
   }
 }
