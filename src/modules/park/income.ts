@@ -61,7 +61,8 @@ export function withIncomeChange<T>(ctx: Ctx, owners: string[], change: (now: nu
       const updated = toClockDinos(ctx, id);
       const capReopened = incomeCapAt(updated.user, updated.lots) > now;
       if ((!productive || capReopened) && earningNow(updated, now)) {
-        ctx.db.update(schema.users).set({ incomeWindowStart: now }).where(eq(schema.users.discordId, id)).run();
+        const start = Math.max(now, updated.user.incomeSettledAt ?? now);
+        ctx.db.update(schema.users).set({ incomeWindowStart: start }).where(eq(schema.users.discordId, id)).run();
       }
     }
     return result;
