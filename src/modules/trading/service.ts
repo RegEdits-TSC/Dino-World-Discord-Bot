@@ -1,6 +1,6 @@
 import { dayIndex } from '../../core/world.js';
 import { withIncomeChange } from '../park/income.js';
-import { and, eq, gt, inArray, lt } from 'drizzle-orm';
+import { and, eq, gt, inArray, lt, lte, or } from 'drizzle-orm';
 import { schema } from '../../core/db/index.js';
 import type { TradeSide } from '../../core/db/schema.js';
 import type { Ctx } from '../../core/context.js';
@@ -122,7 +122,8 @@ function claimTradeCredit(ctx: Ctx, trade: Trade): boolean {
   const day = dayIndex(ctx.now());
   const [firstUser, secondUser] = [trade.fromUser, trade.toUser].sort();
   const pairs = schema.tradeCreditPairs;
-  ctx.db.delete(pairs).where(lt(pairs.day, day)).run();
+  // Keep yesterday too so a clock correction across midnight cannot reopen its allowance.
+  ctx.db.delete(pairs).where(lt(pairs.day, day - 1)).run();
   return ctx.db.insert(pairs).values({ day, firstUser, secondUser }).onConflictDoNothing().run().changes === 1;
 }
 
@@ -182,8 +183,11 @@ export function acceptTrade(context: Ctx, userId: string, tradeId: number): Trad
 }
 
 // Closing the trade IS the unlock: locksFor only counts pending, unexpired rows.
-function closeTrade(ctx: Ctx, trade: Trade, status: 'declined' | 'cancelled' | 'expired'): void {
-  ctx.db.update(schema.trades).set({ status, resolvedAt: ctx.now() }).where(eq(schema.trades.id, trade.id)).run();
+function closeTrade(ctx: Ctx, trade: Trade, status: 'declined' | 'cancelled'): void {
+  const t = schema.trades;
+  const result = ctx.db.update(t).set({ status, resolvedAt: ctx.now() })
+    .where(and(eq(t.id, trade.id), eq(t.status, 'pending'))).run();
+  if (!result.changes) throw new TradeError('That trade is no longer open.');
 }
 
 export function declineTrade(ctx: Ctx, userId: string, tradeId: number): void {
@@ -204,13 +208,14 @@ export function cancelTrade(ctx: Ctx, userId: string, tradeId: number): void {
 // at read time, so a stale lock cannot exist. This only flips status for /trade list
 // and history, and callers no longer have to sweep before reading a lock.
 export function expireStale(ctx: Ctx, userId: string): void {
-  const cutoff = ctx.now() - TRADE_EXPIRY_MS;
-  const stale = ctx.db.select().from(schema.trades).where(eq(schema.trades.status, 'pending')).all()
-    .filter((t) => (t.fromUser === userId || t.toUser === userId) && t.createdAt <= cutoff);
-  for (const t of stale) closeTrade(ctx, t, 'expired');
+  const now = ctx.now();
+  const t = schema.trades;
+  ctx.db.update(t).set({ status: 'expired', resolvedAt: now }).where(and(
+    eq(t.status, 'pending'), lte(t.createdAt, now - TRADE_EXPIRY_MS), or(eq(t.fromUser, userId), eq(t.toUser, userId)),
+  )).run();
 }
 
 export function listTrades(ctx: Ctx, userId: string): Trade[] {
-  return ctx.db.select().from(schema.trades).where(eq(schema.trades.status, 'pending')).all()
-    .filter((t) => t.fromUser === userId || t.toUser === userId);
+  const t = schema.trades;
+  return ctx.db.select().from(t).where(and(eq(t.status, 'pending'), or(eq(t.fromUser, userId), eq(t.toUser, userId)))).all();
 }
