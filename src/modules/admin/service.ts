@@ -1,4 +1,4 @@
-import { eq, or, and, gt, isNull, isNotNull, sql } from 'drizzle-orm';
+import { eq, ne, or, and, gt, isNull, isNotNull, sql } from 'drizzle-orm';
 import { schema } from '../../core/db/index.js';
 import type { Ctx } from '../../core/context.js';
 import type { Rarity } from '../../data/types.js';
@@ -220,10 +220,10 @@ export function adminReset(ctx: Ctx, targetId: string): void {
     // catalog progress and pre-claimed milestones it never re-earned.
     ctx.db.delete(schema.attractions).where(eq(schema.attractions.userId, targetId)).run();
     ctx.db.delete(schema.attendanceClaims).where(eq(schema.attendanceClaims.userId, targetId)).run();
-    // Same rule the breedings and user_stats fixes taught: reset must delete from every
-    // table the feature reads. A surviving alerts_sent row would suppress the first
-    // alert a "fresh" account earns.
-    ctx.db.delete(schema.alertsSent).where(eq(schema.alertsSent.userId, targetId)).run();
+    // Reset park alerts. New-offer DM limits follow the Discord account across progress resets.
+    ctx.db.delete(schema.alertsSent).where(and(
+      eq(schema.alertsSent.userId, targetId), ne(schema.alertsSent.kind, 'trade_offer'),
+    )).run();
     // Same rule again: reset must delete from every table the feature reads. A
     // surviving species_seen row would leave a "fresh" account with a partly complete
     // dex. Unlike alertsEnabled below, this is progress, not communication consent.

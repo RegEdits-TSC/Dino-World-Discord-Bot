@@ -54,7 +54,7 @@ function tradeableEggs(ctx: Ctx, userId: string): ListCandidate[] {
 }
 
 // Reserve the recipient's window before contacting Discord. A timeout can mean the DM arrived.
-async function notifyNewOffer(ctx: Ctx, recipient: string, message: string): Promise<void> {
+async function notifyNewOffer(ctx: Ctx, recipient: string, offerId: number, message: string): Promise<void> {
   const alerts = schema.alertsSent;
   const now = ctx.now();
   const timestamps = { sentAt: now, firedForMs: now };
@@ -65,7 +65,7 @@ async function notifyNewOffer(ctx: Ctx, recipient: string, message: string): Pro
       set: timestamps,
       setWhere: lte(alerts.sentAt, now - DAY_MS),
     }).run();
-  if (reserved.changes) await ctx.notify(recipient, null, message);
+  if (reserved.changes) await ctx.notify(recipient, null, { content: message, nonce: `trade-${offerId}`, enforceNonce: true });
 }
 
 function tradeListPayload(ctx: Ctx, userId: string, page: number) {
@@ -147,7 +147,7 @@ export const tradingModule: ModuleManifest = {
             attach(offerEmbed, offerPayload, 'image', assetImage('banners', 'trading'));
             await Promise.all([
               i.reply({ ...offerPayload, flags: MessageFlags.Ephemeral }),
-              notifyNewOffer(ctx, target.id,
+              notifyNewOffer(ctx, target.id, t.id,
                 `📨 Trade #${t.id} from **${i.user.displayName}** — they give ${summarize(offer, emojiTag)}, they want ${summarize(request, emojiTag)}. Run \`/trade accept id:${t.id}\` or open \`/trade list\` for all your offers. You can receive one new-offer DM every 24 hours.`),
             ]);
           } else if (sub === 'list') {
