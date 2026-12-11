@@ -12,8 +12,10 @@ const PAGE_SIZE = 6;
 const timestamp = (ms: number) => `<t:${Math.floor(ms / 1000)}:f>`;
 
 const TRADE_SQL = "SELECT id, from_user AS a, to_user AS b, created_at_ms AS at, offer, request FROM trades WHERE status = 'pending' AND (from_user = ? OR to_user = ?) ORDER BY id";
-const DUEL_SQL = 'SELECT id, challenger_id AS a, defender_id AS b, created_at_ms AS at, mode, result, elo_delta FROM duels WHERE challenger_id = ? OR defender_id = ? ORDER BY id';
+const DUEL_SQL = 'SELECT id, challenger_id AS a, defender_id AS b, created_at_ms AS at, mode, result, elo_delta FROM duels WHERE (challenger_id = ? OR defender_id = ?) ORDER BY id';
 interface HistoryRow { id: number; a: string; b: string; at: number }
+interface PageRef { key: string; trades: number[]; duels: number[] }
+const emptyPage = (): PageRef => ({ key: '', trades: [], duels: [] });
 interface Counts { park: boolean; offers: number; records: number }
 
 function sharedState(ctx: Ctx, target: string, savePages: boolean) {
@@ -22,7 +24,8 @@ function sharedState(ctx: Ctx, target: string, savePages: boolean) {
   const reset = ctx.db.select({ id: txLog.id }).from(txLog)
     .where(and(eq(txLog.userId, target), eq(txLog.reason, RESET_MARKER_REASON))).orderBy(desc(txLog.id)).limit(1).get();
   const hash = createHash('sha256').update(JSON.stringify([park, reset?.id ?? null]));
-  const pageKeys: string[] = [];
+  const pages: PageRef[] = [];
+  let ref = emptyPage();
   let page = createHash('sha256');
   let size = 0;
   const count = (query: string, kind: string) => {
@@ -31,8 +34,15 @@ function sharedState(ctx: Ctx, target: string, savePages: boolean) {
       const value = JSON.stringify([kind, row]);
       hash.update(value);
       if (savePages) {
+        (kind === 'trade' ? ref.trades : ref.duels).push(row.id);
         page.update(value);
-        if (++size === PAGE_SIZE) { pageKeys.push(page.digest('hex')); page = createHash('sha256'); size = 0; }
+        if (++size === PAGE_SIZE) {
+          ref.key = page.digest('hex');
+          pages.push(ref);
+          ref = emptyPage();
+          page = createHash('sha256');
+          size = 0;
+        }
       }
       n++;
     }
@@ -40,35 +50,40 @@ function sharedState(ctx: Ctx, target: string, savePages: boolean) {
   };
   const offers = count(TRADE_SQL, 'trade');
   const records = count(DUEL_SQL, 'duel');
-  if (savePages && (size || !pageKeys.length)) pageKeys.push(page.digest('hex'));
-  return { park, offers, records, pageKeys, digest: hash.digest('hex') };
+  if (savePages && (size || !pages.length)) {
+    ref.key = page.digest('hex');
+    pages.push(ref);
+  }
+  return { park, offers, records, pages, digest: hash.digest('hex') };
 }
 
 // Retrieve only the six rows shown. Their fingerprint also prevents paging into
 // changed records. Confirmation separately checks the entire original snapshot.
 function readPage(ctx: Ctx, p: Preview, page: number) {
-  if (!p.pageKeys[page]) return;
-  const first = page * PAGE_SIZE;
-  const tradeCount = Math.min(PAGE_SIZE, Math.max(0, p.offers - first));
+  const ref = p.pages[page];
+  if (!ref) return;
   const hash = createHash('sha256');
   const lines: string[] = [];
-  const add = (query: string, trade: boolean, limit: number, offset: number) => {
-    if (!limit) return;
-    const rows = ctx.db.$client.prepare<[string, string, number, number], HistoryRow>(query + ' LIMIT ? OFFSET ?');
-    for (const row of rows.iterate(p.target, p.target, limit, offset)) {
+  const add = (query: string, trade: boolean, ids: number[]) => {
+    if (!ids.length) return;
+    const filter = ' AND id IN (' + ids.map(() => '?').join(', ') + ') ORDER BY id';
+    const rows = ctx.db.$client.prepare<(string | number)[], HistoryRow>(query.replace(' ORDER BY id', filter));
+    for (const row of rows.iterate(p.target, p.target, ...ids)) {
       hash.update(JSON.stringify([trade ? 'trade' : 'duel', row]));
       const at = row.at + (trade ? TRADE_EXPIRY_MS : 0);
       const peer = row.a === p.target ? row.b : row.a;
       lines.push(`${trade ? 'Trade' : 'Duel'} #${row.id} with <@${peer}> ${trade ? 'expires' : 'recorded'} ${timestamp(at)} → ${timestamp(at - p.hours * 3_600_000)}`);
     }
   };
-  add(TRADE_SQL, true, tradeCount, first);
-  add(DUEL_SQL, false, PAGE_SIZE - tradeCount, Math.max(0, first - p.offers));
-  if (hash.digest('hex') === p.pageKeys[page]) return lines;
+  add(TRADE_SQL, true, ref.trades);
+  add(DUEL_SQL, false, ref.duels);
+  if (hash.digest('hex') === ref.key) return lines;
 }
 
 interface Preview extends Counts {
-  pageKeys: string[];
+  pages: PageRef[];
+  cleanup?: ReturnType<typeof setTimeout>;
+  edit?: Promise<void>;
   token: string;
   target: string;
   name: string;
@@ -113,6 +128,9 @@ export function previewFastForward(ctx: Ctx, target: string, name: string, hours
     const preview: Preview = { ...state, token: randomUUID(), target, name, hours, expiresAt: ctx.now() + 5 * 60_000 };
     const rows = readPage(ctx, preview, 0);
     if (!rows) throw new AdminError('Could not read the preview. Open it again.');
+    clearTimeout(previews.get(ctx.db)?.cleanup);
+    preview.cleanup = setTimeout(() => { preview.pages = []; }, 5 * 60_000);
+    preview.cleanup.unref();
     previews.set(ctx.db, preview);
     return pagePayload(preview, rows, 0);
   });
@@ -154,12 +172,18 @@ export async function fastForwardButton(ctx: Ctx, i: ButtonInteraction) {
     if (rows) page = pagePayload(p, rows, n);
     else p.result = 'The page changed or closed. Run /admin fast-forward for a fresh preview.';
   }
-  if (p.result) p.pageKeys = [];
-  try {
-    await i.editReply(page ?? closed(p.result ?? 'Invalid page. Run /admin fast-forward for a fresh preview.'));
-  } catch {
-    // A repeated click can recover the committed result. Reporting an operation
-    // failure here could lead the owner to run a second fast-forward.
-    logger.warn('Could not update the private admin fast-forward preview');
+  if (p.result) {
+    p.pages = [];
+    clearTimeout(p.cleanup);
   }
+  // A slow page edit must finish before a later confirmation removes the controls.
+  const queued = (p.edit ?? Promise.resolve()).then(async () => {
+    try {
+      await i.editReply(p.result ? closed(p.result) : page!);
+    } catch {
+      logger.warn('Could not update the private admin fast-forward preview');
+    }
+  });
+  p.edit = queued;
+  await queued;
 }
