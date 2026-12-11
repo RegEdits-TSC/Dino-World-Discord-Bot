@@ -1,4 +1,6 @@
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, vi } from 'vitest';
+import { ChannelType, Client, type TextChannel, type MessagePayload } from 'discord.js';
+import { clientSender } from '../src/core/notify.js';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -91,6 +93,40 @@ describe('the world broadcast', () => {
     expect(s.channel).toHaveLength(1);
     expect(ctx.db.select().from(schema.guildSettings).all().filter(g => g.worldNewsAttemptDay !== null)).toHaveLength(1);
   });
+
+  it('continues to other servers and schedules tomorrow if one reservation fails', async () => {
+    const ctx = makeCtx({ nowMs: DAY });
+    ctx.db.insert(schema.guildSettings).values(['g1', 'g2'].map(id => ({
+      guildId: id, notifyChannelId: id, worldBroadcast: true,
+    }))).run();
+    ctx.db.$client.exec("CREATE TRIGGER block_reservation BEFORE UPDATE OF world_news_attempt_day ON guild_settings WHEN OLD.guild_id = 'g1' BEGIN SELECT RAISE(ABORT, 'synthetic write failure'); END");
+    const s = fakeSender();
+    const timer = { id: 1, kind: WORLD_TIMER, userId: '0', refId: 0, originGuildId: null, firesAt: DAY, handledAt: null };
+    await worldBroadcastHandler(s, ctx)(timer);
+    expect(s.channel.map(c => c.channelId)).toEqual(['g2']);
+    expect(ctx.db.select().from(schema.timers).all()).toMatchObject([{ kind: WORLD_TIMER, firesAt: 2 * DAY }]);
+  });
+
+  it.each(['opt out', 'new channel', 'midnight', 'unchanged'] as const)(
+    'rechecks the destination after Discord lookup (%s)', async change => {
+      const ctx = makeCtx({ nowMs: DAY });
+      ctx.db.insert(schema.guildSettings).values({ guildId: 'g', notifyChannelId: 'c', worldBroadcast: true }).run();
+      const client = new Client({ intents: [] });
+      const send = vi.fn(async (_message: MessagePayload) => ({}));
+      vi.spyOn(client.channels, 'fetch').mockImplementation(async () => {
+        if (change === 'midnight') ctx.setNow(2 * DAY);
+        if (change === 'opt out') ctx.db.update(schema.guildSettings).set({ worldBroadcast: false }).run();
+        if (change === 'new channel') ctx.db.update(schema.guildSettings).set({ notifyChannelId: 'elsewhere' }).run();
+        return { id: 'c', client, guildId: 'g', type: ChannelType.GuildText, isTextBased: () => true, send } as unknown as TextChannel;
+      });
+      try {
+        await worldBroadcastHandler(clientSender(client), ctx)({ id: 1, kind: WORLD_TIMER, userId: '0', refId: 0,
+          originGuildId: null, firesAt: DAY, handledAt: null });
+        expect(send).toHaveBeenCalledTimes(change === 'unchanged' ? 1 : 0);
+        if (change === 'unchanged') expect(send.mock.calls[0][0].body)
+          .toMatchObject({ nonce: expect.stringMatching(/^[0-9a-f]{24}$/), enforce_nonce: true });
+      } finally { await client.destroy(); }
+    });
 
   it('never sends a DM', async () => {
     const ctx = makeCtx({ nowMs: 5 * DAY });

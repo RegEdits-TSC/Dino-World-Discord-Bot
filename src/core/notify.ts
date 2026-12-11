@@ -190,7 +190,7 @@ export function clientSender(client: Client): Sender {
         await ch.send(payload);
         return;
       }
-      const nonce = SnowflakeUtil.generate().toString();
+      const nonce = (typeof payload === 'string' ? undefined : payload.nonce) ?? SnowflakeUtil.generate().toString();
       let message;
       try {
         message = MessagePayload.create(ch, {

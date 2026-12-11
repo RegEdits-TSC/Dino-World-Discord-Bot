@@ -25,6 +25,7 @@ describe('0028 world news attempt day', () => {
       const db = new Database(':memory:');
       try {
         for (const file of sqlFiles.filter(f => f < '0028')) execFile(db, file);
+        db.function('unixepoch', () => 1_728_003_600n);
         db.exec("INSERT INTO guild_settings(guild_id, world_broadcast, notify_channel_id) VALUES ('on',1,'news'),('off',0,'other'),('unset',1,NULL)");
         const today = db.prepare('SELECT unixepoch() / 86400').pluck().get() as number;
         const midnight = today * 86_400_000;
@@ -34,7 +35,9 @@ describe('0028 world news attempt day', () => {
         execFile(db, '0028_world_news_attempt_day.sql');
         expect(db.prepare('SELECT world_news_attempt_day FROM guild_settings WHERE guild_id=?').pluck().get('on'))
           .toBe(state === 'interrupted' || state === 'finished' ? today : null);
-        expect(db.prepare('SELECT world_news_attempt_day FROM guild_settings WHERE guild_id != ?').pluck().all('on')).toEqual([null, null]);
+        db.exec("UPDATE guild_settings SET world_broadcast=1,notify_channel_id='new' WHERE guild_id='off'");
+        const cutoff = state === 'interrupted' || state === 'finished' ? today : null;
+        expect(db.prepare('SELECT world_news_attempt_day FROM guild_settings WHERE guild_id != ?').pluck().all('on')).toEqual([cutoff, cutoff]);
         expect(db.prepare('SELECT world_broadcast,notify_channel_id FROM guild_settings WHERE guild_id=?').get('on'))
           .toEqual({ world_broadcast: 1, notify_channel_id: 'news' });
       } finally { db.close(); }
