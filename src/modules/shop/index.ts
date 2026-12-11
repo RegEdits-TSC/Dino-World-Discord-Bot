@@ -3,8 +3,8 @@ import { eq } from 'drizzle-orm';
 import type { ModuleManifest } from '../../core/modules.js';
 import type { Rarity } from '../../data/types.js';
 import { getOrCreateUser } from '../park/service.js';
-import { dailyEggOffers, buyEgg, buyFood, eggPriceAt, foodPriceAt, todaysDeal, roundCharge, notInRotation, ShopError } from './service.js';
-import { deliverEggReceipt } from './receipt.js';
+import { dailyEggOffers, buyEgg, buyFood, lastFoodReceipt, eggPriceAt, foodPriceAt, todaysDeal, roundCharge, notInRotation, ShopError } from './service.js';
+import { deliverEggReceipt, deliverReceipt } from './receipt.js';
 import { EggReceiptError, UsedEggConfirmation } from './purchase.js';
 import { eventMods } from '../../core/world.js';
 import { eventHeaderLine } from '../world/embeds.js';
@@ -53,12 +53,23 @@ export const shopModule: ModuleManifest = {
         .addSubcommand((s) => s.setName('view').setDescription("Today's shop"))
         .addSubcommand((s) => s.setName('egg').setDescription('Buy an egg')
           .addStringOption((o) => o.setName('rarity').setDescription("Egg rarity — today's rotation shows prices").setRequired(true).setAutocomplete(true)))
+        .addSubcommand((s) => s.setName('receipt').setDescription('Privately check your latest food purchase'))
         .addSubcommand((s) => s.setName('food').setDescription('Buy food')
           .addStringOption((o) => o.setName('item').setDescription('Food — type to search').setRequired(true).setAutocomplete(true))
           .addIntegerOption((o) => o.setName('units').setDescription('How many').setRequired(true).setMinValue(1))),
       async execute(ctx, i) {
-        const user = getOrCreateUser(ctx, i.user.id, i.user.displayName);
         const sub = i.options.getSubcommand();
+        if (sub === 'receipt') {
+          const receipt = lastFoodReceipt(ctx, i.user.id);
+          const content = receipt
+            ? `Food receipt #${receipt.id} · <t:${Math.floor(receipt.at / 1000)}:f>\n${receipt.units}× ${receipt.name} · Original charge: ${receipt.total.toLocaleString()} cash.`
+            : 'Your park has no recorded food purchases.';
+          // A rejected private reply can include the receipt in the SDK error.
+          try { await i.reply({ content, flags: MessageFlags.Ephemeral }); }
+          catch { throw new Error('Could not display private food receipt'); }
+          return;
+        }
+        const user = getOrCreateUser(ctx, i.user.id, i.user.displayName);
         try {
           if (sub === 'view') {
             const now = ctx.now();
@@ -139,13 +150,21 @@ export const shopModule: ModuleManifest = {
             await i.reply(eggPayload);
           } else {
             const units = i.options.getInteger('units', true);
-            const { food, total } = buyFood(ctx, i.user.id, i.options.getString('item', true), units);
-            const foodEmbed = new EmbedBuilder().setColor(0x3ba55c)
-              .setTitle(`${emojiTag(food.emoji)} Bought ${units}× ${food.name}`)
-              .setDescription(`Paid ${total.toLocaleString()} cash — fills hunger to ${food.fillTo}. Serve it with \`/feed all\`.`);
-            const foodPayload: { embeds: EmbedBuilder[]; files?: AttachmentBuilder[] } = { embeds: [foodEmbed] };
-            attach(foodEmbed, foodPayload, 'image', assetImage('banners', 'shop_food_market', i.user.id));
-            await i.reply(foodPayload);
+            if (!i.id) throw new ShopError('Could not identify this order. Open a fresh food command.');
+            const { food, total, receiptId, replay } = buyFood(ctx, i.user.id, i.options.getString('item', true), units, i.id);
+            const notice = `Food order #${receiptId} was recorded. Check \`/shop receipt\` before placing another order.`;
+            await deliverReceipt(i, notice, async () => {
+              if (replay) {
+                await i.reply({ content: `This order was already processed. ${notice}`, flags: MessageFlags.Ephemeral });
+                return;
+              }
+              const foodEmbed = new EmbedBuilder().setColor(0x3ba55c)
+                .setTitle(`${emojiTag(food.emoji)} Bought ${units}× ${food.name}`)
+                .setDescription(`Paid ${total.toLocaleString()} cash — fills hunger to ${food.fillTo}. Check \`/shop receipt\` or serve it with \`/feed all\`.`);
+              const foodPayload: { embeds: EmbedBuilder[]; files?: AttachmentBuilder[] } = { embeds: [foodEmbed] };
+              attach(foodEmbed, foodPayload, 'image', assetImage('banners', 'shop_food_market', i.user.id));
+              await i.reply(foodPayload);
+            });
           }
         } catch (e) {
           if (e instanceof ShopError) await i.reply({ content: e.message, flags: MessageFlags.Ephemeral });

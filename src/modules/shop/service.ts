@@ -1,4 +1,5 @@
-import { eq } from 'drizzle-orm';
+import { and, desc, eq, like, lt, or } from 'drizzle-orm';
+import { RESET_MARKER_REASON } from '../admin/service.js';
 import { purchaseEgg, type EggConfirmation } from './purchase.js';
 import { schema } from '../../core/db/index.js';
 import type { Ctx } from '../../core/context.js';
@@ -140,15 +141,44 @@ export function buyEgg(ctx: Ctx, userId: string, rarity: Rarity, confirmation?: 
   });
 }
 
-export function buyFood(ctx: Ctx, userId: string, foodId: string, units: number): { food: FoodDef; total: number } {
-  if (units <= 0) throw new ShopError('Amount must be positive.');
-  const food = (FOODS as Record<string, FoodDef | undefined>)[foodId];
-  if (!food) throw new ShopError('Unknown food.');
+// Ledger IDs order purchases even when the game clock is moved backwards.
+// The latest reset competes with food charges in this single snapshot.
+export function lastFoodReceipt(ctx: Ctx, userId: string) {
+  const log = schema.txLog;
+  const row = ctx.db.select({ id: log.id, reason: log.reason, cash: log.cashDelta, at: log.createdAt })
+    .from(log).where(and(eq(log.userId, userId), or(eq(log.reason, RESET_MARKER_REASON),
+      and(like(log.reason, 'shop-food:%'), lt(log.cashDelta, 0)))))
+    .orderBy(desc(log.id)).limit(1).get();
+  if (!row || row.reason === RESET_MARKER_REASON) return null;
+  const [, item, quantity] = row.reason.split(':');
+  // Historical orders remain readable if a food later leaves the catalogue.
+  const name = Object.hasOwn(FOODS, item) ? FOODS[item as FoodId].name : item;
+  return { id: row.id, name, units: Number(quantity), total: -row.cash, at: row.at };
+}
+
+export function buyFood(ctx: Ctx, userId: string, foodId: string, units: number, interactionId?: string) {
+  if (!Number.isSafeInteger(units) || units <= 0) throw new ShopError('Amount must be positive.');
+  if (!Object.hasOwn(FOODS, foodId)) throw new ShopError('Unknown food.');
+  const food = FOODS[foodId as FoodId];
+  const reason = `shop-food:${food.id}:${units}`;
+  const log = schema.txLog;
   return ctx.db.transaction(() => {
+    // The same slash invocation keeps its ID across deliveries. A deliberate
+    // second invocation gets a new one even if the food and quantity match.
+    const key = interactionId === undefined ? null : `food:${interactionId}`;
+    if (key !== null) {
+      const prior = ctx.db.select().from(log).where(eq(log.purchaseMessageId, key)).get();
+      if (prior) {
+        if (prior.userId !== userId || prior.reason !== reason) throw new ShopError('This food order ID is already in use.');
+        return { food, total: -prior.cashDelta, receiptId: prior.id, replay: true };
+      }
+    }
     const now = ctx.now();
     const total = units * foodPriceAt(food, now);
-    ctx.economy.apply(userId, { cash: -total, foods: { [food.id]: units } }, `shop-food:${food.id}:${units}`, now);
+    if (!Number.isSafeInteger(total)) throw new ShopError('That food order is too large.');
+    const receiptId = ctx.economy.apply(userId, { cash: -total, foods: { [food.id]: units } }, reason, now);
+    if (key !== null) ctx.db.update(log).set({ purchaseMessageId: key }).where(eq(log.id, receiptId)).run();
     track(ctx, userId, 'shop_purchases', 1);
-    return { food, total };
+    return { food, total, receiptId, replay: false };
   }, { behavior: 'immediate' });
 }
