@@ -72,7 +72,7 @@ setInterval(expireReminderHistory, 15 * 60_000);
 setInterval(() => { scheduler.tick(Date.now()).catch((e) => logger.error({ err: e }, 'scheduler tick failed')); }, 30_000);
 
 client.on(Events.InteractionCreate, (i) => {
-  routeInteraction(ctx, registry, i, dailyRouterHooks).catch((e) => logger.error({ err: e }, 'route failed'));
+  routeInteraction(ctx, registry, i, config.modules.daily ? dailyRouterHooks : undefined).catch((e) => logger.error({ err: e }, 'route failed'));
 });
 client.on('error', (e) => logger.error({ err: e }, 'discord client error'));
 client.once(Events.ClientReady, (c) => {

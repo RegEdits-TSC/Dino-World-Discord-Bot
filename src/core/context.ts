@@ -5,6 +5,8 @@ import type { Scheduler } from './scheduler.js';
 
 export interface Ctx {
   db: Db; economy: EconomyService; config: Config; scheduler: Scheduler;
+  // Scoped to one interaction when its actor has no park at dispatch time.
+  onParkAvailable?(userId: string): void;
   now(): number;        // epoch ms — injected so tests control time
   rng(): number;        // [0,1) — injected so tests are deterministic
   // Awaitable pause for cinematic frame pacing — real setTimeout in src/index.ts,
