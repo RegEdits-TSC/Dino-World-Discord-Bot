@@ -3,6 +3,7 @@ import { describe, it, expect, beforeEach, vi } from 'vitest';
 import { MessageFlags } from 'discord.js';
 import { eq, and } from 'drizzle-orm';
 import { makeCtx, fakeCommand, fakeButton, replyText, testRegistry } from './harness.js';
+import { logger } from '../src/core/logger.js';
 import { routeInteraction } from '../src/core/router.js';
 import { schema } from '../src/core/db/index.js';
 import { getOrCreateUser, pendingIncome, collectIncome, buildLot } from '../src/modules/park/service.js';
@@ -394,6 +395,32 @@ describe('owner fast-forward previews', () => {
     expect(clock()).toBe(reopened ? 0 : undefined);
   });
 
+  it('keeps clock preview failures and stale controls out of persistent logs', async () => {
+    const error = vi.spyOn(logger, 'error').mockImplementation(() => {});
+    const warn = vi.spyOn(logger, 'warn').mockImplementation(() => {});
+    try {
+      const cmd = fakeCommand({ name: 'admin', sub: 'fast-forward', user: 'owner', options: { user: 'missing', hours: 1 } }).asChatInput();
+      cmd.editReply = async () => { throw new Error('private-response-marker'); };
+      await routeInteraction(ctx, testRegistry, cmd);
+      expect(error).toHaveBeenCalledWith({ operation: 'admin.fast-forward' }, 'interaction handling failed');
+      const stale = fakeButton({ customId: 'admin:time:private-control-marker:apply', user: 'owner', componentIds: [] });
+      await routeInteraction(ctx, testRegistry, stale.asInteraction());
+      expect(warn).toHaveBeenCalledWith({ operation: 'admin.fast-forward', stage: 'stale-control' }, 'component id not present on its message');
+    } finally {
+      error.mockRestore();
+      warn.mockRestore();
+    }
+  });
+
+  it('closes page navigation after a same-instant park replacement', async () => {
+    getOrCreateUser(ctx, 'target', 'Original');
+    const p = await open();
+    expect(resolveDeletion(ctx, 'target', beginDeletion(ctx, 'target')!, true)).toBe('deleted');
+    getOrCreateUser(ctx, 'target', 'Replacement');
+    expect(await click(p.id('0'))).toContain('fresh preview');
+    expect(clock()).toBe(0);
+  });
+
   it('requires another preview after a same-instant reset of an empty park', async () => {
     getOrCreateUser(ctx, 'target', 'Target');
     const p = await open();
@@ -538,6 +565,12 @@ describe('owner fast-forward previews', () => {
     await routeInteraction(ctx, testRegistry, b);
     expect(await click(id)).toContain('Fast-forwarded');
     expect(clock()).toBe(-DAY_MS);
+    expect(resolveDeletion(ctx, 'target', beginDeletion(ctx, 'target')!, true)).toBe('deleted');
+    expect(await click(id)).not.toContain('<@target>');
+    getOrCreateUser(ctx, 'target', 'Reopened');
+    expect(await click(id)).toContain('fresh preview');
+    ctx.setNow(300_001);
+    expect(await click(id)).toContain('expired');
   });
 });
 

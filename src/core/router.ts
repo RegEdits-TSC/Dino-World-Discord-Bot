@@ -47,10 +47,11 @@ export async function routeInteraction(
   // guards, not an assumption that this branch already covers it.
   if (!isCommand && !isButton && !isSelect) return;
   const accountAction = isCommand ? interaction.commandName === 'account' : interaction.customId.startsWith('account:');
+  const isClockTool = (isCommand && interaction.commandName === 'admin' && interaction.options.getSubcommand(false) === 'fast-forward')
+    || (isButton && interaction.customId.startsWith('admin:time:'));
+  const privateOperation = accountAction ? 'account.delete' : isClockTool ? 'admin.fast-forward' : undefined;
   try {
-    const isClockTool = (isCommand && interaction.commandName === 'admin' && interaction.options.getSubcommand(false) === 'fast-forward')
-      || (isButton && interaction.customId.startsWith('admin:time:'));
-    if (!isClockTool && !accountAction) {
+    if (!privateOperation) {
       ctx.db.update(schema.users).set({ displayName: interaction.user.displayName })
         .where(eq(schema.users.discordId, interaction.user.id)).run();
       try {
@@ -129,7 +130,7 @@ export async function routeInteraction(
           // signal a legitimate flow was rejected in a shape nobody anticipated. Two
           // benign shapes are expected: pager double-clicks and a late battle:skip.
           logger.warn(
-            accountAction ? { operation: 'account.delete', stage: 'stale-control' }
+            privateOperation ? { operation: privateOperation, stage: 'stale-control' }
               : { customId: b.customId, userId: b.user.id, messageId: b.message?.id },
             'component id not present on its message',
           );
@@ -149,7 +150,7 @@ export async function routeInteraction(
         await comp.execute(ctx, b);
       }
     }
-    if (isClockTool || accountAction) return;
+    if (privateOperation) return;
     try {
       const source = isCommand
         ? { command: (interaction as ChatInputCommandInteraction).commandName }
@@ -162,10 +163,11 @@ export async function routeInteraction(
   } catch (err) {
     const i = interaction as ChatInputCommandInteraction | ButtonInteraction | StringSelectMenuInteraction;
     const content = accountAction ? 'Open `/account delete` to check your current account status.'
+      : isClockTool ? 'Check the park before requesting another clock preview.'
       : 'Something went wrong — nothing was charged. Try again.';
     const payload: InteractionReplyOptions = { content, flags: MessageFlags.Ephemeral };
     if (i.deferred || i.replied) await i.followUp(payload).catch(() => {});
     else await i.reply(payload).catch(() => {});
-    logger.error(accountAction ? { operation: 'account.delete' } : { err }, 'interaction handling failed');
+    logger.error(privateOperation ? { operation: privateOperation } : { err }, 'interaction handling failed');
   }
 }
