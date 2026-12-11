@@ -4,7 +4,6 @@ import type { Ctx } from '../../core/context.js';
 import type { Rarity } from '../../data/types.js';
 import { FOODS, STARTER_FOOD, type FoodId } from '../../data/foods.js';
 import { getSpecies } from '../../data/species/index.js';
-import { getOrCreateUser } from '../park/service.js';
 import { recomputeRating } from '../park/rating.js';
 import { settleEscapes } from '../park/escapes.js';
 import { ENERGY_CAP, DUEL_START_RATING } from '../../data/battle/constants.js';
@@ -147,16 +146,23 @@ export interface GiveArgs {
   cash?: number; food?: { foodId: FoodId; qty: number }; shards?: number; eggRarity?: Rarity; dinoSpecies?: string;
 }
 
+export function requireExistingPark(ctx: Ctx, targetId: string) {
+  const park = ctx.db.select({ instance: schema.users.parkInstance }).from(schema.users)
+    .where(eq(schema.users.discordId, targetId)).get();
+  if (!park) throw new AdminError('This player needs to open their own park first.');
+  return park;
+}
+
 // Grant resources to a player. Atomic; currency via economy.apply; rating recomputed after.
-export function adminGive(ctx: Ctx, targetId: string, displayName: string, args: GiveArgs): void {
+export function adminGive(ctx: Ctx, targetId: string, args: GiveArgs): void {
   const { cash = 0, food, shards = 0, eggRarity, dinoSpecies } = args;
   if (!cash && !food && !shards && !eggRarity && !dinoSpecies) throw new AdminError('Nothing to give.');
   if (food && !(food.foodId in FOODS)) throw new AdminError(`Unknown food: ${food.foodId}`);
   if (dinoSpecies) {
     try { getSpecies(dinoSpecies); } catch { throw new AdminError(`Unknown species: ${dinoSpecies}`); }
   }
-  getOrCreateUser(ctx, targetId, displayName);
   ctx.db.transaction(() => {
+    requireExistingPark(ctx, targetId);
     if (cash || food || shards) ctx.economy.apply(targetId,
       { cash, shards, foods: food ? { [food.foodId]: food.qty } : {} }, 'admin:give', ctx.now());
     if (eggRarity) ctx.db.insert(schema.eggs).values({
@@ -168,8 +174,8 @@ export function adminGive(ctx: Ctx, targetId: string, displayName: string, args:
       }).run();
       recordSpeciesSeen(ctx, targetId, dinoSpecies);
     }
-  });
-  recomputeRating(ctx, targetId);
+    recomputeRating(ctx, targetId);
+  }, { behavior: 'immediate' });
 }
 
 // Reset a player to a fresh start: delete their content, restore new-player defaults. One transaction.
@@ -280,7 +286,8 @@ const HOUR_MS = 3_600_000;
 export function adminFastForward(ctx: Ctx, targetId: string, hours: number): number {
   if (hours < 1 || hours > 720) throw new AdminError('hours must be between 1 and 720.');
   const shift = hours * HOUR_MS;
-  ctx.db.transaction(() => {
+  return ctx.db.transaction(() => {
+    requireExistingPark(ctx, targetId);
     ctx.db.update(schema.users).set({
       lastCollectAt: sql`${schema.users.lastCollectAt} - ${shift}`,
       incomeSettledAt: sql`${schema.users.incomeSettledAt} - ${shift}`,
@@ -365,8 +372,8 @@ export function adminFastForward(ctx: Ctx, targetId: string, hours: number): num
     // is a property of the pair.
     ctx.db.update(schema.duels).set({ createdAt: sql`${schema.duels.createdAt} - ${shift}` })
       .where(or(eq(schema.duels.challengerId, targetId), eq(schema.duels.defenderId, targetId))).run();
-  });
-  return settleEscapes(ctx, targetId).length;
+    return settleEscapes(ctx, targetId).length;
+  }, { behavior: 'immediate' });
 }
 
 // The operator's free-text reason, capped before it is stored. /admin ledger renders the note

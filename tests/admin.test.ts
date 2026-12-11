@@ -1,3 +1,4 @@
+import { beginDeletion, resolveDeletion } from '../src/modules/account/service.js';
 import { describe, it, expect, beforeEach, vi } from 'vitest';
 import { MessageFlags } from 'discord.js';
 import { eq, and } from 'drizzle-orm';
@@ -46,7 +47,7 @@ describe('requireOwner', () => {
 describe('adminGive', () => {
   it('grants cash + a dino atomically and recomputes rating', () => {
     getOrCreateUser(ctx, 'p', 'P');   // starts with 500 cash
-    adminGive(ctx, 'p', 'P', { cash: 1000, dinoSpecies: 'triceratops' });
+    adminGive(ctx, 'p', { cash: 1000, dinoSpecies: 'triceratops' });
     const u = ctx.db.select().from(schema.users).where(eq(schema.users.discordId, 'p')).get()!;
     expect(u.cash).toBe(1500);
     const dinos = ctx.db.select().from(schema.dinos).where(eq(schema.dinos.userId, 'p')).all();
@@ -55,18 +56,20 @@ describe('adminGive', () => {
     expect(u.parkRating).toBeGreaterThan(0);   // recomputed with the new dino
   });
   it('grants an egg with the admin source and null species', () => {
-    adminGive(ctx, 'p', 'P', { eggRarity: 'legendary' });   // getOrCreateUser seeds p
+    getOrCreateUser(ctx, 'p', 'P');
+    adminGive(ctx, 'p', { eggRarity: 'legendary' });
     const egg = ctx.db.select().from(schema.eggs).where(eq(schema.eggs.userId, 'p')).get()!;
     expect(egg.rarity).toBe('legendary');
     expect(egg.source).toBe('admin');
     expect(egg.speciesId).toBeNull();
   });
   it('rejects an empty give and an unknown species', () => {
-    expect(() => adminGive(ctx, 'p', 'P', {})).toThrow(AdminError);
-    expect(() => adminGive(ctx, 'p', 'P', { dinoSpecies: 'godzilla' })).toThrow(AdminError);
+    expect(() => adminGive(ctx, 'p', {})).toThrow(AdminError);
+    expect(() => adminGive(ctx, 'p', { dinoSpecies: 'godzilla' })).toThrow(AdminError);
   });
   it('grants a typed food stack', () => {
-    adminGive(ctx, 'p', 'P', { food: { foodId: 'goat', qty: 5 } });   // getOrCreateUser seeds p
+    getOrCreateUser(ctx, 'p', 'P');
+    adminGive(ctx, 'p', { food: { foodId: 'goat', qty: 5 } });
     expect(ctx.economy.getFoodInventory('p').goat).toBe(5);
   });
 });
@@ -74,7 +77,7 @@ describe('adminGive', () => {
 describe('adminReset', () => {
   it('wipes a player’s stuff and restores new-player defaults', () => {
     getOrCreateUser(ctx, 'p', 'P');
-    adminGive(ctx, 'p', 'P', { cash: 9000, shards: 50, dinoSpecies: 'triceratops', eggRarity: 'rare' });
+    adminGive(ctx, 'p', { cash: 9000, shards: 50, dinoSpecies: 'triceratops', eggRarity: 'rare' });
     ctx.db.insert(schema.lots).values({ userId: 'p', type: 'paddock', kind: 'carnivore_paddock', name: 'Pen' }).run();
     adminReset(ctx, 'p');
     const u = ctx.db.select().from(schema.users).where(eq(schema.users.discordId, 'p')).get()!;
@@ -291,12 +294,17 @@ describe('admin module', () => {
     expect(ctx.db.select().from(schema.users).where(eq(schema.users.discordId, 't')).get()!.cash).toBe(500);
   });
   it('owner give adds the cash', async () => {
+    const absent = await run('owner', 'give', { user: 't', cash: 250 });
+    expect(absent.replies[0]).toMatchObject({ flags: MessageFlags.Ephemeral, content: expect.stringContaining('open their own park') });
+    expect(ctx.db.select().from(schema.users).all()).toEqual([]);
+    expect(ctx.db.select().from(schema.txLog).all()).toEqual([]);
+    getOrCreateUser(ctx, 't', 'T');
     await run('owner', 'give', { user: 't', cash: 250 });
     expect(ctx.db.select().from(schema.users).where(eq(schema.users.discordId, 't')).get()!.cash).toBe(750);
   });
   it('inspect returns an ephemeral embed with the player state', async () => {
     getOrCreateUser(ctx, 't', 'T');           // 500 cash by default
-    adminGive(ctx, 't', 'T', { cash: 777 });  // -> 1277
+    adminGive(ctx, 't', { cash: 777 });  // -> 1277
     const cmd = await run('owner', 'inspect', { user: 't' });
     const reply = cmd.replies[0] as { embeds: Array<{ data: { fields: Array<{ value: string }> } }>; flags?: number };
     expect(reply.embeds).toHaveLength(1);
@@ -306,7 +314,7 @@ describe('admin module', () => {
   });
   it('reset requires the confirm to equal the target id', async () => {
     getOrCreateUser(ctx, 't', 'T');
-    adminGive(ctx, 't', 'T', { cash: 9000 });
+    adminGive(ctx, 't', { cash: 9000 });
     const bad = await run('owner', 'reset', { user: 't', confirm: 'wrong' });
     expect((bad.replies[0] as { content: string }).content).toContain('confirm');
     expect(ctx.db.select().from(schema.users).where(eq(schema.users.discordId, 't')).get()!.cash).toBe(9500);
@@ -366,6 +374,26 @@ describe('owner fast-forward previews', () => {
     expect(ctx.db.select().from(schema.duels).all().map(d => d.createdAt)).toEqual(Array.from({ length: 7 }, (_, n) => n - DAY_MS));
   });
 
+  it('shows a private explanation and creates no park or preview for an absent player', async () => {
+    const i = fakeCommand({ name: 'admin', sub: 'fast-forward', user: 'owner', options: { user: 'target', hours: 1 } });
+    await routeInteraction(ctx, testRegistry, i.asInteraction());
+    expect(i.deferOpts).toContainEqual({ flags: MessageFlags.Ephemeral });
+    expect(i.replies[0]).toMatchObject({ content: expect.stringContaining('open their own park'), components: [] });
+    expect(() => adminFastForward(ctx, 'target', 1)).toThrow(/open their own park/);
+    expect(clock()).toBeUndefined();
+    expect(ctx.db.select().from(schema.foodInventory).all()).toEqual([]);
+  });
+
+  it.each([false, true])('a preview cannot advance a deleted or reopened park (reopened: %s)', async reopened => {
+    getOrCreateUser(ctx, 'target', 'Target');
+    const preview = await open();
+    expect(resolveDeletion(ctx, 'target', beginDeletion(ctx, 'target')!, true)).toBe('deleted');
+    if (reopened) getOrCreateUser(ctx, 'target', 'New park');
+    const result = await click(preview.id('apply'));
+    expect(result).toMatch(reopened ? /fresh preview/ : /open their own park/);
+    expect(clock()).toBe(reopened ? 0 : undefined);
+  });
+
   it('requires another preview after a same-instant reset of an empty park', async () => {
     getOrCreateUser(ctx, 'target', 'Target');
     const p = await open();
@@ -397,20 +425,20 @@ describe('owner fast-forward previews', () => {
     expect(clock()).toBe(0);
   });
 
-  it('leaves an absent park untouched after replacement, cancellation or expiration', async () => {
+  it('invalidates a replaced, cancelled or expired confirmation for an existing park', async () => {
+    getOrCreateUser(ctx, 'target', 'Target');
     const replaced = await open();
     const cancelled = await open();
-    expect(replaced.text).toContain('creates a park');
     expect(await click(replaced.id('apply'))).toContain('closed');
     await click(cancelled.id('cancel'));
     expect(await click(cancelled.id('apply'))).toContain('Cancelled');
     const expired = await open();
     ctx.setNow(300_000);
     expect(await click(expired.id('apply'))).toContain('expired');
-    expect(clock()).toBeUndefined();
+    expect(clock()).toBe(0);
     const current = await open();
     expect(await click(current.id('apply'))).toContain('Fast-forwarded');
-    expect(clock()).toBe(300_000 - DAY_MS);
+    expect(clock()).toBe(-DAY_MS);
   });
 
   it('closes a changed history page before revealing or applying it', async () => {
@@ -423,12 +451,13 @@ describe('owner fast-forward previews', () => {
   });
 
   it('expires after five elapsed minutes even when the park clock stands still', async () => {
+    getOrCreateUser(ctx, 'target', 'Target');
     vi.useFakeTimers();
     try {
       const p = await open();
       vi.advanceTimersByTime(300_000);
       expect(await click(p.id('apply'))).toContain('expired');
-      expect(clock()).toBeUndefined();
+      expect(clock()).toBe(0);
     } finally { vi.useRealTimers(); }
   });
 
@@ -1560,7 +1589,7 @@ describe('/admin reverse', () => {
     // row was hit — two reversals in a row produced identical text.
     const ctx = makeCtx();
     getOrCreateUser(ctx, 'u1', 'One');
-    adminGive(ctx, 'u1', 'One', { cash: 9_000_000 });                      // -> 9,000,500
+    adminGive(ctx, 'u1', { cash: 9_000_000 });                      // -> 9,000,500
     ctx.economy.apply('u1', { cash: -5_000_000 }, 'landmark:1', 100);      // -> 4,000,500
     const charge = ctx.db.select().from(schema.txLog).all().at(-1)!;
     const i = fakeCommand({ name: 'admin', sub: 'reverse', user: 'owner',
