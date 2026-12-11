@@ -15,3 +15,13 @@ CREATE TABLE `personal_duel_results` (
 );
 --> statement-breakpoint
 CREATE INDEX `personal_duels_user` ON `personal_duel_results` (`user_id`);
+--> statement-breakpoint
+ALTER TABLE `users` ADD `park_instance` text;
+--> statement-breakpoint
+CREATE TABLE `personal_offer_usage` (
+	`user_id` text NOT NULL,
+	`offered_at_ms` integer NOT NULL,
+	`quantity` integer NOT NULL,
+	PRIMARY KEY(`user_id`, `offered_at_ms`),
+	FOREIGN KEY (`user_id`) REFERENCES `users`(`discord_id`) ON UPDATE no action ON DELETE cascade
+);

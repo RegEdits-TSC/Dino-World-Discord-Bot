@@ -77,6 +77,13 @@ export const accountDeletionRequests = sqliteTable('account_deletion_requests', 
   expiresAt: integer('expires_at_ms').notNull(),
 });
 
+// Count outgoing offers until their original limit expires after a recipient erases their account.
+export const personalOfferUsage = sqliteTable('personal_offer_usage', {
+  userId: text('user_id').notNull().references(() => users.discordId, { onDelete: 'cascade' }),
+  offeredAt: integer('offered_at_ms').notNull(),
+  quantity: integer('quantity').notNull(),
+}, (t) => [primaryKey({ columns: [t.userId, t.offeredAt] })]);
+
 export const personalDuelResults = sqliteTable('personal_duel_results', {
   id: integer('id').primaryKey({ autoIncrement: true }),
   userId: text('user_id').notNull().references(() => users.discordId, { onDelete: 'cascade' }),

@@ -1,3 +1,4 @@
+import { EventEmitter } from 'node:events';
 import { describe, it, expect } from 'vitest';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
@@ -264,10 +265,10 @@ describe('alert sweep', () => {
     seedAtRiskPlayer(ctx);
     let opens = 0;
     let messages = 0;
-    const sender = clientSender({ users: { createDM: async () => {
+    const sender = clientSender({ rest: new EventEmitter(), users: { createDM: async () => {
       opens++;
       if (opens === 1 || !recovers) throw Object.assign(new Error('temporary channel lookup failure'), { status: 503 });
-      return { send: async () => { messages++; } };
+      return { id: 'synthetic-dm', client: { options: { allowedMentions: { parse: [] } } }, send: async () => { messages++; } };
     } } } as never);
     const run = () => alertSweepHandler(sender, ctx)(timer(ctx.now()));
     await run();
