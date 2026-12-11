@@ -121,19 +121,17 @@ export function buildLot(ctx: Ctx, userId: string, kind: string): Lot {
   // Charge + insert must be atomic: EconomyService.apply commits its own transaction,
   // so without this outer transaction a failed insert after a successful charge would
   // leave the user debited with no lot to show for it.
-  const lot = ctx.db.transaction(() => {
+  return ctx.db.transaction(() => {
     ctx.economy.apply(userId, { cash: -cost }, `build:${kind}`, ctx.now());
     const built = ctx.db.insert(schema.lots).values({
       userId, type: paddock ? 'paddock' : 'facility', kind,
       name: paddock ? paddock.name : facility!.name,
     }).returning().get();
     track(ctx, userId, 'lots_built', 1);
+    // Rating and attendance high-water marks are part of the same purchase.
+    recomputeRating(ctx, userId);
     return built;
   });
-  // Lots are 35% of park rating (see rating.ts); recompute so the dashboard and
-  // ratingHighWater (which gates lot slots / sites / shop / mythic) stay current.
-  recomputeRating(ctx, userId);
-  return lot;
 }
 
 /**
@@ -173,16 +171,14 @@ export function upgradeLot(ctx: Ctx, userId: string, lotId: number, expectedLeve
   if (lot.level >= maxLevel) throw new LotLimitError();
   const cost = upgradeCostFor(lot.kind, lot.level);
   // See buildLot: charge + level bump must be atomic against a failed update.
-  const updated = ctx.db.transaction(() => {
+  return ctx.db.transaction(() => {
     ctx.economy.apply(userId, { cash: -cost }, `upgrade:${lot.kind}:${lot.level + 1}`, ctx.now());
     const bumped = ctx.db.update(schema.lots).set({ level: lot.level + 1 })
       .where(eq(schema.lots.id, lotId)).returning().get();
     track(ctx, userId, 'lots_upgraded', 1);
+    recomputeRating(ctx, userId);
     return bumped;
   });
-  // See buildLot: lot level is part of park rating, so recompute after mutating it.
-  recomputeRating(ctx, userId);
-  return updated;
 }
 
 export function toClockDinos(ctx: Ctx, userId: string): { clockDinos: ClockDino[]; lots: Lot[]; user: User; dinos: Array<typeof schema.dinos.$inferSelect> } {
