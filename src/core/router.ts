@@ -167,9 +167,12 @@ export async function routeInteraction(
     }
   } catch (err) {
     const i = interaction as ChatInputCommandInteraction | ButtonInteraction | StringSelectMenuInteraction;
-    const content = err instanceof InteractionFailure && err.stage === 'confirmation'
-      ? 'Your action was saved, but Discord could not confirm it. Check /trade list for pending offers.'
-      : 'Something went wrong. Check your park and balance before trying again.';
+    let content = 'Something went wrong. Check your park and balance before trying again.';
+    if (err instanceof InteractionFailure && err.stage === 'confirmation') {
+      content = err.operation === 'trade.availability'
+        ? 'Your listing change was saved. Search for the item in /trade availability to check its status.'
+        : 'Your action was saved, but Discord could not confirm it. Check /trade list for pending offers.';
+    }
     const payload: InteractionReplyOptions = { content, flags: MessageFlags.Ephemeral };
     if (i.deferred || i.replied) await i.followUp(payload).catch(() => {});
     else await i.reply(payload).catch(() => {});

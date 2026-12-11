@@ -471,6 +471,17 @@ describe('trade notifications', () => {
       expect(payload.embeds[0].toJSON().description).toContain(user === 'b' ? '127' : 'No pending trades');
     }
   });
+  it('recovers a saved listing through the private availability picker after a lost acknowledgement', async () => {
+    const i = fakeCommand({ name: 'trade', sub: 'availability', user: 'a', guild: 'g',
+      options: { item: 'food:fish', amount: 2 } });
+    const interaction = i.asChatInput();
+    const reply = vi.spyOn(interaction, 'reply').mockRejectedValueOnce(new Error('synthetic lost acknowledgement'));
+    try {
+      await routeInteraction(ctx, testRegistry, interaction);
+      expect(reply).toHaveBeenLastCalledWith({ content: expect.stringContaining('/trade availability'), flags: MessageFlags.Ephemeral });
+      expect(ctx.db.select().from(schema.foodInventory).all()).toContainEqual(expect.objectContaining({ userId: 'a', foodId: 'fish', listedQty: 2 }));
+    } finally { reply.mockRestore(); }
+  });
   it.each(['offer', 'accept', 'decline'])('still notifies the other participant when the %s reply fails', async sub => {
     ctx.economy.apply('a', { cash: 100 }, 'seed', 0);
     const options: Record<string, string | number> = sub === 'offer' ? { user: 'b', 'give-cash': 1 }
