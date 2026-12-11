@@ -28,6 +28,19 @@ describe('alert record', () => {
     expect(alreadySent(ctx, 'u1', 'escape', 1, 'heads_up', instant + 30 * 60_000)).toBe(prior);
   });
 
+  it('a delayed last-call completion preserves a newer heads-up for a different escape instant', () => {
+    const ctx = makeCtx(); seed(ctx);
+    const first = 80_000_000;
+    const later = first + ALERT_INSTANT_EPSILON_MS + 1;
+    const keys = reserveCareDm(ctx, 'u1', [{ kind: 'escape', refId: 1, tier: 'last_call', firedForMs: first }], 0)!;
+    ctx.setNow(1000);
+    recordSent(ctx, 'u1', 'escape', 1, 'heads_up', later);
+    finishCareDm(ctx, 'u1', keys, 0, 'delivered');
+    expect(alreadySent(ctx, 'u1', 'escape', 1, 'heads_up', later)).toBe(true);
+    const row = ctx.db.select().from(schema.alertsSent).where(eq(schema.alertsSent.tier, 'heads_up')).get();
+    expect(row).toMatchObject({ firedForMs: later, deliveryState: 'delivered', sentAt: 1000 });
+  });
+
   it('retains a failed heads-up’s original retry deadline when a later last call is muted', () => {
     const ctx = makeCtx(); seed(ctx);
     const key = { kind: 'escape' as const, refId: 1, tier: 'heads_up', firedForMs: 80_000_000 };
