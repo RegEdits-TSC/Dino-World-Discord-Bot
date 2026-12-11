@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { ChannelType, EmbedBuilder } from 'discord.js';
+import { ChannelType, EmbedBuilder, PermissionFlagsBits, AttachmentBuilder } from 'discord.js';
 import { makeCtx } from './harness.js';
 import { schema } from '../src/core/db/index.js';
 import { eggHatchHandler, breedingReadyHandler, expeditionReturnHandler, clientSender, deliverNotification, sendCareDm, type Sender, type NotifyPayload } from '../src/core/notify.js';
@@ -156,7 +156,8 @@ describe('clientSender', () => {
   it('sends to a text channel and rejects non-sendable channels', async () => {
     const sent: unknown[] = [];
     const fakeClient = {
-      channels: { fetch: async () => ({ type: ChannelType.GuildText, guildId: 'g1', send: async (p: unknown) => { sent.push(p); } }) },
+      user: { id: 'bot' },
+      channels: { fetch: async () => ({ type: ChannelType.GuildText, guildId: 'g1', permissionsFor: () => ({ has: () => true }), send: async (p: unknown) => { sent.push(p); } }) },
       users: { createDM: async () => ({ send: async (p: unknown) => { sent.push(`dm:${String(p)}`); } }) },
     };
     const s = clientSender(fakeClient as never);
@@ -167,6 +168,20 @@ describe('clientSender', () => {
     expect(sent).toEqual(['hello', 'dm:direct']);
     const badClient = { channels: { fetch: async () => ({ isTextBased: () => false }) } };
     await expect(clientSender(badClient as never).channelSend('c1', 'x', 'g1')).rejects.toThrow('not sendable');
+  });
+  it('keeps bulletin fields readable in a text-only notification channel', async () => {
+    const sent: NotifyPayload[] = [];
+    const client = {
+      user: { id: 'bot' },
+      channels: { fetch: async () => ({ type: ChannelType.GuildText, guildId: 'g1',
+        permissionsFor: () => ({ has: (flag: bigint) => flag !== PermissionFlagsBits.AttachFiles }),
+        send: async (p: NotifyPayload) => { sent.push(p); } }) },
+    };
+    const embed = new EmbedBuilder().setTitle('Cold snap').addFields({ name: 'Today', value: 'Feed cost changes' });
+    await clientSender(client as never).channelSend('c1', {
+      embeds: [embed], files: [new AttachmentBuilder(Buffer.from('fixture'), { name: 'art.webp' })],
+    }, 'g1');
+    expect(sent).toEqual([{ content: 'Cold snap\nToday\nFeed cost changes', allowedMentions: { parse: [] } }]);
   });
   it('uses the player DM fallback for a historical destination belonging to another server', async () => {
     const ctx = makeCtx();
@@ -182,7 +197,8 @@ describe('clientSender', () => {
   it('passes an object payload straight through to the configured channel and DM channel', async () => {
     const sent: unknown[] = [];
     const fakeClient = {
-      channels: { fetch: async () => ({ type: ChannelType.GuildText, guildId: 'g1', send: async (p: unknown) => { sent.push(p); } }) },
+      user: { id: 'bot' },
+      channels: { fetch: async () => ({ type: ChannelType.GuildText, guildId: 'g1', permissionsFor: () => ({ has: () => true }), send: async (p: unknown) => { sent.push(p); } }) },
       users: { createDM: async () => ({ send: async (p: unknown) => { sent.push(p); } }) },
     };
     const s = clientSender(fakeClient as never);

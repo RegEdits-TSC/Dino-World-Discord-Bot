@@ -100,7 +100,7 @@ describe('Discord-delegated server settings', () => {
       if (reason === 'unavailable') throw new Error('synthetic lookup failure');
       return { id: 'new', guildId: reason === 'different guild' ? 'b' : 'a',
         type: reason === 'thread' ? ChannelType.PublicThread : ChannelType.GuildText,
-        permissionsFor: (who: { id: string }) => new PermissionsBitField(reason === 'hidden from delegate' && who.id === 'delegate' ? [] : reason === 'missing view' ? ['SendMessages'] :
+        permissionsFor: (who: { id: string }) => new PermissionsBitField(reason === 'hidden from delegate' && who.id === 'delegate' ? [] : reason === 'missing view' && who.id === 'bot' ? ['SendMessages'] :
           reason === 'missing send' ? ['ViewChannel'] : ['ViewChannel', 'SendMessages']) };
     });
     Object.defineProperty(interaction, 'guild', { value: { members: { me: { id: 'bot' } }, channels: { fetch } } });

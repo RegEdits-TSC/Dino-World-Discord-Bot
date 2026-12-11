@@ -1,5 +1,5 @@
 import { and, eq, isNotNull, isNull } from 'drizzle-orm';
-import { EmbedBuilder, ActionRowBuilder, ButtonBuilder, ButtonStyle, ChannelType, MessagePayload, RESTEvents, SnowflakeUtil, Routes } from 'discord.js';
+import { EmbedBuilder, ActionRowBuilder, ButtonBuilder, ButtonStyle, ChannelType, PermissionFlagsBits, MessagePayload, RESTEvents, SnowflakeUtil, Routes } from 'discord.js';
 import type { Client, AttachmentBuilder, APIRequest, ResponseLike } from 'discord.js';
 import { schema } from './db/index.js';
 import type { Ctx } from './context.js';
@@ -51,8 +51,10 @@ class ChannelSetupError extends ChannelNotSent {}
 // Keep the action and its explanation usable if Discord's local attachment preparation failed.
 function withoutArtwork(payload: NotifyPayload): NotifyPayload {
   if (typeof payload === 'string') return payload;
-  const text = [payload.content, ...(payload.embeds ?? []).flatMap(embed => [embed.data.title, embed.data.description])];
-  return { content: text.filter(Boolean).join('\n'), components: payload.components, allowedMentions: { parse: [] } };
+  const text = [payload.content, ...(payload.embeds ?? []).flatMap(({ data }) => [
+    data.title, data.description, ...(data.fields ?? []).map(field => field.name + '\n' + field.value), data.footer?.text,
+  ])];
+  return { content: text.filter(Boolean).join('\n').slice(0, 2000), components: payload.components, allowedMentions: { parse: [] } };
 }
 
 // SDK errors can carry the private message body and uploaded files.
@@ -175,6 +177,14 @@ export function clientSender(client: Client): Sender {
       try { ch = await client.channels.fetch(channelId); }
       catch (cause) { throw new ChannelSetupError('Could not open the notification channel', { cause }); }
       if (!ch || ch.type !== ChannelType.GuildText || ch.guildId !== guildId) throw new ChannelNotSent('channel not sendable');
+      if (typeof payload !== 'string' && (payload.embeds?.length || payload.files?.length)) {
+        const permissions = client.user && ch.permissionsFor(client.user);
+        if ((payload.embeds?.length && !permissions?.has(PermissionFlagsBits.EmbedLinks))
+            || (payload.files?.length && !permissions?.has(PermissionFlagsBits.AttachFiles))) {
+          const plain = withoutArtwork(payload);
+          if (typeof plain !== 'string') payload = { ...plain, allowedMentions: payload.allowedMentions ?? { parse: [] } };
+        }
+      }
       if (!maySendActivity) {
         await ch.send(payload);
         return;

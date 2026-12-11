@@ -144,7 +144,7 @@ describe('24-hour reminder window', () => {
     const fetch = vi.spyOn(client.channels, 'fetch').mockImplementation(async () => {
       ctx.setNow(11 + DAY_MS);
       if (route === 'fallback') throw new Error('channel unavailable');
-      return { client, type: ChannelType.GuildText, guildId: 'g1', send: post } as never;
+      return { client, type: ChannelType.GuildText, guildId: 'g1', permissionsFor: () => ({ has: () => true }), send: post } as never;
     });
     const openDm = vi.spyOn(client.users, 'createDM').mockImplementation(async () => {
       ctx.setNow(11 + DAY_MS);
@@ -194,11 +194,12 @@ describe('Discord activity reminder transport', () => {
     });
     const client = new Client({ intents: [], rest: { retries: 1, makeRequest: transport } });
     client.rest.setToken('fixture');
+    Object.defineProperty(client, 'user', { value: { id: 'bot' }, configurable: true, writable: true });
     const channelId = '123456789012345678';
     const send = vi.fn(async (message: MessagePayload) => {
       await client.rest.post(Routes.channelMessages(channelId), { body: message.body, files: message.files ?? [] });
     });
-    vi.spyOn(client.channels, 'fetch').mockResolvedValue({ client, type: ChannelType.GuildText, guildId: 'g1', send } as never);
+    vi.spyOn(client.channels, 'fetch').mockResolvedValue({ client, type: ChannelType.GuildText, guildId: 'g1', permissionsFor: () => ({ has: () => true }), send } as never);
     const privatePost = vi.fn(async (message: MessagePayload) => {
       await client.rest.post(Routes.channelMessages(privateChannel), { body: message.body, files: message.files ?? [] });
     });
@@ -231,8 +232,9 @@ describe('Discord activity reminder transport', () => {
   it.each(['g1', null])('sends a usable private reminder when artwork cannot be prepared (guild %s)', async (guild) => {
     const ctx = park();
     const client = new Client({ intents: [] });
+    Object.defineProperty(client, 'user', { value: { id: 'bot' }, configurable: true, writable: true });
     const send = vi.fn();
-    vi.spyOn(client.channels, 'fetch').mockResolvedValue({ client, type: ChannelType.GuildText, guildId: 'g1', send } as never);
+    vi.spyOn(client.channels, 'fetch').mockResolvedValue({ client, type: ChannelType.GuildText, guildId: 'g1', permissionsFor: () => ({ has: () => true }), send } as never);
     const dm = vi.fn(async (message: NotifyPayload | MessagePayload) =>
       message instanceof MessagePayload ? message.options : message);
     vi.spyOn(client.users, 'createDM').mockResolvedValue({ client, send: dm } as never);
