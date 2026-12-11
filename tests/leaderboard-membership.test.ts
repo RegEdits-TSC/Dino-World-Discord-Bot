@@ -22,7 +22,7 @@ describe('server leaderboard consent', () => {
     };
     const click = async (customId: string, guild?: string, actor = user) => {
       const i = fakeButton({ customId, user: actor, guild });
-      Object.assign(i.asInteraction(), { guild: guild ? gatewayGuild(guild, async () => new Map([
+      Object.assign(i.asInteraction(), { id: 'click', createdTimestamp: Date.UTC(2026, 1, 1), guild: guild ? gatewayGuild(guild, async () => new Map([
         [actor, { guild: { id: guild }, joinedTimestamp: Date.UTC(2026, 0, 1) }],
       ])) : null });
       await dispatch(i);
@@ -55,7 +55,7 @@ describe('server leaderboard consent', () => {
       expect(ranked('A')).toEqual([user]);
       expect(ranked('B')).toEqual([]);
       expect(ctx.db.select().from(schema.leaderboardMembers).all()).toEqual([
-        { guildId: 'A', userId: user, discordJoinedAt: Date.UTC(2026, 0, 1) },
+        { guildId: 'A', userId: user, discordJoinedAt: Date.UTC(2026, 0, 1), joinRequestId: null },
       ]);
       const joinedBoard = await board('A');
       const visit = joinedBoard.find(id => id === 'top:local:A:spectator')!;

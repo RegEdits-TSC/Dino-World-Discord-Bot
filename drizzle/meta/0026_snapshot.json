@@ -1068,6 +1068,13 @@
           "notNull": false,
           "autoincrement": false
         },
+        "join_request_id": {
+          "name": "join_request_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
         "guild_id": {
           "name": "guild_id",
           "type": "text",
