@@ -112,8 +112,9 @@ export interface FakeInteraction {
   asInteraction(): Interaction;
 }
 
+let nextCommandId = 0;
 export function fakeCommand(opts: {
-  name: string; sub?: string; user: string; guild?: string;
+  name: string; sub?: string; user: string; guild?: string; interactionId?: string;
   options?: Record<string, string | number | boolean | { id: string; bot?: boolean }>;
 }): FakeInteraction {
   const replies: unknown[] = [];
@@ -128,6 +129,7 @@ export function fakeCommand(opts: {
     }
   }
   const raw = {
+    id: opts.interactionId ?? `fixture-command-${++nextCommandId}`,
     commandName: opts.name,
     user: { id: opts.user, displayName: opts.user },
     guildId: opts.guild ?? null,
