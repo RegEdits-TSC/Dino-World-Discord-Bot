@@ -244,7 +244,7 @@ function scored(
     else {
       memberIds = ctx.db.select().from(schema.leaderboardMembers)
         .where(eq(schema.leaderboardMembers.guildId, guildId)).all()
-        .filter(member => !verifiedJoins || verifiedJoins.get(member.userId) === member.discordJoinedAt)
+        .filter(member => verifiedJoins?.get(member.userId) === member.discordJoinedAt)
         .map(member => member.userId);
       users = memberIds.length
         ? ctx.db.select().from(schema.users).where(inArray(schema.users.discordId, memberIds)).all()

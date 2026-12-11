@@ -39,23 +39,29 @@ describe('fresh server leaderboard membership', () => {
 
 
 describe('Visit from an existing local leaderboard message', () => {
-  it.each(['left', 'rejoined', 'unavailable', 'withdrawn during lookup'])('withholds the park when the member has %s', async reason => {
+  it.each(['left', 'rejoined', 'unavailable', 'withdrawn during lookup', 'left during rendering', 'stayed'])('rechecks the local Visit when the member has %s', async reason => {
     const ctx = makeCtx();
     try {
       ctx.db.insert(schema.users).values({ discordId: 'park-owner', lastCollectAt: 0, createdAt: 0 }).run();
       ctx.db.insert(schema.leaderboardMembers).values({ guildId: 'home', userId: 'park-owner', discordJoinedAt: 100 }).run();
       const visit = fakeButton({ customId: 'top:local:home:park-owner', user: 'visitor', guild: 'home' });
+      let lookups = 0;
       const fetch = vi.fn(async () => {
+        lookups++;
         if (reason === 'unavailable') throw new Error('synthetic outage');
         if (reason === 'withdrawn during lookup') ctx.db.delete(schema.leaderboardMembers).run();
-        return reason === 'left' ? new Map() : new Map([['park-owner', {
+        return reason === 'left' || (reason === 'left during rendering' && lookups === 2) ? new Map() : new Map([['park-owner', {
           guild: { id: 'home' }, joinedTimestamp: reason === 'rejoined' ? 200 : 100,
         }]]);
       });
       Object.assign(visit.asInteraction(), { guild: { id: 'home', members: { fetch } } });
       await routeInteraction(ctx, testRegistry, visit.asInteraction());
-      expect(fetch).toHaveBeenCalledOnce();
+      expect(fetch).toHaveBeenCalledTimes(reason === 'left during rendering' || reason === 'stayed' ? 2 : 1);
       expect(visit.replyKinds).toEqual(['followUp']);
+      if (reason === 'stayed') {
+        expect(visit.replies[0]).toMatchObject({ embeds: expect.any(Array) });
+        return;
+      }
       expect(visit.replies).toEqual([{
         flags: MessageFlags.Ephemeral,
         content: expect.stringContaining(reason === 'unavailable' ? 'Try Visit again' : 'no longer listed'),
@@ -112,4 +118,36 @@ describe('server ranking after leaving Discord', () => {
       expect(await board('server')).toContain('owner — 1,234');
     } finally { ctx.db.$client.close(); }
   });
+});
+
+it('withholds a large board if a visible member leaves while later batches are verified', async () => {
+  const ctx = makeCtx();
+  try {
+    const ids = Array.from({ length: 101 }, (_, i) => String(i + 1));
+    ctx.db.insert(schema.users).values(ids.map((discordId, i) => ({ discordId, cash: 200 - i, createdAt: 0, lastCollectAt: 0 }))).run();
+    ctx.db.insert(schema.leaderboardMembers).values(ids.map(userId => ({ guildId: 'g', userId, discordJoinedAt: 100 }))).run();
+    let departed = false;
+    const fetch = vi.fn(async ({ user }: { user: string[] }) => {
+      const result = new Map(user.filter(id => !departed || id !== '1').map(id => [id, { guild: { id: 'g' }, joinedTimestamp: 100 }]));
+      if (user.length === 1) departed = true;
+      return result;
+    });
+    const board = fakeCommand({ name: 'top', user: '101', guild: 'g', options: { metric: 'cash' } });
+    Object.assign(board.asInteraction(), { guild: { id: 'g', members: { fetch } } });
+    await routeInteraction(ctx, testRegistry, board.asInteraction());
+    expect(fetch.mock.calls.map(([request]) => request.user.length)).toEqual([100, 1, 11]);
+    const message = board.replies[0] as { embeds: Array<{ data: { description: string; footer?: unknown } }> };
+    expect(message.embeds[0].data.description).toContain('could not verify');
+    expect(message.embeds[0].data.footer).toBeUndefined();
+  } finally { ctx.db.$client.close(); }
+});
+
+it('limits elapsed time for the whole lookup and withholds partial results', async () => {
+  const now = vi.spyOn(performance, 'now').mockReturnValueOnce(0).mockReturnValueOnce(0).mockReturnValueOnce(10_001);
+  try {
+    const fetch = vi.fn().mockResolvedValue(new Map());
+    const guild = { id: 'g', members: { fetch } } as unknown as Guild;
+    await expect(currentMemberJoins(guild, Array.from({ length: 101 }, (_, i) => String(i)))).rejects.toThrow('timed out');
+    expect(fetch).toHaveBeenCalledOnce();
+  } finally { now.mockRestore(); }
 });
