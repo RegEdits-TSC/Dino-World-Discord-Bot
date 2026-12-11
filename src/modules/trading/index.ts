@@ -4,6 +4,7 @@ import { eq } from 'drizzle-orm';
 import type { ModuleManifest } from '../../core/modules.js';
 import type { TradeSide } from '../../core/db/schema.js';
 import { schema } from '../../core/db/index.js';
+import { InteractionFailure } from '../../core/logger.js';
 import { getOrCreateUser } from '../park/service.js';
 import { createTrade, acceptTrade, declineTrade, cancelTrade, expireStale, listTrades, TradeError } from './service.js';
 import { parseIdList } from './validate.js';
@@ -90,13 +91,15 @@ export const tradingModule: ModuleManifest = {
         .addSubcommand((s) => s.setName('cancel').setDescription('Cancel a trade you sent')
           .addIntegerOption((o) => o.setName('id').setDescription('Trade — type to search').setRequired(true).setAutocomplete(true))),
       async execute(ctx, i) {
-        getOrCreateUser(ctx, i.user.id, i.user.displayName);
-        expireStale(ctx, i.user.id);
         const sub = i.options.getSubcommand();
+        const operation = ['offer', 'accept', 'decline', 'cancel', 'list'].includes(sub) ? `trade.${sub}` : 'trade';
+        let committed = false;
         try {
+          getOrCreateUser(ctx, i.user.id, i.user.displayName);
+          expireStale(ctx, i.user.id);
           if (sub === 'offer') {
             const target = i.options.getUser('user', true);
-            if (target.bot) { await i.reply({ content: 'You cannot trade with a bot.', flags: MessageFlags.Ephemeral }); return; }
+            if (target.bot) throw new TradeError('You cannot trade with a bot.');
             const sideFoods = (item: string | null, qty: number | null): Record<string, number> => {
               if (!item && !qty) return {};
               if (!item || !qty) throw new TradeError('Set both the food item and its qty, or neither.');
@@ -115,67 +118,61 @@ export const tradingModule: ModuleManifest = {
               foods: sideFoods(i.options.getString('want-food'), i.options.getInteger('want-food-qty')),
             };
             const t = createTrade(ctx, i.user.id, target.id, offer, request);
+            committed = true;
             const offerEmbed = new EmbedBuilder().setColor(0x5865F2)
               .setTitle(`🤝 Trade #${t.id} sent`)
               .setDescription([
+                `Recipient: <@${target.id}>`,
                 `You give: ${summarize(offer, emojiTag)}`,
                 `You want: ${summarize(request, emojiTag)}`,
                 `They run \`/trade accept id:${t.id}\`.`,
               ].join('\n'));
-            // The ping goes in `content` AND in allowedMentions: the client-wide
-            // `allowedMentions: { parse: [] }` (src/index.ts) means a bare <@id> in
-            // content notifies nobody. A per-message value replaces that default, so
-            // whitelisting just the recipient pings them and nothing else.
-            const offerPayload: { content: string; embeds: EmbedBuilder[]; files?: AttachmentBuilder[]; allowedMentions: { users: string[] } } =
-              { content: `<@${target.id}>`, embeds: [offerEmbed], allowedMentions: { users: [target.id] } };
+            const offerPayload: { embeds: EmbedBuilder[]; files?: AttachmentBuilder[] } = { embeds: [offerEmbed] };
             attach(offerEmbed, offerPayload, 'image', assetImage('banners', 'trading'));
-            await i.reply(offerPayload);
-            // originGuildId is the acting user's guild, so delivery falls back to DM when the counterparty isn't in that guild's notify channel.
-            await ctx.notify(target.id, i.guildId,
-              `📨 Trade #${t.id} from **${i.user.displayName}** — they give ${summarize(offer, emojiTag)}, they want ${summarize(request, emojiTag)}. Run \`/trade accept id:${t.id}\`.`);
+            await Promise.all([
+              i.reply({ ...offerPayload, flags: MessageFlags.Ephemeral }),
+              ctx.notify(target.id, null,
+                `📨 Trade #${t.id} from **${i.user.displayName}** — they give ${summarize(offer, emojiTag)}, they want ${summarize(request, emojiTag)}. Run \`/trade accept id:${t.id}\`.`),
+            ]);
           } else if (sub === 'list') {
-            await i.reply(tradeListPayload(ctx, i.user.id, 1));
+            await i.reply({ ...tradeListPayload(ctx, i.user.id, 1), flags: MessageFlags.Ephemeral });
           } else if (sub === 'accept') {
             const t = acceptTrade(ctx, i.user.id, i.options.getInteger('id', true));
+            committed = true;
             const acceptEmbed = new EmbedBuilder().setColor(0x2ecc71)
               .setTitle(`✅ Trade #${t.id} completed!`)
               .setDescription('Everything has changed hands — check `/dino list`, `/eggs`, or `/park view`.');
             const acceptPayload: { embeds: EmbedBuilder[]; files?: AttachmentBuilder[] } = { embeds: [acceptEmbed] };
             attach(acceptEmbed, acceptPayload, 'image', assetImage('banners', 'trading'));
-            await i.reply(acceptPayload);
-            await ctx.notify(t.fromUser, i.guildId, `✅ **${i.user.displayName}** accepted your trade #${t.id}!`);
+            await Promise.all([
+              i.reply({ ...acceptPayload, flags: MessageFlags.Ephemeral }),
+              ctx.notify(t.fromUser, null, `✅ **${i.user.displayName}** accepted your trade #${t.id}!`),
+            ]);
           } else if (sub === 'decline') {
             const declineId = i.options.getInteger('id', true);
-            const declined = ctx.db.select().from(schema.trades).where(eq(schema.trades.id, declineId)).get();
-            declineTrade(ctx, i.user.id, declineId);
-            await i.reply({ content: '❌ Trade declined.' });
-            if (declined) await ctx.notify(declined.fromUser, i.guildId, `❌ Your trade #${declined.id} was declined.`);
+            const senderId = declineTrade(ctx, i.user.id, declineId);
+            committed = true;
+            await Promise.all([
+              i.reply({ content: '❌ Trade declined.', flags: MessageFlags.Ephemeral }),
+              ctx.notify(senderId, null, `❌ Your trade #${declineId} was declined.`),
+            ]);
           } else {
             cancelTrade(ctx, i.user.id, i.options.getInteger('id', true));
-            await i.reply({ content: '🚫 Trade cancelled.' });
+            committed = true;
+            await i.reply({ content: '🚫 Trade cancelled.', flags: MessageFlags.Ephemeral });
           }
         } catch (e) {
-          if (e instanceof TradeError) await i.reply({ content: e.message, flags: MessageFlags.Ephemeral });
+          let message: string;
+          if (e instanceof TradeError) message = e.message;
           else if (e instanceof InsufficientFundsError) {
-            // Backstop only: acceptTrade runs verifySide over BOTH sides before its
-            // transaction, and verifySide already refuses a side that cannot cover its own
-            // cash and food with a TradeError. Each side's net is bounded below by what it
-            // gives, which verifySide proved it holds, so neither apply can overdraw.
-            //
-            // shortfallLine is deliberately NOT used here — the one place in this sweep that
-            // skips it. acceptTrade applies to trade.fromUser first, so if this ever did fire
-            // the numbers could describe the SENDER's wallet while the reply is shown to the
-            // recipient, and shortfallLine says "you have", which would then be a false
-            // statement about the reader's own balance. The gap is quoted without claiming
-            // whose it is.
             const what = e.foodId ? FOODS[e.foodId].name : e.wallet;
             const short = (e.needed - e.held).toLocaleString('en-US');
-            await i.reply({
-              content: `Not enough ${what} for that trade — one side is ${short} short.`,
-              flags: MessageFlags.Ephemeral,
-            });
+            message = `Not enough ${what} for that trade — one side is ${short} short.`;
+          } else {
+            throw new InteractionFailure(operation, committed ? 'confirmation' : 'execute', e);
           }
-          else throw e;
+          try { await i.reply({ content: message, flags: MessageFlags.Ephemeral }); }
+          catch (error) { throw new InteractionFailure(operation, 'rejection', error); }
         }
       },
       async autocomplete(ctx, i) {
@@ -244,7 +241,9 @@ export const tradingModule: ModuleManifest = {
         if (action !== 'list') return;
         if (i.user.id !== uid) { await i.reply({ content: 'Not your list.', flags: MessageFlags.Ephemeral }); return; }
         expireStale(ctx, i.user.id);
-        await i.update({ ...tradeListPayload(ctx, i.user.id, Number(pageStr)), attachments: [] });
+        const page = tradeListPayload(ctx, i.user.id, Number(pageStr));
+        if (i.message.flags?.has(MessageFlags.Ephemeral)) await i.update({ ...page, attachments: [] });
+        else await i.reply({ ...page, flags: MessageFlags.Ephemeral });
       } },
   ],
 };

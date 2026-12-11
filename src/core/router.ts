@@ -4,7 +4,7 @@ import { eq } from 'drizzle-orm';
 import type { Ctx } from './context.js';
 import type { ModuleRegistry } from './modules.js';
 import { schema } from './db/index.js';
-import { logger } from './logger.js';
+import { deliveryErrorFields, InteractionFailure, logger } from './logger.js';
 import { clickedIdIsOnMessage, submittedValuesAreOnMessage } from './components.js';
 
 function touchPresence(ctx: Ctx, userId: string, displayName: string, guildId: string | null): void {
@@ -39,7 +39,7 @@ export async function routeInteraction(
       if (cmd?.autocomplete) await cmd.autocomplete(ctx, interaction);
       else await interaction.respond([]);
     } catch (err) {
-      logger.debug({ err }, 'autocomplete failed');
+      logger.debug(deliveryErrorFields(err), 'autocomplete failed');
       await interaction.respond([]).catch(() => {});
     }
     return;
@@ -58,19 +58,24 @@ export async function routeInteraction(
   // other kinds needs its own predicate, its own registry namespace, and its own pair of
   // guards, not an assumption that this branch already covers it.
   if (!isCommand && !isButton && !isSelect) return;
+  let operation = 'interaction';
   try {
     touchPresence(ctx, interaction.user.id, interaction.user.displayName, interaction.guildId);
     try {
       hooks?.preDispatch?.(ctx, interaction.user.id);
     } catch (err) {
-      logger.warn({ err }, 'preDispatch hook failed');
+      logger.warn(deliveryErrorFields(err), 'preDispatch hook failed');
     }
     if (isCommand) {
       const cmd = registry.findCommand((interaction as ChatInputCommandInteraction).commandName);
-      if (cmd) await cmd.execute(ctx, interaction as ChatInputCommandInteraction);
+      if (cmd) {
+        operation = cmd.data.name;
+        await cmd.execute(ctx, interaction as ChatInputCommandInteraction);
+      }
     } else if (isSelect) {
       const sel = registry.findSelect((interaction as StringSelectMenuInteraction).customId);
       if (sel) {
+        operation = sel.prefix;
         const s = interaction as StringSelectMenuInteraction;
         // Two guards, enforced centrally by the router — not left to individual select
         // handlers as their only proof. The Lots tab's Build/Upgrade menu
@@ -111,6 +116,7 @@ export async function routeInteraction(
     } else {
       const comp = registry.findComponent((interaction as ButtonInteraction).customId);
       if (comp) {
+        operation = comp.prefix;
         const b = interaction as ButtonInteraction;
         // Every clicked customId must actually be on the message it was clicked from.
         // A component interaction can be emitted straight at the gateway with any
@@ -135,7 +141,8 @@ export async function routeInteraction(
           // signal a legitimate flow was rejected in a shape nobody anticipated. Two
           // benign shapes are expected: pager double-clicks and a late battle:skip.
           logger.warn(
-            { customId: b.customId, userId: b.user.id, messageId: b.message?.id },
+            b.customId.startsWith('trade:') ? { operation: 'trade.list', stage: 'stale-control' }
+              : { customId: b.customId, userId: b.user.id, messageId: b.message?.id },
             'component id not present on its message',
           );
           // deferUpdate, never a bare return: a bare return paints "This interaction
@@ -161,13 +168,16 @@ export async function routeInteraction(
       await hooks?.postDispatch?.(
         ctx, interaction as ChatInputCommandInteraction | ButtonInteraction | StringSelectMenuInteraction, source);
     } catch (err) {
-      logger.warn({ err }, 'postDispatch hook failed');
+      logger.warn(deliveryErrorFields(err), 'postDispatch hook failed');
     }
   } catch (err) {
     const i = interaction as ChatInputCommandInteraction | ButtonInteraction | StringSelectMenuInteraction;
-    const payload: InteractionReplyOptions = { content: 'Something went wrong — nothing was charged. Try again.', flags: MessageFlags.Ephemeral };
+    const content = err instanceof InteractionFailure && err.stage === 'confirmation'
+      ? 'Your action was saved, but Discord could not confirm it. Check /trade list for pending offers.'
+      : 'Something went wrong. Check your park and balance before trying again.';
+    const payload: InteractionReplyOptions = { content, flags: MessageFlags.Ephemeral };
     if (i.deferred || i.replied) await i.followUp(payload).catch(() => {});
     else await i.reply(payload).catch(() => {});
-    logger.error({ err }, 'interaction handling failed');
+    logger.error({ operation, stage: 'dispatch', ...deliveryErrorFields(err) }, 'interaction handling failed');
   }
 }

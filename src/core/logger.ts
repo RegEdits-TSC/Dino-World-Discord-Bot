@@ -6,6 +6,26 @@ import { pino, multistream, destination } from 'pino';
 // Silent under Vitest so intentional error-path tests keep pristine output; 'info' in production.
 const level = process.env.LOG_LEVEL ?? (process.env.VITEST ? 'silent' : 'info');
 
+export class InteractionFailure extends Error {
+  constructor(readonly operation: string, readonly stage: 'execute' | 'confirmation' | 'rejection', cause: unknown) {
+    super('Interaction failed', { cause });
+  }
+}
+
+// Discord request errors can carry private messages, attachments and webhook URLs.
+export function deliveryErrorFields(error: unknown) {
+  const fields: { operation?: string; stage?: string; status?: number; code?: number } = {};
+  if (error instanceof InteractionFailure) {
+    fields.operation = error.operation;
+    fields.stage = error.stage;
+    error = error.cause;
+  }
+  if (!error || typeof error !== 'object') return fields;
+  if ('status' in error && typeof error.status === 'number' && Number.isSafeInteger(error.status)) fields.status = error.status;
+  if ('code' in error && typeof error.code === 'number' && Number.isSafeInteger(error.code)) fields.code = error.code;
+  return fields;
+}
+
 /**
  * Logs to the console AND to `logs/bot.log`, so a failure survives the terminal it happened
  * in. On 2026-09-03 the bot stopped and left no record anywhere of why; this file is half
