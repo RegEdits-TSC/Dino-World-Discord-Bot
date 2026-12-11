@@ -1,6 +1,6 @@
 import { SlashCommandBuilder, EmbedBuilder, ActionRowBuilder, ButtonBuilder, ButtonStyle, MessageFlags } from 'discord.js';
 import type { AttachmentBuilder } from 'discord.js';
-import { and, eq, inArray, isNotNull, isNull } from 'drizzle-orm';
+import { and, eq, inArray, isNotNull } from 'drizzle-orm';
 import type { ModuleManifest } from '../../core/modules.js';
 import { schema } from '../../core/db/index.js';
 import { displayScores, type Metric, type Scope } from './service.js';
@@ -81,7 +81,7 @@ export const leaderboardsModule: ModuleManifest = {
                   const guildId = i.guild.id;
                   ctx.db.transaction(tx => {
                     for (const row of stale) {
-                      tx.delete(schema.leaderboardMembers).where(and(eq(schema.leaderboardMembers.guildId, guildId),
+                      tx.update(schema.leaderboardMembers).set({ discordJoinedAt: null }).where(and(eq(schema.leaderboardMembers.guildId, guildId),
                         eq(schema.leaderboardMembers.userId, row.id), eq(schema.leaderboardMembers.discordJoinedAt, row.joined!))).run();
                     }
                   });
@@ -155,17 +155,21 @@ export const leaderboardsModule: ModuleManifest = {
             const key = and(eq(schema.leaderboardMembers.guildId, member.guildId), eq(schema.leaderboardMembers.userId, member.userId));
             // Reserve this Join before waiting on Discord. A later Leave deletes
             // the row; the completion only updates an existing reservation.
-            const prior = ctx.db.transaction(tx => {
-              tx.insert(schema.leaderboardMembers).values(member).onConflictDoNothing().run();
-              return tx.select().from(schema.leaderboardMembers).where(key).get()!.discordJoinedAt;
-            });
+            const request = { ...member, joinRequestId: i.id };
+            ctx.db.insert(schema.leaderboardMembers).values(request).onConflictDoUpdate({
+              target: [schema.leaderboardMembers.guildId, schema.leaderboardMembers.userId], set: { joinRequestId: i.id },
+            }).run();
+            const reservation = and(key, eq(schema.leaderboardMembers.joinRequestId, i.id));
             await i.deferUpdate();
             let joinedAt: number | undefined;
             try { joinedAt = (await currentMemberJoins(guild, [member.userId])).get(member.userId); }
-            catch { await i.followUp(retry); return; }
-            if (joinedAt === undefined) { await i.followUp(retry); return; }
-            const expected = prior === null ? isNull(schema.leaderboardMembers.discordJoinedAt) : eq(schema.leaderboardMembers.discordJoinedAt, prior);
-            ctx.db.update(schema.leaderboardMembers).set({ discordJoinedAt: joinedAt }).where(and(key, expected)).run();
+            catch { /* The previous enrollment stays in effect on an unavailable lookup. */ }
+            if (joinedAt === undefined || !Number.isFinite(i.createdTimestamp) || joinedAt > i.createdTimestamp) {
+              ctx.db.update(schema.leaderboardMembers).set({ joinRequestId: null }).where(reservation).run();
+              await i.followUp(retry);
+              return;
+            }
+            ctx.db.update(schema.leaderboardMembers).set({ discordJoinedAt: joinedAt, joinRequestId: null }).where(reservation).run();
             const listed = ctx.db.select().from(schema.leaderboardMembers).where(key).get()?.discordJoinedAt === joinedAt;
             await i.followUp({ content: listed ? 'Your park has joined this server’s rankings.' : 'Your listing changed. Open /top to check it.',
               flags: MessageFlags.Ephemeral });

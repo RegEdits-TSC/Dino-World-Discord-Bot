@@ -90,7 +90,7 @@ describe('server ranking after leaving Discord', () => {
     };
     const join = async () => {
       const i = fakeButton({ customId: 'top:join:server', user: owner, guild: guildId });
-      Object.assign(i.asInteraction(), { guild, member: { joinedTimestamp: 1 } });
+      Object.assign(i.asInteraction(), { guild, id: 'join-request', createdTimestamp: 300, member: { joinedTimestamp: 1 } });
       await routeInteraction(ctx, testRegistry, i.asInteraction());
       expect(i.replies[0]).toMatchObject({ content: expect.stringContaining('has joined') });
     };
@@ -105,8 +105,8 @@ describe('server ranking after leaving Discord', () => {
       expect(await board('global')).toContain('owner — 1,234');
       await join();
       expect(ctx.db.select().from(schema.leaderboardMembers).all()).toEqual(expect.arrayContaining([
-        { guildId, userId: owner, discordJoinedAt: 100 },
-        { guildId: 'second', userId: owner, discordJoinedAt: null },
+        { guildId, userId: owner, discordJoinedAt: 100, joinRequestId: null },
+        { guildId: 'second', userId: owner, discordJoinedAt: null, joinRequestId: null },
       ]));
       expect(await board('server')).toContain('owner — 1,234');
       epoch = undefined;
@@ -180,10 +180,12 @@ it('retires only definitively stale opt-ins and preserves a fresh Join during lo
     const message = board.replies[0] as { embeds: Array<{ data: { description: string } }> };
     expect(message.embeds[0].data.description).toContain('could not verify');
     const rows = ctx.db.select().from(schema.leaderboardMembers).all();
-    expect(rows).toHaveLength(2);
+    expect(rows).toHaveLength(4);
     expect(rows).toEqual(expect.arrayContaining([
-      { guildId: 'g', userId: 'renewed', discordJoinedAt: 200 },
-      { guildId: 'g', userId: 'unknown', discordJoinedAt: 100 },
+      { guildId: 'g', userId: 'departed', discordJoinedAt: null, joinRequestId: null },
+      { guildId: 'g', userId: 'rejoined', discordJoinedAt: null, joinRequestId: null },
+      { guildId: 'g', userId: 'renewed', discordJoinedAt: 200, joinRequestId: null },
+      { guildId: 'g', userId: 'unknown', discordJoinedAt: 100, joinRequestId: null },
     ]));
   } finally { ctx.db.$client.close(); }
 });
@@ -201,10 +203,56 @@ it.each(['missing', 'leave'])('does not confirm a Join from a cached timestamp w
       return new Map([['user', { guild: { id: 'g' }, joinedTimestamp: reason === 'leave' ? 200 : null }]]);
     });
     const i = fakeButton({ customId: 'top:join:g', user: 'user', guild: 'g' });
-    Object.assign(i.asInteraction(), { guild, member: { joinedTimestamp: 100 } });
+    Object.assign(i.asInteraction(), { guild, id: 'join-request', createdTimestamp: 300, member: { joinedTimestamp: 100 } });
     await routeInteraction(ctx, testRegistry, i.asInteraction());
     expect(i.replies[0]).toMatchObject({ content: expect.stringContaining(reason === 'leave' ? 'listing changed' : 'try Join again') });
     const rows = ctx.db.select().from(schema.leaderboardMembers).all();
-    expect(rows).toEqual(reason === 'leave' ? [] : [{ guildId: 'g', userId: 'user', discordJoinedAt: null }]);
+    expect(rows).toEqual(reason === 'leave' ? [] : [{ guildId: 'g', userId: 'user', discordJoinedAt: null, joinRequestId: null }]);
+  } finally { ctx.db.$client.close(); }
+});
+
+
+it('binds each Join to its own click, including across departure, Leave and concurrent board cleanup', async () => {
+  const ctx = makeCtx();
+  const viewed = () => ctx.db.select().from(schema.leaderboardMembers).get()?.discordJoinedAt;
+  const guild = (at: number) => gatewayGuild('g', async () => new Map([['u', { guild: { id: 'g' }, joinedTimestamp: at }]]));
+  const click = (request: string, time: number, current: ReturnType<typeof gatewayGuild>) => {
+    const i = fakeButton({ customId: 'top:join:g', user: 'u', guild: 'g' });
+    Object.assign(i.asInteraction(), { id: request, createdTimestamp: time, guild: current });
+    return routeInteraction(ctx, testRegistry, i.asInteraction());
+  };
+  const delayed = (at: number) => {
+    let start!: () => void, release!: () => void;
+    const started = new Promise<void>(done => { start = done; });
+    const pending = new Promise<void>(done => { release = done; });
+    const current = gatewayGuild('g', async () => {
+      start(); await pending;
+      return new Map([['u', { guild: { id: 'g' }, joinedTimestamp: at }]]);
+    });
+    return { started, release, current };
+  };
+  try {
+    ctx.db.insert(schema.users).values({ discordId: 'u', createdAt: 0, lastCollectAt: 0 }).run();
+    await click('before-return', 150, guild(200));
+    expect(viewed()).toBeNull();
+    const first = delayed(100), second = delayed(200);
+    const older = click('older', 150, first.current);
+    await first.started;
+    await routeInteraction(ctx, testRegistry, fakeButton({ customId: 'top:leave:g', user: 'u', guild: 'g' }).asInteraction());
+    const newer = click('newer', 300, second.current);
+    await second.started;
+    first.release(); await older;
+    expect(viewed()).toBeNull();
+    second.release(); await newer;
+    expect(viewed()).toBe(200);
+    const third = delayed(400);
+    const renewing = click('third', 450, third.current);
+    await third.started;
+    const board = fakeCommand({ name: 'top', user: 'visitor', guild: 'g', options: { metric: 'cash' } });
+    Object.assign(board.asInteraction(), { guild: guild(400) });
+    await routeInteraction(ctx, testRegistry, board.asInteraction());
+    expect(viewed()).toBeNull();
+    third.release(); await renewing;
+    expect(viewed()).toBe(400);
   } finally { ctx.db.$client.close(); }
 });
