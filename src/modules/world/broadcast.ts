@@ -54,7 +54,7 @@ export function worldBroadcastHandler(sender: Sender, ctx: Ctx) {
         // object forwarded to two sends accumulates duplicate attachment ids on
         // whichever resolves second. This is the finalPayload() lesson from
         // fightFrames (src/modules/battles/embeds.ts).
-        await sender.channelSend(g.notifyChannelId!, worldPayload(now));
+        await sender.channelSend(g.notifyChannelId!, worldPayload(now), g.guildId);
       } catch (err) {
         logger.warn({ err, guildId: g.guildId }, 'world broadcast send failed');
       }

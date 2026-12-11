@@ -15,9 +15,20 @@ export const settingsModule: ModuleManifest = {
             .addChoices({ name: 'on', value: 'on' }, { name: 'off', value: 'off' }))),
       async execute(ctx, i) {
         if (!i.guildId) { await i.reply({ content: 'Use this in a server.', flags: MessageFlags.Ephemeral }); return; }
+        // Discord authorizes slash invocations, including Integrations overrides.
+        // A personal installation in a server has no authority over that server's settings.
+        if (i.authorizingIntegrationOwners?.guildId !== i.guildId && i.commandGuildId !== i.guildId) {
+          await i.reply({ content: 'Use this server’s installation of Dino World to change its settings.', flags: MessageFlags.Ephemeral });
+          return;
+        }
         const sub = i.options.getSubcommand();
         if (sub === 'world-news') {
-          const on = i.options.getString('state', true) === 'on';
+          const state = i.options.getString('state', true);
+          if (state !== 'on' && state !== 'off') {
+            await i.reply({ content: 'Choose on or off for world news.', flags: MessageFlags.Ephemeral });
+            return;
+          }
+          const on = state === 'on';
           // Its OWN upsert: the channel branch's onConflictDoUpdate sets only
           // notifyChannelId, and reusing it here would blank the other field.
           ctx.db.insert(schema.guildSettings).values({ guildId: i.guildId, worldBroadcast: on })
@@ -33,10 +44,24 @@ export const settingsModule: ModuleManifest = {
           await i.reply({ content: on ? onMsg : '🗞️ The daily world bulletin is now off.', flags: MessageFlags.Ephemeral });
           return;
         }
+        if (sub !== 'channel') {
+          await i.reply({ content: 'Choose a current /settings command.', flags: MessageFlags.Ephemeral });
+          return;
+        }
         const channelId = i.options.getChannel('channel', true).id;
+        await i.deferReply({ flags: MessageFlags.Ephemeral });
+        const guild = i.guild;
+        const channel = await guild?.channels.fetch(channelId, { force: true }).catch(() => null);
+        const bot = guild?.members.me;
+        if (!channel || channel.type !== ChannelType.GuildText || channel.guildId !== i.guildId || !bot
+            || !channel.permissionsFor(i.user)?.has(PermissionFlagsBits.ViewChannel)
+            || !channel.permissionsFor(bot)?.has([PermissionFlagsBits.ViewChannel, PermissionFlagsBits.SendMessages])) {
+          await i.editReply('Choose a text channel you can see in this server where Dino World can view and send messages. Your previous setting was kept.');
+          return;
+        }
         ctx.db.insert(schema.guildSettings).values({ guildId: i.guildId, notifyChannelId: channelId })
           .onConflictDoUpdate({ target: schema.guildSettings.guildId, set: { notifyChannelId: channelId } }).run();
-        await i.reply({ content: `🔔 Notifications will post in <#${channelId}>.`, flags: MessageFlags.Ephemeral });
+        await i.editReply({ content: `🔔 Notifications will post in <#${channelId}>.` });
       } },
   ],
   components: [],

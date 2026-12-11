@@ -1,5 +1,5 @@
 import { and, eq, isNotNull, isNull } from 'drizzle-orm';
-import { EmbedBuilder, ActionRowBuilder, ButtonBuilder, ButtonStyle, MessagePayload, RESTEvents, SnowflakeUtil, Routes } from 'discord.js';
+import { EmbedBuilder, ActionRowBuilder, ButtonBuilder, ButtonStyle, ChannelType, MessagePayload, RESTEvents, SnowflakeUtil, Routes } from 'discord.js';
 import type { Client, AttachmentBuilder, APIRequest, ResponseLike } from 'discord.js';
 import { schema } from './db/index.js';
 import type { Ctx } from './context.js';
@@ -23,7 +23,7 @@ export type NotifyPayload = string | {
 
 // Minimal send surface so tests can pass a fake.
 export interface Sender {
-  channelSend(channelId: string, payload: NotifyPayload, maySendActivity?: () => boolean): Promise<void>;
+  channelSend(channelId: string, payload: NotifyPayload, guildId: string, maySendActivity?: () => boolean): Promise<void>;
   dmSend(userId: string, payload: NotifyPayload, maySendActivity?: () => boolean): Promise<void>;
 }
 
@@ -75,7 +75,7 @@ async function routeNotification(sender: Sender, ctx: Ctx, userId: string, origi
     if (originGuildId) {
       const gs = ctx.db.select().from(schema.guildSettings).where(eq(schema.guildSettings.guildId, originGuildId)).get();
       if (gs?.notifyChannelId) {
-        try { await sender.channelSend(gs.notifyChannelId, withMention(userId, payload), maySendActivity); return 'delivered'; }
+        try { await sender.channelSend(gs.notifyChannelId, withMention(userId, payload), originGuildId, maySendActivity); return 'delivered'; }
         catch (error) {
           if (error instanceof ActivitySkipped) return 'obsolete';
           const status = deliveryStatus(error);
@@ -170,11 +170,11 @@ export function clientSender(client: Client): Sender {
     }
   }
   return {
-    async channelSend(channelId, payload, maySendActivity) {
+    async channelSend(channelId, payload, guildId, maySendActivity) {
       let ch;
       try { ch = await client.channels.fetch(channelId); }
       catch (cause) { throw new ChannelSetupError('Could not open the notification channel', { cause }); }
-      if (!ch || !ch.isTextBased() || !('send' in ch)) throw new ChannelNotSent('channel not sendable');
+      if (!ch || ch.type !== ChannelType.GuildText || ch.guildId !== guildId) throw new ChannelNotSent('channel not sendable');
       if (!maySendActivity) {
         await ch.send(payload);
         return;

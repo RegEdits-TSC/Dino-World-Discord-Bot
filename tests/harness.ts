@@ -4,7 +4,7 @@ import { Scheduler } from '../src/core/scheduler.js';
 import { mulberry32 } from '../src/core/rolls.js';
 import type { Ctx } from '../src/core/context.js';
 import type { ChatInputCommandInteraction, Interaction, AutocompleteInteraction } from 'discord.js';
-import { ApplicationCommandOptionType } from 'discord.js';
+import { ApplicationCommandOptionType, ChannelType, PermissionsBitField } from 'discord.js';
 import { ModuleRegistry } from '../src/core/modules.js';
 import { ALL_MODULES } from '../src/core/module-list.js';
 import { EMOJI_FALLBACK, setEmojiMap, clearEmojiMap } from '../src/core/emojis.js';
@@ -129,6 +129,14 @@ export function fakeCommand(opts: {
   }
   const raw = {
     commandName: opts.name,
+    authorizingIntegrationOwners: { guildId: opts.guild ?? null },
+    guild: opts.guild ? {
+      members: { me: { id: 'bot' } },
+      channels: { fetch: async (id: string) => ({
+        id, guildId: opts.guild, type: ChannelType.GuildText,
+        permissionsFor: () => new PermissionsBitField(['ViewChannel', 'SendMessages']),
+      }) },
+    } : null,
     user: { id: opts.user, displayName: opts.user },
     guildId: opts.guild ?? null,
     deferred: false, replied: false,
