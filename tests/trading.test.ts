@@ -358,6 +358,19 @@ describe('trade notifications', () => {
       expect(payload.embeds[0].toJSON().description).toContain(user === 'b' ? '127' : 'No pending trades');
     }
   });
+  it.each(['offer', 'accept', 'decline'])('still notifies the other participant when the %s reply fails', async sub => {
+    ctx.economy.apply('a', { cash: 100 }, 'seed', 0);
+    const options: Record<string, string | number> = sub === 'offer' ? { user: 'b', 'give-cash': 1 }
+      : { id: createTrade(ctx, 'a', 'b', { ...empty, cash: 1 }, empty).id };
+    const i = fakeCommand({ name: 'trade', sub, user: sub === 'offer' ? 'a' : 'b', guild: 'g', options });
+    Object.assign(i.asInteraction(), { reply: async () => { throw new Error('synthetic reply failure'); } });
+    await routeInteraction(ctx, testRegistry, i.asInteraction());
+    expect(ctx.notifications).toHaveLength(1);
+    expect(ctx.notifications[0]).toMatchObject({ userId: sub === 'offer' ? 'b' : 'a', originGuildId: null });
+    expect(ctx.db.select().from(schema.trades).all().map(row => row.status)).toEqual([
+      sub === 'offer' ? 'pending' : sub === 'accept' ? 'accepted' : 'declined',
+    ]);
+  });
   it('keeps private Discord request bodies out of DM and reply failure logs', async () => {
     const failure = Object.assign(new Error('private fixture message'), {
       status: 403, code: 50007, requestBody: { json: { content: 'private fixture terms' } }, url: 'private fixture URL',
