@@ -83,6 +83,22 @@ describe('expeditions', () => {
     expect(ctx.db.select().from(schema.eggs).all()).toHaveLength(1);
   });
 
+  it('the slash command collects a ready legacy dig even if an older row is still in flight', async () => {
+    const flying = startExpedition(ctx, 'u1', 'coastal_dig', 'g1');
+    const ready = ctx.db.insert(schema.expeditions).values({
+      userId: 'u1', siteId: 'coastal_dig', departedAt: 0, returnsAt: 1,
+    }).returning().get();
+    ctx.setNow(1);
+    expect(activeExpedition(ctx, 'u1')?.id).toBe(ready.id);
+    for (let attempt = 0; attempt < 2; attempt++) {
+      const cmd = fakeCommand({ name: 'expedition', sub: 'claim', user: 'u1', guild: 'g1' });
+      await expeditionsModule.commands[0].execute(ctx, cmd.asChatInput());
+      if (attempt === 1) expect(replyText(cmd.replies[0])).toContain('not returned yet');
+    }
+    expect(ctx.db.select().from(schema.eggs).all()).toHaveLength(1);
+    expect(activeExpedition(ctx, 'u1')).toEqual(flying);
+  });
+
   it('rolls back the claim and all its rewards when the final stat write fails', () => {
     const dig = startExpedition(ctx, 'u1', 'coastal_dig', 'g1');
     ctx.setNow(dig.returnsAt);

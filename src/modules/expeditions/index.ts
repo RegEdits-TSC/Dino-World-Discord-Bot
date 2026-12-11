@@ -228,11 +228,9 @@ export const expeditionsModule: ModuleManifest = {
         // all; hasOwn coerces that undefined to the string 'undefined', which is not a site.
         if (!Object.hasOwn(EXPEDITION_SITES, siteId)) { await i.deferUpdate(); return; }
         const site = EXPEDITION_SITES[siteId];
-        const now = ctx.now();
-        // ONE expression, both arms: the price the card QUOTES and the price the confirm
-        // RECHECKS are the same call, so they cannot drift apart.
-        const price = expeditionFeeFor(site.cost, eventMods(now).expeditionFee);
         if (action === 'again') {
+          const now = ctx.now();
+          const price = expeditionFeeFor(site.cost, eventMods(now).expeditionFee);
           const row = new ActionRowBuilder<ButtonBuilder>().addComponents(
             new ButtonBuilder().setCustomId(`exp:againyes:${i.user.id}:${siteId}:${price}`)
               .setLabel(`Dig — ${price.toLocaleString('en-US')} cash`).setStyle(ButtonStyle.Success));
@@ -248,22 +246,8 @@ export const expeditionsModule: ModuleManifest = {
         }
         const quoted = Number(parts[4]);
         if (!Number.isInteger(quoted)) { await i.deferUpdate(); return; }
-        // The whole point of the segment. An expedition fee moves with the world event at
-        // every UTC midnight, so a confirm card left open across one would charge today's
-        // price under yesterday's label. Refusing is the PURPOSE of the segment, not a
-        // nicety — the repaint below is a second layer only, because any OTHER open card
-        // still holds a button minted at the old price.
-        if (price !== quoted) {
-          await i.reply({
-            content: `${site.name} costs ${price.toLocaleString('en-US')} cash now, not ${quoted.toLocaleString('en-US')} — open the Dig again card for the current price.`,
-            flags: MessageFlags.Ephemeral,
-          });
-          return;
-        }
         try {
-          // startExpedition is what makes a second click of this same confirm harmless: it
-          // refuses while a dig is out. There is no idempotency key here and none is needed.
-          const exp = startExpedition(ctx, i.user.id, siteId, i.guildId);
+          const exp = startExpedition(ctx, i.user.id, siteId, i.guildId, quoted);
           await i.update({
             content: `🧭 Crew dispatched to **${site.name}** — back <t:${Math.floor(exp.returnsAt / 1000)}:R>.`,
             embeds: [], components: [], attachments: [],
