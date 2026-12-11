@@ -147,6 +147,7 @@ export const adminModule: ModuleManifest = {
             if (i.deferred) await i.editReply({ content: e.message, components: [] });
             else await i.reply({ content: e.message, flags: MessageFlags.Ephemeral });
           }
+          else if (sub === 'fast-forward') throw new Error('Private fast-forward preview failed');
           else throw e;
         }
       },
@@ -174,7 +175,11 @@ export const adminModule: ModuleManifest = {
       prefix: 'admin',
       async execute(ctx, i) {
         const [, action, targetId, pageStr, showAllSlug] = i.customId.split(':');
-        if (action === 'time') { await fastForwardButton(ctx, i); return; }
+        if (action === 'time') {
+          try { await fastForwardButton(ctx, i); }
+          catch { throw new Error('Private fast-forward interaction failed'); }
+          return;
+        }
         if (action !== 'ledger') { await i.deferUpdate(); return; }
         // The id segment is the TARGET, not the clicker — the park:tour precedent — so the
         // gate is ownership of the BOT, never a match against the segment.

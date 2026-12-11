@@ -413,6 +413,15 @@ describe('owner fast-forward previews', () => {
     expect(clock()).toBe(300_000 - DAY_MS);
   });
 
+  it('closes a changed history page before revealing or applying it', async () => {
+    seed();
+    const p = await open();
+    ctx.db.update(schema.duels).set({ createdAt: 99 }).where(eq(schema.duels.id, 7)).run();
+    expect(await click(p.id('1'))).toContain('page changed');
+    expect(await click(p.id('apply'))).toContain('fresh preview');
+    expect(clock()).toBe(0);
+  });
+
   it('checks expiry again immediately before writing after validation', async () => {
     seed();
     const p = await open();
