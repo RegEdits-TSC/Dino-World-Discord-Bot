@@ -19,6 +19,34 @@ const seed = (ctx: ReturnType<typeof makeCtx>) =>
   ctx.db.insert(schema.users).values({ discordId: 'u1', lastCollectAt: 0, createdAt: 0 }).run();
 
 describe('alert record', () => {
+  it('keeps a higher tier authoritative if the earlier DM setup fails late', () => {
+    const ctx = makeCtx(); seed(ctx);
+    const headsUp = { kind: 'escape' as const, refId: 7, tier: 'heads_up', firedForMs: 80_000_000 };
+    const first = reserveCareDm(ctx, 'u1', [headsUp], ctx.now())!;
+    ctx.setNow(1_000_000);
+    const lastCall = reserveCareDm(ctx, 'u1', [{ ...headsUp, tier: 'last_call' }], ctx.now())!;
+    finishCareDm(ctx, 'u1', lastCall, ctx.now(), 'delivered');
+    finishCareDm(ctx, 'u1', first, 0, 'retryable');
+    ctx.setNow(2_000_000);
+    expect(reserveCareDm(ctx, 'u1', [headsUp], ctx.now())).toBeNull();
+    expect(ctx.db.select().from(schema.alertsSent).all().map(r => [r.tier, r.deliveryState]).sort())
+      .toEqual([['heads_up', 'covered'], ['last_call', 'delivered']]);
+  });
+
+  it('uses the same eligibility timestamp for selection and reservation, with backoff from the confirmed failure', () => {
+    const ctx = makeCtx(); seed(ctx);
+    const old = { kind: 'income_cap' as const, refId: 0, tier: '', firedForMs: 10 };
+    const fresh = { kind: 'escape' as const, refId: 7, tier: 'last_call', firedForMs: 99 };
+    const attempted = reserveCareDm(ctx, 'u1', [old], 0)!;
+    ctx.setNow(20 * 60_000);
+    finishCareDm(ctx, 'u1', attempted, 0, 'retryable');
+    const selectionTime = ctx.now() + 15 * 60_000 - 1;
+    ctx.setNow(selectionTime + 1);
+    expect(alreadySent(ctx, 'u1', old.kind, old.refId, old.tier, old.firedForMs, selectionTime)).toBe(true);
+    expect(reserveCareDm(ctx, 'u1', [fresh], selectionTime)).toHaveLength(1);
+    expect(reserveCareDm(ctx, 'u1', [old], ctx.now())?.[0].attempts).toBe(2);
+  });
+
   it('keeps an interrupted attempt uncertain after restart and ignores a late result for an older instant', () => {
     const dir = mkdtempSync(join(tmpdir(), 'dw-care-'));
     const path = join(dir, 'test.db');

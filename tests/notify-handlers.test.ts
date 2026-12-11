@@ -2,7 +2,7 @@ import { describe, it, expect } from 'vitest';
 import { EmbedBuilder } from 'discord.js';
 import { makeCtx } from './harness.js';
 import { schema } from '../src/core/db/index.js';
-import { eggHatchHandler, breedingReadyHandler, expeditionReturnHandler, clientSender, type Sender, type NotifyPayload } from '../src/core/notify.js';
+import { eggHatchHandler, breedingReadyHandler, expeditionReturnHandler, clientSender, sendCareDm, type Sender, type NotifyPayload } from '../src/core/notify.js';
 
 function capture() {
   const dms: NotifyPayload[] = [];
@@ -146,6 +146,13 @@ describe('notification handler buttons', () => {
 });
 
 describe('clientSender', () => {
+  it('keeps a final rejection after DM submission uncertain', async () => {
+    const client = { users: { createDM: async () => ({ send: async () => {
+      throw Object.assign(new Error('late rejection'), { status: 403 });
+    } }) } };
+    expect(await sendCareDm(clientSender(client as never), 'u1', 'fixture')).toBe('uncertain');
+  });
+
   it('sends to a text channel and rejects non-sendable channels', async () => {
     const sent: unknown[] = [];
     const fakeClient = {
