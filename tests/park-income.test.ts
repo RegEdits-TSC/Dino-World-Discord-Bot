@@ -129,6 +129,23 @@ describe('earned park cash', () => {
     expect(pendingIncome(ctx, player)).toBeGreaterThan(before);
   });
 
+  it('retains a full earning window when a dormant park restarts during a backward clock adjustment', () => {
+    const { ctx, lot, dino, user } = park(false);
+    ctx.db.update(schema.users).set({ incomeSettledAt: 24 * HOUR, pendingParkCash: 0.75 }).run();
+    ctx.setNow(10 * HOUR);
+    assignDino(ctx, player, dino.id, lot.id);
+    expect(user()).toMatchObject({ incomeWindowStart: 24 * HOUR, incomeSettledAt: 24 * HOUR, pendingParkCash: 0.75 });
+    ctx.setNow(24 * HOUR);
+    expect(pendingIncome(ctx, player)).toBe(0);
+    ctx.setNow(31 * HOUR);
+    const before = pendingIncome(ctx, player);
+    ctx.setNow(32 * HOUR);
+    const full = pendingIncome(ctx, player);
+    expect(full).toBeGreaterThan(before);
+    ctx.setNow(33 * HOUR);
+    expect(pendingIncome(ctx, player)).toBe(full);
+  });
+
   it('checks current ownership inside the income transaction and rolls back a stale move', () => {
     const { ctx, dino, user } = park();
     ctx.db.insert(schema.users).values({ discordId: 'other', createdAt: 0, lastCollectAt: 0 }).run();

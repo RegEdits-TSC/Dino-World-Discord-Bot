@@ -1,3 +1,5 @@
+import { makeCtx } from './harness.js';
+import { collectIncome } from '../src/modules/park/income.js';
 import { describe, it, expect } from 'vitest';
 import Database from 'better-sqlite3';
 import { drizzle } from 'drizzle-orm/better-sqlite3';
@@ -932,6 +934,16 @@ describe('0024 pending park income cutover', () => {
       expect(pending()).toEqual(banked);
       expect(db.select().from(schema.txLog).all()).toEqual([]);
       expect(db.select().from(schema.userStats).all()).toEqual([]);
+      expect(db.select().from(schema.seasonProgress).all()).toEqual([]);
+      const ctx = makeCtx({ db, nowMs: 28_800_000 });
+      expect(collectIncome(ctx, 'a').amount).toBe(330);
+      expect(collectIncome(ctx, 'a').amount).toBe(0);
+      expect(collectIncome(ctx, 'b').amount).toBe(0);
+      expect(pending()).toMatchObject([{ cash: 385, pending_park_cash: 0 }, { cash: 88, pending_park_cash: 0 }]);
+      expect(db.select().from(schema.txLog).all()).toMatchObject([{ userId: 'a', cashDelta: 330, reason: 'collect' }]);
+      expect(db.select().from(schema.userStats).all()).toEqual(expect.arrayContaining([
+        { userId: 'a', stat: 'income_collections', value: 1 }, { userId: 'a', stat: 'income_collected', value: 330 },
+      ]));
     } finally {
       sqlite.close();
       rmSync(scratch, { recursive: true, force: true });
