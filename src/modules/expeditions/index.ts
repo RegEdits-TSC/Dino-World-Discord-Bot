@@ -239,7 +239,7 @@ export const expeditionsModule: ModuleManifest = {
             // EXPEDITION_START_HEADER_KEYS, not the claim keys: this card is about to LOCK IN
             // a duration and a fee, which is exactly what those two keys cover, and it is what
             // tells a player why an Amber Storm doubled the number in front of them.
-            content: `${eventHeaderLine(now, EXPEDITION_START_HEADER_KEYS)}\n\nSend a crew back to **${site.name}** for **${price.toLocaleString('en-US')}** cash?`,
+            content: `${eventHeaderLine(now, EXPEDITION_START_HEADER_KEYS)}\n\nSend a crew to **${site.name}** for **${price.toLocaleString('en-US')}** cash?`,
             components: [row],
             flags: MessageFlags.Ephemeral,
           });

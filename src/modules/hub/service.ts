@@ -3,12 +3,14 @@ import { ButtonStyle } from 'discord.js';
 import { schema } from '../../core/db/index.js';
 import type { Ctx } from '../../core/context.js';
 import { locksFor } from '../../core/locks.js';
-import { activeExpedition } from '../expeditions/service.js';
+import { EXPEDITION_SITES } from '../../data/sites.js';
+import { fmtDuration } from '../../core/autocomplete.js';
+import { activeExpedition, expeditionFeeFor } from '../expeditions/service.js';
 import { activeBreedings } from '../genelab/service.js';
 import { escapeAt, ESCAPE_WARN_MS, accruedIncome, DAY_MS } from '../../core/clock.js';
 import { toClockDinos, capHours, facilityBonusPct, facilityLevel, maxLevelFor } from '../park/service.js';
 import { incubatingCount, incubatorSlots } from '../hatchery/service.js';
-import { seasonIndexFor, SEASON_DAYS } from '../../core/world.js';
+import { eventMods, seasonIndexFor, SEASON_DAYS } from '../../core/world.js';
 import { TRADE_EXPIRY_MS } from '../../data/trade.js';
 import { questProgress, achievementsView } from '../daily/service.js';
 import { seasonView } from '../daily/season.js';
@@ -465,6 +467,21 @@ export function hubView(ctx: Ctx, userId: string): HubSignal[] {
   // WORKING TOWARD. Always emitted — the energy row alone keeps this section non-empty
   // even when the gate and the milestone are both null, which is what makes a caught-up
   // park render as the hub with its earlier sections absent rather than a blank card.
+  if (ctx.config.modules.expeditions && user.ratingHighWater === 0 && !dig && !eggs.length && !dinos.length && !lots.length) {
+    const site = EXPEDITION_SITES.coastal_dig;
+    const mods = eventMods(now);
+    const fee = expeditionFeeFor(site.cost, mods.expeditionFee);
+    const duration = fmtDuration(Math.round(site.durationMs * mods.expeditionMs));
+    const previousDig = ctx.db.select({ id: schema.expeditions.id }).from(schema.expeditions)
+      .where(eq(schema.expeditions.userId, userId)).limit(1).get();
+    if (!previousDig && user.cash >= fee) {
+      out.push({
+        id: 'first-expedition', section: 'goals', lossAtMs: null,
+        text: `Find your first egg at ${site.name}. A crew costs ${fee} cash and returns in ${duration}.`,
+        control: { customId: `exp:again:${userId}:${site.id}`, label: 'Preview Coastal Dig', style: ButtonStyle.Primary },
+      });
+    }
+  }
   const gate = nextRatingGate(user.ratingHighWater);
   if (gate !== null) {
     out.push({

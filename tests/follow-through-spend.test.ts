@@ -213,7 +213,7 @@ describe('Dig again — the confirm card', () => {
     // is the world-event header, whose emoji resolves through EMOJI_FALLBACK and is not what
     // this case is about.
     const lines = replyText(b.replies[0]).split('\n');
-    expect(lines[lines.length - 1]).toBe('Send a crew back to **Coastal Dig** for **400** cash?');
+    expect(lines[lines.length - 1]).toBe('Send a crew to **Coastal Dig** for **400** cash?');
   });
 
   it('a bystander gets nothing back but a refusal', async () => {
