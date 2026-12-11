@@ -1,3 +1,4 @@
+import { parkControlKey } from '../src/modules/park/control-key.js';
 import { describe, it, expect, beforeEach } from 'vitest';
 import { MessageFlags } from 'discord.js';
 import { makeCtx, fakeButton, fakeSelect, replyText } from './harness.js';
@@ -44,7 +45,7 @@ describe('build menu', () => {
     // against — u1 owns none yet. It is what makes the id single-use (see the
     // double-click case below), so pinning the bare three-segment prefix here would let
     // the anchor be dropped from the mint with every assertion in this file still green.
-    expect(json).toContain('park:buildyes:u1:carnivore_paddock:0');
+    expect(json).toContain('park:construct:u1:carnivore_paddock:0');
     expect(json).toContain('park:buildno:u1');
     // Without these three the confirm can ship with no tab row, no attachments: [] and
     // no content, and every other assertion in this file still passes. The tab row keeps
@@ -68,7 +69,7 @@ describe('build menu', () => {
       values: ['herbivore_paddock'], options: ['herbivore_paddock'],
     });
     await parkSelect().execute(ctx, s.asInteraction() as never);
-    expect(JSON.stringify(s.replies[0])).toContain('park:buildyes:u1:herbivore_paddock:1');
+    expect(JSON.stringify(s.replies[0])).toContain('park:construct:u1:herbivore_paddock:1');
   });
 
   it('builds only after the confirm click', async () => {
@@ -76,7 +77,7 @@ describe('build menu', () => {
     ctx.db.update(schema.users).set({ cash: 10_000_000 })
       .where(eq(schema.users.discordId, 'u1')).run();
     const before = cashOf('u1');
-    const b = fakeButton({ customId: 'park:buildyes:u1:carnivore_paddock:0', user: 'u1' });
+    const b = fakeButton({ customId: `park:construct:u1:carnivore_paddock:0:2000:${parkControlKey(ctx, 'u1')}`, user: 'u1' });
     await parkComp().execute(ctx, b.asInteraction() as never);
     expect(cashOf('u1')).toBeLessThan(before);
     expect(ctx.db.select().from(schema.lots).where(eq(schema.lots.userId, 'u1')).all()).toHaveLength(1);
@@ -92,11 +93,11 @@ describe('build menu', () => {
     getOrCreateUser(ctx, 'u1', 'Reg');
     ctx.db.update(schema.users).set({ cash: 10_000_000 })
       .where(eq(schema.users.discordId, 'u1')).run();
-    const first = fakeButton({ customId: 'park:buildyes:u1:carnivore_paddock:0', user: 'u1' });
+    const first = fakeButton({ customId: `park:construct:u1:carnivore_paddock:0:2000:${parkControlKey(ctx, 'u1')}`, user: 'u1' });
     await parkComp().execute(ctx, first.asInteraction() as never);
     const afterFirst = cashOf('u1');
     expect(ctx.db.select().from(schema.lots).where(eq(schema.lots.userId, 'u1')).all()).toHaveLength(1);
-    const second = fakeButton({ customId: 'park:buildyes:u1:carnivore_paddock:0', user: 'u1' });
+    const second = fakeButton({ customId: `park:construct:u1:carnivore_paddock:0:2000:${parkControlKey(ctx, 'u1')}`, user: 'u1' });
     await parkComp().execute(ctx, second.asInteraction() as never);
     expect(cashOf('u1')).toBe(afterFirst);
     expect(ctx.db.select().from(schema.lots).where(eq(schema.lots.userId, 'u1')).all()).toHaveLength(1);
@@ -113,7 +114,7 @@ describe('build menu', () => {
     ctx.db.update(schema.users).set({ cash: 10_000_000 })
       .where(eq(schema.users.discordId, 'u1')).run();
     const before = cashOf('u1');
-    const b = fakeButton({ customId: 'park:buildyes:u1:carnivore_paddock:notanumber', user: 'u1' });
+    const b = fakeButton({ customId: `park:construct:u1:carnivore_paddock:notanumber:2000:${parkControlKey(ctx, 'u1')}`, user: 'u1' });
     await parkComp().execute(ctx, b.asInteraction() as never);
     expect(cashOf('u1')).toBe(before);
     expect(ctx.db.select().from(schema.lots).where(eq(schema.lots.userId, 'u1')).all()).toHaveLength(0);
@@ -131,7 +132,7 @@ describe('build menu', () => {
     const before = cashOf('u1');
     // `:0` is the CORRECT count for a player with no lots, so the count anchor cannot be
     // what rejects this — the allowlist is, which is the guard this case exists for.
-    const b = fakeButton({ customId: 'park:buildyes:u1:constructor:0', user: 'u1' });
+    const b = fakeButton({ customId: `park:construct:u1:constructor:0:2000:${parkControlKey(ctx, 'u1')}`, user: 'u1' });
     await parkComp().execute(ctx, b.asInteraction() as never);
     expect(cashOf('u1')).toBe(before);
     expect(ctx.db.select().from(schema.lots).where(eq(schema.lots.userId, 'u1')).all()).toHaveLength(0);
@@ -248,7 +249,7 @@ describe('build menu mint', () => {
   });
 });
 
-// The BUILD CONFIRM button, not the menu: park:buildyes is what reaches buildLot, and
+// The BUILD CONFIRM button, not the menu: park:construct is what reaches buildLot, and
 // buildLot's slot-cap throw is the only way to observe the LotLimitError message at all.
 // §5.2. LotLimitError carries no message and means two different things (slot cap in
 // buildLot, already-max-level in upgradeLot), so this block pins the BUILD half only.
@@ -266,7 +267,7 @@ describe('build confirm', () => {
     ctx.db.update(schema.users)
       .set({ cash: 10_000_000, parkRating: 620, ratingHighWater: 640 })
       .where(eq(schema.users.discordId, 'u1')).run();
-    const b = fakeButton({ customId: 'park:buildyes:u1:carnivore_paddock:7', user: 'u1' });
+    const b = fakeButton({ customId: `park:construct:u1:carnivore_paddock:7:2000:${parkControlKey(ctx, 'u1')}`, user: 'u1' });
     await parkComp().execute(ctx, b.asInteraction() as never);
     // The WHOLE line, never a substring holding one of the four numbers: three of them are
     // one decimal place apart, so a substring assertion on any one of them passes a sentence
@@ -289,7 +290,7 @@ describe('build confirm', () => {
     ctx.db.update(schema.users)
       .set({ cash: 10_000_000, parkRating: 950, ratingHighWater: 950 })
       .where(eq(schema.users.discordId, 'u1')).run();
-    const b = fakeButton({ customId: 'park:buildyes:u1:carnivore_paddock:10', user: 'u1' });
+    const b = fakeButton({ customId: `park:construct:u1:carnivore_paddock:10:2000:${parkControlKey(ctx, 'u1')}`, user: 'u1' });
     await parkComp().execute(ctx, b.asInteraction() as never);
     expect(replyText(b.replies[0])).toBe('All lots full (10/10) — every slot is unlocked.');
     expect(ctx.db.select().from(schema.lots).where(eq(schema.lots.userId, 'u1')).all()).toHaveLength(10);
@@ -311,7 +312,7 @@ describe('build confirm', () => {
     ctx.db.update(schema.users)
       .set({ cash: 10_000_000, parkRating: 620, ratingHighWater: 640 })
       .where(eq(schema.users.discordId, 'u1')).run();
-    const b = fakeButton({ customId: 'park:buildyes:u1:carnivore_paddock:8', user: 'u1' });
+    const b = fakeButton({ customId: `park:construct:u1:carnivore_paddock:8:2000:${parkControlKey(ctx, 'u1')}`, user: 'u1' });
     await parkComp().execute(ctx, b.asInteraction() as never);
     expect(replyText(b.replies[0]))
       .toBe("All lots full (8/7). Slot 8 unlocks at ★8.0 — you're at ★6.2 (best ★6.4).");
@@ -485,13 +486,13 @@ describe('upgrade menu mint', () => {
 });
 
 describe('confirm-button insufficiency messages', () => {
-  it('park:buildyes names the building and quotes the shortfall', async () => {
+  it('park:construct names the building and quotes the shortfall', async () => {
     getOrCreateUser(ctx, 'u1', 'Reg');
     ctx.db.update(schema.users).set({ cash: 0 }).where(eq(schema.users.discordId, 'u1')).run();
     // The trailing :0 is the lot-count anchor the handler validates against a fresh read
     // before entering the try — the player owns no lots, so the id is not stale and the
     // handler reaches buildLot rather than the count-mismatch refusal above it.
-    const b = fakeButton({ customId: 'park:buildyes:u1:herbivore_paddock:0', user: 'u1' });
+    const b = fakeButton({ customId: `park:construct:u1:herbivore_paddock:0:2000:${parkControlKey(ctx, 'u1')}`, user: 'u1' });
     await parkComp().execute(ctx, b.asInteraction() as never);
     expect(replyText(b.replies[0]))
       .toBe('Not enough cash — the Herbivore Paddock costs 2,000, you have 0 (2,000 short).');

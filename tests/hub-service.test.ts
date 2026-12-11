@@ -154,6 +154,19 @@ const seedIncomeAtCap = () => {
 };
 
 describe('hubView — the READY section', () => {
+  it('hides the first dig when unavailable, unaffordable or already explored', () => {
+    const hint = () => hubView(ctx, 'u1').some(s => s.id === 'first-expedition');
+    expect(hint()).toBe(true);
+    ctx.config.modules.expeditions = false;
+    expect(hint()).toBe(false);
+    ctx.config.modules.expeditions = true;
+    ctx.economy.apply('u1', { cash: -500 }, 'fixture', ctx.now());
+    expect(hint()).toBe(false);
+    ctx.economy.apply('u1', { cash: 500 }, 'fixture', ctx.now());
+    ctx.db.insert(schema.expeditions).values({ userId: 'u1', siteId: 'coastal_dig', departedAt: 0, returnsAt: 100, claimedAt: 100 }).run();
+    expect(hint()).toBe(false);
+  });
+
   it('is empty for a player with nothing ready', () => {
     expect(hubView(ctx, 'u1').filter((s) => s.section === 'ready')).toEqual([]);
   });
@@ -198,11 +211,11 @@ describe('hubView — the READY section', () => {
   });
 
   it('reports a returned expedition and offers Claim, but not one still out', () => {
-    ctx.db.insert(schema.expeditions).values({
+    const dig = ctx.db.insert(schema.expeditions).values({
       userId: 'u1', siteId: 'coastal_dig', departedAt: 0, returnsAt: 1_000_000,
-    }).run();
+    }).returning().get();
     const row = hubView(ctx, 'u1').find((s) => s.id === 'expedition-ready');
-    expect(row!.control!.customId).toBe('exp:claim:u1');
+    expect(row!.control!.customId).toBe(`exp:claim:u1:${dig.id}`);
 
     ctx.setNow(999_999);
     expect(ids()).not.toContain('expedition-ready');

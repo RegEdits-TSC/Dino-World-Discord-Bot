@@ -1,3 +1,4 @@
+import { parkControlKey } from '../src/modules/park/control-key.js';
 import { describe, it, expect } from 'vitest';
 import { ActionRow, ComponentType } from 'discord.js';
 import type { APIActionRowComponent, APIComponentInMessageActionRow, MessageActionRowComponent } from 'discord.js';
@@ -247,6 +248,8 @@ function onlyDino(ctx: TestCtx) {
  * Triceratops is a common herbivore.
  */
 function hatchReadyEgg(ctx: TestCtx) {
+  // This graph covers established parks with hand-picked available paddocks.
+  ctx.db.update(schema.users).set({ starterPaddock: null }).where(eq(schema.users.discordId, OWNER)).run();
   return ctx.db.insert(schema.eggs).values({
     userId: OWNER, rarity: 'common', speciesId: 'triceratops', source: 'shop',
     obtainedAt: DAY0 - 1, incubationStartedAt: DAY0 - 1, hatchesAt: DAY0 - 1,
@@ -356,7 +359,7 @@ const GRAPH: GraphRow[] = [
       seedOwner(ctx);
       const exp = startExpedition(ctx, OWNER, 'coastal_dig', null);
       ctx.setNow(exp.returnsAt);
-      const b = await clickSurface(ctx, `exp:claim:${OWNER}`, 'the exp:claim button');
+      const b = await clickSurface(ctx, `exp:claim:${OWNER}:${exp.id}`, 'the exp:claim button');
       const egg = onlyEgg(ctx);
       return {
         payload: b.replies[0],
@@ -595,7 +598,7 @@ const GRAPH: GraphRow[] = [
     },
   },
   {
-    surface: 'the park:buildyes confirm',
+    surface: 'the park:construct confirm',
     async run(ctx) {
       seedOwner(ctx);
       ctx.db.insert(schema.dinos).values({
@@ -606,8 +609,8 @@ const GRAPH: GraphRow[] = [
       // toward, and it reaches buildLot through this confirm rather than through /build.
       // The trailing :0 is the lot-count anchor the handler re-reads before it builds; the
       // player owns no lots, so the id is not stale.
-      const b = await clickSurface(ctx, `park:buildyes:${OWNER}:herbivore_paddock:0`,
-        'the park:buildyes confirm');
+      const b = await clickSurface(ctx, `park:construct:${OWNER}:herbivore_paddock:0:2000:${parkControlKey(ctx, OWNER)}`,
+        'the park:construct confirm');
       const lots = ctx.db.select().from(schema.lots).where(eq(schema.lots.userId, OWNER)).all();
       expect(lots, 'the confirm did not build exactly one lot').toHaveLength(1);
       const lot = lots[0]!;

@@ -1,0 +1,1 @@
+ALTER TABLE `users` ADD `starter_paddock` text;

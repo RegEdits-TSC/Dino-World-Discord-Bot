@@ -528,7 +528,7 @@ its "worst case is cosmetic" excuse.
 ## ephemeral-is-what-makes-the-reuse-safe
 
 `hatch:crack:<eggId>` and `breed:claim:<pairingId>` are the two hub-minted ids that carry no owner
-segment at all — contrast `hatch:inc:<userId>:<eggId>`, `exp:claim:<userId>`,
+segment at all — contrast `hatch:inc:<userId>:<eggId>`, `exp:claim:<userId>:<expeditionId>`,
 `daily:claim:<userId>` and the rest of the hub's controls, which all carry the clicking player's
 own id somewhere in the customId. Both handlers (`hatchEgg` in `src/modules/hatchery/service.ts`,
 `claimBreeding` in `src/modules/genelab/service.ts`) do filter their read on `userId` — a bystander

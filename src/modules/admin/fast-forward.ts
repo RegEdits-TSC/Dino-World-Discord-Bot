@@ -1,11 +1,10 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { ActionRowBuilder, ButtonBuilder, ButtonStyle, type ButtonInteraction } from 'discord.js';
-import { and, desc, eq } from 'drizzle-orm';
+import { parkControlKey } from '../park/control-key.js';
 import type { Ctx } from '../../core/context.js';
-import { schema } from '../../core/db/index.js';
 import { logger } from '../../core/logger.js';
 import { TRADE_EXPIRY_MS } from '../../data/trade.js';
-import { AdminError, adminFastForward, requireExistingPark, RESET_MARKER_REASON } from './service.js';
+import { AdminError, adminFastForward } from './service.js';
 
 const PAGE_SIZE = 6;
 const PREVIEW_MS = 5 * 60_000;
@@ -19,11 +18,9 @@ const emptyPage = (): PageRef => ({ key: '', trades: [], duels: [] });
 interface Counts { offers: number; records: number }
 
 function parkIdentity(ctx: Ctx, target: string) {
-  const { txLog } = schema;
-  const { instance } = requireExistingPark(ctx, target);
-  const reset = ctx.db.select({ id: txLog.id }).from(txLog)
-    .where(and(eq(txLog.userId, target), eq(txLog.reason, RESET_MARKER_REASON))).orderBy(desc(txLog.id)).limit(1).get();
-  return JSON.stringify([instance, reset?.id ?? null]);
+  const key = parkControlKey(ctx, target);
+  if (!key) throw new AdminError('This player needs to open their own park first.');
+  return key;
 }
 
 function sharedState(ctx: Ctx, target: string, savePages: boolean) {

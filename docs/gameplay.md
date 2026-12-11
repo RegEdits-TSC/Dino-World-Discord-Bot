@@ -8,10 +8,7 @@ what raises your rating. For the commands themselves, see the
 
 ## 1. Getting started
 
-There is no `/start` or `/register`. Your park is created automatically the
-first time you run any command — there is nothing to set up first. It is also
-created for you the moment someone offers you a trade, even if you have never
-touched the bot yourself.
+Open `/park view` or `/hub` to start your own park. Your park and first-hatch benefit follow you across servers.
 
 Every new park begins with the same starting package:
 
@@ -26,7 +23,7 @@ Every new park begins with the same starting package:
 | Incubator slots | 1 |
 
 You begin with no dinos, no eggs, and no built lots — the pantry above is the
-only inventory you start with.
+only inventory you start with. Parks opened after the first-hatch update get one free level-one paddock matching the diet of the first dinosaur they hatch. Choose Assign on the hatch reveal to move it in. If your lots are full, your park saves the paddock until a slot opens. Use `/park claim-paddock` to claim it for free. Paid construction and its rewards continue normally for later builds.
 
 ## 2. Currencies
 

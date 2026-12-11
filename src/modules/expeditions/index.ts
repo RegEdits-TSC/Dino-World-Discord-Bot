@@ -12,6 +12,7 @@ import { FOODS } from '../../data/foods.js';
 import { matches, respondRanked, fmtDuration } from '../../core/autocomplete.js';
 import { assetImage, attach } from '../../core/images.js';
 import { emojiTag, rarityEmoji } from '../../core/emojis.js';
+import { parkControlKey } from '../park/control-key.js';
 import { eventMods } from '../../core/world.js';
 import { eventHeaderLine } from '../world/embeds.js';
 import { incubateRow } from '../hatchery/embeds.js';
@@ -184,22 +185,23 @@ export const expeditionsModule: ModuleManifest = {
         // exactly here. The ordering is pinned by tests/alert-buttons.test.ts's 'exp defers
         // before the owner check on an unknown action, even with a mismatched uid'. Any
         // future exp action needs its own arm below or it lands here silently.
-        if (action !== 'claim' && action !== 'again' && action !== 'againyes') {
+        if (action !== 'claim' && action !== 'again' && action !== 'againyes' && action !== 'firstyes') {
           await i.deferUpdate();
           return;
         }
-        // Shared by all three arms. A customId is client-supplied and this handler is
-        // reachable from anywhere; both services behind it resolve against the CALLER —
-        // claimExpedition takes no id at all, and startExpedition dispatches the clicker's
-        // own crew — so without this check a bystander clicking someone else's public card
-        // would silently act on their OWN park rather than being refused.
+        // Every control acts on the player named on the card.
         if (i.user.id !== uid) {
           await i.reply({ content: 'That is not your expedition.', flags: MessageFlags.Ephemeral });
           return;
         }
         if (action === 'claim') {
+          const expeditionId = Number(parts[3]);
+          if (parts.length !== 4 || !Number.isSafeInteger(expeditionId) || expeditionId <= 0 || String(expeditionId) !== parts[3]) {
+            await i.reply({ content: 'Open `/expedition status` to check your current dig, or use `/expedition claim` to collect it.', flags: MessageFlags.Ephemeral });
+            return;
+          }
           try {
-            const { loot, site, egg } = claimExpedition(ctx, i.user.id);
+            const { loot, site, egg } = claimExpedition(ctx, i.user.id, expeditionId);
             // ONE named local, PUSHED into, never assigned: spec §3 puts two controls on this
             // message and an assignment would silently delete whichever one it did not name.
             const rows: ActionRowBuilder<ButtonBuilder>[] = [];
@@ -227,19 +229,27 @@ export const expeditionsModule: ModuleManifest = {
         // all; hasOwn coerces that undefined to the string 'undefined', which is not a site.
         if (!Object.hasOwn(EXPEDITION_SITES, siteId)) { await i.deferUpdate(); return; }
         const site = EXPEDITION_SITES[siteId];
-        const now = ctx.now();
-        // ONE expression, both arms: the price the card QUOTES and the price the confirm
-        // RECHECKS are the same call, so they cannot drift apart.
-        const price = expeditionFeeFor(site.cost, eventMods(now).expeditionFee);
         if (action === 'again') {
+          const now = ctx.now();
+          const mods = eventMods(now);
+          const price = expeditionFeeFor(site.cost, mods.expeditionFee);
+          const duration = Math.round(site.durationMs * mods.expeditionMs);
+          const firstDig = parts[4] === 'first';
+          const key = firstDig ? parkControlKey(ctx, uid) : undefined;
+          if (firstDig && !key) {
+            await i.reply({ content: 'Open your park before previewing your first dig.', flags: MessageFlags.Ephemeral });
+            return;
+          }
+          const confirmId = firstDig ? `exp:firstyes:${uid}:${siteId}:${price}:${duration}:${key}`
+            : `exp:againyes:${uid}:${siteId}:${price}`;
           const row = new ActionRowBuilder<ButtonBuilder>().addComponents(
-            new ButtonBuilder().setCustomId(`exp:againyes:${i.user.id}:${siteId}:${price}`)
+            new ButtonBuilder().setCustomId(confirmId)
               .setLabel(`Dig — ${price.toLocaleString('en-US')} cash`).setStyle(ButtonStyle.Success));
           await i.reply({
             // EXPEDITION_START_HEADER_KEYS, not the claim keys: this card is about to LOCK IN
             // a duration and a fee, which is exactly what those two keys cover, and it is what
             // tells a player why an Amber Storm doubled the number in front of them.
-            content: `${eventHeaderLine(now, EXPEDITION_START_HEADER_KEYS)}\n\nSend a crew back to **${site.name}** for **${price.toLocaleString('en-US')}** cash?`,
+            content: `${eventHeaderLine(now, EXPEDITION_START_HEADER_KEYS)}${firstDig ? `\nTrip time: ${fmtDuration(duration)}.` : ''}\n\nSend a crew to **${site.name}** for **${price.toLocaleString('en-US')}** cash?`,
             components: [row],
             flags: MessageFlags.Ephemeral,
           });
@@ -247,22 +257,10 @@ export const expeditionsModule: ModuleManifest = {
         }
         const quoted = Number(parts[4]);
         if (!Number.isInteger(quoted)) { await i.deferUpdate(); return; }
-        // The whole point of the segment. An expedition fee moves with the world event at
-        // every UTC midnight, so a confirm card left open across one would charge today's
-        // price under yesterday's label. Refusing is the PURPOSE of the segment, not a
-        // nicety — the repaint below is a second layer only, because any OTHER open card
-        // still holds a button minted at the old price.
-        if (price !== quoted) {
-          await i.reply({
-            content: `${site.name} costs ${price.toLocaleString('en-US')} cash now, not ${quoted.toLocaleString('en-US')} — open the Dig again card for the current price.`,
-            flags: MessageFlags.Ephemeral,
-          });
-          return;
-        }
         try {
-          // startExpedition is what makes a second click of this same confirm harmless: it
-          // refuses while a dig is out. There is no idempotency key here and none is needed.
-          const exp = startExpedition(ctx, i.user.id, siteId, i.guildId);
+          if (action === 'againyes' && parts.length !== 5) throw new ExpeditionError('Open a new expedition preview to check the terms.');
+          const firstDig = action === 'firstyes' ? { duration: Number(parts[5]), parkKey: parts[6] ?? '' } : undefined;
+          const exp = startExpedition(ctx, i.user.id, siteId, i.guildId, quoted, firstDig);
           await i.update({
             content: `🧭 Crew dispatched to **${site.name}** — back <t:${Math.floor(exp.returnsAt / 1000)}:R>.`,
             embeds: [], components: [], attachments: [],
