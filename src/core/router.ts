@@ -47,12 +47,16 @@ export async function routeInteraction(
   // guards, not an assumption that this branch already covers it.
   if (!isCommand && !isButton && !isSelect) return;
   try {
-    ctx.db.update(schema.users).set({ displayName: interaction.user.displayName })
-      .where(eq(schema.users.discordId, interaction.user.id)).run();
-    try {
-      hooks?.preDispatch?.(ctx, interaction.user.id);
-    } catch (err) {
-      logger.warn({ err }, 'preDispatch hook failed');
+    const isClockTool = (isCommand && interaction.commandName === 'admin' && interaction.options.getSubcommand(false) === 'fast-forward')
+      || (isButton && interaction.customId.startsWith('admin:time:'));
+    if (!isClockTool) {
+      ctx.db.update(schema.users).set({ displayName: interaction.user.displayName })
+        .where(eq(schema.users.discordId, interaction.user.id)).run();
+      try {
+        hooks?.preDispatch?.(ctx, interaction.user.id);
+      } catch (err) {
+        logger.warn({ err }, 'preDispatch hook failed');
+      }
     }
     if (isCommand) {
       const cmd = registry.findCommand((interaction as ChatInputCommandInteraction).commandName);
@@ -143,6 +147,7 @@ export async function routeInteraction(
         await comp.execute(ctx, b);
       }
     }
+    if (isClockTool) return;
     try {
       const source = isCommand
         ? { command: (interaction as ChatInputCommandInteraction).commandName }
