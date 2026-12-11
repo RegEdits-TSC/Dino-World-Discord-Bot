@@ -71,8 +71,10 @@ export async function sendCareDm(sender: Sender, userId: string, payload: Notify
     if (!(error instanceof DmSetupError)) return 'uncertain';
     const cause = error.cause;
     const status = typeof cause === 'object' && cause !== null && 'status' in cause ? cause.status : undefined;
-    if (status === 400 || status === 401 || status === 403 || status === 404) return 'blocked';
-    return 'retryable';
+    if (typeof status === 'number' && [408, 429, 500, 502, 503, 504].includes(status)) return 'retryable';
+    const code = typeof cause === 'object' && cause !== null && 'code' in cause ? cause.code : undefined;
+    if (status === undefined && typeof code === 'string' && ['ETIMEDOUT', 'ECONNRESET', 'EAI_AGAIN', 'UND_ERR_CONNECT_TIMEOUT'].includes(code)) return 'retryable';
+    return 'blocked';
   }
 }
 

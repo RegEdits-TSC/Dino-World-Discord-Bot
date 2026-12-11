@@ -266,7 +266,7 @@ describe('alert sweep', () => {
     let messages = 0;
     const sender = clientSender({ users: { createDM: async () => {
       opens++;
-      if (opens === 1 || !recovers) throw new Error('temporary channel lookup failure');
+      if (opens === 1 || !recovers) throw Object.assign(new Error('temporary channel lookup failure'), { status: 503 });
       return { send: async () => { messages++; } };
     } } } as never);
     const run = () => alertSweepHandler(sender, ctx)(timer(ctx.now()));
@@ -286,13 +286,13 @@ describe('alert sweep', () => {
     expect(messages).toBe(recovers ? 1 : 0);
   });
 
-  it('retains a blocked DM without retrying or marking it delivered', async () => {
+  it.each([Object.assign(new Error('forbidden'), { status: 403 }), new TypeError('invalid setup')])('suppresses a rejected or unclassified DM setup (%s)', async error => {
     const ctx = makeCtx({ nowMs: ESCAPE_AT - ESCAPE_WARN_MS });
     seedAtRiskPlayer(ctx);
     let attempts = 0;
     const sender = clientSender({ users: { createDM: async () => {
       attempts++;
-      throw Object.assign(new Error('DM setup forbidden'), { status: 403 });
+      throw error;
     } } } as never);
     await alertSweepHandler(sender, ctx)(timer(ctx.now()));
     ctx.setNow(ctx.now() + SWEEP_MS);
@@ -398,6 +398,24 @@ describe('season-ending nudge', () => {
     ctx.setNow(S1 + 28 * DAY + 3 * 3_600_000);
     await sweep(ctx, sender);
     expect(dms).toHaveLength(1);
+  });
+
+  it('keeps a claimable season visible after an uncertain DM', async () => {
+    const ctx = makeCtx({ nowMs: S1 });
+    seedQuietPark(ctx);
+    rollSeason(ctx, 'u1');
+    track(ctx, 'u1', 'expeditions_claimed', 10);
+    ctx.setNow(S1 + 28 * DAY);
+    let sends = 0;
+    const sender = capture().sender;
+    sender.dmSend = async () => { sends++; throw new Error('unknown delivery'); };
+    await sweep(ctx, sender);
+    await sweep(ctx, sender);
+    expect(sends).toBe(1);
+    expect(ctx.db.select().from(schema.alertsSent).get()).toMatchObject({ kind: 'season_end', deliveryState: 'uncertain' });
+    const hub = fakeCommand({ name: 'hub', user: 'u1' });
+    await routeInteraction(ctx, testRegistry, hub.asInteraction());
+    expect(JSON.stringify(hub.replies[0])).toContain('season reward unclaimed');
   });
 
   it('does not fire when nothing is claimable', async () => {
