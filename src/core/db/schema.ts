@@ -283,13 +283,8 @@ export const achievementClaims = sqliteTable('achievement_claims', {
   claimedAt: integer('claimed_at_ms').notNull(),
 }, (t) => [primaryKey({ columns: [t.userId, t.trackId, t.tier] })]);
 
-// Idempotency record for the proactive alert sweep. This is NOT derived state: it
-// records that a side effect (a DM) happened, so it can never drift the way a stored
-// escapeAt would. The sweep sends iff the condition holds now AND no row exists whose
-// firedForMs equals the current instant.
-//   kind:  'escape' | 'income_cap'
-//   refId: dinoId for escape, 0 for income_cap
-//   tier:  'heads_up' | 'last_call' for escape, '' for income_cap
+// A grouped care DM reserves one row per condition before reaching Discord.
+export type CareDeliveryState = 'legacy' | 'uncertain' | 'delivered' | 'blocked' | 'retryable' | 'exhausted' | 'covered';
 export const alertsSent = sqliteTable('alerts_sent', {
   userId: text('user_id').notNull().references(() => users.discordId),
   kind: text('kind').notNull(),
@@ -297,6 +292,8 @@ export const alertsSent = sqliteTable('alerts_sent', {
   tier: text('tier').notNull(),
   firedForMs: integer('fired_for_ms').notNull(),
   sentAt: integer('sent_at_ms').notNull(),
+  deliveryState: text('delivery_state').$type<CareDeliveryState>().notNull().default('legacy'),
+  attempts: integer('attempts').notNull().default(0),
 }, (t) => [primaryKey({ columns: [t.userId, t.kind, t.refId, t.tier] })]);
 
 // Which species a player has EVER owned. Like alerts_sent above, this records that a

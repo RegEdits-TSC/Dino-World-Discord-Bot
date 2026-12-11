@@ -1,16 +1,48 @@
 import { describe, it, expect } from 'vitest';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { eq } from 'drizzle-orm';
 import { makeCtx } from './harness.js';
-import { schema } from '../src/core/db/index.js';
+import { schema, createDb } from '../src/core/db/index.js';
 import {
-  alreadySent, recordSent, recordEscapeSent, pruneAlertRecords,
+  alreadySent, reserveCareDm, finishCareDm, pruneAlertRecords, type AlertKind,
   ESCAPE_TIERS, ALERT_RECORD_TTL_MS, ALERT_INSTANT_EPSILON_MS,
 } from '../src/modules/park/alert-record.js';
+
+function recordSent(ctx: ReturnType<typeof makeCtx>, userId: string, kind: AlertKind, refId: number, tier: string, firedForMs: number) {
+  const reserved = reserveCareDm(ctx, userId, [{ kind, refId, tier, firedForMs }], ctx.now())!;
+  finishCareDm(ctx, userId, reserved, ctx.now(), 'delivered');
+}
 
 const seed = (ctx: ReturnType<typeof makeCtx>) =>
   ctx.db.insert(schema.users).values({ discordId: 'u1', lastCollectAt: 0, createdAt: 0 }).run();
 
 describe('alert record', () => {
+  it('keeps an interrupted attempt uncertain after restart and ignores a late result for an older instant', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'dw-care-'));
+    const path = join(dir, 'test.db');
+    let ctx = makeCtx({ db: createDb(path) });
+    try {
+      seed(ctx);
+      const key = { kind: 'escape' as const, refId: 7, tier: 'heads_up', firedForMs: 5000 };
+      const old = reserveCareDm(ctx, 'u1', [key], 0)!;
+      expect(old).toHaveLength(1);
+      ctx.db.$client.close();
+      ctx = makeCtx({ db: createDb(path), nowMs: 86_400_000 });
+      expect(reserveCareDm(ctx, 'u1', [key], ctx.now())).toBeNull();
+      const moved = { ...key, firedForMs: key.firedForMs + 86_400_000 };
+      const fresh = reserveCareDm(ctx, 'u1', [moved], ctx.now())!;
+      expect(fresh).toHaveLength(1);
+      finishCareDm(ctx, 'u1', old, 0, 'retryable');
+      expect(ctx.db.select().from(schema.alertsSent).get()).toMatchObject({ firedForMs: moved.firedForMs, deliveryState: 'uncertain', attempts: 1 });
+      finishCareDm(ctx, 'u1', fresh, ctx.now(), 'delivered');
+      expect(ctx.db.select().from(schema.alertsSent).get()?.deliveryState).toBe('delivered');
+    } finally {
+      if (ctx.db.$client.open) ctx.db.$client.close();
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
   it('reports not-sent for an unseen key and sent after recording it', () => {
     const ctx = makeCtx(); seed(ctx);
     expect(alreadySent(ctx, 'u1', 'escape', 7, 'heads_up', 5000)).toBe(false);
@@ -47,10 +79,10 @@ describe('alert record', () => {
   it('recordSent overwrites rather than throwing on the composite primary key', () => {
     const ctx = makeCtx(); seed(ctx);
     recordSent(ctx, 'u1', 'escape', 7, 'heads_up', 5000);
-    expect(() => recordSent(ctx, 'u1', 'escape', 7, 'heads_up', 9000)).not.toThrow();
+    expect(() => recordSent(ctx, 'u1', 'escape', 7, 'heads_up', 9_000_000)).not.toThrow();
     const rows = ctx.db.select().from(schema.alertsSent).all();
     expect(rows).toHaveLength(1);
-    expect(rows[0].firedForMs).toBe(9000);
+    expect(rows[0].firedForMs).toBe(9_000_000);
   });
 
   it('tier collapse: firing last_call also marks heads_up for the same instant', () => {
@@ -58,14 +90,14 @@ describe('alert record', () => {
     // collapse, the wider heads_up window is still satisfied next sweep and its key is
     // still free, so the player gets a second, less urgent warning after the urgent one.
     const ctx = makeCtx(); seed(ctx);
-    recordEscapeSent(ctx, 'u1', 7, 'last_call', 5000);
+    recordSent(ctx, 'u1', 'escape', 7, 'last_call', 5000);
     expect(alreadySent(ctx, 'u1', 'escape', 7, 'last_call', 5000)).toBe(true);
     expect(alreadySent(ctx, 'u1', 'escape', 7, 'heads_up', 5000)).toBe(true);
   });
 
   it('tier collapse never runs backwards: firing heads_up leaves last_call free', () => {
     const ctx = makeCtx(); seed(ctx);
-    recordEscapeSent(ctx, 'u1', 7, 'heads_up', 5000);
+    recordSent(ctx, 'u1', 'escape', 7, 'heads_up', 5000);
     expect(alreadySent(ctx, 'u1', 'escape', 7, 'heads_up', 5000)).toBe(true);
     expect(alreadySent(ctx, 'u1', 'escape', 7, 'last_call', 5000)).toBe(false);
   });

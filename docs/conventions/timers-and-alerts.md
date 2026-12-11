@@ -53,15 +53,9 @@ silently kill or shift alerts for every server, rather than one broadcast.
 
 ## alerts-sent-is-a-side-effect-record
 
-`alerts_sent` (`schema.alertsSent`, read/written via `src/modules/park/alert-record.ts`)
-is deliberately NOT the same kind of thing as derived quest progress, or the
-derived escrow locks (`§escrow-derived-never-stored` in
-`docs/conventions/escrow-and-item-moves.md`) — it's a record of a SIDE EFFECT
-(a DM already sent for a
-specific instant), not a value re-derived at read time, because the underlying
-conditions aren't monotone: `incomeCapAlertFor`'s `pending` can drop to 0 and jump back
-up to a fresh capped payout the moment its owner feeds, so "has this exact instant
-already been warned about" has no answer without a row that says so.
+The care sweep records each grouped private DM in `alerts_sent`. It reserves every applicable condition in one transaction before sending. A crash or timeout can leave the attempt uncertain. The sweep suppresses a duplicate ping for that condition and the regular Hub still shows the live care need. Confirmed failure to open a DM channel can retry once after 15 minutes if the condition still applies. Closed DMs suppress the same alert. A later, more urgent escape tier is a distinct warning.
+
+Migration 0023 preserves old rows as `legacy`: they suppressed an alert under the earlier release and do not prove that Discord delivered it. New rows record attempts and outcomes. Offline recovery must reconcile reminders sent after the snapshot, since the restored database cannot remember those sends.
 
 ## already-sent-compares-instant-not-existence
 
@@ -88,8 +82,8 @@ new instant.
 ## escape-tiers-order-and-collapse-direction
 
 Escape alerts have two tiers — heads-up at 12h out (`ESCAPE_WARN_MS`), last call at 1h
-out (`ESCAPE_LAST_CALL_MS`) — and `ESCAPE_TIERS` is ordered MOST URGENT FIRST on purpose:
-`recordEscapeSent` collapses every LESS urgent tier behind whichever one just fired,
+out (`ESCAPE_LAST_CALL_MS`). `ESCAPE_TIERS` is ordered most urgent first.
+The care delivery reservation collapses every LESS urgent tier behind whichever one just fired,
 never a more urgent one. Firing last call also marks heads-up sent for that same instant
 (it logically already happened), but firing heads-up must leave last call free, since
 that's a genuinely later beat still to come. Reversing `ESCAPE_TIERS`' order breaks tier
@@ -116,13 +110,7 @@ the guests surfaces, where the predicate is time-aware rather than column-driven
 
 ## notify-payload-omits-attachments
 
-**A payload reaching `deliverNotification` (`src/core/notify.ts`) must never carry an
-`attachments` key at all.** `alertPayload` (`src/modules/park/alert-embeds.ts`) is one
-payload object handed to two send sites — `deliverNotification` tries `channelSend` and
-falls back to `dmSend` on failure — and discord.js's `MessagePayload.create()` pushes
-resolved files into that array IN PLACE and only shallow-copies it, so a pre-set key on
-the shared object would carry a mutation from the first send attempt into the second.
-Omitting the key is the fix: there is nothing to reset because there is nothing there.
+Passive notifications can fall back from a channel to a DM. Omit an explicit `attachments` array because discord.js can mutate it during a send. Care alerts are DM-only and also omit this field.
 
 **The inverse rule exists, prescribes the opposite fix, and is right about the sites it
 governs** — `§payload-never-shared-across-two-sends` in
@@ -134,7 +122,7 @@ the message's existing attachment set (an `i.update` or `editReply` on a message
 already carries files), and no key at all when the payload is merely being handed to a
 send helper that may retry it elsewhere. `src/modules/park/alert-embeds.ts` matches the
 trigger globs of both docs, so a reader editing that file gets both passages at once; its
-payloads go to `deliverNotification`, so only this one is right for it.
+payloads create new private messages, so omit the key.
 
 ## season-nudge-anchored-to-true-end
 

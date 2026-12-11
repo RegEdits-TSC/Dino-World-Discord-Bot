@@ -32,7 +32,7 @@ export function escapeAlertsFor(clockDinos: ClockDino[], dinos: DinoLike[], now:
     if (esc === null || esc <= now) continue;
     const remaining = esc - now;
     // ESCAPE_TIERS is most-urgent-first, so the first match is the most urgent tier
-    // this dino qualifies for. recordEscapeSent then collapses the less urgent ones.
+    // this dino qualifies for. the delivery reservation then collapses the less urgent ones.
     const tier = ESCAPE_TIERS.find((t) => remaining <= t.leadMs);
     if (!tier) continue;
     out.push({

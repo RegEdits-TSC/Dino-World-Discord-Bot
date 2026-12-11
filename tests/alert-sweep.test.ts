@@ -1,6 +1,8 @@
 import { describe, it, expect } from 'vitest';
 import { and, eq, isNull } from 'drizzle-orm';
-import { makeCtx } from './harness.js';
+import { makeCtx, fakeCommand, testRegistry } from './harness.js';
+import { routeInteraction } from '../src/core/router.js';
+import { clientSender } from '../src/core/notify.js';
 import { schema } from '../src/core/db/index.js';
 import type { NotifyPayload, Sender } from '../src/core/notify.js';
 import { armAlertSweep, alertSweepHandler, ALERT_TIMER, SWEEP_MS } from '../src/modules/park/alert-sweep.js';
@@ -152,6 +154,79 @@ describe('alert sweep', () => {
     // and not 0. Proves self-exclusion, not merely "a row exists".
     expect(pending).toHaveLength(2);
     expect(pending.some((p) => p.id !== row.id)).toBe(true);
+  });
+
+
+  it('reserves the DM before sending and keeps uncertain care visible in the Hub', async () => {
+    const ctx = makeCtx({ nowMs: ESCAPE_AT - ESCAPE_WARN_MS });
+    seedAtRiskPlayer(ctx);
+    const payloads: NotifyPayload[] = [];
+    const statesAtSend: string[][] = [];
+    const sender: Sender = {
+      channelSend: async () => { throw new Error('must stay private'); },
+      dmSend: async (_user, payload) => {
+        payloads.push(payload);
+        statesAtSend.push(ctx.db.select().from(schema.alertsSent).all().map(r => r.deliveryState));
+        throw new Error('timed out after message submission');
+      },
+    };
+    await Promise.all([alertSweepHandler(sender, ctx)(timer(ctx.now())), alertSweepHandler(sender, ctx)(timer(ctx.now()))]);
+    expect(payloads).toHaveLength(1);
+    expect(statesAtSend).toEqual([['uncertain', 'uncertain']]);
+    expect(payloads[0]).toMatchObject({ enforceNonce: true, nonce: expect.stringMatching(/^[0-9a-f]{24}$/) });
+    ctx.setNow(ctx.now() + SWEEP_MS);
+    await alertSweepHandler(sender, ctx)(timer(ctx.now()));
+    expect(payloads).toHaveLength(1);
+    const rows = ctx.db.select().from(schema.alertsSent).all();
+    expect(rows.map(r => [r.kind, r.deliveryState, r.attempts]).sort()).toEqual([
+      ['escape', 'uncertain', 1], ['income_cap', 'uncertain', 1],
+    ]);
+    const hub = fakeCommand({ name: 'hub', user: 'u1' });
+    await routeInteraction(ctx, testRegistry, hub.asInteraction());
+    expect(JSON.stringify(hub.replies[0])).toContain('at risk of escaping');
+    expect(JSON.stringify(hub.replies[0])).toContain('earnings hit the Visitor Center cap');
+  });
+
+  it.each([true, false])('bounds retries after DM setup fails (second attempt succeeds: %s)', async recovers => {
+    const ctx = makeCtx({ nowMs: ESCAPE_AT - ESCAPE_WARN_MS });
+    seedAtRiskPlayer(ctx);
+    let opens = 0;
+    let messages = 0;
+    const sender = clientSender({ users: { createDM: async () => {
+      opens++;
+      if (opens === 1 || !recovers) throw new Error('temporary channel lookup failure');
+      return { send: async () => { messages++; } };
+    } } } as never);
+    const run = () => alertSweepHandler(sender, ctx)(timer(ctx.now()));
+    await run();
+    const statuses = () => ctx.db.select().from(schema.alertsSent).all().map(r => [r.deliveryState, r.attempts]);
+    expect(statuses()).toEqual([['retryable', 1], ['retryable', 1]]);
+    ctx.setNow(ctx.now() + SWEEP_MS - 1);
+    await run();
+    expect(opens).toBe(1);
+    ctx.setNow(ctx.now() + 1);
+    await run();
+    const state = recovers ? 'delivered' : 'exhausted';
+    expect(statuses()).toEqual([[state, 2], [state, 2]]);
+    ctx.setNow(ctx.now() + SWEEP_MS);
+    await run();
+    expect(opens).toBe(2);
+    expect(messages).toBe(recovers ? 1 : 0);
+  });
+
+  it('retains a blocked DM without retrying or marking it delivered', async () => {
+    const ctx = makeCtx({ nowMs: ESCAPE_AT - ESCAPE_WARN_MS });
+    seedAtRiskPlayer(ctx);
+    let attempts = 0;
+    const sender: Sender = {
+      channelSend: async () => { throw new Error('must stay private'); },
+      dmSend: async () => { attempts++; throw Object.assign(new Error('DMs closed'), { status: 403 }); },
+    };
+    await alertSweepHandler(sender, ctx)(timer(ctx.now()));
+    ctx.setNow(ctx.now() + SWEEP_MS);
+    await alertSweepHandler(sender, ctx)(timer(ctx.now()));
+    expect(attempts).toBe(1);
+    expect(ctx.db.select().from(schema.alertsSent).all().map(r => r.deliveryState)).toEqual(['blocked', 'blocked']);
   });
 
   it('re-arms even when every DM fails to send', async () => {

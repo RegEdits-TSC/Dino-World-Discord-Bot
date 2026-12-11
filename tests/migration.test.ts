@@ -739,6 +739,7 @@ describe('0018 read indexes via the real drizzle migrator (production path)', ()
                     VALUES ('u1', 'triceratops', 100, 0, 0)`).run();
     sqlite.prepare(`INSERT INTO tx_log (user_id, reason, created_at_ms) VALUES ('u1', 'old-shop-charge', 1)`).run();
     sqlite.prepare(`INSERT INTO user_guilds (user_id, guild_id, last_seen_at_ms) VALUES ('u1', 'old-guild', 0)`).run();
+    sqlite.prepare(`INSERT INTO alerts_sent (user_id, kind, ref_id, tier, fired_for_ms, sent_at_ms) VALUES ('u1', 'income_cap', 0, '', 7, 8)`).run();
     // One handled and one live timer: the partial index must contain only the live one.
     sqlite.prepare(`INSERT INTO timers (kind, user_id, ref_id, fires_at_ms, handled_at_ms)
                     VALUES ('alert_sweep', '0', 0, 10, 5)`).run();
@@ -784,6 +785,9 @@ describe('0018 read indexes via the real drizzle migrator (production path)', ()
 
       expect(sqlite.prepare(`SELECT * FROM leaderboard_members`).all()).toEqual([]);
       expect(sqlite.prepare(`SELECT user_id FROM user_guilds WHERE guild_id = 'old-guild'`).get()).toEqual({ user_id: 'u1' });
+
+      expect(sqlite.prepare(`SELECT fired_for_ms, sent_at_ms, delivery_state, attempts FROM alerts_sent WHERE user_id = 'u1'`).get())
+        .toEqual({ fired_for_ms: 7, sent_at_ms: 8, delivery_state: 'legacy', attempts: 0 });
 
       // timers_due is PARTIAL, and that is the whole point: nothing prunes handled timers, so an
       // index over every row would grow without bound while only the unhandled rows are ever read.
