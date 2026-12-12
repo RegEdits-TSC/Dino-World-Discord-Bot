@@ -489,8 +489,8 @@ average behind your rating. It can, however, still be sold.
 
 ### Rescue
 
-Open `/rescue` for a private list of escaped dinosaurs. Select animals on one or more pages,
-review the total, then press **Confirm rescue**. If any selected rescue has changed or the
+Open `/rescue` for a private list of escaped dinosaurs. Choose individual dinosaurs or use **Select all** to include every dinosaur on the list.
+You can change the selection on any page. Review the total, then press **Confirm rescue**. If any selected rescue has changed or the
 park can no longer afford the total, the whole selection stays uncharged. A list expires
 after ten minutes. You can still use `/rescue dino` to recapture one dinosaur immediately.
 

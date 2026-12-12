@@ -38,9 +38,15 @@ function render(list: RescueList) {
     new ButtonBuilder().setCustomId(id(action)).setLabel(label).setDisabled(disabled).setStyle(style);
   const controls = new ActionRowBuilder<ButtonBuilder>();
   if (pages > 1) controls.addComponents(button('prev', 'Previous', list.page === 0), button('next', 'Next', list.page + 1 === pages));
-  controls.addComponents(button('clear', 'Clear page', !page.some(d => list.selected.has(d.id))), button('confirm', 'Confirm rescue', !list.selected.size, ButtonStyle.Primary), button('cancel', 'Cancel'));
+  controls.addComponents(
+    button('all', `Select all ${list.items.length.toLocaleString('en-US')}`, list.selected.size === list.items.length),
+    button('clear', 'Clear page', !page.some(d => list.selected.has(d.id))),
+  );
+  const actions = new ActionRowBuilder<ButtonBuilder>().addComponents(
+    button('confirm', 'Confirm rescue', !list.selected.size, ButtonStyle.Primary), button('cancel', 'Cancel'),
+  );
   return { content: `**Rescue dinosaurs** · Page ${list.page + 1} of ${pages}\nSelected across all pages: **${list.selected.size}** · Total: **${money(total)}**`,
-    components: [new ActionRowBuilder<StringSelectMenuBuilder>().addComponents(menu), controls] };
+    components: [new ActionRowBuilder<StringSelectMenuBuilder>().addComponents(menu), controls, actions] };
 }
 
 export async function openRescueList(ctx: Ctx, i: ChatInputCommandInteraction) {
@@ -85,6 +91,8 @@ export async function handleRescueList(ctx: Ctx, i: ButtonInteraction | StringSe
       if (values.has(String(d.id))) next.selected.add(d.id);
       else next.selected.delete(d.id);
     }
+  } else if (action === 'all' && i.isButton()) {
+    for (const d of list.items) next.selected.add(d.id);
   } else if (action === 'clear' && i.isButton()) {
     for (const d of pageItems(list)) next.selected.delete(d.id);
   } else if (action === 'next' && list.page + 1 < Math.ceil(list.items.length / PAGE_SIZE)) {
