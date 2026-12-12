@@ -70,6 +70,18 @@ describe('/expedition start site autocomplete', () => {
     expect(ctx.db.select().from(schema.expeditions).all()).toEqual([]);
   });
 
+  it('keeps a bare site ID as a direct order under the current terms', async () => {
+    const ctx = makeCtx();
+    getOrCreateUser(ctx, 'u1', 'Digger');
+    // An older picker returned this same literal for a locked site.
+    const site = 'amber_ridge';
+    ctx.db.update(schema.users).set({ cash: 2000, ratingHighWater: 300 }).run();
+    const i = fakeCommand({ name: 'expedition', sub: 'start', user: 'u1', options: { site } });
+    await cmd().execute(ctx, i.asChatInput());
+    expect(ctx.db.select().from(schema.users).get()?.cash).toBe(1000);
+    expect(ctx.db.select().from(schema.expeditions).get()).toMatchObject({ siteId: site, rewardTerms: { expeditionCash: 1, expeditionOddsShift: 0 } });
+  });
+
   it('missing user row = high-water 0, no row created', async () => {
     const ctx = makeCtx();
     const i = fakeAutocomplete({ name: 'expedition', sub: 'start', user: 'ghost', focused: { name: 'site', value: '' } });

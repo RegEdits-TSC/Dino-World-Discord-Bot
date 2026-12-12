@@ -610,7 +610,7 @@ Stop old writers before applying migration 0029. It records qualifying pairs fro
 
 ## Expedition rewards across upgrade and rollback
 
-Migration 0038 adds a nullable reward snapshot. Trips already underway keep their original collection-day rule. Each new trip saves its departure cash multiplier and egg rarity shift when the dispatch fee is charged. Run a single bot version during the switch. Players can reopen an old confirmation card for a fresh quote.
+Migration 0038 adds a nullable reward snapshot. Trips already underway keep their original collection-day rule. Each new trip saves its departure cash multiplier and egg rarity shift when the dispatch fee is charged. Run a single bot version during the switch. Players can reopen an old confirmation card for a fresh quote. Older slash-command suggestions contain only a site ID, the same value a player can type directly. A submission in that format starts a currently unlocked site at its current terms, including a previously locked choice submitted after the player unlocks it. To get a checked quote across the upgrade, select the site again in Discord’s command picker.
 
 Before switching back to an older expedition handler, stop writers and check the upgraded database:
 
