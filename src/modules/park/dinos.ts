@@ -8,6 +8,7 @@ import type { Diet } from '../../data/types.js';
 import { comfortAt, escapeAt, enrichmentAt, hungerAgeMs } from '../../core/clock.js';
 import { defangLinks } from '../../core/text.js';
 import { toClockDinos, type Lot } from './service.js';
+import { settleEscapes } from './escapes.js';
 import { withIncomeChange } from './income.js';
 import { recomputeRating } from './rating.js';
 
@@ -74,6 +75,7 @@ function ownedPaddock(ctx: Ctx, userId: string, lotId: number): Lot {
 
 export function assignDino(ctx: Ctx, userId: string, dinoId: number, lotId: number, opts: { allowMismatch?: boolean } = {}): void {
   withIncomeChange(ctx, [userId], now => {
+    settleEscapes(ctx, userId, now);
     const dino = ctx.db.select().from(schema.dinos)
       .where(and(eq(schema.dinos.id, dinoId), eq(schema.dinos.userId, userId))).get();
     if (!dino) throw new AssignError('You do not own that dino.');
@@ -122,6 +124,7 @@ export function eligiblePaddocks(ctx: Ctx, userId: string, dinoId: number): Lot[
 
 export function unassignDino(ctx: Ctx, userId: string, dinoId: number): void {
   withIncomeChange(ctx, [userId], now => {
+    settleEscapes(ctx, userId, now);
     const dino = ctx.db.select().from(schema.dinos)
       .where(and(eq(schema.dinos.id, dinoId), eq(schema.dinos.userId, userId))).get();
     if (!dino) throw new AssignError('You do not own that dino.');

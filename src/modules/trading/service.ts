@@ -150,8 +150,8 @@ export function acceptTrade(context: Ctx, userId: string, tradeId: number): Trad
     // pending trade or an unclaimed breeding still blocks the transfer. The request side is verified
     // with no waiver at all.
     // Resolve any escape due since the offer before a transfer can freeze its clock.
-    if (trade.offer.dinoIds.length) settleEscapes(ctx, trade.fromUser);
-    if (trade.request.dinoIds.length) settleEscapes(ctx, trade.toUser);
+    if (trade.offer.dinoIds.length && settleEscapes(ctx, trade.fromUser).length) recomputeRating(ctx, trade.fromUser);
+    if (trade.request.dinoIds.length && settleEscapes(ctx, trade.toUser).length) recomputeRating(ctx, trade.toUser);
     verifySide(ctx, trade.fromUser, trade.offer, { forTradeId: trade.id });
     verifySide(ctx, trade.toUser, trade.request);
     if (liveRating(ctx, trade.fromUser) < TRADE_MIN_RATING || liveRating(ctx, trade.toUser) < TRADE_MIN_RATING)

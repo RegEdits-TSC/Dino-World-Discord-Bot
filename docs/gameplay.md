@@ -401,8 +401,8 @@ species' own share.
 
 ### Hunger
 
-While a dinosaur is housed, hunger drains linearly from its last meal down to 0
-over 48 housed hours — about 2.08 points per hour — and it never goes negative.
+Housed dinosaurs use 100 hunger points per 48 hours at the base rate. A dinosaur
+starting at 50 reaches zero after 24 housed hours. One starting at 150 takes 72.
 Feeding **sets** hunger to a food's fill value rather than adding to it: a
 dino sitting at 90 that eats Ferns (fills to 100) ends at exactly 100 — the
 90 is simply overwritten, not added to. Because the drain rate is fixed, a

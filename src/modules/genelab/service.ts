@@ -254,7 +254,11 @@ export function spliceDino(ctx: Ctx, userId: string, dinoId: number, slot: numbe
     // Throws InsufficientFundsError if the player cannot pay; the outer transaction
     // means a failed update can never leave them charged.
     ctx.economy.apply(userId, { shards: -SPLICE_SHARD_COST }, `splice:${dinoId}`, ctx.now());
-    ctx.db.update(schema.dinos).set({ traits: after }).where(eq(schema.dinos.id, dinoId)).run();
+    // Preserve drain already incurred in storage when a splice changes its rate.
+    const storedClock = d.lotId === null && drainMsFor(before) !== drainMsFor(after)
+      ? { storedHungerAgeMs: d.storedHungerAgeMs * drainMsFor(after) / drainMsFor(before) }
+      : {};
+    ctx.db.update(schema.dinos).set({ traits: after, ...storedClock }).where(eq(schema.dinos.id, dinoId)).run();
     track(ctx, userId, 'splices_done', 1);
     return { before, after };
   });
