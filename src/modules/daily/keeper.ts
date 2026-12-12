@@ -41,7 +41,11 @@ export function markKeeperActivity(ctx: Ctx, row: SeasonRow, activity: KeeperAct
 
 export function keeperDetails(ctx: Ctx, row: SeasonRow): string {
   if (row.badgeAt !== null) return 'You earned this season’s badge. Ordinary points still unlock season rewards.';
-  const today = row.keeperDay === dayIndex(ctx.now()) ? row.keeperActions : 0;
+  const day = dayIndex(ctx.now());
+  if (row.keeperDay !== null && day < row.keeperDay) {
+    return `**Season badge · ${row.keeperDays}/${KEEPER_DAYS} keeper days**\nThe park clock is before your last recorded keeper date. Your progress is saved. Check again when the clock catches up.`;
+  }
+  const today = row.keeperDay === day ? row.keeperActions : 0;
   const lines = Object.values(activities).filter(a => ctx.config.modules[a.module] || (today & a.bit) !== 0)
     .map(a => `${(today & a.bit) !== 0 ? 'Done' : 'Available'} — ${a.label}`);
   const marked = Object.values(activities).filter(a => (today & a.bit) !== 0).length;

@@ -171,6 +171,7 @@ describe('keeper badge', () => {
     c.db.update(schema.seasonProgress).set({ keeperDays: 17, keeperDay: Math.floor(c.now() / DAY), keeperActions: 8 }).run();
     c.setNow(c.now() - DAY); hatch(c); // The ordinary hatching source is already capped.
     expect(currentRow(c, 'p')?.keeperDays).toBe(17);
+    expect(keeperDetails(c, currentRow(c, 'p')!)).toContain('clock catches up');
     c.setNow(START + 30 * DAY); rollSeason(c, 'p'); collect(c);
     const before = seasonPoints(c, 'p');
     const lifetime = readStat(c, 'p', 'eggs_hatched');
@@ -223,6 +224,7 @@ describe('keeper badge', () => {
     expect(await click('p')).toContain('expired');
     expect(currentRow(c, 'p')).toBeUndefined();
     rollSeason(c, 'p');
+    expect(await click('p')).toContain('expired');
     const token = beginDeletion(c, 'p')!;
     resolveDeletion(c, 'p', token, true);
     expect(currentRow(c, 'p')).toBeUndefined();
