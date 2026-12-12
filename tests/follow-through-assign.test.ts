@@ -380,6 +380,8 @@ describe('the hatch reveal mints the assign follow-through', () => {
   // which is what makes the default herbivore paddock the matching one. common's
   // incubationMs is 15 minutes (src/data/rarity.ts), so an hour is comfortably past it.
   const readyEgg = () => {
+    // Exercise the established-park reveal at the exact paddock count seeded by each case.
+    ctx.db.update(schema.users).set({ starterPaddock: null }).where(eq(schema.users.discordId, 'u1')).run();
     const egg = ctx.db.insert(schema.eggs).values({
       userId: 'u1', rarity: 'common', speciesId: 'triceratops', source: 'shop', obtainedAt: 0,
     }).returning().get();
