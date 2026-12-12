@@ -67,10 +67,33 @@ describe('private rescue list', () => {
     const press = fakeButton({ user: 'u', customId: control(view, 'confirm') });
     const i = press.asInteraction();
     if (!i.isButton()) throw new Error('expected button');
-    vi.spyOn(i, 'update').mockRejectedValue(new Error('synthetic delivery failure'));
+    vi.spyOn(i, 'editReply').mockRejectedValue(new Error('synthetic delivery failure'));
     await routeInteraction(ctx, testRegistry, i);
     expect(press.replies[0]).toMatchObject({ flags: MessageFlags.Ephemeral, content: expect.stringContaining('Rescued **1**') });
     expect(await click(view, 'confirm')).toMatchObject({ content: expect.stringContaining('expired') });
+    expect(wallet()).toBe(260);
+  });
+
+  it('leaves the wallet and escape state alone if Discord cannot acknowledge confirmation', async () => {
+    const { ctx, open, pick, wallet } = setup(1);
+    const view = await pick(await open(), ['1']);
+    const i = fakeButton({ user: 'u', customId: control(view, 'confirm') }).asInteraction();
+    if (!i.isButton()) throw new Error('expected button');
+    vi.spyOn(i, 'deferUpdate').mockRejectedValue(new Error('expired click'));
+    await routeInteraction(ctx, testRegistry, i);
+    expect(wallet()).toBe(500);
+    expect(escapedRoster(ctx, 'u')).toHaveLength(1);
+    expect(readStat(ctx, 'u', 'dinos_rescued')).toBe(0);
+  });
+
+  it('retains the previous selection when Discord rejects a page edit', async () => {
+    const { ctx, open, pick, click, wallet } = setup(21);
+    const chosen = await pick(await open(), ['1']);
+    const i = fakeButton({ user: 'u', customId: control(chosen, 'next') }).asInteraction();
+    if (!i.isButton()) throw new Error('expected button');
+    vi.spyOn(i, 'update').mockRejectedValue(new Error('edit rejected'));
+    await routeInteraction(ctx, testRegistry, i);
+    await click(chosen, 'confirm');
     expect(wallet()).toBe(260);
   });
 

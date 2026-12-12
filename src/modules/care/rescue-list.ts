@@ -10,7 +10,7 @@ const PAGE_SIZE = 20;
 const LIFETIME = 10 * 60_000;
 interface RescueList {
   token: string; park: string; page: number; revision: number; items: RescueItem[]; selected: Set<number>;
-  expiresAt: number; timer: ReturnType<typeof setTimeout>;
+  editing?: boolean; expiresAt: number; timer: ReturnType<typeof setTimeout>;
 }
 const lists = new Map<string, RescueList>();
 const money = (n: number) => '$' + n.toLocaleString('en-US');
@@ -68,10 +68,11 @@ export async function handleRescueList(ctx: Ctx, i: ButtonInteraction | StringSe
     await i.reply({ content: 'This rescue list expired. Open /rescue again.', flags: MessageFlags.Ephemeral });
     return;
   }
-  if (String(list.revision) !== revision) {
+  if (list.editing || String(list.revision) !== revision) {
     await i.reply({ content: 'The selection changed. Use the latest list or reopen /rescue.', flags: MessageFlags.Ephemeral });
     return;
   }
+  const next = { ...list, selected: new Set(list.selected), revision: list.revision + 1 };
   if (action === 'pick' && i.isStringSelectMenu()) {
     const page = pageItems(list);
     const values = new Set(i.values);
@@ -80,20 +81,27 @@ export async function handleRescueList(ctx: Ctx, i: ButtonInteraction | StringSe
       return;
     }
     for (const d of page) {
-      if (values.has(String(d.id))) list.selected.add(d.id);
-      else list.selected.delete(d.id);
+      if (values.has(String(d.id))) next.selected.add(d.id);
+      else next.selected.delete(d.id);
     }
   } else if (action === 'clear' && i.isButton()) {
-    for (const d of pageItems(list)) list.selected.delete(d.id);
+    for (const d of pageItems(list)) next.selected.delete(d.id);
   } else if (action === 'next' && list.page + 1 < Math.ceil(list.items.length / PAGE_SIZE)) {
-    list.page++;
+    next.page++;
   } else if (action === 'prev' && list.page > 0) {
-    list.page--;
+    next.page--;
   } else if (action === 'cancel') {
     forgetRescueList(owner);
     await i.update({ content: 'Rescue cancelled.', components: [] });
     return;
   } else if (action === 'confirm' && list.selected.size && i.isButton()) {
+    await i.deferUpdate();
+    // Another click, a new list, or a park reset may complete during Discord's acknowledgement.
+    if (lists.get(owner) !== list || list.editing || String(list.revision) !== revision
+        || Date.now() >= list.expiresAt || parkControlKey(ctx, owner) !== list.park) {
+      await i.followUp({ content: 'The rescue list changed. Open /rescue again.', flags: MessageFlags.Ephemeral });
+      return;
+    }
     const items = list.items.filter(d => list.selected.has(d.id));
     let content: string;
     try {
@@ -101,7 +109,7 @@ export async function handleRescueList(ctx: Ctx, i: ButtonInteraction | StringSe
       content = `Rescued **${items.length}** for **${money(total)}**. Check on them with /dino list.`;
     } catch (error) {
       if (error instanceof InsufficientFundsError) {
-        await i.reply({ content: `This selection ${shortfallLine(error)}. Choose fewer dinosaurs or collect income.`, flags: MessageFlags.Ephemeral });
+        await i.followUp({ content: `This selection ${shortfallLine(error)}. Choose fewer dinosaurs or collect income.`, flags: MessageFlags.Ephemeral });
         return;
       }
       if (!(error instanceof CareError)) throw error;
@@ -109,18 +117,22 @@ export async function handleRescueList(ctx: Ctx, i: ButtonInteraction | StringSe
     }
     forgetRescueList(owner);
     try {
-      await i.update({ content, components: [] });
+      await i.editReply({ content, components: [] });
     } catch {
       // The database outcome is already known. A failed message edit cannot undo it.
       const receipt = { content, flags: MessageFlags.Ephemeral } as const;
-      if (i.deferred || i.replied) await i.followUp(receipt);
-      else await i.reply(receipt);
+      await i.followUp(receipt);
     }
     return;
   } else {
     await i.deferUpdate();
     return;
   }
-  list.revision++;
-  await i.update(render(list));
+  list.editing = true;
+  try {
+    await i.update(render(next));
+    if (lists.get(owner) === list) lists.set(owner, next);
+  } finally {
+    list.editing = false;
+  }
 }
