@@ -51,6 +51,30 @@ describe('private rescue list', () => {
     expect(escapedRoster(ctx, 'u')).toHaveLength(19);
   });
 
+  it('selects the quoted roster across three pages and keeps the bill editable until confirmation', async () => {
+    const { ctx, open, pick, click, wallet } = setup(48);
+    ctx.db.update(schema.users).set({ cash: 12_000 }).where(eq(schema.users.discordId, 'u')).run();
+    const first = await open();
+    expect(JSON.stringify(first)).toContain('Select all 48');
+    const last = await click(await click(first, 'next'), 'next');
+    const all = await click(last, 'all');
+    expect(all).toMatchObject({ content: expect.stringContaining('**48** · Total: **$11,520**') });
+    expect(wallet()).toBe(12_000);
+    expect(escapedRoster(ctx, 'u')).toHaveLength(48);
+    // This later escape was never part of the quoted roster.
+    ctx.db.insert(schema.dinos).values({
+      userId: 'u', speciesId: 'triceratops', lastFedAt: 0, hatchedAt: 0, escapedAt: 13,
+    }).run();
+    const edited = await pick(all, ['41', '42', '43', '44', '45', '46', '47']);
+    expect(edited).toMatchObject({ content: expect.stringContaining('**47** · Total: **$11,280**') });
+    expect(await click(all, 'confirm')).toMatchObject({ content: expect.stringContaining('latest') });
+    expect(wallet()).toBe(12_000);
+    expect(await click(edited, 'confirm')).toMatchObject({ content: expect.stringContaining('Rescued **47** for **$11,280**') });
+    expect(await click(edited, 'confirm')).toMatchObject({ content: expect.stringContaining('expired') });
+    expect(wallet()).toBe(720);
+    expect(escapedRoster(ctx, 'u').map(d => d.id)).toEqual([48, 49]);
+  });
+
   it('clears all choices on one page while retaining choices on another', async () => {
     const { open, pick, click, wallet } = setup(21);
     const first = await pick(await open(), ['1']);
@@ -153,7 +177,7 @@ describe('private rescue list', () => {
 
   it('keeps an unaffordable selection editable, supports deselection and cancel', async () => {
     const { ctx, open, pick, click, wallet } = setup(3);
-    const three = await pick(await open(), ['1','2','3']);
+    const three = await click(await open(), 'all');
     expect(await click(three, 'confirm')).toMatchObject({ content: expect.stringContaining('720') });
     expect(wallet()).toBe(500);
     const one = await pick(three, ['2']);
