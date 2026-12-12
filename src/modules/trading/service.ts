@@ -1,6 +1,6 @@
-import { hungerAgeMs } from '../../core/clock.js';
+import { escapeMoment, hungerAgeMs } from '../../core/clock.js';
 import { dayIndex } from '../../core/world.js';
-import { settleEscapes } from '../park/escapes.js';
+import { clockDino } from '../park/clock-state.js';
 import { withIncomeChange } from '../park/income.js';
 import { sum, and, eq, gt, inArray, lt, lte, or } from 'drizzle-orm';
 import { schema } from '../../core/db/index.js';
@@ -58,10 +58,13 @@ export function verifySide(ctx: Ctx, userId: string, side: TradeSide, opts: { fo
   const escrowed = (r: LockReason | undefined): boolean =>
     r !== undefined && !(r.kind === 'trade' && r.tradeId === opts.forTradeId);
   for (const id of side.dinoIds) {
-    const d = ctx.db.select().from(schema.dinos).where(and(eq(schema.dinos.id, id), eq(schema.dinos.userId, userId))).get();
-    if (!d) throw new TradeError(`You do not own dino #${id}.`);
+    const row = ctx.db.select({ dino: schema.dinos, lot: schema.lots }).from(schema.dinos)
+      .leftJoin(schema.lots, and(eq(schema.dinos.lotId, schema.lots.id), eq(schema.lots.userId, userId)))
+      .where(and(eq(schema.dinos.id, id), eq(schema.dinos.userId, userId))).get();
+    if (!row) throw new TradeError(`You do not own dino #${id}.`);
+    const d = row.dino;
     if (escrowed(locks.dinos.get(id))) throw new TradeError(`Dino #${id} is already in a pending trade or breeding.`);
-    if (d.escapedAt !== null) throw new TradeError(`Dino #${id} has escaped — rescue it first.`);
+    if (escapeMoment(clockDino(d, row.lot), ctx.now()) !== null) throw new TradeError(`Dino #${id} has escaped — rescue it first.`);
     if (getSpecies(d.speciesId).rarity === 'mythic') throw new TradeError('Mythics cannot be traded.');
   }
   for (const id of side.eggIds) {
@@ -149,9 +152,6 @@ export function acceptTrade(context: Ctx, userId: string, tradeId: number): Trad
     // The offer's items are locked BY THIS trade → waive that one lock and nothing else, so a second
     // pending trade or an unclaimed breeding still blocks the transfer. The request side is verified
     // with no waiver at all.
-    // Resolve any escape due since the offer before a transfer can freeze its clock.
-    if (trade.offer.dinoIds.length && settleEscapes(ctx, trade.fromUser).length) recomputeRating(ctx, trade.fromUser);
-    if (trade.request.dinoIds.length && settleEscapes(ctx, trade.toUser).length) recomputeRating(ctx, trade.toUser);
     verifySide(ctx, trade.fromUser, trade.offer, { forTradeId: trade.id });
     verifySide(ctx, trade.toUser, trade.request);
     if (liveRating(ctx, trade.fromUser) < TRADE_MIN_RATING || liveRating(ctx, trade.toUser) < TRADE_MIN_RATING)
