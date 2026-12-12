@@ -237,6 +237,20 @@ describe('care module', () => {
     expect(dinoRow(stored.id).hunger).toBe(100);
     expect(dinoRow(resident.id).hunger).toBe(100);
   });
+  it('a confirmation cannot feed a resident twice when food remains and hunger resumes', () => {
+    const lot = ctx.db.insert(schema.lots).values({ userId: 'u1', type: 'paddock', kind: 'herbivore_paddock', name: 'Pen' }).returning().get();
+    const resident = addDino({ lotId: lot.id, hunger: 40, lastFedAt: ctx.now() });
+    const quote = previewStoredMeals(ctx, 'u1');
+    feedAll(ctx, 'u1', quote.key);
+    const after = food();
+    const lastFed = dinoRow(resident.id).lastFedAt;
+    ctx.setNow(ctx.now() + 60_000);
+    expect(previewStoredMeals(ctx, 'u1').fed).toBe(1);
+    expect(() => feedAll(ctx, 'u1', quote.key)).toThrow('plan has changed');
+    expect(food()).toBe(after);
+    expect(dinoRow(resident.id).lastFedAt).toBe(lastFed);
+  });
+
   it('reserves the last meal for a housed dinosaur before a hungrier stored dinosaur', () => {
     const lot = ctx.db.insert(schema.lots).values({ userId: 'u1', type: 'paddock', kind: 'herbivore_paddock', name: 'Pen' }).returning().get();
     const resident = addDino({ lotId: lot.id, hunger: 80 });

@@ -116,18 +116,14 @@ export const careModule: ModuleManifest = {
             await i.reply(carePayload(ctx, i.user.id, `Fed your ${species.name} (−${cost} ${food.name}).`));
           }
         } catch (e) {
-          if (e instanceof CareError) await i.reply({ content: e.message, flags: MessageFlags.Ephemeral });
+          let content: string;
+          if (e instanceof CareError) content = e.message;
           else if (e instanceof InsufficientFundsError) {
-            // /feed spends only food, so this is always the food wallet — but the noun is
-            // derived from the error rather than assumed, because `wallet` is what decides
-            // whether shortfallLine says "need" or "costs" and the two must not disagree.
             const what = e.foodId ? FOODS[e.foodId].name : e.wallet;
-            await i.reply({
-              content: `Not enough ${what} — ${shortfallLine(e)}. Buy more with /shop food.`,
-              flags: MessageFlags.Ephemeral,
-            });
-          }
-          else throw e;
+            content = `Not enough ${what} — ${shortfallLine(e)}. Buy more with /shop food.`;
+          } else throw e;
+          if (i.deferred) await i.editReply({ content });
+          else await i.reply({ content, flags: MessageFlags.Ephemeral });
         }
       },
       async autocomplete(ctx, i) {

@@ -112,7 +112,7 @@ export function feedDino(ctx: Ctx, userId: string, dinoId: number, foodId?: stri
 function planBulkFeed(ctx: Ctx, userId: string, includeStored: boolean, now: number) {
   const { clockDinos, dinos } = toClockDinos(ctx, userId);
   const inventory = { ...ctx.economy.getFoodInventory(userId) };
-  const meals: { id: number; stored: boolean; speciesId: string; food: FoodDef; cost: number; lastFedAt: number }[] = [];
+  const meals: { id: number; stored: boolean; speciesId: string; food: FoodDef; cost: number; lastFedAt: number; priorFill: number }[] = [];
   const skipped: FeedSkip[] = [];
   const spent: Partial<Record<FoodId, number>> = {};
   const extra: Partial<Record<FoodId, number>> = {};
@@ -129,7 +129,7 @@ function planBulkFeed(ctx: Ctx, userId: string, includeStored: boolean, now: num
       continue;
     }
     const stored = d.lotId === null;
-    meals.push({ id: d.id, stored, speciesId: species.id, food, cost, lastFedAt: d.lastFedAt });
+    meals.push({ id: d.id, stored, speciesId: species.id, food, cost, lastFedAt: d.lastFedAt, priorFill: d.hunger });
     inventory[food.id] = (inventory[food.id] ?? 0) - cost;
     spent[food.id] = (spent[food.id] ?? 0) + cost;
     if (stored) extra[food.id] = (extra[food.id] ?? 0) + cost;
@@ -138,7 +138,7 @@ function planBulkFeed(ctx: Ctx, userId: string, includeStored: boolean, now: num
 }
 
 function mealKey(ctx: Ctx, userId: string, plan: ReturnType<typeof planBulkFeed>) {
-  const terms = [...plan.meals].sort((a, b) => a.id - b.id).map(m => [m.id, m.stored, m.food.id, m.cost, m.lastFedAt]);
+  const terms = [...plan.meals].sort((a, b) => a.id - b.id).map(m => [m.id, m.stored, m.food.id, m.cost, m.lastFedAt, m.priorFill]);
   return createHash('sha256').update(JSON.stringify([parkControlKey(ctx, userId), terms, plan.skipped.length])).digest('base64url').slice(0, 22);
 }
 
