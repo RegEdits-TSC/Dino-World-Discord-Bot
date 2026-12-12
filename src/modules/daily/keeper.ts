@@ -46,10 +46,11 @@ export function keeperDetails(ctx: Ctx, row: SeasonRow): string {
     return `**Season badge · ${row.keeperDays}/${KEEPER_DAYS} keeper days**\nThe park clock is before your last recorded keeper date. Your progress is saved. Check again when the clock catches up.`;
   }
   const today = row.keeperDay === day ? row.keeperActions : 0;
-  const lines = Object.values(activities).filter(a => ctx.config.modules[a.module] || (today & a.bit) !== 0)
-    .map(a => `${(today & a.bit) !== 0 ? 'Done' : 'Available'} — ${a.label}`);
+  const reachable = Object.values(activities).filter(a => ctx.config.modules[a.module] || (today & a.bit) !== 0);
+  const lines = reachable.map(a => `${(today & a.bit) !== 0 ? 'Done' : 'Available'} — ${a.label}`);
   const marked = Object.values(activities).filter(a => (today & a.bit) !== 0).length;
   const status = marked >= 2 ? 'Today’s keeper day is complete.'
+    : reachable.length < 2 ? 'Too few activities are enabled to earn today’s keeper credit.'
     : marked === 1 ? 'One more different activity earns today’s credit.' : 'Complete two different activities today.';
   return [`**Season badge · ${row.keeperDays}/${KEEPER_DAYS} keeper days**`,
     status, 'The checklist resets at midnight UTC. Missed days keep your progress.',

@@ -195,6 +195,10 @@ describe('keeper badge', () => {
     expect(panel()).toContain('Complete two different');
     claimExpedition(c, 'p', trip.id);
     expect(panel()).toContain('One more different');
+    Object.assign(c.config.modules, { care: false, expeditions: false, hatchery: false, park: false });
+    expect(panel()).toContain('Too few activities');
+    c.config.modules.hatchery = true;
+    expect(panel()).toContain('One more different');
     hatch(c);
     expect(panel()).toContain('Today’s keeper day is complete');
     c.setNow(c.now() + DAY);
