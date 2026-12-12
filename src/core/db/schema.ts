@@ -148,7 +148,7 @@ export const dinos = sqliteTable('dinos', {
   // match either way, and the second column additionally serves the paddock-occupancy check in
   // park/dinos.ts for the same write cost — lot_id only moves on assign/unassign, so the
   // frequent writes (feed, battle XP, splice) never relocate a row within this index.
-}, (t) => [index('dinos_user_lot').on(t.userId, t.lotId)]);
+}, (t) => [index('dinos_user_lot').on(t.userId, t.lotId), index('dinos_lot').on(t.lotId)]);
 
 export const eggs = sqliteTable('eggs', {
   id: integer('id').primaryKey({ autoIncrement: true }),
@@ -198,11 +198,14 @@ export const breedings = sqliteTable('breedings', {
   // claimed_at_ms is nullable and SQLite indexes NULLs, so `claimed_at_ms IS NULL` uses it.
 }, (t) => [index('breedings_user_claimed').on(t.userId, t.claimedAt)]);
 
+export interface ExpeditionRewardTerms { expeditionCash: number; expeditionOddsShift: -1 | 0 | 1 }
+
 export const expeditions = sqliteTable('expeditions', {
   id: integer('id').primaryKey({ autoIncrement: true }),
   userId: text('user_id').notNull().references(() => users.discordId),
   siteId: text('site_id').notNull(),
   departedAt: integer('departed_at_ms').notNull(),
+  rewardTerms: text('reward_terms', { mode: 'json' }).$type<ExpeditionRewardTerms>(),
   returnsAt: integer('returns_at_ms').notNull(),
   loot: text('loot', { mode: 'json' })
     .$type<{ eggRarity: string; cash: number; food: { foodId: string; qty: number } } | null>(),

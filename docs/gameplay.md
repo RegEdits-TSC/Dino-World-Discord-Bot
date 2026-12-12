@@ -113,6 +113,8 @@ if your current rating later drops. There is no way to buy a slot with cash.
 | 9 | 8.8★ |
 | 10 | 9.5★ |
 
+Once all ten slots are unlocked and filled, use `/build` with a facility your park is missing. Pick an empty paddock to preview the replacement. The confirmation message shows the normal facility price, the paddock and its level, and every decoration you would give up. Confirming spends the quoted cash and replaces that paddock with a level 1 facility. Paddock upgrades and decorations have no refund. Move or unassign every resident first, including an escaped dinosaur that still occupies the paddock.
+
 ### Lot types
 
 Every lot starts at level 1 with no decor. There are two kinds of paddock and
@@ -225,8 +227,7 @@ paddock are worth no more than one — it takes three *different* matching
 kinds to reach the ceiling.
 
 Decor can only be placed on paddocks, not facilities. You can stack as many
-pieces on a paddock as you like — there's no per-paddock limit and no way to
-remove one once placed. Every piece of decor you own raises your park rating's
+pieces on a paddock as you like — there's no per-paddock limit. Decorations stay on that paddock until it is replaced. Every piece of decor you own raises your park rating's
 build-out term, alongside your lot levels — until that term saturates at 40
 (see Rating and leaderboards, below). Lot levels alone can reach that cap with
 no decor at all: nine level-4 paddocks and a level-5 Visitor Center already
@@ -594,11 +595,11 @@ one expedition can be out at a time.
 The costs, durations, cash/food ranges above, and the egg odds further below
 are all calm-day numbers — Amber Storm, Fossil Rush, and other world events
 can shorten a dig, change its fee, boost its cash payout, or shift its egg
-odds a rarity step; see The world, below. The cash bonus and egg-rarity shift
-are rolled fresh when you claim rather than locked in at dispatch, so
-`/expedition claim`'s reply carries its own event header naming those two
-effects whenever either is live that day, separate from the dig-time/fee
-header shown when you started the dig.
+odds a rarity step. The event at departure sets the cash multiplier and egg
+rarity shift for the whole trip. A Fossil Rush crew earns 1.5× cash and its
+eggs shift down one rarity step, even if you collect days later. The actual
+egg, cash and food are rolled at collection. Digs already underway when this
+rule was introduced keep their original collection-day terms.
 
 Site unlocks are gated on your **best-ever** rating, so a site never
 re-locks even if your current rating later drops. On a calm day, no site's

@@ -2,6 +2,7 @@ import { describe, it, expect } from 'vitest';
 import { eq } from 'drizzle-orm';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
+import { adminFastForward } from '../src/modules/admin/service.js';
 import { feedCostFor } from '../src/modules/care/service.js';
 import { shiftOdds, startExpedition, claimExpedition, expeditionFeeFor, expeditionCashFor } from '../src/modules/expeditions/service.js';
 import { makeCtx, fakeAutocomplete, fakeCommand, mulberry32, newFoodOrder } from './harness.js';
@@ -199,29 +200,34 @@ describe('expeditions under world events', () => {
       .toBe((STARTER_FOOD[loot.food.foodId] ?? 0) + loot.food.qty);
   });
 
-  it('prices loot at CLAIM time, not departure time, across a day boundary', () => {
-    // Depart 5 minutes before day 14 (fossil_rush, expeditionCash x1.5) rolls
-    // in — departure itself lands on day 13 (blood_moon, which sets NO
-    // expedition mod at all, so its expeditionCash is the neutral 1) — and
-    // let the 15-minute dig land after midnight, inside day 14.
-    // eventMods(exp.departedAt) would price this against day 13's neutral
-    // multiplier (178) instead of day 14's 1.5x (267).
-    const departAt = 14 * DAY - 5 * 60_000;
-    const ctx = makeCtx({ nowMs: departAt });
+  it.each([
+    { departureDay: 13, claimDay: 14, cash: 200, egg: 'uncommon' },
+    { departureDay: 14, claimDay: 20, cash: 300, egg: 'common' },
+  ])('uses day $departureDay terms when collected on day $claimDay', ({ departureDay, claimDay, cash, egg }) => {
+    const ctx = makeCtx({ nowMs: departureDay * DAY, rng: () => 0.999 });
     seed(ctx);
-    const exp = startExpedition(ctx, 'u1', 'coastal_dig', 'g1');
-    expect(Math.floor(exp.returnsAt / DAY)).toBe(14);   // confirms the boundary crossing
-    ctx.setNow(exp.returnsAt);
-    const cashBefore = cashOf(ctx);
+    startExpedition(ctx, 'u1', 'coastal_dig', 'g1');
+    ctx.setNow(claimDay * DAY);
+    const before = cashOf(ctx);
     const { loot } = claimExpedition(ctx, 'u1');
-    // Claim-time mods.expeditionOddsShift is -1 regardless of departure day,
-    // same collapse-to-common as the mid-day Fossil Rush test above.
-    expect(loot.eggRarity).toBe('common');
-    // Same seeded rng (mulberry32(42)) and the same draw order as the mid-day
-    // Fossil Rush test above — departure itself draws no rng — so the raw
-    // bonusCash roll is the same 178, scaled by day 14's own 1.5x: 267.
-    expect(loot.cash).toBe(267);
-    expect(cashOf(ctx) - cashBefore).toBe(267);
+    expect(loot).toMatchObject({ cash, eggRarity: egg });
+    expect(cashOf(ctx) - before).toBe(cash);
+  });
+
+  it('keeps the departure terms when the owner moves the park clock', () => {
+    const ctx = makeCtx({ nowMs: 14 * DAY, rng: () => 0.999 });
+    seed(ctx);
+    startExpedition(ctx, 'u1', 'coastal_dig', 'g1');
+    adminFastForward(ctx, 'u1', 24);
+    ctx.setNow(20 * DAY);
+    expect(claimExpedition(ctx, 'u1').loot).toMatchObject({ cash: 300, eggRarity: 'common' });
+  });
+
+  it('honours the claim-day rule for an expedition already out at upgrade', () => {
+    const ctx = makeCtx({ nowMs: 14 * DAY, rng: () => 0.999 });
+    seed(ctx);
+    ctx.db.insert(schema.expeditions).values({ userId: 'u1', siteId: 'coastal_dig', departedAt: 13 * DAY, returnsAt: 13 * DAY + 900_000 }).run();
+    expect(claimExpedition(ctx, 'u1')).toMatchObject({ legacy: true, loot: { cash: 300, eggRarity: 'common' } });
   });
 });
 

@@ -958,6 +958,7 @@ describe('0018 read indexes via the real drizzle migrator (production path)', ()
         'attractions_user',
         'breedings_user_claimed',
         'daily_quests_user_day_slot',
+        'dinos_lot',
         'dinos_user_lot',
         'eggs_user',
         'expeditions_user_claimed',
