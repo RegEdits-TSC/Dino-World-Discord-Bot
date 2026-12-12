@@ -1,3 +1,4 @@
+import { EventEmitter } from 'node:events';
 import { describe, it, expect } from 'vitest';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
@@ -259,15 +260,36 @@ describe('alert sweep', () => {
     expect(JSON.stringify(hub.replies[0])).toContain('earnings hit the Visitor Center cap');
   });
 
+  it('records a care alert withheld during DM setup and can send it after the player unmutes', async () => {
+    const ctx = makeCtx({ nowMs: ESCAPE_AT - ESCAPE_WARN_MS });
+    seedAtRiskPlayer(ctx);
+    let sends = 0;
+    const sender: Sender = {
+      channelSend: async () => {},
+      dmSend: async (_user, _payload, maySend) => {
+        ctx.db.update(schema.users).set({ alertsEnabled: false }).run();
+        if (!maySend || maySend()) sends++;
+      },
+    };
+    await alertSweepHandler(sender, ctx)(timer(ctx.now()));
+    expect(sends).toBe(0);
+    expect(ctx.db.select().from(schema.alertsSent).all().map(r => r.deliveryState)).toEqual(['muted', 'muted']);
+    ctx.db.update(schema.users).set({ alertsEnabled: true }).run();
+    ctx.setNow(ctx.now() + SWEEP_MS);
+    const next = capture();
+    await alertSweepHandler(next.sender, ctx)(timer(ctx.now()));
+    expect(ctx.db.select().from(schema.alertsSent).all().map(r => r.deliveryState)).toEqual(['delivered', 'delivered']);
+  });
+
   it.each([true, false])('bounds retries after DM setup fails (second attempt succeeds: %s)', async recovers => {
     const ctx = makeCtx({ nowMs: ESCAPE_AT - ESCAPE_WARN_MS });
     seedAtRiskPlayer(ctx);
     let opens = 0;
     let messages = 0;
-    const sender = clientSender({ users: { createDM: async () => {
+    const sender = clientSender({ rest: new EventEmitter(), users: { createDM: async () => {
       opens++;
       if (opens === 1 || !recovers) throw Object.assign(new Error('temporary channel lookup failure'), { status: 503 });
-      return { send: async () => { messages++; } };
+      return { id: 'synthetic-dm', client: { options: { allowedMentions: { parse: [] } } }, send: async () => { messages++; } };
     } } } as never);
     const run = () => alertSweepHandler(sender, ctx)(timer(ctx.now()));
     await run();

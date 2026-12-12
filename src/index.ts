@@ -46,7 +46,7 @@ const ctx: Ctx = {
   db, economy: new EconomyService(db), config, scheduler,
   now: () => Date.now(), rng: Math.random,
   sleep: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
-  notify: (userId, originGuildId, message) => deliverNotification(sender, ctx, userId, originGuildId, message),
+  notify: (userId, originGuildId, message, maySend) => deliverNotification(sender, ctx, userId, originGuildId, message, maySend),
 };
 const registry = new ModuleRegistry(ALL_MODULES, config.modules);
 // parse: [] — nothing in a message ever pings from parsed text. Several commands echo
@@ -73,7 +73,7 @@ setInterval(expireReminderHistory, 15 * 60_000);
 setInterval(() => { scheduler.tick(Date.now()).catch((e) => logger.error({ err: e }, 'scheduler tick failed')); }, 30_000);
 
 client.on(Events.InteractionCreate, (i) => {
-  routeInteraction(ctx, registry, i, dailyRouterHooks).catch((e) => logger.error({ err: e }, 'route failed'));
+  routeInteraction(ctx, registry, i, config.modules.daily ? dailyRouterHooks : undefined).catch((e) => logger.error({ err: e }, 'route failed'));
 });
 client.on('error', (e) => logger.error({ err: e }, 'discord client error'));
 client.once(Events.ClientReady, (c) => {

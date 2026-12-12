@@ -49,15 +49,11 @@ function prepareCareMessage(ctx: Ctx, userId: string) {
     const escapes = escapeAlertsFor(clockDinos, dinos, now)
       .filter((e) => !alreadySent(ctx, userId, 'escape', e.dinoId, e.tier, e.escapeAt, now));
 
-    const cap = incomeCapAlertFor(clockDinos, lots, user.lastCollectAt, now);
+    const cap = incomeCapAlertFor({ clockDinos, lots, user }, now);
     const income = cap && !alreadySent(ctx, userId, 'income_cap', 0, '', cap.capAt, now)
       ? cap : null;
 
-    // Known, accepted gap: this sits behind the `lots.length === 0` guard above, so a
-    // player with season points but no park at all is never nudged here, even though
-    // reaching an unlocked rung with zero lots is reachable in principle (60 shop
-    // purchases alone clears rung 1) and they can still see it on /season. Not worth
-    // restructuring the sweep to reach a player who never built a park.
+    // The sweep skips parks with zero lots. Their season rewards are visible on /season.
     const seasonEnd = seasonEndAlertFor(seasonView(ctx, userId), now);
     // firedForMs is the season's END instant, not `now` — so however many sweeps run
     // inside the window, exactly one DM goes out per season.
@@ -76,7 +72,7 @@ function prepareCareMessage(ctx: Ctx, userId: string) {
     if (season) keys.push({ kind: 'season_end', refId: 0, tier: '', firedForMs: season.endsAt });
     const reserved = reserveCareDm(ctx, userId, keys, now);
     if (!reserved) return null;
-    return { now, payload, reserved };
+    return { now, payload, reserved, parkInstance: user.parkInstance };
   }, { behavior: 'immediate' });
 }
 
@@ -113,8 +109,19 @@ export function alertSweepHandler(sender: Sender, ctx: Ctx) {
         const { now, payload, reserved } = message;
         // The SDK may retry the HTTP request. Reuse one Discord nonce throughout this attempt.
         const nonce = createHash('sha256').update(JSON.stringify([u.discordId, now, reserved])).digest('hex').slice(0, 24);
-        const outcome = await sendCareDm(sender, u.discordId, { ...payload, nonce, enforceNonce: true });
-        finishCareDm(ctx, u.discordId, reserved, now, outcome);
+        const currentPark = () => ctx.db.select({ instance: schema.users.parkInstance, enabled: schema.users.alertsEnabled })
+          .from(schema.users).where(eq(schema.users.discordId, u.discordId)).get();
+        let mutedBeforeSend = false;
+        const maySend = () => {
+          const park = currentPark();
+          if (park?.instance !== message.parkInstance) return false;
+          if (!park.enabled) mutedBeforeSend = true;
+          return park.enabled;
+        };
+        const outcome = await sendCareDm(sender, u.discordId, { ...payload, nonce, enforceNonce: true }, maySend);
+        if (currentPark()?.instance === message.parkInstance) {
+          finishCareDm(ctx, u.discordId, reserved, now, mutedBeforeSend ? 'muted' : outcome);
+        }
 
         // Throttle only AFTER the send is fully recorded, never before the first send and
         // never for a skipped user (the `continue`s above never reach this line). This

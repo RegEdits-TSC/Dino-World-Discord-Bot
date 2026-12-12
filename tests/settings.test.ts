@@ -22,12 +22,12 @@ describe('/settings channel', () => {
     await cmd.execute(ctx, first.asChatInput());
     expect(replyText(first.replies[0])).toContain('<#chanA>');
     expect(ctx.db.select().from(schema.guildSettings).all()).toEqual([
-      { guildId: 'g1', notifyChannelId: 'chanA', worldBroadcast: false },
+      { guildId: 'g1', notifyChannelId: 'chanA', worldBroadcast: false, worldNewsAttemptDay: null },
     ]);
     const second = fakeCommand({ name: 'settings', sub: 'channel', user: 'u1', guild: 'g1', options: { channel: 'chanB' } });
     await cmd.execute(ctx, second.asChatInput());
     expect(ctx.db.select().from(schema.guildSettings).all()).toEqual([
-      { guildId: 'g1', notifyChannelId: 'chanB', worldBroadcast: false },
+      { guildId: 'g1', notifyChannelId: 'chanB', worldBroadcast: false, worldNewsAttemptDay: null },
     ]);
   });
 });
@@ -48,7 +48,7 @@ describe('/settings world-news', () => {
     expect(replyText(on.replies[0])).toContain('bulletin');
     expect(replyText(on.replies[0])).toContain('no notification channel is set yet');
     expect(ctx.db.select().from(schema.guildSettings).all()).toEqual([
-      { guildId: 'g1', notifyChannelId: null, worldBroadcast: true },
+      { guildId: 'g1', notifyChannelId: null, worldBroadcast: true, worldNewsAttemptDay: null },
     ]);
   });
   it('toggling world-news does not clobber a previously-set notify channel', async () => {
@@ -59,12 +59,12 @@ describe('/settings world-news', () => {
     await cmd.execute(ctx, on.asChatInput());
     expect(replyText(on.replies[0])).toContain('will post in the notification channel');
     expect(ctx.db.select().from(schema.guildSettings).all()).toEqual([
-      { guildId: 'g1', notifyChannelId: 'chanA', worldBroadcast: true },
+      { guildId: 'g1', notifyChannelId: 'chanA', worldBroadcast: true, worldNewsAttemptDay: null },
     ]);
     const off = fakeCommand({ name: 'settings', sub: 'world-news', user: 'u1', guild: 'g1', options: { state: 'off' } });
     await cmd.execute(ctx, off.asChatInput());
     expect(ctx.db.select().from(schema.guildSettings).all()).toEqual([
-      { guildId: 'g1', notifyChannelId: 'chanA', worldBroadcast: false },
+      { guildId: 'g1', notifyChannelId: 'chanA', worldBroadcast: false, worldNewsAttemptDay: null },
     ]);
   });
 });
@@ -77,7 +77,7 @@ describe('Discord-delegated server settings', () => {
     const interaction = i.asChatInput();
     Object.defineProperty(interaction, 'memberPermissions', { value: new PermissionsBitField() });
     await routeInteraction(ctx, testRegistry, interaction);
-    expect(ctx.db.select().from(schema.guildSettings).all()).toEqual([{ guildId: 'a', notifyChannelId: null, worldBroadcast: true }]);
+    expect(ctx.db.select().from(schema.guildSettings).all()).toEqual([{ guildId: 'a', notifyChannelId: null, worldBroadcast: true, worldNewsAttemptDay: null }]);
   });
 
   it.each(['world-news', 'channel'])('refuses personal installation authority for %s', async sub => {
@@ -108,6 +108,6 @@ describe('Discord-delegated server settings', () => {
     expect(fetch).toHaveBeenCalledWith('new', { force: true });
     expect(i.deferOpts).toEqual([{ flags: MessageFlags.Ephemeral }]);
     expect(replyText(i.replies[0])).toContain('previous setting was kept');
-    expect(ctx.db.select().from(schema.guildSettings).all()).toEqual([{ guildId: 'a', notifyChannelId: 'old', worldBroadcast: true }]);
+    expect(ctx.db.select().from(schema.guildSettings).all()).toEqual([{ guildId: 'a', notifyChannelId: 'old', worldBroadcast: true, worldNewsAttemptDay: null }]);
   });
 });

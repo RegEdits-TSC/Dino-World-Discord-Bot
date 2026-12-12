@@ -52,9 +52,10 @@ function seedDigger(c: ReturnType<typeof makeCtx>, id = 'u1'): void {
  *  returned — the same idiom tests/alert-buttons.test.ts already uses. 15 minutes never
  *  crosses a UTC midnight from the day starts these tests use, so the world event cannot
  *  move underneath a fixture. */
-function digAndReturn(c: ReturnType<typeof makeCtx>, id = 'u1'): void {
-  startExpedition(c, id, 'coastal_dig', null);
-  c.setNow(c.now() + 15 * 60_000);
+function digAndReturn(c: ReturnType<typeof makeCtx>, id = 'u1') {
+  const dig = startExpedition(c, id, 'coastal_dig', null);
+  c.setNow(dig.returnsAt);
+  return dig;
 }
 
 describe('Dig again — the button', () => {
@@ -74,8 +75,8 @@ describe('Dig again — the button', () => {
   it("the exp:claim button's own update mints it too, so both claim surfaces agree", async () => {
     const ctx = makeCtx();
     seedDigger(ctx);
-    digAndReturn(ctx);
-    const b = fakeButton({ customId: 'exp:claim:u1', user: 'u1' });
+    const dig = digAndReturn(ctx);
+    const b = fakeButton({ customId: `exp:claim:u1:${dig.id}`, user: 'u1' });
     await routeInteraction(ctx, testRegistry, b.asInteraction());
     expect(mintedIds(b.replies[0])).toContain('exp:again:u1:coastal_dig');
     expect(labelOf(b.replies[0], 'exp:again:u1:coastal_dig')).toBe('🧭 Dig again');
@@ -131,10 +132,10 @@ describe('the exp:claim update carries both follow-through controls', () => {
     // the gate suppress the very button this case is here to see.
     const ctx = ctxWithModules({}, 9 * DAY);
     seedDigger(ctx);
-    digAndReturn(ctx);
+    const dig = digAndReturn(ctx);
     const claimedAt = ctx.now();
 
-    const b = fakeButton({ customId: 'exp:claim:u1', user: 'u1' });
+    const b = fakeButton({ customId: `exp:claim:u1:${dig.id}`, user: 'u1' });
     await routeInteraction(ctx, testRegistry, b.asInteraction());
     const egg = eggsOf(ctx, 'u1')[0]!;
     expect(mintedIds(b.replies[0])).toContain('exp:again:u1:coastal_dig');
@@ -154,8 +155,8 @@ describe('the exp:claim update carries both follow-through controls', () => {
   it('mints no Incubate row when the hatchery module is disabled', async () => {
     const ctx = ctxWithModules({ hatchery: false }, 9 * DAY);
     seedDigger(ctx);
-    digAndReturn(ctx);
-    const b = fakeButton({ customId: 'exp:claim:u1', user: 'u1' });
+    const dig = digAndReturn(ctx);
+    const b = fakeButton({ customId: `exp:claim:u1:${dig.id}`, user: 'u1' });
     await routeInteraction(ctx, testRegistry, b.asInteraction());
     const egg = eggsOf(ctx, 'u1')[0]!;
     expect(mintedIds(b.replies[0])).not.toContain(`hatch:inc:u1:${egg.id}`);
@@ -195,8 +196,8 @@ describe('Dig again — the confirm card', () => {
     expect(open.deferOpts).toHaveLength(0);
     expect(open.replies).toHaveLength(1);
     expect((open.replies[0] as { flags?: number }).flags).toBe(MessageFlags.Ephemeral);
-    expect(mintedIds(open.replies[0])).toContain('exp:againyes:u1:coastal_dig:200');
-    expect(labelOf(open.replies[0], 'exp:againyes:u1:coastal_dig:200')).toBe('Dig — 200 cash');
+    expect(mintedIds(open.replies[0])).toContain('exp:send:u1:coastal_dig:200:1,0');
+    expect(labelOf(open.replies[0], 'exp:send:u1:coastal_dig:200:1,0')).toBe('Dig — 200 cash');
     // Nothing is spent by OPENING the card — read before the click, compared after it.
     expect(cashOf(ctx, 'u1')).toBe(before);
     expect(activeExpedition(ctx, 'u1')).toBeUndefined();
@@ -207,13 +208,13 @@ describe('Dig again — the confirm card', () => {
     seedDigger(ctx);
     const b = fakeButton({ customId: 'exp:again:u1:coastal_dig', user: 'u1' });
     await routeInteraction(ctx, testRegistry, b.asInteraction());
-    expect(mintedIds(b.replies[0])).toContain('exp:againyes:u1:coastal_dig:400');
-    expect(labelOf(b.replies[0], 'exp:againyes:u1:coastal_dig:400')).toBe('Dig — 400 cash');
+    expect(mintedIds(b.replies[0])).toContain('exp:send:u1:coastal_dig:400:1,0');
+    expect(labelOf(b.replies[0], 'exp:send:u1:coastal_dig:400:1,0')).toBe('Dig — 400 cash');
     // The LAST rendered line, whole — never a substring around the number. The line above it
     // is the world-event header, whose emoji resolves through EMOJI_FALLBACK and is not what
     // this case is about.
     const lines = replyText(b.replies[0]).split('\n');
-    expect(lines[lines.length - 1]).toBe('Send a crew back to **Coastal Dig** for **400** cash?');
+    expect(lines[lines.length - 1]).toBe('Send a crew to **Coastal Dig** for **400** cash?');
   });
 
   it('a bystander gets nothing back but a refusal', async () => {
@@ -231,7 +232,7 @@ describe('Dig again — the confirm card', () => {
     // EXPEDITION_SITES is a PLAIN object literal (src/data/sites.ts), so
     // EXPEDITION_SITES['constructor'] reads back truthy off Object.prototype and its .cost is
     // undefined. A truthiness guard would quote "undefined for NaN cash" and mint
-    // exp:againyes:u1:constructor:NaN.
+    // exp:send:u1:constructor:NaN.
     const ctx = makeCtx({ nowMs: 9 * DAY });
     seedDigger(ctx);
     for (const forged of ['exp:again:u1:constructor', 'exp:again:u1:__proto__', 'exp:again:u1']) {
@@ -254,6 +255,21 @@ describe('Dig again — the confirm click', () => {
   const digRows = (c: ReturnType<typeof makeCtx>) =>
     c.db.select().from(schema.txLog).all().filter((r) => r.reason === 'expedition:coastal_dig');
 
+  it('honors the displayed fee if the event changes while the purchase waits for its transaction', async () => {
+    const ctx = makeCtx({ nowMs: 9 * DAY });
+    seedDigger(ctx);
+    const confirmId = await openCard(ctx);
+    const before = cashOf(ctx, 'u1');
+    const beforeRows = digRows(ctx).length;
+    ctx.now = () => (ctx.db.$client.inTransaction ? 10 : 9) * DAY;
+    const click = fakeButton({ customId: confirmId, user: 'u1' });
+    await routeInteraction(ctx, testRegistry, click.asInteraction());
+    expect(replyText(click.replies[0])).toContain('costs 400 cash now, not 200');
+    expect(cashOf(ctx, 'u1')).toBe(before);
+    expect(digRows(ctx)).toHaveLength(beforeRows);
+    expect(activeExpedition(ctx, 'u1')).toBeUndefined();
+  });
+
   it('REFUSES the confirm when one UTC rollover has moved the fee under it', async () => {
     // Minted on day 9 (Heat Wave, fee x1 -> 200). Clicked on day 10 (Amber Storm, fee x2 ->
     // 400). The clock crossing one midnight is what moves the price — nothing here writes a
@@ -261,7 +277,7 @@ describe('Dig again — the confirm click', () => {
     const ctx = makeCtx({ nowMs: 9 * DAY });
     seedDigger(ctx);
     const confirmId = await openCard(ctx);
-    expect(confirmId).toBe('exp:againyes:u1:coastal_dig:200');
+    expect(confirmId).toBe('exp:send:u1:coastal_dig:200:1,0');
 
     ctx.setNow(10 * DAY);
     const before = cashOf(ctx, 'u1');
@@ -270,10 +286,34 @@ describe('Dig again — the confirm click', () => {
     await routeInteraction(ctx, testRegistry, click.asInteraction());
 
     expect(replyText(click.replies[0])).toBe(
-      'Coastal Dig costs 400 cash now, not 200 — open the Dig again card for the current price.');
+      'Coastal Dig costs 400 cash now, not 200 — reopen the expedition preview for the current price.');
     expect((click.replies[0] as { flags?: number }).flags).toBe(MessageFlags.Ephemeral);
     expect(cashOf(ctx, 'u1')).toBe(before);
     expect(digRows(ctx)).toHaveLength(beforeRows);
+    expect(activeExpedition(ctx, 'u1')).toBeUndefined();
+  });
+
+  it('refreshes the preview when rewards change at the same fee', async () => {
+    const ctx = makeCtx({ nowMs: 14 * DAY });
+    seedDigger(ctx);
+    const confirm = await openCard(ctx);
+    ctx.setNow(15 * DAY);
+    const before = cashOf(ctx, 'u1');
+    const click = fakeButton({ customId: confirm, user: 'u1' });
+    await routeInteraction(ctx, testRegistry, click.asInteraction());
+    expect(replyText(click.replies[0])).toContain('cash bonus or egg odds changed');
+    expect(cashOf(ctx, 'u1')).toBe(before);
+    expect(activeExpedition(ctx, 'u1')).toBeUndefined();
+  });
+
+  it('requires a fresh quote for old confirmation buttons', async () => {
+    const ctx = makeCtx();
+    seedDigger(ctx);
+    for (const action of ['firstyes', 'againyes']) {
+      const click = fakeButton({ customId: `exp:${action}:u1:coastal_dig:200`, user: 'u1' });
+      await routeInteraction(ctx, testRegistry, click.asInteraction());
+      expect(replyText(click.replies[0])).toContain('preview expired');
+    }
     expect(activeExpedition(ctx, 'u1')).toBeUndefined();
   });
 
@@ -335,7 +375,7 @@ describe('Dig again — the confirm click', () => {
   it('a non-integer price segment is acknowledged and dropped', async () => {
     const ctx = makeCtx({ nowMs: 9 * DAY });
     seedDigger(ctx);
-    for (const forged of ['exp:againyes:u1:coastal_dig:abc', 'exp:againyes:u1:coastal_dig']) {
+    for (const forged of ['exp:send:u1:coastal_dig:abc', 'exp:send:u1:coastal_dig']) {
       const b = fakeButton({ customId: forged, user: 'u1' });
       await routeInteraction(ctx, testRegistry, b.asInteraction());
       expect(b.replies, forged).toHaveLength(0);

@@ -10,7 +10,7 @@ import { EXPEDITION_SITES } from '../data/sites.js';
 import { assetImage, attach } from './images.js';
 
 // What a passive notification can carry. A bare string stays legal, so
-// Ctx.notify's `message: string` and every one of its call sites are unaffected.
+// existing text-only callers use the same delivery path as richer messages.
 export type NotifyPayload = string | {
   content?: string;
   nonce?: string;
@@ -54,7 +54,8 @@ function withoutArtwork(payload: NotifyPayload): NotifyPayload {
   const text = [payload.content, ...(payload.embeds ?? []).flatMap(({ data }) => [
     data.title, data.description, ...(data.fields ?? []).map(field => field.name + '\n' + field.value), data.footer?.text,
   ])];
-  return { content: text.filter(Boolean).join('\n').slice(0, 2000), components: payload.components, allowedMentions: { parse: [] } };
+  return { content: text.filter(Boolean).join('\n').slice(0, 2000), components: payload.components,
+    nonce: payload.nonce, enforceNonce: payload.enforceNonce, allowedMentions: { parse: [] } };
 }
 
 // SDK errors can carry the private message body and uploaded files.
@@ -115,9 +116,10 @@ class DmRejected extends Error {}
 export type CareDeliveryOutcome = 'delivered' | 'blocked' | 'retryable' | 'uncertain';
 
 /** Care alerts are private. Once a message may have reached Discord, a timeout is ambiguous. */
-export async function sendCareDm(sender: Sender, userId: string, payload: NotifyPayload): Promise<CareDeliveryOutcome> {
+export async function sendCareDm(sender: Sender, userId: string, payload: NotifyPayload, maySend?: () => boolean): Promise<CareDeliveryOutcome> {
   try {
-    await sender.dmSend(userId, payload);
+    if (maySend) await sender.dmSend(userId, payload, maySend);
+    else await sender.dmSend(userId, payload);
     return 'delivered';
   } catch (error) {
     return dmFailureOutcome(error);
@@ -189,7 +191,7 @@ export function clientSender(client: Client): Sender {
         await ch.send(payload);
         return;
       }
-      const nonce = SnowflakeUtil.generate().toString();
+      const nonce = (typeof payload === 'string' ? undefined : payload.nonce) ?? SnowflakeUtil.generate().toString();
       let message;
       try {
         message = MessagePayload.create(ch, {
@@ -207,7 +209,7 @@ export function clientSender(client: Client): Sender {
       try { channel = await client.users.createDM(userId); }
       catch (cause) { throw new DmSetupError('Could not open the DM channel', { cause }); }
       if (maySendActivity) {
-        const nonce = SnowflakeUtil.generate().toString();
+        const nonce = (typeof payload === 'string' ? undefined : payload.nonce) ?? SnowflakeUtil.generate().toString();
         const message = MessagePayload.create(channel, {
           ...(typeof payload === 'string' ? { content: payload } : payload), nonce, enforceNonce: true,
         });
@@ -300,7 +302,7 @@ export function expeditionReturnHandler(sender: Sender, ctx: Ctx) {
       // /expedition's own screens use, so the notification and the command agree on the face.
       attach(embed, payload, 'image', assetImage('sites', `${exp.siteId}-banner`, t.userId));
       payload.components = [new ActionRowBuilder<ButtonBuilder>().addComponents(
-        new ButtonBuilder().setCustomId(`exp:claim:${t.userId}`)
+        new ButtonBuilder().setCustomId(`exp:claim:${t.userId}:${exp.id}`)
           .setLabel('🧭 Claim').setStyle(ButtonStyle.Primary))];
       return routeNotification(sender, ctx, t.userId, t.originGuildId, payload,
         () => inReminderWindow(currentReadyAt(), ctx.now(), readyAt));
