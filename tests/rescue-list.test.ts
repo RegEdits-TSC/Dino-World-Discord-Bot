@@ -27,7 +27,7 @@ function setup(count: number) {
   return { ctx, wallet, open, pick, click };
 }
 function control(view: unknown, action: string): string {
-  const id = JSON.stringify(view).match(new RegExp('rescuelist:[a-z0-9-]+:[0-9]+:' + action + '"'))?.[0];
+  const id = JSON.stringify(view).match(new RegExp('rescuelist:[a-z0-9-]+:[a-z0-9-]+:' + action + '"'))?.[0];
   if (!id) throw new Error('No ' + action + ' control: ' + JSON.stringify(view));
   return id.slice(0, -1);
 }
@@ -109,8 +109,13 @@ describe('private rescue list', () => {
       throw new Error('lost acknowledgement');
     });
     await routeInteraction(ctx, testRegistry, i);
+    // A second edit from the still-valid previous page publishes a different selection.
+    const newer = await pick(chosen, ['2', '3']);
     expect(await click(press.replies[0], 'confirm')).toMatchObject({ content: expect.stringContaining('reopen /rescue') });
     expect(wallet()).toBe(500);
+    expect(escapedRoster(ctx, 'u')).toHaveLength(21);
+    await click(newer, 'confirm');
+    expect(wallet()).toBe(20);
   });
 
   it('reports cancellation privately if the original message cannot be updated', async () => {

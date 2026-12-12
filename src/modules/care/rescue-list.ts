@@ -9,7 +9,7 @@ import { CareError, escapedRoster, rescueSelected, type RescueItem } from './ser
 const PAGE_SIZE = 20;
 const LIFETIME = 10 * 60_000;
 interface RescueList {
-  token: string; park: string; page: number; revision: number; items: RescueItem[]; selected: Set<number>;
+  token: string; park: string; page: number; revision: string; items: RescueItem[]; selected: Set<number>;
   editing?: boolean; expiresAt: number; timer: ReturnType<typeof setTimeout>;
 }
 const lists = new Map<string, RescueList>();
@@ -55,7 +55,7 @@ export async function openRescueList(ctx: Ctx, i: ChatInputCommandInteraction) {
   const token = randomUUID();
   const timer = setTimeout(() => { if (lists.get(owner)?.token === token) forgetRescueList(owner); }, LIFETIME);
   timer.unref();
-  const list = { token, park, items, selected: new Set<number>(), page: 0, revision: 0, expiresAt: Date.now() + LIFETIME, timer };
+  const list = { token, park, items, selected: new Set<number>(), page: 0, revision: randomUUID(), expiresAt: Date.now() + LIFETIME, timer };
   lists.set(owner, list);
   await i.reply({ ...render(list), flags: MessageFlags.Ephemeral });
 }
@@ -68,11 +68,12 @@ export async function handleRescueList(ctx: Ctx, i: ButtonInteraction | StringSe
     await i.reply({ content: 'This rescue list expired. Open /rescue again.', flags: MessageFlags.Ephemeral });
     return;
   }
-  if (list.editing || String(list.revision) !== revision) {
+  if (list.editing || list.revision !== revision) {
     await i.reply({ content: 'The selection changed. Use the latest list or reopen /rescue.', flags: MessageFlags.Ephemeral });
     return;
   }
-  const next = { ...list, selected: new Set(list.selected), revision: list.revision + 1 };
+  // Discord may display an edit and still report a transport failure. Never reuse that view's quote ID.
+  const next = { ...list, selected: new Set(list.selected), revision: randomUUID() };
   if (action === 'pick' && i.isStringSelectMenu()) {
     const page = pageItems(list);
     const values = new Set(i.values);
@@ -103,7 +104,7 @@ export async function handleRescueList(ctx: Ctx, i: ButtonInteraction | StringSe
   } else if (action === 'confirm' && list.selected.size && i.isButton()) {
     await i.deferUpdate();
     // Another click, a new list, or a park reset may complete during Discord's acknowledgement.
-    if (lists.get(owner) !== list || list.editing || String(list.revision) !== revision
+    if (lists.get(owner) !== list || list.editing || list.revision !== revision
         || Date.now() >= list.expiresAt || parkControlKey(ctx, owner) !== list.park) {
       await i.followUp({ content: 'The rescue list changed. Open /rescue again.', flags: MessageFlags.Ephemeral });
       return;
