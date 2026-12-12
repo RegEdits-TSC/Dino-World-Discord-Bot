@@ -96,7 +96,7 @@ export function feedDino(ctx: Ctx, userId: string, dinoId: number, foodId?: stri
     }
     const wasHungry = currentHunger(dino, now) < 100;
     ctx.economy.apply(userId, { foods: { [food.id]: -cost } }, `feed:${species.id}`, ctx.now());
-    ctx.db.update(schema.dinos).set({ hunger: food.fillTo, lastFedAt: now, storedHungerAgeMs: 0, hungerHistory: [] })
+    ctx.db.update(schema.dinos).set({ hunger: food.fillTo, lastFedAt: now, storedHungerAgeMs: 0, hungerHistory: [], habitatClock: null })
       .where(eq(schema.dinos.id, dinoId)).run();
     if (wasHungry) track(ctx, userId, 'dinos_fed', 1);   // re-feeding a full dino is not care
     recomputeRating(ctx, userId);
@@ -123,7 +123,7 @@ export function feedAll(ctx: Ctx, userId: string):
       const food = pickFood(ctx, userId, c.species.diet, cost);
       if (!food) { skipped.push({ id: c.id, name: c.name, diet: c.species.diet, cost }); continue; }
       ctx.economy.apply(userId, { foods: { [food.id]: -cost } }, `feed:${c.species.id}`, ctx.now());
-      ctx.db.update(schema.dinos).set({ hunger: food.fillTo, lastFedAt: now, storedHungerAgeMs: 0, hungerHistory: [] })
+      ctx.db.update(schema.dinos).set({ hunger: food.fillTo, lastFedAt: now, storedHungerAgeMs: 0, hungerHistory: [], habitatClock: null })
         .where(eq(schema.dinos.id, c.id)).run();
       track(ctx, userId, 'dinos_fed', 1);
       fed.push(c.id);
@@ -183,7 +183,7 @@ export function rescueDino(ctx: Ctx, userId: string, dinoId: number): { fee: num
     const fee = RECAPTURE_FEE_HOURS * RARITY[species.rarity].incomePerHr;
     const newHunger = Math.min(100, Math.round(50 / fit));   // comfort re-evaluates to ~0.5 (spec §3.4)
     ctx.economy.apply(userId, { cash: -fee }, `rescue:${species.id}`, ctx.now());
-    ctx.db.update(schema.dinos).set({ hunger: newHunger, lastFedAt: now, storedHungerAgeMs: 0, hungerHistory: [], escapedAt: null })
+    ctx.db.update(schema.dinos).set({ hunger: newHunger, lastFedAt: now, storedHungerAgeMs: 0, hungerHistory: [], habitatClock: null, escapedAt: null })
       .where(eq(schema.dinos.id, dinoId)).run();
     track(ctx, userId, 'dinos_rescued', 1);
     recomputeRating(ctx, userId);

@@ -82,7 +82,7 @@ describe('stored dinosaur clocks', () => {
     expect(currentHunger(row(), ctx.now() + H)).toBeCloseTo(hunger - 100 / 48);
   });
 
-  it('keeps one hour of grace and the care warning after a stored Hardy splice', () => {
+  it.each([false, true])('keeps one hour of grace through a stored splice (off-diet destination: %s)', offDiet => {
     const { ctx, id, lot, row } = setup(100);
     ctx.setNow(39 * H);
     const d = listDinos(ctx, 'u')[0];
@@ -92,7 +92,9 @@ describe('stored dinosaur clocks', () => {
     ctx.economy.apply('u', { shards: 100 }, 'seed', ctx.now());
     expect(spliceDino({ ...ctx, rng: () => roll }, 'u', id, 0).after).toEqual(['hardy']);
     ctx.setNow(30 * DAY_MS);
-    assignDino(ctx, 'u', id, lot.id);
+    const target = offDiet ? ctx.db.insert(schema.lots).values({ userId: 'u', type: 'paddock',
+      kind: 'carnivore_paddock', name: 'Other' }).returning().get() : lot;
+    assignDino(ctx, 'u', id, target.id, { allowMismatch: offDiet });
     expect(currentHunger(row(), ctx.now())).toBe(18.75);
     expect(dinoLabel(row(), getSpecies('triceratops'), ctx.now())).toContain('VERY HUNGRY');
     expect(listDinos(ctx, 'u')[0].escapeAt! - ctx.now()).toBeCloseTo(H);
@@ -104,6 +106,15 @@ describe('stored dinosaur clocks', () => {
     expect(listDinos(ctx, 'u')[0].escapeAt! - ctx.now()).toBeCloseTo(H / 2);
     feedDino(ctx, 'u', id);
     expect(row().hungerHistory).toEqual([]);
+  });
+
+  it('keeps depleted legacy hunger but starts the full grace period on first placement', () => {
+    const { ctx, id, row, lot } = setup(100);
+    ctx.db.update(schema.dinos).set({ lotId: null, storedHungerAgeMs: 7 * DAY_MS }).run();
+    ctx.setNow(9 * DAY_MS);
+    assignDino(ctx, 'u', id, lot.id);
+    expect(currentHunger(row(), ctx.now())).toBe(0);
+    expect(listDinos(ctx, 'u')[0].escapeAt! - ctx.now()).toBe(8 * H);
   });
 
   it('preserves an escape that fell due before unassignment', () => {
