@@ -117,6 +117,22 @@ describe('full-park facility replacement', () => {
     expect(content).toContain('2× Retired (`old_fern`), 1× Retired (`red_fern`)');
   });
 
+  it.each([
+    ['wrong list shape', 'null'],
+    ['mixed types', '[null,"null"]'],
+    ['unreadable retired name', '["retired:name"]'],
+    ['excessive loss list', JSON.stringify(Array.from({ length: 120 }, (_, i) => 'retired_' + i))],
+  ])('declines a replacement with %s before issuing a payment button', async (_label, json) => {
+    ctx.db.$client.prepare('UPDATE lots SET decor = ? WHERE id = ?').run(json, 10);
+    const picker = fakeSelect({ customId: 'replace:owner:gene_lab', user: uid, values: ['10'], options: ['10'] });
+    await routeInteraction(ctx, testRegistry, picker.asInteraction());
+    expect(picker.replyKinds).toEqual(['reply']);
+    expect(picker.replies[0]).toMatchObject({ flags: MessageFlags.Ephemeral, content: expect.stringContaining('ask the bot owner') });
+    expect(picker.replies[0]).not.toHaveProperty('components');
+    expect(cash()).toBe(50_000);
+    expect(lots()).toHaveLength(10);
+  });
+
   it('looks up every linked resident using the lot index', () => {
     const plan = ctx.db.$client.prepare('EXPLAIN QUERY PLAN SELECT DISTINCT lot_id FROM dinos WHERE lot_id IN (?, ?)').all(1, 10);
     expect(plan).toEqual(expect.arrayContaining([expect.objectContaining({ detail: expect.stringMatching(/SEARCH dinos USING COVERING INDEX dinos_lot\b/) })]));
