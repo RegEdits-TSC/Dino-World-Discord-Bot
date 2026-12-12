@@ -47,6 +47,7 @@ export async function routeInteraction(
   // guards, not an assumption that this branch already covers it.
   if (!isCommand && !isButton && !isSelect) return;
   let operation = 'interaction';
+  ctx = { ...ctx, interactionCreatedAt: interaction.createdTimestamp };
   const accountAction = isCommand ? interaction.commandName === 'account' : interaction.customId.startsWith('account:');
   const isClockTool = (isCommand && interaction.commandName === 'admin' && interaction.options.getSubcommand(false) === 'fast-forward')
     || (isButton && interaction.customId.startsWith('admin:time:'));

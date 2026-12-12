@@ -134,6 +134,7 @@ describe('dailyRouterHooks', () => {
     expect(ctx.db.select().from(schema.dailyQuests).all()).toHaveLength(0);
     expect(ctx.db.select().from(schema.seasonProgress).all()).toHaveLength(0);
 
+    await routeInteraction(ctx, testRegistry, fakeCommand({ name: 'hub', user: 'new' }).asInteraction(), dailyRouterHooks);
     for (const [user, points] of [['new', 1], ['new', 1], ['other', 1]] as const) {
       const cmd = fakeCommand({ name: 'shop', sub: 'food', user, options: { item: 'ferns', units: 2 } });
       await routeInteraction(ctx, testRegistry, cmd.asInteraction(), dailyRouterHooks);
