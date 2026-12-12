@@ -1,0 +1,67 @@
+import { afterEach, beforeEach, expect, it } from 'vitest';
+import { makeCtx } from './harness.js';
+import { getOrCreateUser } from '../src/modules/park/service.js';
+import { buyEgg, buyFood, eggPriceAt } from '../src/modules/shop/service.js';
+import { seasonPoints } from '../src/modules/daily/season.js';
+import { readStat } from '../src/core/stats.js';
+
+const DAY = 86_400_000;
+let ctx: ReturnType<typeof makeCtx>;
+beforeEach(() => {
+  ctx = makeCtx({ nowMs: DAY - 1 });
+  ctx.config.modules.daily = true;
+  for (const id of ['bulk', 'split']) {
+    getOrCreateUser(ctx, id, id);
+    ctx.economy.apply(id, { cash: 1000 }, 'fixture', ctx.now());
+  }
+});
+afterEach(() => ctx.db.$client.close());
+
+it('awards the same shopping point for ten ferns bought together or separately', () => {
+  buyFood(ctx, 'bulk', 'ferns', 10);
+  for (let i = 0; i < 10; i++) buyFood(ctx, 'split', 'ferns', 1);
+  expect(['bulk', 'split'].map(id => seasonPoints(ctx, id))).toEqual([1, 1]);
+  expect(['bulk', 'split'].map(id => readStat(ctx, id, 'shop_purchases'))).toEqual([1, 10]);
+});
+
+it('shares credit across food and eggs, skips receipt retries and opens at UTC midnight', () => {
+  const card = { messageId: 'egg-card', price: eggPriceAt('common', ctx.now()) };
+  buyEgg(ctx, 'bulk', 'common', card);
+  buyFood(ctx, 'bulk', 'ferns', 1);
+  buyFood(ctx, 'split', 'ferns', 1);
+  buyEgg(ctx, 'split', 'common');
+  expect(['bulk', 'split'].map(id => seasonPoints(ctx, id))).toEqual([1, 1]);
+  ctx.setNow(DAY);
+  expect(() => buyEgg(ctx, 'bulk', 'common', card)).toThrow(/already used/);
+  expect(seasonPoints(ctx, 'bulk')).toBe(1);
+  buyFood(ctx, 'bulk', 'ferns', 1);
+  expect(seasonPoints(ctx, 'bulk')).toBe(2);
+  ctx.setNow(30 * DAY);
+  buyFood(ctx, 'bulk', 'ferns', 1);
+  expect(seasonPoints(ctx, 'bulk')).toBe(1);
+});
+
+it('credits the first successful order once daily progression is enabled', () => {
+  ctx.config.modules.daily = false;
+  buyFood(ctx, 'bulk', 'ferns', 1);
+  expect(readStat(ctx, 'bulk', 'shop_season_credits')).toBe(0);
+  ctx.config.modules.daily = true;
+  expect(() => buyFood(ctx, 'bulk', 'ferns', 10000)).toThrow();
+  buyFood(ctx, 'bulk', 'ferns', 1);
+  expect(seasonPoints(ctx, 'bulk')).toBe(1);
+  expect(readStat(ctx, 'bulk', 'shop_purchases')).toBe(2);
+});
+
+it('rolls back the order, daily marker and counters if recording the point fails', () => {
+  const db = ctx.db.$client;
+  const wallet = () => db.prepare("SELECT cash,last_shop_credit_day FROM users WHERE discord_id='bulk'").get();
+  const before = wallet();
+  db.exec(`CREATE TRIGGER fail_credit BEFORE INSERT ON user_stats WHEN NEW.stat='shop_season_credits'
+    BEGIN SELECT RAISE(ABORT,'synthetic credit failure'); END`);
+  expect(() => buyFood(ctx, 'bulk', 'ferns', 1)).toThrow();
+  expect(wallet()).toEqual(before);
+  expect(readStat(ctx, 'bulk', 'shop_purchases')).toBe(0);
+  db.exec('DROP TRIGGER fail_credit');
+  buyFood(ctx, 'bulk', 'ferns', 1);
+  expect(seasonPoints(ctx, 'bulk')).toBe(1);
+});

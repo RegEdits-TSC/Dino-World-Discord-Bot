@@ -19,6 +19,30 @@ function execFile(db: InstanceType<typeof Database>, file: string): void {
   }
 }
 
+it('0035 preserves earned shopping points, claims and badges and counts only current-park paid orders today', () => {
+  const db = new Database(':memory:');
+  try {
+    for (const file of sqlFiles.filter(f => f < '0035')) execFile(db, file);
+    db.function('unixepoch', () => 86401n);
+    db.exec(`INSERT INTO users(discord_id,last_collect_at_ms,created_at_ms) VALUES ('u',0,0),('reset',0,0),('prior',0,0),('mythic',0,0);
+      INSERT INTO user_stats(user_id,stat,value) VALUES ('u','shop_purchases',12);
+      INSERT INTO season_progress(user_id,season_index,baselines,badge_at_ms,created_at_ms)
+        VALUES ('u',0,'{"shop_purchases":5,"trades_completed":1}',42,0),('reset',0,'{}',NULL,0);
+      INSERT INTO season_claims(user_id,season_index,rung,claimed_at_ms) VALUES ('u',0,0,41);
+      INSERT INTO tx_log(user_id,reason,created_at_ms,cash_delta,shards_delta) VALUES
+        ('u','shop-egg:common',86400000,-50,0),('reset','shop-food:ferns:1',86400000,-10,0),
+        ('reset','admin:reset',86400000,0,0),('prior','shop-food:ferns:1',86399999,-10,0),
+        ('prior','shop-egg:common',86400000,0,0),('mythic','mythic:indoraptor',86400000,0,-500);`);
+    execFile(db, '0035_daily_shop_season_credit.sql');
+    expect(db.prepare("SELECT value FROM user_stats WHERE stat='shop_season_credits'").pluck().get()).toBe(12);
+    expect(db.prepare("SELECT baselines,badge_at_ms FROM season_progress WHERE user_id='u'").raw().get())
+      .toEqual(['{"shop_purchases":5,"trades_completed":1,"shop_season_credits":5}',42]);
+    expect(db.prepare("SELECT claimed_at_ms FROM season_claims").pluck().get()).toBe(41);
+    expect(db.prepare("SELECT discord_id,last_shop_credit_day FROM users ORDER BY discord_id").raw().all())
+      .toEqual([['mythic',1],['prior',null],['reset',null],['u',1]]);
+  } finally { db.close(); }
+});
+
 it('0032 freezes existing storage at cutover and leaves housed clocks intact', () => {
   const db = new Database(':memory:');
   try {
