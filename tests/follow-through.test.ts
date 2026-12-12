@@ -1,3 +1,4 @@
+import { parkControlKey } from '../src/modules/park/control-key.js';
 import { describe, it, expect } from 'vitest';
 import { ActionRow, ComponentType } from 'discord.js';
 import type { APIActionRowComponent, APIComponentInMessageActionRow, MessageActionRowComponent } from 'discord.js';
@@ -9,7 +10,7 @@ import {
 import { routeInteraction } from '../src/core/router.js';
 import { schema } from '../src/core/db/index.js';
 import { getOrCreateUser, buildLot } from '../src/modules/park/service.js';
-import { startExpedition, activeExpedition, expeditionFeeFor } from '../src/modules/expeditions/service.js';
+import { startExpedition, activeExpedition, expeditionFeeFor, rewardQuote } from '../src/modules/expeditions/service.js';
 import { feedCostFor } from '../src/modules/care/service.js';
 import { dailyEggOffers, eggPriceAt } from '../src/modules/shop/service.js';
 import { mythicSpeciesChoices } from '../src/modules/shop/shards.js';
@@ -247,6 +248,8 @@ function onlyDino(ctx: TestCtx) {
  * Triceratops is a common herbivore.
  */
 function hatchReadyEgg(ctx: TestCtx) {
+  // This graph covers established parks with hand-picked available paddocks.
+  ctx.db.update(schema.users).set({ starterPaddock: null }).where(eq(schema.users.discordId, OWNER)).run();
   return ctx.db.insert(schema.eggs).values({
     userId: OWNER, rarity: 'common', speciesId: 'triceratops', source: 'shop',
     obtainedAt: DAY0 - 1, incubationStartedAt: DAY0 - 1, hatchesAt: DAY0 - 1,
@@ -356,7 +359,7 @@ const GRAPH: GraphRow[] = [
       seedOwner(ctx);
       const exp = startExpedition(ctx, OWNER, 'coastal_dig', null);
       ctx.setNow(exp.returnsAt);
-      const b = await clickSurface(ctx, `exp:claim:${OWNER}`, 'the exp:claim button');
+      const b = await clickSurface(ctx, `exp:claim:${OWNER}:${exp.id}`, 'the exp:claim button');
       const egg = onlyEgg(ctx);
       return {
         payload: b.replies[0],
@@ -595,7 +598,7 @@ const GRAPH: GraphRow[] = [
     },
   },
   {
-    surface: 'the park:buildyes confirm',
+    surface: 'the park:construct confirm',
     async run(ctx) {
       seedOwner(ctx);
       ctx.db.insert(schema.dinos).values({
@@ -606,8 +609,8 @@ const GRAPH: GraphRow[] = [
       // toward, and it reaches buildLot through this confirm rather than through /build.
       // The trailing :0 is the lot-count anchor the handler re-reads before it builds; the
       // player owns no lots, so the id is not stale.
-      const b = await clickSurface(ctx, `park:buildyes:${OWNER}:herbivore_paddock:0`,
-        'the park:buildyes confirm');
+      const b = await clickSurface(ctx, `park:construct:${OWNER}:herbivore_paddock:0:2000:${parkControlKey(ctx, OWNER)}`,
+        'the park:construct confirm');
       const lots = ctx.db.select().from(schema.lots).where(eq(schema.lots.userId, OWNER)).all();
       expect(lots, 'the confirm did not build exactly one lot').toHaveLength(1);
       const lot = lots[0]!;
@@ -671,6 +674,7 @@ const GRAPH: GraphRow[] = [
       // would bake in both seedOwner's grant AND users.cash's schema default, and a change to
       // either would fail this line while blaming the Dig again handler.
       const cashAtOpen = cashOf(ctx);
+      const quote = rewardQuote(eventMods(ctx.now()));
       const b = await clickSurface(ctx, `exp:again:${OWNER}:coastal_dig`, 'the Dig again card');
       // Two steps, never one: opening the card charges nothing at all.
       expect(cashOf(ctx), 'opening the Dig again card charged the player').toBe(cashAtOpen);
@@ -678,9 +682,9 @@ const GRAPH: GraphRow[] = [
         'opening the Dig again card started an expedition').toBeUndefined();
       return {
         payload: b.replies[0],
-        required: [`exp:againyes:${OWNER}:coastal_dig:${price}`],
-        exactly: [`exp:againyes:${OWNER}:coastal_dig:${price}`],
-        follow: `exp:againyes:${OWNER}:coastal_dig:${price}`,
+        required: [`exp:send:${OWNER}:coastal_dig:${price}:${quote}`],
+        exactly: [`exp:send:${OWNER}:coastal_dig:${price}:${quote}`],
+        follow: `exp:send:${OWNER}:coastal_dig:${price}:${quote}`,
         async effect() {
           expect(cashOf(ctx), 'the confirmed dig did not charge exactly the price it quoted')
             .toBe(cashAtOpen - price);
@@ -792,7 +796,7 @@ describe('a spend confirm refuses a price that moved under it', () => {
     const card = fakeButton({ customId: open, user: OWNER, componentIds: [open] });
     await routeInteraction(ctx, testRegistry, card.asInteraction());
     const minted = controlsOf(card.replies[0], open).map((c) => c.custom_id);
-    const stale = `exp:againyes:${OWNER}:coastal_dig:${quoted}`;
+    const stale = `exp:send:${OWNER}:coastal_dig:${quoted}:${rewardQuote(eventMods(ctx.now()))}`;
     expect(minted, `the card did not quote ${quoted}`).toContain(stale);
 
     ctx.setNow(after * DAY_MS);

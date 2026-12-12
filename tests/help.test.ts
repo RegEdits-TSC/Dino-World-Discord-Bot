@@ -9,12 +9,24 @@ let ctx: ReturnType<typeof makeCtx>;
 beforeEach(() => { ctx = makeCtx(); });
 
 describe('/help', () => {
-  it('overview embed lists every topic and includes the first-10-minutes walkthrough', async () => {
+  it('overview embed lists every topic and includes the first-visit walkthrough', async () => {
+    Object.assign(ctx.config.modules, { hub: true, expeditions: true, hatchery: true, park: true });
     const i = fakeCommand({ name: 'help', user: 'u1' });
     await helpModule.commands[0].execute(ctx, i.asChatInput());
     const embed = (i.replies[0] as { embeds: Array<{ toJSON(): { description?: string; fields?: Array<{ name: string }> } }> }).embeds[0].toJSON();
     expect(embed.fields).toHaveLength(Object.keys(HELP_TOPICS).length);
-    expect(embed.description).toContain('first 10 minutes');
+    expect(embed.description).toContain('first visit');
+    expect(embed.description).toContain('15 minutes');
+    expect(embed.description).toContain('own hatch timer');
+    expect(embed.description).toContain('Herbivore Paddock or Carnivore Paddock');
+  });
+  it('offers the expedition command when Hub is disabled and omits unavailable activities', async () => {
+    ctx.config.modules.expeditions = true;
+    const i = fakeCommand({ name: 'help', user: 'u1', options: { topic: 'getting-started' } });
+    await helpModule.commands[0].execute(ctx, i.asChatInput());
+    const text = JSON.stringify(i.replies[0]);
+    expect(text).toContain('/expedition start');
+    for (const command of ['/hub', '/battle fight', '/feed all', '/dino assign', '/eggs']) expect(text).not.toContain(command);
   });
   it('every topic renders its own embed', async () => {
     for (const topic of Object.keys(HELP_TOPICS)) {

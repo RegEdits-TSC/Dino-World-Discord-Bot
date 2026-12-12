@@ -1,3 +1,5 @@
+import { FACILITIES } from '../src/data/facilities.js';
+import { parkControlKey } from '../src/modules/park/control-key.js';
 import { describe, it, expect, beforeEach } from 'vitest';
 import { eq } from 'drizzle-orm';
 import { MessageFlags } from 'discord.js';
@@ -254,11 +256,11 @@ describe('park:builddinosel — the pick', () => {
   });
 });
 
-describe('park:buildyes also mints the assign control', () => {
+describe('park:construct also mints the assign control', () => {
   // The trailing :0 is the lot-count anchor the handler validates against a fresh read before
   // it builds — the player owns no lots, so the id is not stale.
   const confirm = async (kind: string) => {
-    const customId = `park:buildyes:u1:${kind}:0`;
+    const customId = `park:construct:u1:${kind}:0:${FACILITIES[kind]?.buildCost ?? 2000}:${parkControlKey(ctx, 'u1')}`;
     const b = fakeButton({ customId, user: 'u1', componentIds: [customId] });
     await routeInteraction(ctx, testRegistry, b.asInteraction());
     return b;
