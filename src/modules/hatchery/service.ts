@@ -12,6 +12,7 @@ import { eventMods } from '../../core/world.js';
 import { recomputeRating } from '../park/rating.js';
 import { buildLot, LotLimitError, facilityLevel, levelValue, type Lot } from '../park/service.js';
 import { track } from '../../core/stats.js';
+import { trackSeasonAction } from '../daily/season.js';
 import { recordSpeciesSeen } from '../../core/species-seen.js';
 
 export class HatcheryError extends Error {}
@@ -71,9 +72,9 @@ export function hatchEgg(context: Ctx, userId: string, eggId: number) {
     // seeded ['fleet', 'prodigy'] replay pins this).
     const traits = egg.source === 'breeding' ? egg.traits
       : rollTraits(ctx.rng, eventMods(ctx.now()).hatchTraitOdds ?? undefined);
-    track(ctx, userId, 'eggs_hatched', 1);
+    trackSeasonAction(ctx, userId, 'eggs_hatched', 1, 'hatch');
     const dino = ctx.db.insert(schema.dinos).values({
-      userId, lotId: null, speciesId: species.id, hunger: 100, lastFedAt: now, hatchedAt: now,
+      userId, lotId: null, speciesId: species.id, hunger: 100, lastFedAt: ctx.now(), hatchedAt: ctx.now(),
       // Provenance survives the hatch: without this the dino takes the column default and a
       // traded egg launders into a full-shard sale, reopening the alt-to-main funnel that
       // moveItems (src/modules/trading/service.ts) closes for dinos.

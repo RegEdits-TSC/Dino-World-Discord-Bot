@@ -11,7 +11,7 @@ import { locksFor } from '../../core/locks.js';
 import { mythicUnlocked, recomputeRating } from '../park/rating.js';
 import { SHARD_DAILY_CAP, SHARD_WINDOW_MS, MYTHIC_SHARD_COST, SELL_CASH } from '../../data/sell.js';
 import { purchaseEgg, type EggConfirmation } from './purchase.js';
-import { track } from '../../core/stats.js';
+import { trackSeasonAction } from '../daily/season.js';
 import { eventMods } from '../../core/world.js';
 export { SHARD_DAILY_CAP } from '../../data/sell.js';
 
@@ -83,7 +83,7 @@ export function sellDino(ctx: Ctx, userId: string, dinoId: number, expected?: Sa
     const rolled = viaTrade ? 0 : rollSellShards(species.rarity, ctx.rng);
     const shards = Math.min(rolled, remaining);
     const cash = quote.cashValue;
-    track({ ...ctx, now: () => now }, userId, 'dinos_sold', 1);
+    trackSeasonAction({ ...ctx, now: () => now }, userId, 'dinos_sold', 1);
     ctx.economy.apply(userId, { cash, shards }, `sell:${species.id}`, now);
     ctx.db.update(schema.users)
       .set({ shardsWindowStart: windowStart, shardsWindowEarned: earned + shards })

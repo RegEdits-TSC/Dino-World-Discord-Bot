@@ -399,12 +399,20 @@ export const duels = sqliteTable('duels', {
 //
 // Never derive points for a PAST season — user_stats keeps growing after a season ends,
 // so a delta against an old baseline climbs forever. A past row's meaning is badgeAt.
+export const keeperRelease = sqliteTable('keeper_release', {
+  id: integer('id').primaryKey(),
+  firstSeason: integer('first_season').notNull(),
+});
+
 export const seasonProgress = sqliteTable('season_progress', {
   userId: text('user_id').notNull().references(() => users.discordId),
   seasonIndex: integer('season_index').notNull(),
   baselines: text('baselines', { mode: 'json' }).$type<Record<string, number>>().notNull().default({}),
   headStart: integer('head_start').notNull().default(0),
   badgeAt: integer('badge_at_ms'),
+  keeperDays: integer('keeper_days').notNull().default(0),
+  keeperDay: integer('keeper_day'),
+  keeperActions: integer('keeper_actions').notNull().default(0),
   // High-water mark for the "season reward ready" hint (src/modules/daily/hooks.ts):
   // the highest rung idx already announced. -1 is the sentinel for "nothing announced
   // yet" — rung indices are 0-based, so it can never collide with a real rung.

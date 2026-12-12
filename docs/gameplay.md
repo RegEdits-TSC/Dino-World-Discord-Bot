@@ -815,6 +815,12 @@ four-egg day. While your ceiling is still Uncommon, there are only 2
 rarities to draw from, so the shop shows 2. Trying to buy a rarity that
 isn't in today's rotation is refused.
 
+**Looking for a Legendary egg?** At 7.0★, all eligible parks share the same
+Legendary shop days. Several weeks can pass between offers. At 8.0★,
+Volcano Core gives you another way to find one. Choose it in `/expedition start`
+to see the current fee and trip time. A return can bring back a Legendary egg
+even on days the shop has none.
+
 **Below a 4.0★ best-ever rating, that pool holds only 2 or 3 rarities —
 so the draw takes the whole pool every time, and the set of rarities on
 sale never actually changes day to day for those players.** Only once
@@ -1488,8 +1494,7 @@ across every track in one reply.
 
 Alongside the daily quest board there's a longer loop riding the same
 30-day cycle that names each season (see The world, below): `/season` shows
-your progress, a ladder of eight reward rungs, and — past the top rung — a
-permanent collectible badge.
+your points, eight reward rungs and the season’s permanent collectible badge.
 
 Seasons are numbered, not named, and the number never resets or moves
 backwards. Every 30 days ticks the count up by one, forever, independent of
@@ -1501,6 +1506,12 @@ that month — two seasons that share a flavour can be years apart.
 — so don't be surprised if you see a Season 0 badge on an early player's
 park card, or if the capstone feels tight during it. Season 1, and every
 season after it, is a full 30 days for everyone.
+
+### Earning a keeper badge
+
+Once the keeper route opens, select **Keeper progress** on your season card to see your private checklist. Complete two different activities on any 18 UTC days within the season. Feed a hungry housed dinosaur, hatch an egg, claim a returning expedition, or collect paying park income. For feeding, the dinosaur must start below 100% fullness and the meal must increase it. You can mix activities across the day. Repeating an activity fills one checkbox. Missed days keep your progress.
+
+The 18th keeper day and the existing 800-point route award the same badge, once per park and season. Cash, items and leaderboard positions still use ordinary season points. The current season keeps its original rules when the feature is installed.
 
 ### Where points come from
 
