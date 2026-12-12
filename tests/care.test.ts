@@ -307,6 +307,22 @@ describe('care module', () => {
     expect(snapshot()).toEqual(before);
   });
 
+  it('undoes an earlier 500-dinosaur update when a later chunk cannot be fed', () => {
+    ctx.economy.apply('u1', { foods: { ferns: 3000 } }, 'fixture', ctx.now());
+    const ids = ctx.db.transaction(() => Array.from({ length: 501 }, () => addDino({ hunger: 40 }).id));
+    const quote = previewStoredMeals(ctx, 'u1');
+    const balance = food();
+    const ledgerBefore = ctx.db.select().from(schema.txLog).all().length;
+    ctx.db.$client.exec(`CREATE TRIGGER reject_last BEFORE UPDATE OF hunger ON dinos
+      WHEN OLD.id = ${ids[500]} AND (SELECT hunger FROM dinos WHERE id = ${ids[0]}) = 100
+      BEGIN SELECT RAISE(ABORT, 'later chunk'); END`);
+    expect(() => feedAll(ctx, 'u1', quote.key)).toThrow('later chunk');
+    expect(ctx.db.select().from(schema.dinos).where(eq(schema.dinos.hunger, 40)).all()).toHaveLength(501);
+    expect(ctx.db.select().from(schema.txLog).all()).toHaveLength(ledgerBefore);
+    expect(food()).toBe(balance);
+    expect(ctx.db.select().from(schema.userStats).where(eq(schema.userStats.stat, 'dinos_fed')).all()).toEqual([]);
+  });
+
   it('reserves the last meal for a housed dinosaur before a hungrier stored dinosaur', () => {
     const lot = ctx.db.insert(schema.lots).values({ userId: 'u1', type: 'paddock', kind: 'herbivore_paddock', name: 'Pen' }).returning().get();
     const resident = addDino({ lotId: lot.id, hunger: 80 });
