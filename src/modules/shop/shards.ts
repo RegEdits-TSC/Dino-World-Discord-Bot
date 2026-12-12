@@ -40,7 +40,7 @@ export function sellCashAt(rarity: Rarity, now: number): number {
 }
 
 export function sellDino(ctx: Ctx, userId: string, dinoId: number): { cash: number; shards: number; capped: boolean } {
-  return withIncomeChange(ctx, [userId], () => {
+  return withIncomeChange(ctx, [userId], (now) => {
     const dino = ctx.db.select().from(schema.dinos)
       .where(and(eq(schema.dinos.id, dinoId), eq(schema.dinos.userId, userId))).get();
     if (!dino) throw new ShardError('You do not own that dino.');
@@ -48,19 +48,19 @@ export function sellDino(ctx: Ctx, userId: string, dinoId: number): { cash: numb
     const blocked = saleBlockReason(species.rarity, locksFor(ctx, userId).dinos.has(dinoId));
     if (blocked) throw new ShardError(blocked);
     const user = ctx.db.select().from(schema.users).where(eq(schema.users.discordId, userId)).get()!;
-    const now = ctx.now();
     let windowStart = user.shardsWindowStart; let windowEarned = user.shardsWindowEarned;
     if (now - windowStart >= SHARD_WINDOW_MS) { windowStart = now; windowEarned = 0; }
     const rolled = dino.viaTrade ? 0 : rollSellShards(species.rarity, ctx.rng);
     const allowed = Math.max(0, SHARD_DAILY_CAP - windowEarned);
     const shards = Math.min(rolled, allowed);
     const cash = sellCashAt(species.rarity, now);
+    // Eligibility for the new day's board uses the park before this sale.
+    track({ ...ctx, now: () => now }, userId, 'dinos_sold', 1);
     ctx.economy.apply(userId, { cash, shards }, `sell:${species.id}`, now);
     ctx.db.update(schema.users)
       .set({ shardsWindowStart: windowStart, shardsWindowEarned: windowEarned + shards })
       .where(eq(schema.users.discordId, userId)).run();
     ctx.db.delete(schema.dinos).where(eq(schema.dinos.id, dinoId)).run();
-    track(ctx, userId, 'dinos_sold', 1);
     recomputeRating(ctx, userId);
     return { cash, shards, capped: shards < rolled };
   });

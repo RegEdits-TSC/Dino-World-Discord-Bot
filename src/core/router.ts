@@ -9,7 +9,7 @@ import { logger } from './logger.js';
 import { clickedIdIsOnMessage, submittedValuesAreOnMessage } from './components.js';
 
 export interface RouterHooks {
-  preDispatch?(ctx: Ctx, userId: string): void;
+  preDispatch?(ctx: Ctx, userId: string): Ctx | void;
   // Safe to widen to include a select, unlike ComponentDef.execute (see the select branch
   // below): dailyRouterHooks.postDispatch reads only i.user.id, i.deferred, i.replied and
   // i.followUp, all present on every member of this union.
@@ -68,7 +68,8 @@ export async function routeInteraction(
       ctx.db.update(schema.users).set({ displayName: interaction.user.displayName })
         .where(eq(schema.users.discordId, interaction.user.id)).run();
       try {
-        hooks?.preDispatch?.(ctx, interaction.user.id);
+        const dispatchCtx = hooks?.preDispatch?.(ctx, interaction.user.id);
+        if (dispatchCtx) ctx = dispatchCtx;
       } catch (err) {
         logger.warn(rescueAction ? { operation: logOperation, stage: 'preDispatch' } : { err }, 'preDispatch hook failed');
       }

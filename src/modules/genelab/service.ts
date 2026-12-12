@@ -146,7 +146,7 @@ export function startBreeding(
       userId, parentA: a.id, parentB: b.id, rarity: sa.rarity, viaTrade,
       startedAt: now, readyAt,
     }).returning().get();
-    track(ctx, userId, 'breedings_started', 1);
+    track({ ...ctx, now: () => now }, userId, 'breedings_started', 1);
     // Inserting the pending row IS the parent lock — locksFor derives escrow from it,
     // so there is no flag to set and nothing to sweep.
     ctx.scheduler.enqueue({ kind: 'breeding_ready', userId, refId: row.id, originGuildId: guildId, firesAt: readyAt });
@@ -222,7 +222,7 @@ export function claimBreeding(ctx: Ctx, userId: string, breedingId: number): { e
     ctx.db.update(schema.breedings)
       .set({ claimedAt: now, traits, speciesId: egg.speciesId })
       .where(eq(schema.breedings.id, breedingId)).run();
-    track(ctx, userId, 'breedings_claimed', 1);
+    track({ ...ctx, now: () => now }, userId, 'breedings_claimed', 1);
     return { egg, upgraded: reallyUpgraded };
   });
 }

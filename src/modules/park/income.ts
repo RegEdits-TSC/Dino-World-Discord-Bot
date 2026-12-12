@@ -113,7 +113,8 @@ export function collectIncome(ctx: Ctx, userId: string): { amount: number } {
         lastCollectAt: now, incomeWindowStart: start > now ? start : null, incomeSettledAt: start,
         pendingParkCash: Math.max(0, pending - amount),
       }).where(eq(schema.users.discordId, userId)).run();
-      track({ ...ctx, now: () => now }, userId, 'income_collected', amount);
+      const award = { ...ctx, now: () => now };
+      track(award, userId, 'income_collected', amount);
       recordDailyAction(ctx, userId, 'income_collections', now);
     }
     return { amount };

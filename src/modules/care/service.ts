@@ -68,9 +68,10 @@ function stockPhrase(stock: { food: FoodDef; qty: number }, diet: Diet): string 
 // every surface able to print only a count.
 export interface FeedSkip { id: number; name: string; diet: Diet; cost: number }
 
-export function feedDino(ctx: Ctx, userId: string, dinoId: number, foodId?: string):
+export function feedDino(context: Ctx, userId: string, dinoId: number, foodId?: string):
     { species: Species; food: FoodDef; cost: number } {
-  return withIncomeChange(ctx, [userId], now => {
+  return withIncomeChange(context, [userId], now => {
+    const ctx = { ...context, now: () => now };
     const dino = ctx.db.select().from(schema.dinos)
       .where(and(eq(schema.dinos.id, dinoId), eq(schema.dinos.userId, userId))).get();
     if (!dino) throw new CareError('You do not own that dino.');

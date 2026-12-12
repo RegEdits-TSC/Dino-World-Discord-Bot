@@ -29,8 +29,9 @@ export const duelsModule: ModuleManifest = {
         .addSubcommand((s) => s.setName('record').setDescription('Duel rating, record and recent opponents')
           .addUserOption((o) => o.setName('player').setDescription('Whose record — defaults to yours'))),
       async execute(ctx, i) {
-        const currentPark = getOrCreateUser(ctx, i.user.id, i.user.displayName);
         const sub = i.options.getSubcommand();
+        const who = sub === 'record' ? i.options.getUser('player') : null;
+        const currentPark = !who || who.id === i.user.id ? getOrCreateUser(ctx, i.user.id, i.user.displayName) : null;
         if (sub === 'squad') {
           const ids = ['dino1', 'dino2', 'dino3']
             .map((n) => i.options.getInteger(n))
@@ -53,7 +54,6 @@ export const duelsModule: ModuleManifest = {
           return;
         }
         if (sub === 'record') {
-          const who = i.options.getUser('player');
           const targetId = who?.id ?? i.user.id;
           try {
             const record = duelRecord(ctx, targetId);
@@ -118,7 +118,7 @@ export const duelsModule: ModuleManifest = {
             const expiresAtMs = ctx.now() + DUEL_CHALLENGE_TTL_MS;
             await i.reply(challengePayload(
               i.user.id, target.id, i.user.displayName, defender.displayName || target.id, expiresAtMs,
-              duelCardKey(currentPark.parkInstance, defender.parkInstance)));
+              duelCardKey(currentPark!.parkInstance, defender.parkInstance)));
           } catch (e) {
             if (e instanceof DuelError) {
               await i.reply({ content: e.message, flags: MessageFlags.Ephemeral });
