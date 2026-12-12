@@ -8,6 +8,8 @@ import { feedDino, feedAll, previewStoredMeals, rescueDino, feedCostFor, CareErr
 import { careModule } from '../src/modules/care/index.js';
 import { schema } from '../src/core/db/index.js';
 import { eq, and } from 'drizzle-orm';
+import { FEED_BATCH_REASON, readFeedBatch } from '../src/core/economy.js';
+import { movementOf, movedNothing } from '../src/modules/admin/service.js';
 import { VERY_HUNGRY_MS } from '../src/core/autocomplete.js';
 
 const H = 3_600_000;
@@ -267,6 +269,42 @@ describe('care module', () => {
     expect(() => feedAll(ctx, 'u1', quote.key)).toThrow('plan has changed');
     expect(food()).toBe(after);
     expect(dinoRow(resident.id).lastFedAt).toBe(lastFed);
+  });
+
+  it('stores a single mixed-diet receipt, protects listed stock and grants care progress for each meal', () => {
+    const lot = ctx.db.insert(schema.lots).values({ userId: 'u1', type: 'paddock', kind: 'herbivore_paddock', name: 'Pen' }).returning().get();
+    addDino({ lotId: lot.id, hunger: 30 });
+    addDino({ speciesId: 'compsognathus', hunger: 40 });
+    ctx.economy.apply('u1', { foods: { fish: 7 } }, 'fixture', ctx.now());
+    ctx.db.update(schema.foodInventory).set({ listedQty: 17 }).where(eq(schema.foodInventory.foodId, 'fish')).run();
+    const before = ctx.db.select().from(schema.txLog).all().length;
+    const plan = previewStoredMeals(ctx, 'u1');
+    expect(feedAll(ctx, 'u1', plan.key).fed.length).toBe(2);
+    const rows = ctx.db.select().from(schema.txLog).all();
+    expect(rows).toHaveLength(before + 1);
+    const receipt = rows.at(-1)!;
+    expect(receipt.reason).toBe(FEED_BATCH_REASON);
+    expect(readFeedBatch(receipt)).toEqual({ housed: 1, stored: 1, foods: { ferns: 5, fish: 5 } });
+    expect(movedNothing(receipt)).toBe(false);
+    expect(movementOf(receipt)).toContain('1 housed, 1 stored');
+    expect(ctx.db.select().from(schema.foodInventory).where(eq(schema.foodInventory.foodId, 'fish')).get())
+      .toMatchObject({ qty: 12, listedQty: 12 });
+    expect(ctx.db.select().from(schema.userStats).where(eq(schema.userStats.stat, 'dinos_fed')).get()?.value).toBe(2);
+    expect(feedAll(ctx, 'u1').fed).toEqual([]);
+    expect(ctx.db.select().from(schema.txLog).all().length).toBe(rows.length);
+  });
+
+  it('rolls back a batch receipt, pantry, clocks and progress if a dinosaur update fails', () => {
+    const d = addDino({ hunger: 40 });
+    const snapshot = () => ({
+      pantry: ctx.db.select().from(schema.foodInventory).all(), ledger: ctx.db.select().from(schema.txLog).all(),
+      stats: ctx.db.select().from(schema.userStats).all(), park: ctx.db.select().from(schema.users).get(), dino: dinoRow(d.id),
+    });
+    const before = snapshot();
+    const plan = previewStoredMeals(ctx, 'u1');
+    ctx.db.$client.exec("CREATE TRIGGER reject_feed BEFORE UPDATE OF hunger ON dinos BEGIN SELECT RAISE(ABORT,'feed fixture'); END");
+    expect(() => feedAll(ctx, 'u1', plan.key)).toThrow('feed fixture');
+    expect(snapshot()).toEqual(before);
   });
 
   it('reserves the last meal for a housed dinosaur before a hungrier stored dinosaur', () => {

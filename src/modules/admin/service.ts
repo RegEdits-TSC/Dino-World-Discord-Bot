@@ -8,7 +8,7 @@ import { recomputeRating } from '../park/rating.js';
 import { settleEscapes } from '../park/escapes.js';
 import { ENERGY_CAP, DUEL_START_RATING } from '../../data/battle/constants.js';
 import { recordSpeciesSeen } from '../../core/species-seen.js';
-import { InsufficientFundsError, ReversalError } from '../../core/economy.js';
+import { FEED_BATCH_REASON, readFeedBatch, InsufficientFundsError, ReversalError } from '../../core/economy.js';
 import { knownSideEffectFor, UNRECOGNISED_SIDE_EFFECT } from '../../data/tx-reasons.js';
 import { logger } from '../../core/logger.js';
 
@@ -61,6 +61,17 @@ export function resetBoundaryOf(rows: Array<typeof schema.txLog.$inferSelect>): 
 // named, never keyed: `meat_basic` is a code identifier, not something to put in front of a
 // human, and an id the catalog no longer carries falls back to itself rather than crashing.
 export function movementOf(r: typeof schema.txLog.$inferSelect): string {
+  if (r.reason === FEED_BATCH_REASON) {
+    try {
+      const batch = readFeedBatch(r)!;
+      const totals = (Object.entries(batch.foods) as [FoodId, number][])
+        .map(([id, qty]) => `-${qty.toLocaleString('en-US')} ${FOODS[id].name}`).join(', ');
+      return `${totals} (${batch.housed} housed, ${batch.stored} stored)`;
+    } catch (err) {
+      if (!(err instanceof ReversalError)) throw err;
+      return 'unreadable Feed All receipt';
+    }
+  }
   if (movedNothing(r)) return 'no movement';
   const sign = (n: number) => `${n > 0 ? '+' : ''}${n.toLocaleString('en-US')}`;
   if (r.foodId !== null && r.foodDelta !== 0) {
@@ -81,7 +92,7 @@ export function movementOf(r: typeof schema.txLog.$inferSelect): string {
 // rendered STRING to get this — that is the same mistake knownSideEffectFor exists to prevent,
 // and it breaks silently the next time the wording is edited.
 export function movedNothing(r: typeof schema.txLog.$inferSelect): boolean {
-  if (r.foodId !== null && r.foodDelta !== 0) return false;
+  if (r.reason === FEED_BATCH_REASON || (r.foodId !== null && r.foodDelta !== 0)) return false;
   return r.cashDelta === 0 && r.shardsDelta === 0;
 }
 
@@ -141,6 +152,7 @@ function isCharge(r: typeof schema.txLog.$inferSelect): boolean {
 // operator to ignore the column the ledger had just cleaned up. Neither surface may re-derive
 // this; both call here.
 export function sideEffectNoteFor(r: typeof schema.txLog.$inferSelect): string {
+  if (r.reason === FEED_BATCH_REASON) return 'the dinosaurs stay fed';
   return knownSideEffectFor(r.reason) ?? (isCharge(r) ? UNRECOGNISED_SIDE_EFFECT : '');
 }
 
