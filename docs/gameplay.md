@@ -818,8 +818,8 @@ isn't in today's rotation is refused.
 **Looking for a Legendary egg?** At 7.0★, all eligible parks share the same
 Legendary shop days. Several weeks can pass between offers. At 8.0★,
 Volcano Core gives you another way to find one. Choose it in `/expedition start`
-for an eight-hour dig costing 15,000 cash. Each return has a chance to bring
-back a Legendary egg, even on days the shop has none.
+to see the current fee and trip time. A return can bring back a Legendary egg
+even on days the shop has none.
 
 **Below a 4.0★ best-ever rating, that pool holds only 2 or 3 rarities —
 so the draw takes the whole pool every time, and the set of rarities on
