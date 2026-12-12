@@ -6,7 +6,8 @@ import { DUEL_START_RATING } from '../../data/battle/constants.js';
 // One aggregate clock. It stores no user, guild, interaction ID or order details.
 export const foodOrderClock = sqliteTable('food_order_clock', {
   id: integer('id').primaryKey(),
-  latestAt: integer('latest_at_ms').notNull(),
+  latestAt: integer('latest_at_ms').notNull().default(0),
+  lastLifecycleAt: integer('last_lifecycle_at_ms'),
 });
 
 export const users = sqliteTable('users', {

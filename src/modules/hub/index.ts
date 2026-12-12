@@ -6,6 +6,8 @@ import { feedAll, feedSkipReport } from '../care/service.js';
 import { hubView } from './service.js';
 import { hubCardPayload } from './embeds.js';
 
+const EXPIRED_OPEN = 'That Hub request has expired. Open `/hub` again.';
+
 export const hubModule: ModuleManifest = {
   name: 'hub',
   commands: [
@@ -14,7 +16,10 @@ export const hubModule: ModuleManifest = {
         .setDescription('What to do now — what is ready, what needs you, what you can claim'),
       async execute(ctx, i) {
         // Open the park before settling escapes, which requires an existing user row.
-        openParkFromHub(ctx, i.user.id, i.user.displayName, i.createdTimestamp);
+        if (!openParkFromHub(ctx, i.user.id, i.user.displayName, i.createdTimestamp)) {
+          await i.reply({ content: EXPIRED_OPEN, flags: MessageFlags.Ephemeral });
+          return;
+        }
         settleEscapes(ctx, i.user.id);
         await i.reply({
           ...hubCardPayload(hubView(ctx, i.user.id), i.user.id),
@@ -34,8 +39,12 @@ export const hubModule: ModuleManifest = {
           await i.reply({ content: 'Not your hub.', flags: MessageFlags.Ephemeral });
           return;
         }
-        if (action === 'open') openParkFromHub(ctx, i.user.id, i.user.displayName, i.createdTimestamp);
-        else getOrCreateUser(ctx, i.user.id, i.user.displayName);
+        if (action === 'open') {
+          if (!openParkFromHub(ctx, i.user.id, i.user.displayName, i.createdTimestamp)) {
+            await i.reply({ content: EXPIRED_OPEN, flags: MessageFlags.Ephemeral });
+            return;
+          }
+        } else getOrCreateUser(ctx, i.user.id, i.user.displayName);
         settleEscapes(ctx, i.user.id);
         if (action === 'feedall') {
           const { fed, skipped } = feedAll(ctx, i.user.id);

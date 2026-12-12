@@ -12,7 +12,7 @@ import { InsufficientFundsError, ReversalError } from '../../core/economy.js';
 import { knownSideEffectFor, UNRECOGNISED_SIDE_EFFECT } from '../../data/tx-reasons.js';
 import { logger } from '../../core/logger.js';
 
-import { RESET_MARKER_REASON } from '../park/control-key.js';
+import { recordParkRemoval, RESET_MARKER_REASON } from '../park/control-key.js';
 
 export class AdminError extends Error {}
 
@@ -181,7 +181,7 @@ export function adminGive(ctx: Ctx, targetId: string, args: GiveArgs): void {
 }
 
 // Reset a player to a fresh start: delete their content, restore new-player defaults. One transaction.
-export function adminReset(ctx: Ctx, targetId: string): void {
+export function adminReset(ctx: Ctx, targetId: string, issuedAt = ctx.now()): void {
   ctx.db.transaction(() => {
     // A zero-delta boundary marker, not a charge — this is what lets the ledger
     // (src/modules/admin/ledger.ts) tell a pre-reset charge from a post-reset one. It has
@@ -190,6 +190,7 @@ export function adminReset(ctx: Ctx, targetId: string): void {
     // because tx_log has no other reader that can see "a reset happened here." It has to be
     // written in THIS transaction, not after it: a rolled-back reset must leave no marker,
     // the same guarantee every other row this function deletes or rewrites already gets.
+    recordParkRemoval(ctx, issuedAt);
     ctx.db.insert(schema.txLog).values({
       userId: targetId, cashDelta: 0, shardsDelta: 0, reason: RESET_MARKER_REASON, createdAt: ctx.now(),
     }).run();

@@ -19,15 +19,16 @@ function execFile(db: InstanceType<typeof Database>, file: string): void {
   }
 }
 
-it('0037 preserves existing parks and uses the latest reset by ledger ID', () => {
+it('0037 admits existing parks at the migration instant regardless of historical clock skew', () => {
   const db = new Database(':memory:');
   try {
     for (const file of sqlFiles.filter(f => f < '0037')) execFile(db, file);
     db.exec(`INSERT INTO users(discord_id,last_collect_at_ms,created_at_ms) VALUES ('original',4,4),('reset',5,5);
       INSERT INTO tx_log(user_id,reason,created_at_ms) VALUES ('reset','admin:reset',23),('reset','admin:reset',21);`);
+    db.function('unixepoch', (_precision: string) => 0.012);
     execFile(db, '0037_food_order_park_boundary.sql');
     expect(db.prepare('SELECT discord_id, food_orders_after_ms, cash FROM users ORDER BY discord_id').raw().all())
-      .toEqual([['original',4,500],['reset',21,500]]);
+      .toEqual([['original',12,500],['reset',12,500]]);
   } finally { db.close(); }
 });
 

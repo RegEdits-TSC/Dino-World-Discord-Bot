@@ -170,7 +170,6 @@ export function foodOrderRejection(ctx: Ctx, userId: string, issuedAt: number): 
 }
 
 export function buyFood(ctx: Ctx, userId: string, foodId: string, units: number, order: FoodOrder): FoodPurchase | ReplayedFoodPurchase {
-  if (!Number.isSafeInteger(units) || units <= 0) throw new ShopError('Amount must be positive.');
   const log = schema.txLog;
   if (!order.id || !Number.isSafeInteger(order.createdAt)) throw new ShopError('Open a fresh food command.');
   // Commit the anonymous timestamp even when the following order is rejected.
@@ -178,6 +177,7 @@ export function buyFood(ctx: Ctx, userId: string, foodId: string, units: number,
   ctx.db.insert(schema.foodOrderClock).values({ id: 1, latestAt: order.createdAt })
     .onConflictDoUpdate({ target: schema.foodOrderClock.id, set: { latestAt: order.createdAt },
       setWhere: lt(schema.foodOrderClock.latestAt, order.createdAt) }).run();
+  if (!Number.isSafeInteger(units) || units <= 0) throw new ShopError('Amount must be positive.');
   return ctx.db.transaction(() => {
     // The same slash invocation keeps its ID across deliveries. A deliberate
     // second invocation gets a new one even if the food and quantity match.
