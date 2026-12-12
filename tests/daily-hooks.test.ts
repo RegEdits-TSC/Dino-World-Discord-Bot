@@ -5,7 +5,7 @@ import { eq } from 'drizzle-orm';
 import { routeInteraction } from '../src/core/router.js';
 import { ModuleRegistry } from '../src/core/modules.js';
 import type { CommandDef, ComponentDef } from '../src/core/modules.js';
-import { makeCtx, newFoodOrder, fakeCommand, fakeButton, fakeAutocomplete, replyText, testRegistry } from './harness.js';
+import { makeCtx as makeTestCtx, newFoodOrder, fakeCommand, fakeButton, fakeAutocomplete, replyText, testRegistry } from './harness.js';
 import { schema } from '../src/core/db/index.js';
 import { dayKeyUTC } from '../src/core/clock.js';
 import { buyFood } from '../src/modules/shop/service.js';
@@ -14,6 +14,12 @@ import { getOrCreateUser, openParkFromHub } from '../src/modules/park/service.js
 import { rollDailyQuests, questProgress } from '../src/modules/daily/service.js';
 import { rollSeason, seasonBadges, seasonPoints } from '../src/modules/daily/season.js';
 import { dailyRouterHooks } from '../src/modules/daily/hooks.js';
+
+function makeCtx() {
+  const ctx = makeTestCtx();
+  Object.assign(ctx.config.modules, { expeditions: true, hatchery: true });
+  return ctx;
+}
 
 function sc(name: string) {
   return new SlashCommandBuilder().setName(name).setDescription('x');
@@ -43,7 +49,6 @@ function findHatchSeedUser(): string {
   for (let n = 0; n < 300; n++) {
     const uid = `seed-${n}`;
     const probe = makeCtx();
-    Object.assign(probe.config.modules, { expeditions: true, hatchery: true });
     probe.db.insert(schema.users).values({ discordId: uid, lastCollectAt: 0, createdAt: 0 }).run();
     rollDailyQuests(probe, uid);
     const rows = probe.db.select().from(schema.dailyQuests).where(eq(schema.dailyQuests.userId, uid)).all();
@@ -96,7 +101,6 @@ const hubSyntheticCmd: CommandDef = {
 describe('dailyRouterHooks', () => {
   it('pre-dispatch roll counts the days first action toward its own quest', async () => {
     const ctx = makeCtx();
-    Object.assign(ctx.config.modules, { expeditions: true, hatchery: true });
     ctx.db.insert(schema.users).values({ discordId: HATCH_SEED_USER, lastCollectAt: 0, createdAt: 0 }).run();
     const registry = regWith([playCmd]);
     await routeInteraction(ctx, registry, fakeCommand({ name: 'play', user: HATCH_SEED_USER }).asInteraction(), dailyRouterHooks);
@@ -113,7 +117,6 @@ describe('dailyRouterHooks', () => {
 
   it('counts a brand-new park’s first eligible action toward its opening quest', async () => {
     const ctx = makeCtx();
-    Object.assign(ctx.config.modules, { expeditions: true, hatchery: true });
     // Deliberately no users row yet — the pre-dispatch roll must no-op.
     const registry = regWith([newUserCmd]);
     await routeInteraction(ctx, registry, fakeCommand({ name: 'newuser', user: HATCH_SEED_USER }).asInteraction(), dailyRouterHooks);

@@ -109,7 +109,9 @@ export function rollDailyQuests(ctx: Ctx, userId: string): boolean {
     const user = ctx.db.select().from(schema.users).where(eq(schema.users.discordId, userId)).get();
     if (!user) return false;
     const rng = mulberry32(hashSeed(`${userId}:${dayKey}`));
-    const board = pickBoard(dailyQuestPool({ ...ctx, now: () => now }, user), rng);
+    const incomeTarget = ctx.config.modules.park
+      ? Math.max(500, Math.min(50_000, Math.round(dailyEarningCapacity(ctx, userId) / 2))) : 500;
+    const board = pickBoard(dailyQuestPool({ ...ctx, now: () => now }, user, incomeTarget), rng);
     ctx.db.delete(schema.dailyQuests).where(and(eq(schema.dailyQuests.userId, userId), lt(schema.dailyQuests.dayKey, dayKey),
       or(ne(schema.dailyQuests.dayKey, dayKeyUTC(now - DAY_MS)), ne(schema.dailyQuests.questId, PROTECTED_BOARD)))).run();
     if (!board.length) {
@@ -117,9 +119,7 @@ export function rollDailyQuests(ctx: Ctx, userId: string): boolean {
       ctx.db.insert(schema.dailyQuests).values({ userId, dayKey, slot: -1, questId: EMPTY_BOARD, baseline: 0, target: 0 }).run();
     }
     board.forEach((def, slot) => {
-      const target = def.target === 'half-day-income'
-        ? Math.max(500, Math.min(50_000, Math.round(dailyEarningCapacity(ctx, userId) / 2)))
-        : def.target;
+      const target = def.target === 'half-day-income' ? incomeTarget : def.target;
       ctx.db.insert(schema.dailyQuests)
         .values({ userId, dayKey, slot, questId: def.id, baseline: readStat(ctx, userId, def.stat), target })
         .onConflictDoNothing().run();

@@ -1,9 +1,12 @@
-import { and, eq, isNull } from 'drizzle-orm';
+import { eq } from 'drizzle-orm';
 import type { Ctx } from '../../core/context.js';
 import { schema } from '../../core/db/index.js';
 import { locksFor } from '../../core/locks.js';
-import { DAY_MS, drainMsFor, escapeAt, ESCAPE_WARN_MS, hungerAt } from '../../core/clock.js';
+import { DAY_MS, drainMsFor, escapeAt, escapeMoment, ESCAPE_WARN_MS, hungerAt } from '../../core/clock.js';
 import { foodsForDiet } from '../../data/foods.js';
+import { settleEnergy } from '../../data/battle/energy.js';
+import { energyCostFor } from '../battles/service.js';
+import { incomeOpportunities } from '../park/income.js';
 import { feedCostFor } from '../care/service.js';
 import { eventMods } from '../../core/world.js';
 import { EXPEDITION_SITES } from '../../data/sites.js';
@@ -23,29 +26,54 @@ import { dailyEggOffers, eggPriceAt, foodPriceAt } from '../shop/service.js';
 
 // Check the activity and its starting resources once per new board. A daily goal
 // can take several actions; hunger, battle outcomes and a willing trade partner vary during the day.
-export function dailyQuestPool(ctx: Ctx, user: User) {
+export function dailyQuestPool(ctx: Ctx, user: User, incomeTarget: number) {
   const flags = ctx.config.modules;
   const now = ctx.now();
   const owner = user.discordId;
-  const dinos = ctx.db.select().from(schema.dinos)
-    .where(and(eq(schema.dinos.userId, owner), isNull(schema.dinos.escapedAt))).all();
+  const park = toClockDinos(ctx, owner);
+  const dinos = park.dinos.filter((_, i) => escapeMoment(park.clockDinos[i], now) === null);
+  const reset = (Math.floor(now / DAY_MS) + 1) * DAY_MS;
   const housed = dinos.filter(d => d.lotId !== null);
   const pantry = ctx.economy.getFoodInventory(owner);
   // The Hub offers Feed all only on its stocked, at-risk dinosaur signal.
   const hubFeed = !flags.care && !flags.park && flags.hub && Object.values(pantry).some(n => n > 0)
-    && toClockDinos(ctx, owner).clockDinos.some(d => {
+    && park.clockDinos.some(d => {
       const at = escapeAt(d);
       return d.escapedAt === null && at !== null && at > now && at - now <= ESCAPE_WARN_MS;
     });
-  const feeding = (flags.care || flags.park || hubFeed) && dinos.some(d => {
-    const species = getSpecies(d.speciesId);
-    const amount = feedCostFor(species.rarity, d.traits, now);
-    return foodsForDiet(species.diet).some(food => {
-      const missing = amount - (pantry[food.id] ?? 0);
-      return missing <= 0 || (flags.shop && user.cash >= missing * foodPriceAt(food, now));
-    });
-  });
-  const reset = (Math.floor(now / DAY_MS) + 1) * DAY_MS;
+  let meals = 0;
+  if (flags.care || flags.park || hubFeed) {
+    const candidates = dinos.map(d => {
+      const species = getSpecies(d.speciesId);
+      const drain = drainMsFor(d.traits);
+      // Stored animals can use a meal at their recorded fullness. Do not assume
+      // a player will house them to make them hungry again.
+      const ready = d.lotId === null ? (d.hunger < 100 ? now : Infinity)
+        : Math.max(now, Math.floor(d.lastFedAt + (d.hunger - 100) * drain / 100) + 1);
+      return { ready, drain, housed: d.lotId !== null, cost: feedCostFor(species.rarity, d.traits, now),
+        foods: foodsForDiet(species.diet) };
+    }).sort((a, b) => a.cost - b.cost);
+    const stock = { ...pantry };
+    let budget = flags.shop && !hubFeed ? user.cash : 0;
+    // Count affordable, stat-earning meals. Consume virtual stock and money
+    // once, and wait until each animal becomes hungry after premium food.
+    while (meals < 8) {
+      let served = false;
+      for (const d of candidates) {
+        if (d.ready >= reset || (hubFeed && d.ready !== now)) continue;
+        const food = d.foods.find(f => Math.max(0, d.cost - (stock[f.id] ?? 0)) * foodPriceAt(f, now) <= budget);
+        if (!food) continue;
+        const held = stock[food.id] ?? 0;
+        budget -= Math.max(0, d.cost - held) * foodPriceAt(food, now);
+        stock[food.id] = Math.max(0, held - d.cost);
+        d.ready = d.housed && !hubFeed ? d.ready + Math.floor((food.fillTo - 100) * d.drain / 100) + 1 : Infinity;
+        meals++;
+        served = true;
+        break;
+      }
+      if (!served) break;
+    }
+  }
   const mods = eventMods(now);
   const trip = flags.expeditions && activeExpedition(ctx, owner);
   const dig = flags.expeditions && listSites(user.ratingHighWater)
@@ -72,7 +100,7 @@ export function dailyQuestPool(ctx: Ctx, user: User) {
   const eggs = flags.hatchery ? ctx.db.select().from(schema.eggs).where(eq(schema.eggs.userId, owner)).all()
     .filter(egg => !locks!.eggs.has(egg.id)) : [];
   const pairings = flags.genelab ? activeBreedings(ctx, owner) : [];
-  const lots = flags.genelab || flags.hatchery ? ctx.db.select().from(schema.lots).where(eq(schema.lots.userId, owner)).all() : [];
+  const lots = park.lots;
   let incubations = 0, hatches = 0;
   if (flags.hatchery) {
     const slots = incubatorSlots(lots);
@@ -112,13 +140,17 @@ export function dailyQuestPool(ctx: Ctx, user: User) {
   }
   const fought = flags.battles && dinos.length > 0 && ctx.db.select({ id: schema.battleProgress.userId })
     .from(schema.battleProgress).where(eq(schema.battleProgress.userId, owner)).get();
+  const energy = fought ? settleEnergy(user.energy, user.energyUpdatedAt, reset - 1).energy : 0;
+  const attempts = Math.floor(energy / energyCostFor(1, now)); // Opening stage can be replayed.
+  const income = flags.park ? incomeOpportunities(park, now, reset - 1) : { total: 0, twice: false };
   return QUESTS.filter(q => {
     switch (q.requirement) {
-      case 'feeding': return feeding;
+      case 'feeding': return meals >= Number(q.target);
       case 'expeditions': return returns.length >= Number(q.target);
       case 'hatchery': return (q.stat === 'eggs_incubated' ? incubations : hatches) >= Number(q.target);
-      case 'income': return flags.park && housed.length > 0;
-      case 'battles': return fought;
+      case 'income': return q.stat === 'income_collections'
+        ? income.twice : income.total >= incomeTarget;
+      case 'battles': return attempts >= Number(q.target);
       case 'trading': return flags.trading && user.parkRating >= TRADE_MIN_RATING;
       case 'genelab':
         if (q.stat === 'breedings_claimed') return pairings.some(p => p.readyAt < reset) || soonestPair < reset;

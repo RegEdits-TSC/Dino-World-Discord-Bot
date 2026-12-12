@@ -211,7 +211,7 @@ describe('rollDailyQuests: baseline snapshot', () => {
 
   it('a rolled dinos_fed def snapshots baseline 5 and reads progress 0 (found by seed search)', () => {
     const found = findRoll(
-      (ctx, userId) => { assignDino(ctx, userId, 'triceratops'); track(ctx, userId, 'dinos_fed', 5); },
+      (ctx, userId) => { assignDino(ctx, userId, 'triceratops'); ctx.economy.apply(userId, { foods: { ferns: 50 } }, 'fixture', 0); track(ctx, userId, 'dinos_fed', 5); },
       (row) => defFor(row)?.stat === 'dinos_fed',
     );
     expect(found).not.toBeNull();
