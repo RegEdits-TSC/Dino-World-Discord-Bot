@@ -292,7 +292,7 @@ export const alertsSent = sqliteTable('alerts_sent', {
   tier: text('tier').notNull(),
   firedForMs: integer('fired_for_ms').notNull(),
   sentAt: integer('sent_at_ms').notNull(),
-  deliveryState: text('delivery_state').$type<CareDeliveryState>().notNull().default('legacy'),
+  deliveryState: text('delivery_state').$type<CareDeliveryState | 'expired' | 'obsolete'>().notNull().default('legacy'),
   attempts: integer('attempts').notNull().default(0),
 }, (t) => [primaryKey({ columns: [t.userId, t.kind, t.refId, t.tier] })]);
 
