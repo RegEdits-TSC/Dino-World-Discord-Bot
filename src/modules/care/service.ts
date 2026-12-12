@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import { parkControlKey } from '../park/control-key.js';
-import { and, eq } from 'drizzle-orm';
+import { and, eq, inArray } from 'drizzle-orm';
 import { schema } from '../../core/db/index.js';
 import type { Ctx } from '../../core/context.js';
 import type { Species, Diet, Rarity } from '../../data/types.js';
@@ -112,7 +112,7 @@ export function feedDino(ctx: Ctx, userId: string, dinoId: number, foodId?: stri
 function planBulkFeed(ctx: Ctx, userId: string, includeStored: boolean, now: number) {
   const { clockDinos, dinos } = toClockDinos(ctx, userId);
   const inventory = { ...ctx.economy.getFoodInventory(userId) };
-  const meals: { id: number; stored: boolean; speciesId: string; food: FoodDef; cost: number; lastFedAt: number; priorFill: number }[] = [];
+  const meals: { id: number; stored: boolean; food: FoodDef; cost: number; lastFedAt: number; priorFill: number }[] = [];
   const skipped: FeedSkip[] = [];
   const spent: Partial<Record<FoodId, number>> = {};
   const extra: Partial<Record<FoodId, number>> = {};
@@ -129,7 +129,7 @@ function planBulkFeed(ctx: Ctx, userId: string, includeStored: boolean, now: num
       continue;
     }
     const stored = d.lotId === null;
-    meals.push({ id: d.id, stored, speciesId: species.id, food, cost, lastFedAt: d.lastFedAt, priorFill: d.hunger });
+    meals.push({ id: d.id, stored, food, cost, lastFedAt: d.lastFedAt, priorFill: d.hunger });
     inventory[food.id] = (inventory[food.id] ?? 0) - cost;
     spent[food.id] = (spent[food.id] ?? 0) + cost;
     if (stored) extra[food.id] = (extra[food.id] ?? 0) + cost;
@@ -156,13 +156,26 @@ export function feedAll(context: Ctx, userId: string, storedQuote?: string) {
     if (storedQuote !== undefined && storedQuote !== mealKey(ctx, userId, plan)) {
       throw new CareError('This meal plan has changed. Run /feed all with include_stored again for current costs. No food spent.');
     }
-    for (const m of plan.meals) {
-      ctx.economy.apply(userId, { foods: { [m.food.id]: -m.cost } }, `feed:${m.speciesId}`, now);
-      ctx.db.update(schema.dinos).set({ hunger: m.food.fillTo, lastFedAt: now, storedHungerAgeMs: 0, hungerHistory: [], habitatClock: null })
-        .where(eq(schema.dinos.id, m.id)).run();
-      track(ctx, userId, 'dinos_fed', 1);
+    if (plan.meals.length) {
+      const stored = plan.meals.filter(meal => meal.stored).length;
+      track(ctx, userId, 'dinos_fed', plan.meals.length);
+      ctx.economy.chargeFeedBatch(userId, { housed: plan.meals.length - stored, stored, foods: plan.spent }, now);
+      const byFullness = new Map<number, number[]>();
+      for (const meal of plan.meals) {
+        const ids = byFullness.get(meal.food.fillTo);
+        if (ids) ids.push(meal.id);
+        else byFullness.set(meal.food.fillTo, [meal.id]);
+      }
+      // Leave room for the other bound parameters on SQLite builds with a 999-variable limit.
+      for (const [hunger, ids] of byFullness) {
+        for (let i = 0; i < ids.length; i += 500) {
+          ctx.db.update(schema.dinos).set({ hunger, lastFedAt: now,
+            storedHungerAgeMs: 0, hungerHistory: [], habitatClock: null })
+            .where(and(eq(schema.dinos.userId, userId), inArray(schema.dinos.id, ids.slice(i, i + 500)))).run();
+        }
+      }
+      recomputeRating(ctx, userId);
     }
-    if (plan.meals.length) recomputeRating(ctx, userId);
     return { fed: plan.meals.map(m => m.id), skipped: plan.skipped, spent: plan.spent };
   });
 }
