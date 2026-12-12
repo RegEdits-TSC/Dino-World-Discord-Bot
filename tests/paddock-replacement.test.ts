@@ -69,6 +69,22 @@ describe('full-park facility replacement', () => {
     expect(ctx.db.select().from(schema.txLog).all()).toMatchObject([{ cashDelta: -20_000, reason: 'replace-lot:10:carnivore_paddock:3:2:gene_lab' }]);
   });
 
+  it('keeps a successful receipt when an earlier menu selection arrives late', async () => {
+    const { button, values } = await confirmCard();
+    const paid = await click(button);
+    expect(paid.replyKinds).toEqual(['update']);
+    const late = fakeSelect({ customId: 'replace:owner:gene_lab', user: uid, values: ['10'], options: values });
+    await routeInteraction(ctx, testRegistry, late.asInteraction());
+    expect(late.replyKinds).toEqual(['reply']);
+    expect(late.replies[0]).toMatchObject({ flags: MessageFlags.Ephemeral, content: expect.stringContaining('no longer available') });
+    expect(cash()).toBe(30_000);
+  });
+
+  it('looks up every linked resident using the lot index', () => {
+    const plan = ctx.db.$client.prepare('EXPLAIN QUERY PLAN SELECT DISTINCT lot_id FROM dinos WHERE lot_id IN (?, ?)').all(1, 10);
+    expect(plan).toEqual(expect.arrayContaining([expect.objectContaining({ detail: expect.stringMatching(/SEARCH dinos USING COVERING INDEX dinos_lot\b/) })]));
+  });
+
   it.each(['herbivore', 'carnivore'])('warns about losing the final matching paddock for %s dinosaurs', async diet => {
     if (diet === 'herbivore') {
       ctx.db.update(schema.lots).set({ kind: 'carnivore_paddock', name: 'Carnivore Paddock' }).run();
