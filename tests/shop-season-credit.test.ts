@@ -42,6 +42,22 @@ it('shares credit across food and eggs, skips receipt retries and opens at UTC m
   expect(seasonPoints(ctx, 'bulk')).toBe(1);
 });
 
+it('keeps a repeated food interaction from spending the following day’s point', () => {
+  buyFood(ctx, 'bulk', 'ferns', 1, 'order');
+  const balances = () => ({
+    wallets: ctx.db.select().from(schema.users).all(),
+    food: ctx.db.select().from(schema.foodInventory).all(),
+    orders: readStat(ctx, 'bulk', 'shop_purchases'),
+    score: seasonPoints(ctx, 'bulk'),
+  });
+  const before = balances();
+  ctx.setNow(DAY);
+  expect(buyFood(ctx, 'bulk', 'ferns', 1, 'order').replay).toBe(true);
+  expect(balances()).toEqual(before);
+  buyFood(ctx, 'bulk', 'ferns', 1, 'new-order');
+  expect(seasonPoints(ctx, 'bulk')).toBe(2);
+});
+
 it('credits the first successful order once daily progression is enabled', () => {
   ctx.config.modules.daily = false;
   buyFood(ctx, 'bulk', 'ferns', 1);
