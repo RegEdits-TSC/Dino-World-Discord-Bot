@@ -11,20 +11,19 @@ UPDATE season_progress SET baselines = json_set(baselines, '$.shop_season_credit
 -- Consume today only when the current park's ledger reconciles to its counter.
 WITH resets AS (
   SELECT user_id, max(id) AS boundary FROM tx_log WHERE reason = 'admin:reset' GROUP BY user_id
-), purchases AS (
-  SELECT t.user_id, count(*) AS orders,
-    max(CASE WHEN t.created_at_ms >= (unixepoch() / 86400) * 86400000
-      AND t.created_at_ms < (unixepoch() / 86400 + 1) * 86400000 THEN 1 ELSE 0 END) AS purchased_today
-  FROM tx_log t LEFT JOIN resets r ON t.user_id = r.user_id
-  WHERE t.id > coalesce(r.boundary, 0)
-    AND ((t.cash_delta < 0 AND (t.reason GLOB 'shop-food:*' OR t.reason GLOB 'shop-egg:*'))
-      OR (t.shards_delta < 0 AND t.reason GLOB 'mythic:*'))
-  GROUP BY t.user_id
+), paid_actions AS (
+  SELECT t.user_id, t.created_at_ms,
+    row_number() OVER (PARTITION BY t.user_id ORDER BY t.id) AS ordinal,
+    count(*) OVER (PARTITION BY t.user_id) AS total
+  FROM tx_log t LEFT JOIN resets r ON r.user_id = t.user_id
+  WHERE t.id > coalesce(r.boundary, 0) AND ((t.cash_delta < 0 AND (t.reason GLOB 'shop-food:*' OR t.reason GLOB 'shop-egg:*'))
+       OR (t.shards_delta < 0 AND t.reason GLOB 'mythic:*'))
 )
 UPDATE users SET last_shop_credit_day = unixepoch() / 86400 WHERE discord_id IN (
-  SELECT p.user_id FROM purchases p
-  JOIN user_stats s ON s.user_id = p.user_id AND s.stat = 'shop_purchases'
-  JOIN season_progress season ON season.user_id = p.user_id AND season.season_index = unixepoch() / 86400 / 30
-  WHERE p.purchased_today = 1 AND p.orders = s.value
-    AND s.value > coalesce(json_extract(season.baselines, '$.shop_purchases'), 0)
+  SELECT a.user_id FROM paid_actions a
+  JOIN user_stats s ON s.user_id = a.user_id AND s.stat = 'shop_purchases'
+  JOIN season_progress p ON p.user_id = a.user_id AND p.season_index = unixepoch() / 86400 / 30
+  WHERE a.total = s.value AND a.ordinal > coalesce(json_extract(p.baselines, '$.shop_purchases'), 0)
+    AND a.created_at_ms >= (unixepoch() / 86400) * 86400000
+    AND a.created_at_ms < (unixepoch() / 86400 + 1) * 86400000
 );
