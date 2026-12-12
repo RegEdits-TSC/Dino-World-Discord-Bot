@@ -145,7 +145,8 @@ function mealKey(ctx: Ctx, userId: string, plan: ReturnType<typeof planBulkFeed>
 export function previewStoredMeals(ctx: Ctx, userId: string) {
   const plan = planBulkFeed(ctx, userId, true, ctx.now());
   return { key: mealKey(ctx, userId, plan), total: plan.spent, extra: plan.extra,
-    fed: plan.meals.length, stored: plan.meals.filter(m => m.stored).length, skipped: plan.skipped.length };
+    fed: plan.meals.length, stored: plan.meals.filter(m => m.stored).length, skipped: plan.skipped.length,
+    shortage: plan.meals.length ? '' : feedSkipReport(ctx, userId, plan.skipped) };
 }
 
 export function feedAll(context: Ctx, userId: string, storedQuote?: string) {

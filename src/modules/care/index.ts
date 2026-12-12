@@ -100,7 +100,7 @@ export const careModule: ModuleManifest = {
                 .setLabel('Confirm meals').setStyle(ButtonStyle.Primary);
               await i.editReply({ content: `Meals for ${quote.fed - quote.stored} housed and ${quote.stored} stored dinosaurs. `
                   + `Extra for stored: ${foodAmounts(quote.extra)}. Total: ${foodAmounts(quote.total)}. `
-                  + `${quote.skipped} hungry dinosaurs lack a meal.`,
+                  + `${quote.skipped} hungry dinosaurs lack a meal.` + (quote.shortage ? `\n\n${quote.shortage}` : ''),
                 components: quote.fed ? [new ActionRowBuilder<ButtonBuilder>().addComponents(button)] : [] });
               return;
             }

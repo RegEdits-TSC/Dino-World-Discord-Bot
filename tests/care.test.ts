@@ -237,6 +237,16 @@ describe('care module', () => {
     expect(dinoRow(stored.id).hunger).toBe(100);
     expect(dinoRow(resident.id).hunger).toBe(100);
   });
+  it('explains how to restock when a stored-meal preview cannot feed anyone', async () => {
+    addDino({ hunger: 40, nickname: 'Fern' });
+    ctx.db.delete(schema.foodInventory).run();
+    const i = fakeCommand({ name: 'feed', sub: 'all', user: 'u1', options: { include_stored: true } });
+    await careModule.commands[0].execute(ctx, i.asChatInput());
+    expect(i.replies[0]).toMatchObject({ components: [] });
+    expect(replyText(i.replies[0])).toContain('/shop food');
+    expect(replyText(i.replies[0])).toContain('Fern');
+  });
+
   it('a confirmation cannot feed a resident twice when food remains and hunger resumes', () => {
     const lot = ctx.db.insert(schema.lots).values({ userId: 'u1', type: 'paddock', kind: 'herbivore_paddock', name: 'Pen' }).returning().get();
     const resident = addDino({ lotId: lot.id, hunger: 40, lastFedAt: ctx.now() });
