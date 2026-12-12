@@ -34,7 +34,8 @@ export const hubModule: ModuleManifest = {
           await i.reply({ content: 'Not your hub.', flags: MessageFlags.Ephemeral });
           return;
         }
-        getOrCreateUser(ctx, i.user.id, i.user.displayName);
+        if (action === 'open') openParkFromHub(ctx, i.user.id, i.user.displayName, i.createdTimestamp);
+        else getOrCreateUser(ctx, i.user.id, i.user.displayName);
         settleEscapes(ctx, i.user.id);
         if (action === 'feedall') {
           const { fed, skipped } = feedAll(ctx, i.user.id);
