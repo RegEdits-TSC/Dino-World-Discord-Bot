@@ -46,6 +46,22 @@ const escrowEggs = (c: ReturnType<typeof makeCtx>, eggIds: number[]) => {
 };
 
 describe('hatchery', () => {
+  it('keeps an egg available if its reminder fails and retries incubation exactly once', () => {
+    const egg = ctx.db.insert(schema.eggs).values({ userId: 'u1', rarity: 'common', source: 'shop', obtainedAt: 0 }).returning().get();
+    ctx.db.$client.exec("CREATE TRIGGER timer_failure BEFORE INSERT ON timers BEGIN SELECT RAISE(ABORT, 'timer unavailable'); END");
+    expect(() => incubateEgg(ctx, 'u1', egg.id, 'g1')).toThrow('timer unavailable');
+    expect(ctx.db.select().from(schema.eggs).get()).toEqual(egg);
+    expect(ctx.db.select().from(schema.timers).all()).toEqual([]);
+    expect(ctx.db.select().from(schema.userStats).all()).toEqual([]);
+    ctx.db.$client.exec('DROP TRIGGER timer_failure');
+    const started = incubateEgg(ctx, 'u1', egg.id, 'g1');
+    expect(() => incubateEgg(ctx, 'u1', egg.id, 'g1')).toThrow('already incubating');
+    expect(ctx.db.select().from(schema.timers).all()).toMatchObject([
+      { kind: 'egg_hatch', userId: 'u1', refId: egg.id, firesAt: started.hatchesAt, originGuildId: 'g1' },
+    ]);
+    expect(ctx.db.select().from(schema.userStats).all()).toEqual([{ userId: 'u1', stat: 'eggs_incubated', value: 1 }]);
+  });
+
   it('incubates an egg, sets hatchesAt by rarity, enqueues a hatch timer', () => {
     const egg = addEgg('common');
     const inc = incubateEgg(ctx, 'u1', egg.id, 'g1');
