@@ -8,6 +8,7 @@ export const users = sqliteTable('users', {
   // Old parks use the empty key until deleted. Each newly opened park gets a new identity for Discord controls.
   parkInstance: text('park_instance'),
   lastShopCreditDay: integer('last_shop_credit_day'),
+  lastCollectionCreditDay: integer('last_collection_credit_day'),
   // NULL covers both pre-pilot parks and grants already delivered. Only a new park opts in.
   starterPaddock: text('starter_paddock', { enum: ['awaiting_hatch', 'herbivore_paddock', 'carnivore_paddock'] }),
   displayName: text('display_name').notNull().default(''),

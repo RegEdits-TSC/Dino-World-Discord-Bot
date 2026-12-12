@@ -9,7 +9,11 @@ UPDATE season_progress SET baselines = json_set(baselines, '$.shop_season_credit
 --> statement-breakpoint
 -- The last paid order since the most recent park reset has already used today's point.
 UPDATE users SET last_shop_credit_day = unixepoch() / 86400
-WHERE discord_id IN (
+WHERE EXISTS (
+  SELECT 1 FROM season_progress p JOIN user_stats s ON s.user_id = p.user_id
+  WHERE p.user_id = users.discord_id AND p.season_index = unixepoch() / 86400 / 30
+    AND s.stat = 'shop_purchases' AND s.value > COALESCE(json_extract(p.baselines, '$.shop_purchases'), 0)
+) AND discord_id IN (
   SELECT user_id FROM tx_log
   WHERE created_at_ms >= (unixepoch() / 86400) * 86400000
     AND created_at_ms < (unixepoch() / 86400 + 1) * 86400000

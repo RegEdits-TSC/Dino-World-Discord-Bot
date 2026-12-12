@@ -8,7 +8,7 @@ import { mulberry32, shuffle } from '../../core/rolls.js';
 import { shopCeiling } from '../park/rating.js';
 import { SHOP_EGG_PRICES, LEGENDARY_DAY_CHANCE, DEAL_EGG_DISCOUNT, DEAL_FOOD_DISCOUNT } from '../../data/shop.js';
 import { FOODS, type FoodDef, type FoodId } from '../../data/foods.js';
-import { recordShopPurchase } from './credit.js';
+import { recordDailyAction } from '../daily/action-credit.js';
 import { eventMods } from '../../core/world.js';
 
 export class ShopError extends Error {}
@@ -179,10 +179,16 @@ export function buyFood(ctx: Ctx, userId: string, foodId: string, units: number,
     const food = FOODS[foodId as FoodId];
     const now = ctx.now();
     const total = units * foodPriceAt(food, now);
+<<<<<<< HEAD
     if (!Number.isSafeInteger(total)) throw new ShopError('That food order is too large.');
     const receiptId = ctx.economy.apply(userId, { cash: -total, foods: { [food.id]: units } }, `shop-food:${food.id}:${units}`, now);
     if (key !== null) ctx.db.update(log).set({ purchaseMessageId: key }).where(eq(log.id, receiptId)).run();
     recordShopPurchase(ctx, userId, now);
     return { food, total, receiptId, replay: false as const };
+=======
+    ctx.economy.apply(userId, { cash: -total, foods: { [food.id]: units } }, `shop-food:${food.id}:${units}`, now);
+    recordDailyAction(ctx, userId, 'shop_purchases', now);
+    return { food, total };
+>>>>>>> 06a2c616418c73f362931e7b3057ec1b3c681d73
   }, { behavior: 'immediate' });
 }

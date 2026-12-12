@@ -399,7 +399,7 @@ describe('new metrics', () => {
     base.db.insert(schema.battleProgress).values({ userId: 'a', stageId: 's2', stars: 2 }).run();
     rollSeason(base, 'a'); rollSeason(base, 'b');   // headStart frozen here, from the seed above
     track(base, 'a', 'expeditions_claimed', 3);      // 15 pts, well under its 250 cap
-    track(base, 'b', 'income_collections', 200);     // raw 200, clamped to the source's cap of 60
+    track(base, 'b', 'collection_season_credits', 200);     // raw 200, clamped to the source's cap of 60
     track(base, 'b', 'dinos_fed', 9);                // 3 pts, a second uncapped source
     for (const id of ['a', 'b']) {
       expect(topPlayers(base, 'season', 'global', null).find((r) => r.userId === id)!.value)

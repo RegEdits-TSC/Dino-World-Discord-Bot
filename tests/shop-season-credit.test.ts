@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, expect, it } from 'vitest';
 import { makeCtx } from './harness.js';
-import { getOrCreateUser } from '../src/modules/park/service.js';
+import { schema } from '../src/core/db/index.js';
+import { buildLot, collectIncome, getOrCreateUser } from '../src/modules/park/service.js';
 import { buyEgg, buyFood, eggPriceAt } from '../src/modules/shop/service.js';
 import { seasonPoints } from '../src/modules/daily/season.js';
 import { readStat } from '../src/core/stats.js';
@@ -12,7 +13,7 @@ beforeEach(() => {
   ctx.config.modules.daily = true;
   for (const id of ['bulk', 'split']) {
     getOrCreateUser(ctx, id, id);
-    ctx.economy.apply(id, { cash: 1000 }, 'fixture', ctx.now());
+    ctx.economy.apply(id, { cash: 3500 }, 'fixture', ctx.now());
   }
 });
 afterEach(() => ctx.db.$client.close());
@@ -50,6 +51,33 @@ it('credits the first successful order once daily progression is enabled', () =>
   buyFood(ctx, 'bulk', 'ferns', 1);
   expect(seasonPoints(ctx, 'bulk')).toBe(1);
   expect(readStat(ctx, 'bulk', 'shop_purchases')).toBe(2);
+});
+
+it('pays equal cash and one separate collection point for one visit or eight on the same UTC day', () => {
+  ctx.setNow(DAY);
+  for (const id of ['bulk','split']) {
+    buyFood(ctx, id, 'ferns', 1);
+    const lot = buildLot(ctx, id, 'herbivore_paddock');
+    ctx.db.insert(schema.dinos).values({ userId: id, lotId: lot.id, speciesId: 'triceratops',
+      hunger: 100, lastFedAt: DAY, hatchedAt: DAY }).run();
+    expect(collectIncome(ctx, id).amount).toBe(0);
+    expect(readStat(ctx, id, 'collection_season_credits')).toBe(0);
+  }
+  let installments = 0;
+  for (let hour = 1; hour <= 8; hour++) {
+    ctx.setNow(DAY + hour * 3_600_000);
+    installments += collectIncome(ctx, 'split').amount;
+  }
+  expect(installments).toBeGreaterThan(0);
+  expect(collectIncome(ctx, 'bulk').amount).toBe(installments);
+  for (const id of ['bulk','split']) {
+    expect(readStat(ctx, id, 'collection_season_credits')).toBe(1);
+    expect(readStat(ctx, id, 'shop_season_credits')).toBe(1);
+  }
+  expect(['bulk','split'].map(id => readStat(ctx, id, 'income_collections'))).toEqual([1,8]);
+  ctx.setNow(2 * DAY);
+  expect(collectIncome(ctx, 'bulk').amount).toBeGreaterThan(0);
+  expect(readStat(ctx, 'bulk', 'collection_season_credits')).toBe(2);
 });
 
 it('rolls back the order, daily marker and counters if recording the point fails', () => {

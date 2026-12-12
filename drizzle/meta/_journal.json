@@ -253,6 +253,13 @@
       "when": 1797038987089,
       "tag": "0035_daily_shop_season_credit",
       "breakpoints": true
+    },
+    {
+      "idx": 36,
+      "version": "6",
+      "when": 1797039311386,
+      "tag": "0036_daily_collection_season_credit",
+      "breakpoints": true
     }
   ]
 }
