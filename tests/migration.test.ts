@@ -19,6 +19,21 @@ function execFile(db: InstanceType<typeof Database>, file: string): void {
   }
 }
 
+it('0032 freezes existing storage at cutover and leaves housed clocks intact', () => {
+  const db = new Database(':memory:');
+  try {
+    for (const file of sqlFiles.filter(f => f < '0032')) execFile(db, file);
+    db.function('unixepoch', (_precision: string) => 12.345);
+    db.exec(`INSERT INTO users(discord_id,last_collect_at_ms,created_at_ms) VALUES ('u',0,0);
+      INSERT INTO lots(user_id,type,kind,name) VALUES ('u','paddock','herbivore_paddock','P');
+      INSERT INTO dinos(user_id,species_id,last_fed_at_ms,hatched_at_ms,lot_id)
+      VALUES ('u','triceratops',1200,0,NULL), ('u','triceratops',1200,0,1), ('u','triceratops',13000,0,NULL);`);
+    execFile(db, '0032_paused_hunger.sql');
+    expect(db.prepare('SELECT stored_hunger_age_ms,last_fed_at_ms FROM dinos ORDER BY id').raw().all())
+      .toEqual([[11145, 1200], [0, 1200], [0, 13000]]);
+  } finally { db.close(); }
+});
+
 describe('0031 first-hatch eligibility', () => {
   it('leaves existing parks outside the new-player grant', () => {
     const db = new Database(':memory:');

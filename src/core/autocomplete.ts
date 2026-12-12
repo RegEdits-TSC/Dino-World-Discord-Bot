@@ -1,4 +1,5 @@
 import type { AutocompleteInteraction, ApplicationCommandOptionChoiceData } from 'discord.js';
+import { currentHunger } from './clock.js';
 import { schema } from './db/index.js';
 import type { Species } from '../data/types.js';
 
@@ -64,11 +65,12 @@ export const VERY_HUNGRY_MS = 36 * 3_600_000;
 export function dinoLabel(dino: DinoRow, species: Species, now: number): string {
   const base = `🦖 #${dino.id} ${species.name}`;
   if (dino.escapedAt !== null) return `${base} — ESCAPED, rescue first`;
-  const loc = dino.lotId != null ? `(lot ${dino.lotId})` : '(unassigned)';
+  const percent = Math.floor(currentHunger(dino, now));
+  if (dino.lotId === null) return `${base} — unassigned · hunger paused at ${percent}%`;
+  const loc = `(lot ${dino.lotId})`;
   const sinceFed = now - dino.lastFedAt;
   if (sinceFed >= VERY_HUNGRY_MS) return `${base} — VERY HUNGRY ${loc}`;
-  const hours = Math.floor(sinceFed / 3_600_000);
-  return hours < 1 ? `${base} — fed just now ${loc}` : `${base} — fed ${hours}h ago ${loc}`;
+  return `${base} — hunger ${percent}% ${loc}`;
 }
 
 export interface ListCandidate { id: number; label: string }

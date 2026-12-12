@@ -5,7 +5,7 @@ import { getSpecies } from '../../data/species/index.js';
 import { DECOR } from '../../data/decor.js';
 import { PADDOCKS } from '../../data/paddocks.js';
 import type { Diet } from '../../data/types.js';
-import { comfortAt, escapeAt, enrichmentAt } from '../../core/clock.js';
+import { comfortAt, escapeAt, enrichmentAt, hungerAgeMs } from '../../core/clock.js';
 import { defangLinks } from '../../core/text.js';
 import { toClockDinos, type Lot } from './service.js';
 import { withIncomeChange } from './income.js';
@@ -73,7 +73,7 @@ function ownedPaddock(ctx: Ctx, userId: string, lotId: number): Lot {
 }
 
 export function assignDino(ctx: Ctx, userId: string, dinoId: number, lotId: number, opts: { allowMismatch?: boolean } = {}): void {
-  withIncomeChange(ctx, [userId], () => {
+  withIncomeChange(ctx, [userId], now => {
     const dino = ctx.db.select().from(schema.dinos)
       .where(and(eq(schema.dinos.id, dinoId), eq(schema.dinos.userId, userId))).get();
     if (!dino) throw new AssignError('You do not own that dino.');
@@ -86,7 +86,8 @@ export function assignDino(ctx: Ctx, userId: string, dinoId: number, lotId: numb
     const paddock = PADDOCKS[lot.kind];
     if (!opts.allowMismatch && paddock.diet !== species.diet)
       throw new DietMismatchError(species.name, species.diet, paddock.name);
-    ctx.db.update(schema.dinos).set({ lotId }).where(eq(schema.dinos.id, dinoId)).run();
+    const clock = dino.lotId === null ? { lastFedAt: now - dino.storedHungerAgeMs, storedHungerAgeMs: 0 } : {};
+    ctx.db.update(schema.dinos).set({ lotId, ...clock }).where(eq(schema.dinos.id, dinoId)).run();
     recomputeRating(ctx, userId);
   });
 }
@@ -120,11 +121,11 @@ export function eligiblePaddocks(ctx: Ctx, userId: string, dinoId: number): Lot[
 }
 
 export function unassignDino(ctx: Ctx, userId: string, dinoId: number): void {
-  withIncomeChange(ctx, [userId], () => {
+  withIncomeChange(ctx, [userId], now => {
     const dino = ctx.db.select().from(schema.dinos)
       .where(and(eq(schema.dinos.id, dinoId), eq(schema.dinos.userId, userId))).get();
     if (!dino) throw new AssignError('You do not own that dino.');
-    ctx.db.update(schema.dinos).set({ lotId: null }).where(eq(schema.dinos.id, dinoId)).run();
+    ctx.db.update(schema.dinos).set({ lotId: null, storedHungerAgeMs: hungerAgeMs(dino, now) }).where(eq(schema.dinos.id, dinoId)).run();
     recomputeRating(ctx, userId);
   });
 }

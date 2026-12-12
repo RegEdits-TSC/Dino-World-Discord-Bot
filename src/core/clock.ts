@@ -31,6 +31,17 @@ export function hungerAt(hungerAtFed: number, lastFedAt: number, at: number, dra
   return Math.max(0, hungerAtFed - drained);
 }
 
+type HungerClock = { lotId: number | null; lastFedAt: number; storedHungerAgeMs: number };
+
+/** Time spent draining since the last meal. Stored dinosaurs retain even partial hours and overfill. */
+export function hungerAgeMs(d: HungerClock, now: number): number {
+  return d.lotId === null ? d.storedHungerAgeMs : Math.max(0, now - d.lastFedAt);
+}
+
+export function currentHunger(d: HungerClock & { hunger: number; traits: string[] }, now: number): number {
+  return hungerAt(d.hunger, 0, hungerAgeMs(d, now), drainMsFor(d.traits));
+}
+
 export const DAY_MS = 86_400_000;
 
 /** UTC calendar-day key ('YYYY-MM-DD') for an epoch-ms instant. 00:00:00.000 belongs to the new day. */

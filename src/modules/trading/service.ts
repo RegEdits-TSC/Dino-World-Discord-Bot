@@ -1,4 +1,6 @@
+import { hungerAgeMs } from '../../core/clock.js';
 import { dayIndex } from '../../core/world.js';
+import { settleEscapes } from '../park/escapes.js';
 import { withIncomeChange } from '../park/income.js';
 import { sum, and, eq, gt, inArray, lt, lte, or } from 'drizzle-orm';
 import { schema } from '../../core/db/index.js';
@@ -104,10 +106,13 @@ function moveItems(ctx: Ctx, side: TradeSide, toUser: string): void {
     // the only handle back to which species just moved.
     const moving = ctx.db.select().from(schema.dinos)
       .where(inArray(schema.dinos.id, side.dinoIds)).all();
-    for (const d of moving) recordSpeciesSeen(ctx, toUser, d.speciesId);
-    ctx.db.update(schema.dinos)
-      .set({ userId: toUser, tradeListed: false, lotId: null, viaTrade: true })
-      .where(inArray(schema.dinos.id, side.dinoIds)).run();
+    for (const d of moving) {
+      recordSpeciesSeen(ctx, toUser, d.speciesId);
+      ctx.db.update(schema.dinos).set({
+        userId: toUser, tradeListed: false, lotId: null, viaTrade: true,
+        storedHungerAgeMs: hungerAgeMs(d, ctx.now()),
+      }).where(eq(schema.dinos.id, d.id)).run();
+    }
   }
   // Eggs are deliberately NOT credited: eggs.speciesId is nullable (a wild egg rolls
   // its species at hatch), and hatchEgg credits the hatcher itself.
@@ -144,6 +149,9 @@ export function acceptTrade(context: Ctx, userId: string, tradeId: number): Trad
     // The offer's items are locked BY THIS trade → waive that one lock and nothing else, so a second
     // pending trade or an unclaimed breeding still blocks the transfer. The request side is verified
     // with no waiver at all.
+    // Resolve any escape due since the offer before a transfer can freeze its clock.
+    if (trade.offer.dinoIds.length) settleEscapes(ctx, trade.fromUser);
+    if (trade.request.dinoIds.length) settleEscapes(ctx, trade.toUser);
     verifySide(ctx, trade.fromUser, trade.offer, { forTradeId: trade.id });
     verifySide(ctx, trade.toUser, trade.request);
     if (liveRating(ctx, trade.fromUser) < TRADE_MIN_RATING || liveRating(ctx, trade.toUser) < TRADE_MIN_RATING)

@@ -17,14 +17,14 @@ describe('/feed one autocomplete', () => {
   it('lists non-escaped dinos first, hungriest first', async () => {
     const ctx = makeCtx({ nowMs: 10 * H });
     getOrCreateUser(ctx, 'u1', 'u1');
-    const fresh = seedDino(ctx, { lastFedAt: 9 * H });            // fed 1h ago
-    const hungry = seedDino(ctx, { speciesId: 'triceratops' });   // fed 10h ago — hungrier
+    const fresh = seedDino(ctx, { storedHungerAgeMs: H });            // fed 1h ago
+    const hungry = seedDino(ctx, { speciesId: 'triceratops', storedHungerAgeMs: 10 * H });
     const escaped = seedDino(ctx, { speciesId: 'stegosaurus', escapedAt: 1 });
     const i = fakeAutocomplete({ name: 'feed', sub: 'one', user: 'u1', focused: { name: 'dino', value: '' } });
     await cmd('feed').autocomplete!(ctx, i.asAutocomplete());
     const rows = i.replies[0] as Array<{ name: string; value: number }>;
     expect(rows.map((r) => r.value)).toEqual([hungry.id, fresh.id, escaped.id]);
-    expect(rows[0].name).toBe(`🦖 #${hungry.id} Triceratops — fed 10h ago (unassigned)`);
+    expect(rows[0].name).toBe(`🦖 #${hungry.id} Triceratops — unassigned · hunger paused at 79%`);
     expect(rows[2].name).toBe(`🦖 #${escaped.id} Stegosaurus — ESCAPED, rescue first`);
   });
 
