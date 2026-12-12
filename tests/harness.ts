@@ -24,7 +24,7 @@ export function makeCtx(overrides: Partial<Ctx> & { nowMs?: number } = {}): Ctx 
     rng: mulberry32(42),
     sleep: async () => {},
     setNow: (ms: number) => { nowMs = ms; },
-    notify: async (userId: string, originGuildId: string | null, message: string) => { notifications.push({ userId, originGuildId, message }); },
+    notify: async (userId, originGuildId, message) => { notifications.push({ userId, originGuildId, message: typeof message === 'string' ? message : message.content }); },
     notifications,
     ...overrides,
   };

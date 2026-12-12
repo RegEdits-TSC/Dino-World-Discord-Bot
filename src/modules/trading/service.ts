@@ -103,9 +103,14 @@ function moveItems(ctx: Ctx, side: TradeSide, toUser: string): void {
     .where(inArray(schema.eggs.id, side.eggIds)).run();
 }
 
-export function acceptTrade(ctx: Ctx, userId: string, tradeId: number): Trade {
+function participantTrade(ctx: Ctx, userId: string, tradeId: number): Trade {
   const trade = ctx.db.select().from(schema.trades).where(eq(schema.trades.id, tradeId)).get();
-  if (!trade) throw new TradeError('No such trade.');
+  if (!trade || (trade.toUser !== userId && trade.fromUser !== userId)) throw new TradeError('No such trade.');
+  return trade;
+}
+
+export function acceptTrade(ctx: Ctx, userId: string, tradeId: number): Trade {
+  const trade = participantTrade(ctx, userId, tradeId);
   if (trade.status !== 'pending') throw new TradeError('That trade is no longer open.');
   if (trade.toUser !== userId) throw new TradeError('Only the recipient can accept this trade.');
   if (trade.createdAt + TRADE_EXPIRY_MS <= ctx.now()) throw new TradeError('That trade has expired.');
@@ -161,16 +166,17 @@ function closeTrade(ctx: Ctx, trade: Trade, status: 'declined' | 'cancelled' | '
   ctx.db.update(schema.trades).set({ status, resolvedAt: ctx.now() }).where(eq(schema.trades.id, trade.id)).run();
 }
 
-export function declineTrade(ctx: Ctx, userId: string, tradeId: number): void {
-  const t = ctx.db.select().from(schema.trades).where(eq(schema.trades.id, tradeId)).get();
-  if (!t || t.status !== 'pending') throw new TradeError('That trade is no longer open.');
+export function declineTrade(ctx: Ctx, userId: string, tradeId: number): string {
+  const t = participantTrade(ctx, userId, tradeId);
+  if (t.status !== 'pending') throw new TradeError('That trade is no longer open.');
   if (t.toUser !== userId) throw new TradeError('Only the recipient can decline.');
   closeTrade(ctx, t, 'declined');
+  return t.fromUser;
 }
 
 export function cancelTrade(ctx: Ctx, userId: string, tradeId: number): void {
-  const t = ctx.db.select().from(schema.trades).where(eq(schema.trades.id, tradeId)).get();
-  if (!t || t.status !== 'pending') throw new TradeError('That trade is no longer open.');
+  const t = participantTrade(ctx, userId, tradeId);
+  if (t.status !== 'pending') throw new TradeError('That trade is no longer open.');
   if (t.fromUser !== userId) throw new TradeError('Only the sender can cancel.');
   closeTrade(ctx, t, 'cancelled');
 }
