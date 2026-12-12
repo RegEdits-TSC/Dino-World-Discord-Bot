@@ -4,8 +4,8 @@ import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { feedCostFor } from '../src/modules/care/service.js';
 import { shiftOdds, startExpedition, claimExpedition, expeditionFeeFor, expeditionCashFor } from '../src/modules/expeditions/service.js';
-import { makeCtx, fakeAutocomplete, fakeCommand, mulberry32 } from './harness.js';
-import { getOrCreateUser, buildLot } from '../src/modules/park/service.js';
+import { makeCtx, fakeAutocomplete, fakeCommand, mulberry32, newFoodOrder } from './harness.js';
+import { getOrCreateUser, buildLot, openParkFromHub } from '../src/modules/park/service.js';
 import { decorateLot } from '../src/modules/park/dinos.js';
 import { recomputeRating } from '../src/modules/park/rating.js';
 import { startBreeding, claimBreeding, breedCooldowns } from '../src/modules/genelab/service.js';
@@ -691,7 +691,8 @@ describe('shop and sell prices under world events', () => {
       // also proves foodPriceAt isn't Math.ceil (which would quote 8).
       expect(quotedUnit).toBe(7);
       const before = cashOf(ctx);
-      const { total } = buyFood(ctx, 'u1', 'fish', 3);
+      openParkFromHub(ctx, 'u1', 'Reg', ctx.now());
+      const { total } = buyFood(ctx, 'u1', 'fish', 3, newFoodOrder(ctx));
       expect(total).toBe(quotedUnit * 3);
       expect(before - cashOf(ctx)).toBe(total);
     });
@@ -709,7 +710,8 @@ describe('shop and sell prices under world events', () => {
       // 12 * 0.60 = 7.2 -> round 7, mirroring the /shop view food parity check above.
       expect(quotedUnit).toBe(7);
       const before = cashOf(ctx);
-      const { total } = buyFood(ctx, 'u1', 'fish', 3);
+      openParkFromHub(ctx, 'u1', 'Reg', ctx.now());
+      const { total } = buyFood(ctx, 'u1', 'fish', 3, newFoodOrder(ctx));
       expect(total).toBe(quotedUnit * 3);
       expect(before - cashOf(ctx)).toBe(total);
     });

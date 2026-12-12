@@ -1,3 +1,4 @@
+import { openParkFromHub } from '../src/modules/park/service.js';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -8,9 +9,8 @@ import { routeInteraction } from '../src/core/router.js';
 import { readStat } from '../src/core/stats.js';
 import { beginDeletion, resolveDeletion } from '../src/modules/account/service.js';
 import { adminReset } from '../src/modules/admin/service.js';
-import { getOrCreateUser } from '../src/modules/park/service.js';
 import { buyFood, lastFoodReceipt } from '../src/modules/shop/service.js';
-import { fakeCommand, makeCtx, testRegistry } from './harness.js';
+import { fakeCommand, makeCtx, testRegistry, newFoodOrder } from './harness.js';
 
 const order = (interactionId: string, user = 'buyer') => fakeCommand({
   name: 'shop', sub: 'food', user, interactionId, options: { item: 'ferns', units: 2 },
@@ -23,7 +23,7 @@ describe('one-step food orders', () => {
     let first = makeCtx({ db: createDb(path) });
     const second = makeCtx({ db: createDb(path) });
     try {
-      getOrCreateUser(first, 'buyer', 'Buyer');
+      openParkFromHub(first, 'buyer', 'Buyer', 0);
       const lost = order('100');
       const reply = vi.spyOn(lost.asChatInput(), 'reply').mockRejectedValue(new Error('lost acknowledgement'));
       await Promise.all([
@@ -59,16 +59,22 @@ describe('one-step food orders', () => {
   it('requires an existing park and rejects old Discord orders after deletion and reopening', async () => {
     const ctx = makeCtx({ nowMs: 100 });
     ctx.config.modules.daily = true;
-    const send = async (name: string, id: string, at: number) => {
+    const hooks = { preDispatch: vi.fn(), postDispatch: vi.fn() };
+    const send = async (name: string, id: string, at: number, displayName = 'Buyer') => {
       const cmd = fakeCommand({ name, sub: name === 'shop' ? 'food' : undefined, user: 'buyer',
         interactionId: id, createdTimestamp: at, options: name === 'shop' ? { item: 'ferns', units: 2 } : {} });
-      await routeInteraction(ctx, testRegistry, cmd.asInteraction());
+      Object.defineProperty(cmd.asChatInput().user, 'displayName', { value: displayName });
+      await routeInteraction(ctx, testRegistry, cmd.asInteraction(), hooks);
       return cmd.replies[0];
     };
     try {
       const openFirst = { flags: MessageFlags.Ephemeral, content: expect.stringContaining('/hub') };
       expect(await send('shop', 'unused', 99)).toMatchObject(openFirst);
       expect(ctx.db.select().from(schema.users).all()).toHaveLength(0);
+      const browse = fakeCommand({ name: 'shop', sub: 'view', user: 'buyer' });
+      await routeInteraction(ctx, testRegistry, browse.asInteraction());
+      expect(await send('shop', 'before-hub', 99)).toMatchObject(openFirst);
+      ctx.setNow(10_000);
       await send('hub', 'open', 100);
       await send('shop', 'paid', 101);
       expect(readStat(ctx, 'buyer', 'shop_purchases')).toBe(1);
@@ -79,16 +85,23 @@ describe('one-step food orders', () => {
 
       // The host clock is behind Discord when the player opens their replacement park.
       ctx.setNow(50);
-      await send('hub', 'reopen', 200);
-      for (const [id, time] of [['paid',101], ['unused',99], ['tie',200]] as const) {
-        expect(await send('shop', id, time)).toMatchObject({ flags: MessageFlags.Ephemeral, content: expect.stringContaining('too old') });
+      // The food request arrives first although Discord issued the Hub request earlier.
+      expect(await send('shop', 'raced', 205)).toMatchObject(openFirst);
+      await send('hub', 'reopen', 200, 'New name');
+      hooks.preDispatch.mockClear();
+      hooks.postDispatch.mockClear();
+      for (const [id, time] of [['paid',101], ['unused',99], ['tie',200], ['raced',205]] as const) {
+        expect(await send('shop', id, time, 'Old name')).toMatchObject({ flags: MessageFlags.Ephemeral, content: expect.stringContaining('too old') });
       }
-      expect(ctx.db.select().from(schema.users).get()?.cash).toBe(500);
+      expect(ctx.db.select().from(schema.users).get()).toMatchObject({ cash: 500, displayName: 'New name' });
+      expect(hooks.preDispatch).not.toHaveBeenCalled();
+      expect(hooks.postDispatch).not.toHaveBeenCalled();
       expect(ctx.economy.getFoodInventory('buyer').ferns).toBe(10);
       expect(ctx.db.select().from(schema.txLog).all()).toHaveLength(0);
       expect(readStat(ctx, 'buyer', 'shop_season_credits')).toBe(0);
-      await send('shop', 'new', 201);
-      await send('shop', 'new', 201);
+      ctx.setNow(10_000); // An ahead host clock must not reject a genuinely newer Discord order.
+      await send('shop', 'new', 206);
+      await send('shop', 'new', 206);
       expect(ctx.db.select().from(schema.users).get()?.cash).toBe(480);
       expect(ctx.economy.getFoodInventory('buyer').ferns).toBe(12);
       expect(readStat(ctx, 'buyer', 'shop_season_credits')).toBe(1);
@@ -97,7 +110,7 @@ describe('one-step food orders', () => {
 
   it('uses a private follow-up if Discord already acknowledged the first reply', async () => {
     const ctx = makeCtx();
-    getOrCreateUser(ctx, 'buyer', 'Buyer');
+    openParkFromHub(ctx, 'buyer', 'Buyer', 0);
     const cmd = order('123');
     const interaction = cmd.asChatInput();
     vi.spyOn(interaction, 'reply').mockRejectedValueOnce(new Error('acknowledgement lost'))
@@ -114,7 +127,7 @@ describe('one-step food orders', () => {
 
   it('directs a failed private lookup back to the receipt without suggesting a new purchase', async () => {
     const ctx = makeCtx();
-    getOrCreateUser(ctx, 'buyer', 'Buyer');
+    openParkFromHub(ctx, 'buyer', 'Buyer', 0);
     await routeInteraction(ctx, testRegistry, order('100').asInteraction());
     const lookup = fakeCommand({ name: 'shop', sub: 'receipt', user: 'buyer' });
     vi.spyOn(lookup.asChatInput(), 'reply').mockRejectedValueOnce(new Error('private payload'));
@@ -125,7 +138,7 @@ describe('one-step food orders', () => {
 
   it('acknowledges a paid order after its food leaves the catalogue', async () => {
     const ctx = makeCtx();
-    getOrCreateUser(ctx, 'buyer', 'Buyer');
+    openParkFromHub(ctx, 'buyer', 'Buyer', 0);
     ctx.db.insert(schema.txLog).values({ userId: 'buyer', reason: 'shop-food:retired_food:2', cashDelta: -20,
       purchaseMessageId: 'food:100', createdAt: 0 }).run();
     const replay = fakeCommand({ name: 'shop', sub: 'food', user: 'buyer', interactionId: '100',
@@ -144,8 +157,8 @@ describe('one-step food orders', () => {
     await routeInteraction(ctx, testRegistry, unseen.asInteraction());
     expect(unseen.replies[0]).toMatchObject({ flags: MessageFlags.Ephemeral, content: expect.stringContaining('no recorded food') });
     expect(ctx.db.select().from(schema.users).all()).toHaveLength(0);
-    getOrCreateUser(ctx, 'buyer', 'Buyer');
-    const legacy = buyFood(ctx, 'buyer', 'fish', 1);
+    openParkFromHub(ctx, 'buyer', 'Buyer', 0);
+    const legacy = buyFood(ctx, 'buyer', 'fish', 1, newFoodOrder(ctx));
     expect(lastFoodReceipt(ctx, 'buyer')).toMatchObject({ id: legacy.receiptId, name: 'Fish', total: 12 });
     const { receiptId } = buyFood(ctx, 'buyer', 'ferns', 2, { id: '100', createdAt: 1 });
     ctx.economy.reverse(receiptId, 10);

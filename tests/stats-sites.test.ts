@@ -1,8 +1,8 @@
 import { describe, it, expect, beforeEach } from 'vitest';
 import { eq } from 'drizzle-orm';
-import { makeCtx } from './harness.js';
+import { makeCtx, newFoodOrder } from './harness.js';
 import { schema } from '../src/core/db/index.js';
-import { getOrCreateUser, buildLot, upgradeLot, collectIncome } from '../src/modules/park/service.js';
+import { getOrCreateUser, buildLot, upgradeLot, collectIncome, openParkFromHub } from '../src/modules/park/service.js';
 import { feedDino, feedAll, rescueDino, CareError } from '../src/modules/care/service.js';
 import { incubateEgg, hatchEgg } from '../src/modules/hatchery/service.js';
 import { startExpedition, claimExpedition, ExpeditionError } from '../src/modules/expeditions/service.js';
@@ -244,7 +244,8 @@ describe('shop stat tracking', () => {
   });
 
   it('buyFood counts shop_purchases once regardless of units bought', () => {
-    buyFood(ctx, 'u1', 'fish', 5);
+    openParkFromHub(ctx, 'u1', 'Reg', 0);
+    buyFood(ctx, 'u1', 'fish', 5, newFoodOrder(ctx));
     expect(readStat(ctx, 'u1', 'shop_purchases')).toBe(1);
   });
 

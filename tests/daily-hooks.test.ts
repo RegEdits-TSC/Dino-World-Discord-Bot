@@ -4,12 +4,12 @@ import { eq } from 'drizzle-orm';
 import { routeInteraction } from '../src/core/router.js';
 import { ModuleRegistry } from '../src/core/modules.js';
 import type { CommandDef, ComponentDef } from '../src/core/modules.js';
-import { makeCtx, fakeCommand, fakeButton, fakeAutocomplete, replyText, testRegistry } from './harness.js';
+import { makeCtx, newFoodOrder, fakeCommand, fakeButton, fakeAutocomplete, replyText, testRegistry } from './harness.js';
 import { schema } from '../src/core/db/index.js';
 import { dayKeyUTC } from '../src/core/clock.js';
 import { buyFood } from '../src/modules/shop/service.js';
 import { track } from '../src/core/stats.js';
-import { getOrCreateUser } from '../src/modules/park/service.js';
+import { getOrCreateUser, openParkFromHub } from '../src/modules/park/service.js';
 import { rollDailyQuests, questProgress } from '../src/modules/daily/service.js';
 import { seasonBadges, seasonPoints } from '../src/modules/daily/season.js';
 import { dailyRouterHooks } from '../src/modules/daily/hooks.js';
@@ -135,6 +135,7 @@ describe('dailyRouterHooks', () => {
     expect(ctx.db.select().from(schema.seasonProgress).all()).toHaveLength(0);
 
     await routeInteraction(ctx, testRegistry, fakeCommand({ name: 'hub', user: 'new' }).asInteraction(), dailyRouterHooks);
+    await routeInteraction(ctx, testRegistry, fakeCommand({ name: 'hub', user: 'other' }).asInteraction(), dailyRouterHooks);
     for (const [user, points] of [['new', 1], ['new', 1], ['other', 1]] as const) {
       const cmd = fakeCommand({ name: 'shop', sub: 'food', user, options: { item: 'ferns', units: 2 } });
       await routeInteraction(ctx, testRegistry, cmd.asInteraction(), dailyRouterHooks);
@@ -159,9 +160,9 @@ describe('dailyRouterHooks', () => {
     const delayed: CommandDef = {
       data: sc('delayed'),
       async execute(c, i) {
-        getOrCreateUser(c, i.user.id, i.user.displayName);
+        openParkFromHub(c, i.user.id, i.user.displayName, boundary - 1);
         ctx.setNow(boundary);
-        buyFood(c, i.user.id, 'ferns', 1);
+        buyFood(c, i.user.id, 'ferns', 1, newFoodOrder(c));
         await i.reply('ok');
       },
     };
@@ -176,11 +177,11 @@ describe('dailyRouterHooks', () => {
     const boundary = 30 * 86_400_000;
     const ctx = makeCtx({ nowMs: boundary - 1 });
     ctx.config.modules.daily = true;
-    getOrCreateUser(ctx, 'buyer', 'Buyer');
+    openParkFromHub(ctx, 'buyer', 'Buyer', ctx.now());
     const operation = dailyRouterHooks.preDispatch!(ctx, 'buyer')!;
     const apply = ctx.economy.apply.bind(ctx.economy);
     ctx.economy.apply = (...args) => { ctx.setNow(boundary); return apply(...args); };
-    buyFood(operation, 'buyer', 'ferns', 2);
+    buyFood(operation, 'buyer', 'ferns', 2, newFoodOrder(operation));
     expect(seasonPoints({ ...ctx, now: () => boundary - 1 }, 'buyer')).toBe(1);
     expect(ctx.db.select().from(schema.seasonProgress).all().map(r => r.seasonIndex)).toEqual([0]);
   });
@@ -188,6 +189,7 @@ describe('dailyRouterHooks', () => {
   it('protects the first order in a pre-existing park if its season write fails', async () => {
     const ctx = makeCtx();
     ctx.config.modules.daily = true;
+    openParkFromHub(ctx, 'buyer', 'Buyer', ctx.now());
     const user = getOrCreateUser(ctx, 'buyer', 'Buyer');
     const run = () => routeInteraction(ctx, testRegistry, fakeCommand({ name: 'shop', sub: 'food', user: 'buyer',
       options: { item: 'ferns', units: 2 } }).asInteraction(), dailyRouterHooks);

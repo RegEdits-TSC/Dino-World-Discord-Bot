@@ -7,8 +7,6 @@ export interface Ctx {
   db: Db; economy: EconomyService; config: Config; scheduler: Scheduler;
   // Scoped to the authenticated actor. Call before an eligible mutation can advance a counter.
   preparePlayerProgress?(ctx: Ctx, userId: string): void;
-  // Discord's issue time for this interaction, used to order commands across park lifetimes.
-  interactionCreatedAt?: number;
   now(): number;        // epoch ms — injected so tests control time
   rng(): number;        // [0,1) — injected so tests are deterministic
   // Awaitable pause for cinematic frame pacing — real setTimeout in src/index.ts,
