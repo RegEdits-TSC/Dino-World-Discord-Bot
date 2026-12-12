@@ -218,6 +218,76 @@
       "when": 1797025545497,
       "tag": "0030_account_deletion",
       "breakpoints": true
+    },
+    {
+      "idx": 31,
+      "version": "6",
+      "when": 1797030504565,
+      "tag": "0031_first_hatch_paddock",
+      "breakpoints": true
+    },
+    {
+      "idx": 32,
+      "version": "6",
+      "when": 1797034061810,
+      "tag": "0032_paused_hunger",
+      "breakpoints": true
+    },
+    {
+      "idx": 33,
+      "version": "6",
+      "when": 1797036666266,
+      "tag": "0033_housed_hunger_intervals",
+      "breakpoints": true
+    },
+    {
+      "idx": 34,
+      "version": "6",
+      "when": 1797036964407,
+      "tag": "0034_habitat_escape_grace",
+      "breakpoints": true
+    },
+    {
+      "idx": 35,
+      "version": "6",
+      "when": 1797038987089,
+      "tag": "0035_daily_shop_season_credit",
+      "breakpoints": true
+    },
+    {
+      "idx": 36,
+      "version": "6",
+      "when": 1797039311386,
+      "tag": "0036_daily_collection_season_credit",
+      "breakpoints": true
+    },
+    {
+      "idx": 37,
+      "version": "6",
+      "when": 1797044543614,
+      "tag": "0037_food_order_park_boundary",
+      "breakpoints": true
+    },
+    {
+      "idx": 38,
+      "version": "6",
+      "when": 1797067161660,
+      "tag": "0038_expedition_departure_rewards",
+      "breakpoints": true
+    },
+    {
+      "idx": 39,
+      "version": "6",
+      "when": 1797078464032,
+      "tag": "0039_resident_lot_index",
+      "breakpoints": true
+    },
+    {
+      "idx": 40,
+      "version": "6",
+      "when": 1797096053040,
+      "tag": "0040_feed_batch_receipts",
+      "breakpoints": true
     }
   ]
 }

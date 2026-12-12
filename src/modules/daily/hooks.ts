@@ -1,3 +1,4 @@
+import { parkControlKey } from '../park/control-key.js';
 import { MessageFlags } from 'discord.js';
 import type { RouterHooks } from '../../core/router.js';
 import { eq } from 'drizzle-orm';
@@ -68,8 +69,7 @@ export const dailyRouterHooks: RouterHooks = {
     const lines: string[] = [];
     if (crossed.length) lines.push('🎯 Quest complete — **/daily** to claim!');
     if (rungReady) lines.push('🎖️ Season reward ready — **/season** to claim!');
-    const instance = () => ctx.db.select({ key: schema.users.parkInstance }).from(schema.users)
-      .where(eq(schema.users.discordId, i.user.id)).get()?.key;
+    const instance = () => parkControlKey(ctx, i.user.id);
     const origin = instance();
     if (origin === undefined) return;
     await i.followUp({ content: lines.join('\n'), flags: MessageFlags.Ephemeral });

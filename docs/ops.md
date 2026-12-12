@@ -604,9 +604,26 @@ the ruleset survives the switch.
 To re-check all of this, run the assertion script in the final task of
 `docs/superpowers/plans/2026-07-26-private-repo-setup.md`.
 
+## Feed All receipts after a rollback
+
+Keep the migrated ledger and its `guard_feed_batch_refund` trigger intact. Older bot versions cannot display or refund a whole batch. Their attempt to reverse one fails before SQLite records a refund. Use a receipt-aware version for these support requests. In the private ledger, verify the returned amounts and the link to the original charge. Other feeding, care progress and historical single-food transactions keep their existing reversal rules.
+
 ## Daily trade credit cutover
 
 Stop old writers before applying migration 0029. It records qualifying pairs from the current and previous UTC days’ surviving accepted trades and preserves all earned rewards. If a pre-upgrade park reset removed a current-day trade, that pair's earlier transfer cannot be reconstructed from the trade table. For a populated game with incomplete history, pause trades across a UTC day boundary and run the migration before opening trading for the new day. A fresh game starts with no pair marks. Progress resets after upgrade preserve the daily allowance. Qualifying acceptances prune marks older than yesterday.
+
+## Expedition rewards across upgrade and rollback
+
+Migration 0038 adds a nullable reward snapshot. Trips already underway keep their original collection-day rule. Each new trip saves its departure cash multiplier and egg rarity shift when the dispatch fee is charged. Run a single bot version during the switch. Players can reopen an old confirmation card for a fresh quote. Older slash-command suggestions contain only a site ID, the same value a player can type directly. A submission in that format starts a currently unlocked site at its current terms, including a previously locked choice submitted after the player unlocks it. To get a checked quote across the upgrade, select the site again in Discord’s command picker.
+
+Before switching back to an older expedition handler, stop writers and check the upgraded database:
+
+```sql
+SELECT count(*) FROM expeditions
+WHERE claimed_at_ms IS NULL AND reward_terms IS NOT NULL;
+```
+
+If the count is positive, keep the snapshot-aware claim handler available so those players can collect their promised rewards. An older handler would price those trips using the collection-day event.
 
 ## Daily world news after an upgrade or restore
 

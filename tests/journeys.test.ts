@@ -65,6 +65,7 @@ const notifyContent = (p: NotifyPayload): string => (typeof p === 'string' ? p :
 describe('journeys', () => {
   it('spine: /incubate → time → /hatch → crack → /dino assign → time → park:collect', async () => {
     const ctx = makeCtx(); ctx.setNow(1000);
+    await dispatch(ctx, parkModule, 'park', { name: 'park', sub: 'view', user: 'p1' });
     // Owner grants the raw materials through the admin command layer.
     await dispatch(ctx, adminModule, 'admin', {
       name: 'admin', sub: 'give', user: 'owner',
@@ -99,6 +100,7 @@ describe('journeys', () => {
 
   it('collect preserves the pre-feed segment and prices only later time at the new hunger', async () => {
     const ctx = makeCtx(); ctx.setNow(0);
+    await dispatch(ctx, parkModule, 'park', { name: 'park', sub: 'view', user: 'p1' });
     await dispatch(ctx, adminModule, 'admin', {
       name: 'admin', sub: 'give', user: 'owner',
       options: { user: 'p1', 'dino-species': 'triceratops', cash: 100_000, 'food-item': 'royal_greens', 'food-qty': 50 },
@@ -153,6 +155,7 @@ describe('journeys', () => {
     // settleEscapes (e.g. /feed, /dino, /park) — it is not a live background clock.
     // /rescue must clear it and let /feed and park:collect work again immediately.
     const ctx = makeCtx(); ctx.setNow(0);
+    await dispatch(ctx, parkModule, 'park', { name: 'park', sub: 'view', user: 'p1' });
     await dispatch(ctx, adminModule, 'admin', {
       name: 'admin', sub: 'give', user: 'owner',
       options: { user: 'p1', 'dino-species': 'triceratops', cash: 100_000, 'food-item': 'ferns', 'food-qty': 50 },
@@ -256,6 +259,7 @@ describe('journeys', () => {
     // and the skip-guard that a timer whose referent (the egg) is already gone by
     // the time it fires must not notify (hatchEgg deletes the egg row on crack).
     const ctx = makeCtx(); ctx.setNow(0);
+    await dispatch(ctx, parkModule, 'park', { name: 'park', sub: 'view', user: 'p1' });
     const sent: Array<{ channelId: string; payload: NotifyPayload }> = [];
     const sender: Sender = {
       channelSend: async (channelId, payload) => { sent.push({ channelId, payload }); },
@@ -306,6 +310,7 @@ describe('journeys', () => {
     // directly — and it must never decrease even as live comfort decays, because it
     // gates lot slots / sites / shop / mythic eggs permanently once earned.
     const ctx = makeCtx(); ctx.setNow(0);
+    await dispatch(ctx, parkModule, 'park', { name: 'park', sub: 'view', user: 'p1' });
     await dispatch(ctx, adminModule, 'admin', {
       name: 'admin', sub: 'give', user: 'owner',
       options: { user: 'p1', 'dino-species': 'triceratops', cash: 500_000, 'food-item': 'ferns', 'food-qty': 99 },
@@ -335,6 +340,7 @@ describe('journeys', () => {
 
   it('battles: grant squad → ch.2 locked → clear ch.1 → boss egg → gates → energy drain/regen', async () => {
     const ctx = makeCtx(); ctx.setNow(1000);
+    await dispatch(ctx, parkModule, 'park', { name: 'park', sub: 'view', user: 'p1' });
     // Derived, not a hand-picked literal: ENERGY_CAP ticks of ENERGY_REGEN_MS
     // always reaches a full pool regardless of the starting level, so a
     // future regen rebalance can't silently invalidate a hardcoded "100min".
@@ -494,6 +500,7 @@ describe('journeys', () => {
     // copied from a manual run, and the arc drives every number through the real command
     // and button layer rather than calling attendanceOf/recomputeRating directly.
     const ctx = makeCtx(); ctx.setNow(0);
+    await dispatch(ctx, parkModule, 'park', { name: 'park', sub: 'view', user: 'p1' });
     const users = () => ctx.db.select().from(schema.users).all().find((u) => u.discordId === 'p1')!;
 
     // Eight distinct species, four per diet — confirmed against src/data/species/*.ts,

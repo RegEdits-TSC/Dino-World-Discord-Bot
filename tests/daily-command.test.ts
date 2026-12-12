@@ -36,6 +36,7 @@ function txRows(ctx: TestCtx, userId: string, reason?: string) {
 describe('/daily hub', () => {
   it('rolls quests on first open, renders 3 quest lines plus a streak field, and replies public (no ephemeral flag)', async () => {
     const ctx = makeCtx({ nowMs: 0 });
+    Object.assign(ctx.config.modules, { expeditions: true, hatchery: true });
     const i = fakeCommand({ name: 'daily', user: 'u1' });
     await dailyCmd.execute(ctx, i.asChatInput());
 
@@ -51,6 +52,7 @@ describe('/daily hub', () => {
 
   it('is idempotent on a second open the same day', async () => {
     const ctx = makeCtx({ nowMs: 0 });
+    Object.assign(ctx.config.modules, { expeditions: true, hatchery: true });
     await dailyCmd.execute(ctx, fakeCommand({ name: 'daily', user: 'u1' }).asChatInput());
     const first = rowsFor(ctx, 'u1').map((r) => r.questId);
     await dailyCmd.execute(ctx, fakeCommand({ name: 'daily', user: 'u1' }).asChatInput());
@@ -59,6 +61,7 @@ describe('/daily hub', () => {
 
   it('renders a checkmark for a completed quest and a bar for a partial one', async () => {
     const ctx = makeCtx({ nowMs: 0 });
+    Object.assign(ctx.config.modules, { expeditions: true, hatchery: true });
     await dailyCmd.execute(ctx, fakeCommand({ name: 'daily', user: 'u1' }).asChatInput());
     const rows = rowsFor(ctx, 'u1');
     const def = QUESTS.find((q) => q.id === rows[0].questId)!;
@@ -96,7 +99,7 @@ describe('/daily hub', () => {
     const i = fakeCommand({ name: 'daily', user: 'u1' });
     await expect(dailyCmd.execute(ctx, i.asChatInput())).resolves.not.toThrow();
     const embed = (i.replies[0] as EmbedPayload).embeds[0].toJSON();
-    expect(embed.description).toBe('New quests at UTC midnight.');
+    expect(embed.description).toBe('No quests today. Check back at UTC midnight.');
   });
 });
 
@@ -125,6 +128,7 @@ describe('/daily claim button', () => {
 
   it('pays an itemized ephemeral reply for a completed quest', async () => {
     const ctx = makeCtx({ nowMs: 0 });
+    ctx.config.modules.expeditions = true;
     await dailyCmd.execute(ctx, fakeCommand({ name: 'daily', user: 'u1' }).asChatInput());
     const rows = rowsFor(ctx, 'u1');
     const def = QUESTS.find((q) => q.id === rows[0].questId)!;
@@ -148,6 +152,7 @@ describe('/daily claim button', () => {
 
   it('shows a chest line on the claim that crosses the 3-day streak milestone', async () => {
     const ctx = makeCtx({ nowMs: 0 });
+    ctx.config.modules.expeditions = true;
     let lastPayload: EmbedPayload | undefined;
     // Starts at 1*DAY_MS, not 0: lastQuestClaimAt's "never claimed" sentinel is literal 0
     // (NOT NULL DEFAULT 0), which a first claim at real epoch ms 0 would collide with —
@@ -177,6 +182,7 @@ describe('/daily claim button', () => {
 
   it('dresses the claim reply with the daily banner', async () => {
     const ctx = makeCtx({ nowMs: 0 });
+    ctx.config.modules.expeditions = true;
     await dailyCmd.execute(ctx, fakeCommand({ name: 'daily', user: 'u1' }).asChatInput());
     const rows = rowsFor(ctx, 'u1');
     const def = QUESTS.find((q) => q.id === rows[0].questId)!;
