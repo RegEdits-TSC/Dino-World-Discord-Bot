@@ -1,0 +1,140 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { eq } from 'drizzle-orm';
+import { MessageFlags } from 'discord.js';
+import { fakeButton, fakeCommand, fakeSelect, makeCtx, replyText, testRegistry } from './harness.js';
+import { schema } from '../src/core/db/index.js';
+import { routeInteraction } from '../src/core/router.js';
+import { buildLot, breedingSlots, getOrCreateUser, pendingIncome } from '../src/modules/park/service.js';
+import { replacementQuote, replacementOptions } from '../src/modules/park/replacement.js';
+import { readStat } from '../src/core/stats.js';
+
+let ctx: ReturnType<typeof makeCtx>;
+const uid = 'owner';
+const cash = () => ctx.db.select().from(schema.users).where(eq(schema.users.discordId, uid)).get()!.cash;
+const lots = () => ctx.db.select().from(schema.lots).all();
+beforeEach(() => {
+  ctx = makeCtx();
+  getOrCreateUser(ctx, uid, uid);
+  ctx.db.update(schema.users).set({ cash: 50_000, ratingHighWater: 950 }).run();
+  for (let i = 0; i < 10; i++) {
+    const last = i === 9;
+    ctx.db.insert(schema.lots).values({ userId: uid, type: 'paddock', kind: last ? 'carnivore_paddock' : 'herbivore_paddock',
+      name: last ? 'Carnivore Paddock' : 'Herbivore Paddock', level: last ? 3 : 1, decor: last ? ['fern', 'fern'] : [] }).run();
+  }
+});
+afterEach(() => ctx.db.$client.close());
+
+function resident(lotId: number, escapedAt: number | null = null) {
+  ctx.db.insert(schema.dinos).values({ userId: uid, speciesId: 'triceratops', lotId, escapedAt, hunger: 100, lastFedAt: 0, hatchedAt: 0 }).run();
+}
+
+async function confirmCard(kind = 'gene_lab') {
+  const cmd = fakeCommand({ name: 'build', user: uid, options: { kind } });
+  await routeInteraction(ctx, testRegistry, cmd.asInteraction());
+  const menu = JSON.parse(JSON.stringify(cmd.replies[0]));
+  expect(menu.flags).toBe(MessageFlags.Ephemeral);
+  const control = menu.components[0].components[0];
+  const values = control.options.map((o: { value: string }) => o.value);
+  const picker = fakeSelect({ customId: control.custom_id, user: uid, values: ['10'], options: values });
+  await routeInteraction(ctx, testRegistry, picker.asInteraction());
+  const card = JSON.parse(JSON.stringify(picker.replies[0]));
+  return { button: card.components[0].components[0].custom_id as string, content: card.content as string, values };
+}
+async function click(id: string, user = uid) {
+  const btn = fakeButton({ customId: id, user });
+  await routeInteraction(ctx, testRegistry, btn.asInteraction());
+  return btn;
+}
+
+describe('full-park facility replacement', () => {
+  it('shows the permanent losses privately, then buys the Gene Lab once', async () => {
+    resident(1);
+    resident(2, 0);
+    const { button, content, values } = await confirmCard();
+    expect(values).not.toContain('1');
+    expect(values).not.toContain('2');
+    for (const term of ['Carnivore Paddock #10', 'level 3', 'level 1 Gene Lab', '20,000 cash', '2× Fern Cluster', 'last Carnivore Paddock']) {
+      expect(content).toContain(term);
+    }
+    expect(replyText((await click(button, 'visitor')).replies[0])).toContain('your own park');
+    expect(cash()).toBe(50_000);
+    expect(breedingSlots(lots())).toBe(0);
+    await Promise.all([click(button), click(button)]);
+    expect(cash()).toBe(30_000);
+    expect(lots()).toHaveLength(10);
+    expect(lots().some(lot => lot.id === 10)).toBe(false);
+    expect(lots().find(lot => lot.kind === 'gene_lab')).toMatchObject({ level: 1, decor: [] });
+    expect(breedingSlots(lots())).toBe(1);
+    expect(readStat(ctx, uid, 'lots_built')).toBe(1);
+    expect(ctx.db.select().from(schema.txLog).all()).toMatchObject([{ cashDelta: -20_000, reason: 'replace-lot:10:carnivore_paddock:3:2:gene_lab' }]);
+  });
+
+  it.each(['resident', 'decor', 'level', 'shortfall', 'another builder', 'park changed'] as const)(
+    'rechecks %s before removing the selected paddock', async change => {
+      const { button } = await confirmCard();
+      const target = eq(schema.lots.id, 10);
+      if (change === 'resident') resident(10);
+      if (change === 'decor') ctx.db.update(schema.lots).set({ decor: ['fern', 'boulder'] }).where(target).run();
+      if (change === 'level') ctx.db.update(schema.lots).set({ level: 4 }).where(target).run();
+      if (change === 'shortfall') ctx.db.update(schema.users).set({ cash: 19_999 }).run();
+      if (change === 'another builder') ctx.db.update(schema.lots).set({ kind: 'gene_lab', type: 'facility' }).where(eq(schema.lots.id, 1)).run();
+      if (change === 'park changed') ctx.db.update(schema.users).set({ parkInstance: 'new-instance' }).run();
+      const before = lots();
+      const balance = cash();
+      const answer = await click(button);
+      expect(answer.replies[0]).toMatchObject({ flags: MessageFlags.Ephemeral });
+      expect(lots()).toEqual(before);
+      expect(cash()).toBe(balance);
+      expect(readStat(ctx, uid, 'lots_built')).toBe(0);
+      expect(ctx.db.select().from(schema.txLog).all()).toHaveLength(0);
+    },
+  );
+
+  it('keeps earlier slot gates and ordinary building intact', () => {
+    ctx.db.update(schema.users).set({ ratingHighWater: 600 }).run();
+    expect(replacementOptions(ctx, uid, 'gene_lab')).toBeUndefined();
+    ctx.db.update(schema.users).set({ ratingHighWater: 950 }).run();
+    expect(replacementOptions(ctx, uid, 'herbivore_paddock')).toBeUndefined();
+    ctx.db.delete(schema.lots).where(eq(schema.lots.id, 10)).run();
+    expect(replacementOptions(ctx, uid, 'gene_lab')).toBeUndefined();
+    expect(buildLot(ctx, uid, 'gene_lab').kind).toBe('gene_lab');
+    expect(ctx.db.select().from(schema.txLog).get()?.reason).toBe('build:gene_lab');
+  });
+
+  it('explains what to do when all ten paddocks are occupied', async () => {
+    for (const lot of lots()) resident(lot.id);
+    const cmd = fakeCommand({ name: 'build', user: uid, options: { kind: 'gene_lab' } });
+    await routeInteraction(ctx, testRegistry, cmd.asInteraction());
+    expect(cmd.replies[0]).toMatchObject({ content: expect.stringContaining('/dino unassign'), flags: MessageFlags.Ephemeral });
+    expect(cash()).toBe(50_000);
+    expect(lots()).toHaveLength(10);
+  });
+
+  it('restores the entire old lot, wallet and progress if construction fails after debit', () => {
+    const q = replacementQuote(ctx, uid, 'food_court', 10);
+    const before = lots();
+    ctx.db.$client.exec("CREATE TRIGGER fail_build BEFORE INSERT ON lots BEGIN SELECT RAISE(ABORT, 'synthetic failure'); END");
+    expect(() => buildLot(ctx, uid, 'food_court', { replacement: { lotId: 10, key: q.key } })).toThrow('synthetic failure');
+    expect(lots()).toEqual(before);
+    expect(cash()).toBe(50_000);
+    expect(readStat(ctx, uid, 'lots_built')).toBe(0);
+    expect(ctx.db.select().from(schema.txLog).all()).toHaveLength(0);
+  });
+
+  it('preserves accrued income and reports the committed replacement after a lost receipt', async () => {
+    resident(1);
+    ctx.setNow(4 * 3_600_000);
+    const before = pendingIncome(ctx, uid);
+    expect(before).toBeGreaterThan(0);
+    const { button } = await confirmCard('food_court');
+    const btn = fakeButton({ customId: button, user: uid });
+    const interaction = btn.asInteraction();
+    if (!interaction.isButton()) throw new Error('expected a button');
+    vi.spyOn(interaction, 'update').mockRejectedValueOnce(new Error('lost reply'));
+    await routeInteraction(ctx, testRegistry, interaction);
+    expect(btn.replies[0]).toMatchObject({ flags: MessageFlags.Ephemeral, content: expect.stringContaining('8,000 cash') });
+    expect(cash()).toBe(42_000);
+    expect(pendingIncome(ctx, uid)).toBe(before);
+    expect(lots().filter(lot => lot.kind === 'food_court')).toHaveLength(1);
+  });
+});
