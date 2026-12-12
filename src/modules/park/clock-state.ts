@@ -15,7 +15,7 @@ export type Lot = typeof schema.lots.$inferSelect;
 // Returns 0 when the kind is absent; callers branch on that rather than indexing with a
 // computed maximum, because Math.max() of an empty list is -Infinity and neither level
 // table guards its index.
-export function facilityLevel(lots: Lot[], kind: string): number {
+export function facilityLevel(lots: ReadonlyArray<Pick<Lot, 'kind' | 'level'>>, kind: string): number {
   return lots.reduce((best, l) => (l.kind === kind && l.level > best ? l.level : best), 0);
 }
 
