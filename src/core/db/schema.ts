@@ -250,7 +250,8 @@ export const txLog = sqliteTable('tx_log', {
   // A spent confirmation survives egg hatching, refunds and park resets with its original charge.
   purchaseMessageId: text('purchase_message_id'),
   purchasedEggId: integer('purchased_egg_id'),
-  // Operator's free-text reason for a reversal. Kept out of `reason`, which is structured
+  // Versioned Feed All charges store their aggregate receipt here. Other rows can carry an
+  // operator's free-text reason for a reversal. Kept out of `reason`, which is structured
   // (build:<kind>, landmark:<tier>) and is what the side-effect table keys on.
   note: text('note'),
   // PARTIAL: only reversal rows carry a reverses_id, so an ordinary charge — on what will
