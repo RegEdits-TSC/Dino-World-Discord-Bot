@@ -43,6 +43,7 @@ export function dailyQuestPool(ctx: Ctx, user: User, incomeTarget: number) {
     });
   let meals = 0;
   if (flags.care || flags.park || hubFeed) {
+    const escapeTimes = new Map(park.dinos.map((d, i) => [d.id, escapeAt(park.clockDinos[i]) ?? Infinity]));
     const candidates = dinos.map(d => {
       const species = getSpecies(d.speciesId);
       const drain = drainMsFor(d.traits);
@@ -51,7 +52,7 @@ export function dailyQuestPool(ctx: Ctx, user: User, incomeTarget: number) {
       // The care clock determines whether a fresh meal will drain while stored.
       const afterMeal = { ...d, hunger: 100, lastFedAt: now, storedHungerAgeMs: 0, hungerHistory: [] };
       return { ready: currentHunger(d, reset - 1) < 100 ? ready : Infinity, drain, fullness,
-        repeats: currentHunger(afterMeal, now + 1) < 100, housed: d.lotId !== null,
+        deadline: escapeTimes.get(d.id)!, repeats: currentHunger(afterMeal, now + 1) < 100, housed: d.lotId !== null,
         cost: feedCostFor(species.rarity, d.traits, now), foods: foodsForDiet(species.diet) };
     }).filter(d => flags.care || d.housed)
       .sort((a, b) => flags.care ? a.cost - b.cost : a.fullness - b.fullness);
@@ -62,22 +63,32 @@ export function dailyQuestPool(ctx: Ctx, user: User, incomeTarget: number) {
       let budget = flags.shop ? user.cash : 0;
       // Count affordable, stat-earning meals. Consume virtual stock and money
       // once, and wait until each animal becomes hungry after premium food.
+      let clock = now;
       while (meals < 8) {
+        if (!flags.care && !hubFeed) {
+          const next = roster.reduce((first, d) => d.ready < d.deadline ? Math.min(first, d.ready) : first, Infinity);
+          if (next >= reset) break;
+          clock = Math.max(clock, next);
+          roster.sort((a, b) => (a.fullness - 100 * (clock - now) / a.drain) - (b.fullness - 100 * (clock - now) / b.drain));
+        }
         let served = false;
         for (const d of roster) {
-          if (d.ready >= reset || (!flags.care && d.ready !== now)) continue;
+          if (d.ready >= Math.min(reset, d.deadline) || (!flags.care && (d.ready > clock || clock >= d.deadline))) continue;
           const stocked = preferStock ? d.foods.find(f => (stock[f.id] ?? 0) >= d.cost) : undefined;
           const food = stocked ?? d.foods.find(f => Math.max(0, d.cost - (stock[f.id] ?? 0)) * foodPriceAt(f, now) <= budget);
-          if (!food) continue;
+          if (!food) { d.ready = Infinity; continue; }
           const held = stock[food.id] ?? 0;
           budget -= Math.max(0, d.cost - held) * foodPriceAt(food, now);
           stock[food.id] = Math.max(0, held - d.cost);
-          d.ready = d.repeats && flags.care ? d.ready + Math.floor((food.fillTo - 100) * d.drain / 100) + 1 : Infinity;
+          const fedAt = flags.care ? d.ready : clock;
+          d.ready = d.repeats && !hubFeed ? fedAt + Math.floor((food.fillTo - 100) * d.drain / 100) + 1 : Infinity;
+          d.fullness = food.fillTo + 100 * (fedAt - now) / d.drain;
+          d.deadline = Infinity; // A successful meal restarts care; repeated meals occur as fullness crosses 100.
           meals++;
           served = true;
-          break;
+          if (flags.care || meals === 8) break;
         }
-        if (!served) break;
+        if (hubFeed || (!served && flags.care)) break;
       }
       return meals;
     }
@@ -150,7 +161,10 @@ export function dailyQuestPool(ctx: Ctx, user: User, incomeTarget: number) {
   }
   const fought = flags.battles && dinos.length > 0 && ctx.db.select({ id: schema.battleProgress.userId })
     .from(schema.battleProgress).where(eq(schema.battleProgress.userId, owner)).get();
-  const energy = fought ? settleEnergy(user.energy, user.energyUpdatedAt, reset - 1).energy : 0;
+  // The last energy tick must occur while at least one squad member is still available.
+  const squadUntil = park.clockDinos.reduce((last, d) => Math.max(last, escapeAt(d) ?? Infinity), now);
+  const fightBy = Math.min(reset, squadUntil) - 1;
+  const energy = fought && fightBy >= now ? settleEnergy(user.energy, user.energyUpdatedAt, fightBy).energy : 0;
   const attempts = Math.floor(energy / energyCostFor(1, now)); // Opening stage can be replayed.
   const income = flags.park ? incomeOpportunities(park, now, reset - 1) : { total: 0, twice: false };
   return QUESTS.filter(q => {
