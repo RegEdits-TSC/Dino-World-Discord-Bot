@@ -6,6 +6,8 @@ import { join } from 'node:path';
 import { MessageFlags } from 'discord.js';
 import { describe, expect, it, vi } from 'vitest';
 import { createDb, migrateDb, schema } from '../src/core/db/index.js';
+import { ModuleRegistry } from '../src/core/modules.js';
+import { ALL_MODULES } from '../src/core/module-list.js';
 import { routeInteraction } from '../src/core/router.js';
 import { readStat } from '../src/core/stats.js';
 import { beginDeletion, resolveDeletion } from '../src/modules/account/service.js';
@@ -99,6 +101,7 @@ describe('one-step food orders', () => {
   it('requires an existing park and rejects old Discord orders after deletion and reopening', async () => {
     const ctx = makeCtx({ nowMs: 100 });
     ctx.config.modules.daily = true;
+    ctx.config.modules.hub = true;
     const hooks = { preDispatch: vi.fn(), postDispatch: vi.fn() };
     const send = async (name: string, id: string, at: number, displayName = 'Buyer') => {
       const cmd = fakeCommand({ name, sub: name === 'shop' ? 'food' : undefined, user: 'buyer',
@@ -163,11 +166,52 @@ describe('one-step food orders', () => {
     } finally { ctx.db.$client.close(); }
   });
 
+  it('keeps new food buyers waiting for the Hub while established buyers can shop', async () => {
+    const ctx = makeCtx();
+    ctx.config.modules = { shop: true, hub: true };
+    let registry = new ModuleRegistry(ALL_MODULES, ctx.config.modules);
+    const buy = async (buyer: string) => {
+      const cmd = fakeCommand({ name: 'shop', sub: 'food', user: buyer, options: { item: 'ferns', units: 2 } });
+      await routeInteraction(ctx, registry, cmd.asInteraction());
+      return cmd.replies[0];
+    };
+    try {
+      const openHub = async (user: string) => {
+        const cmd = fakeCommand({ name: 'hub', user });
+        await routeInteraction(ctx, registry, cmd.asInteraction());
+      };
+      await openHub('established');
+      ctx.config.modules.hub = false;
+      registry = new ModuleRegistry(ALL_MODULES, ctx.config.modules);
+      expect(registry.findCommand('hub')).toBeUndefined();
+      const unavailable = { flags: MessageFlags.Ephemeral, content: expect.stringContaining('Once the bot operator enables it') };
+      expect(await buy('new')).toMatchObject(unavailable);
+      expect(ctx.db.select().from(schema.users).all().map(row => row.discordId)).toEqual(['established']);
+
+      const browse = fakeCommand({ name: 'shop', sub: 'view', user: 'new' });
+      await routeInteraction(ctx, registry, browse.asInteraction());
+      expect(await buy('new')).toMatchObject(unavailable);
+      expect(lastFoodReceipt(ctx, 'new')).toBeNull();
+      expect(await buy('established')).toMatchObject({ embeds: expect.any(Array) });
+      expect(lastFoodReceipt(ctx, 'established')).toMatchObject({ units: 2, total: 20 });
+      adminReset(ctx, 'established');
+      expect(await buy('established')).toMatchObject(unavailable);
+
+      ctx.config.modules.hub = true;
+      registry = new ModuleRegistry(ALL_MODULES, ctx.config.modules);
+      expect(await buy('new')).toMatchObject({ content: expect.stringContaining('/hub') });
+      await openHub('new');
+      await buy('new');
+      expect(lastFoodReceipt(ctx, 'new')).toMatchObject({ units: 2, total: 20 });
+    } finally { ctx.db.$client.close(); }
+  });
+
   it('protects an empty migrated database from pre-cutover Hub and food requests', async () => {
     const db = createDb(':memory:');
     db.$client.function('unixepoch', (_precision: string) => 1);
     migrateDb(db);
     const ctx = makeCtx({ db, nowMs: 1_000 });
+    ctx.config.modules.hub = true;
     const run = async (name: string, createdTimestamp: number) => {
       const cmd = fakeCommand({ name, sub: name === 'shop' ? 'food' : undefined, user: 'erased',
         createdTimestamp, options: name === 'shop' ? { item: 'ferns', units: 1 } : {} });

@@ -163,7 +163,11 @@ type ReplayedFoodPurchase = { food: null; total: number; receiptId: number; repl
 export function foodOrderRejection(ctx: Ctx, userId: string, issuedAt: number): string | undefined {
   const park = ctx.db.select({ boundary: schema.users.foodOrdersAfter }).from(schema.users)
     .where(eq(schema.users.discordId, userId)).get();
-  if (park?.boundary == null) return 'Open your park with `/hub`, then place a new food order.';
+  if (park?.boundary == null) {
+    return ctx.config.modules.hub
+      ? 'Open your park with `/hub`, then place a new food order.'
+      : 'The Hub is turned off. Once the bot operator enables it, open your park in the Hub to start buying food.';
+  }
   if (!Number.isSafeInteger(issuedAt) || issuedAt <= park.boundary) {
     return 'That order is too old for this park. Place a new order with `/shop food`.';
   }
