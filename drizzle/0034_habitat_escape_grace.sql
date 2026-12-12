@@ -1,0 +1,1 @@
+ALTER TABLE `dinos` ADD `habitat_clock` text;

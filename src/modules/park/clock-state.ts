@@ -1,7 +1,7 @@
-import { eq } from 'drizzle-orm';
+import { and, eq } from 'drizzle-orm';
 import * as schema from '../../core/db/schema.js';
 import type { Ctx } from '../../core/context.js';
-import type { ClockDino } from '../../core/clock.js';
+import { elapsedGrace, hungerAgeMs, type ClockDino, type HabitatClock } from '../../core/clock.js';
 import { getSpecies } from '../../data/species/index.js';
 import { FACILITIES } from '../../data/facilities.js';
 import { PADDOCKS } from '../../data/paddocks.js';
@@ -56,8 +56,16 @@ export function clockDino(d: typeof schema.dinos.$inferSelect, lot?: Lot | null)
     paddock: paddock ? PADDOCKS[paddock.kind] : null,
     decor: paddock?.decor ?? [],
     hungerAtFed: d.hunger, lastFedAt: d.lastFedAt, escapedAt: d.escapedAt,
-    traits: d.traits, hungerHistory: d.hungerHistory,
+    traits: d.traits, hungerHistory: d.hungerHistory, habitatClock: d.habitatClock,
   };
+}
+
+export function habitatChange(ctx: Ctx, d: typeof schema.dinos.$inferSelect, now: number, previousLot?: Lot): HabitatClock {
+  const sinceAgeMs = hungerAgeMs(d, now);
+  if (d.lotId === null) return d.habitatClock ?? { sinceAgeMs, graceUsedMs: 0 };
+  const lot = previousLot ?? ctx.db.select().from(schema.lots)
+    .where(and(eq(schema.lots.id, d.lotId), eq(schema.lots.userId, d.userId))).get();
+  return { sinceAgeMs, graceUsedMs: elapsedGrace(clockDino(d, lot), now) };
 }
 
 export function toClockDinos(ctx: Pick<Ctx, 'db'>, userId: string): { clockDinos: ClockDino[]; lots: Lot[]; user: User; dinos: Array<typeof schema.dinos.$inferSelect> } {

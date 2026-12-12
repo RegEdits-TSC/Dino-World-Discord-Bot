@@ -1,6 +1,6 @@
 import { escapeMoment, hungerAgeMs } from '../../core/clock.js';
 import { dayIndex } from '../../core/world.js';
-import { clockDino } from '../park/clock-state.js';
+import { clockDino, habitatChange } from '../park/clock-state.js';
 import { withIncomeChange } from '../park/income.js';
 import { sum, and, eq, gt, inArray, lt, lte, or } from 'drizzle-orm';
 import { schema } from '../../core/db/index.js';
@@ -113,7 +113,7 @@ function moveItems(ctx: Ctx, side: TradeSide, toUser: string): void {
       recordSpeciesSeen(ctx, toUser, d.speciesId);
       ctx.db.update(schema.dinos).set({
         userId: toUser, tradeListed: false, lotId: null, viaTrade: true,
-        storedHungerAgeMs: hungerAgeMs(d, ctx.now()),
+        storedHungerAgeMs: hungerAgeMs(d, ctx.now()), habitatClock: habitatChange(ctx, d, ctx.now()),
       }).where(eq(schema.dinos.id, d.id)).run();
     }
   }

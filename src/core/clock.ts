@@ -13,10 +13,14 @@ export const ESCAPE_WARN_MS = 12 * 3_600_000;
 /** Drain intervals already completed since the last meal, measured in housed milliseconds. */
 export interface HungerInterval { endAgeMs: number; drainMs: number }
 
+/** Housed age at a habitat change and time already spent below the escape threshold. */
+export interface HabitatClock { sinceAgeMs: number; graceUsedMs: number }
+
 export interface ClockDino {
   species: Species; paddock: PaddockDef | null; decor: string[];
   hungerAtFed: number; lastFedAt: number; escapedAt: number | null;
   hungerHistory?: HungerInterval[];
+  habitatClock?: HabitatClock | null;
   traits: string[];
 }
 
@@ -135,7 +139,15 @@ function comfortCrossing(d: ClockDino): number | null {
   if (!d.paddock) return null;
   const fit = paddockFit(d.species, d.paddock, d.decor);
   const hungerThreshold = (ESCAPE_COMFORT / fit) * 100;   // hunger% where comfort == threshold
-  return d.lastFedAt + ageAtHunger(d, hungerThreshold);
+  const crossing = ageAtHunger(d, hungerThreshold);
+  const anchor = d.habitatClock;
+  if (anchor && crossing <= anchor.sinceAgeMs) return d.lastFedAt + anchor.sinceAgeMs - anchor.graceUsedMs;
+  return d.lastFedAt + crossing;
+}
+
+export function elapsedGrace(d: ClockDino, now: number): number {
+  const crossing = comfortCrossing(d);
+  return crossing === null ? 0 : Math.max(0, Math.min(GRACE_MS, now - crossing));
 }
 
 /** Raw escape instant (crossing + grace), independent of any observation time. */

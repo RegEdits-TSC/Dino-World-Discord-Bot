@@ -239,6 +239,13 @@
       "when": 1797036666266,
       "tag": "0033_housed_hunger_intervals",
       "breakpoints": true
+    },
+    {
+      "idx": 34,
+      "version": "6",
+      "when": 1797036964407,
+      "tag": "0034_habitat_escape_grace",
+      "breakpoints": true
     }
   ]
 }

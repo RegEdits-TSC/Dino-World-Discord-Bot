@@ -98,7 +98,7 @@ export function feedDino(ctx: Ctx, userId: string, dinoId: number, foodId?: stri
     }
     const wasHungry = currentHunger(dino, now) < 100;
     ctx.economy.apply(userId, { foods: { [food.id]: -cost } }, `feed:${species.id}`, ctx.now());
-    ctx.db.update(schema.dinos).set({ hunger: food.fillTo, lastFedAt: now, storedHungerAgeMs: 0, hungerHistory: [] })
+    ctx.db.update(schema.dinos).set({ hunger: food.fillTo, lastFedAt: now, storedHungerAgeMs: 0, hungerHistory: [], habitatClock: null })
       .where(eq(schema.dinos.id, dinoId)).run();
     if (wasHungry) track(ctx, userId, 'dinos_fed', 1);   // re-feeding a full dino is not care
     recomputeRating(ctx, userId);
@@ -125,7 +125,7 @@ export function feedAll(ctx: Ctx, userId: string):
       const food = pickFood(ctx, userId, c.species.diet, cost);
       if (!food) { skipped.push({ id: c.id, name: c.name, diet: c.species.diet, cost }); continue; }
       ctx.economy.apply(userId, { foods: { [food.id]: -cost } }, `feed:${c.species.id}`, ctx.now());
-      ctx.db.update(schema.dinos).set({ hunger: food.fillTo, lastFedAt: now, storedHungerAgeMs: 0, hungerHistory: [] })
+      ctx.db.update(schema.dinos).set({ hunger: food.fillTo, lastFedAt: now, storedHungerAgeMs: 0, hungerHistory: [], habitatClock: null })
         .where(eq(schema.dinos.id, c.id)).run();
       track(ctx, userId, 'dinos_fed', 1);
       fed.push(c.id);
@@ -192,15 +192,14 @@ function recapture(ctx: Ctx, userId: string, dinoId: number, now: number, quote?
   const species = getSpecies(dino.speciesId);
   const lot = dino.lotId != null
     ? ctx.db.select().from(schema.lots).where(eq(schema.lots.id, dino.lotId)).get() : undefined;
-  // Escaped dinos always have a paddock (unassigned dinos never escape); the 0.5
-  // fallback is defensive only, in case that invariant is ever violated.
+  // An owner can unassign a dinosaur after it escapes. Keep its usual rescue fee.
   const fit = lot && lot.type === 'paddock' ? paddockFit(species, PADDOCKS[lot.kind], lot.decor) : 0.5;
   const fee = rescueFee(species);
   if (quote && (quote.escapedAt !== dino.escapedAt || quote.fee !== fee))
-    throw new CareError('A selected rescue changed. Open /rescue for a fresh list.');
+    throw new CareError('A selected rescue changed.');
   const newHunger = Math.min(100, Math.round(50 / fit));   // comfort re-evaluates to ~0.5 (spec §3.4)
   ctx.economy.apply(userId, { cash: -fee }, `rescue:${species.id}`, ctx.now());
-  ctx.db.update(schema.dinos).set({ hunger: newHunger, lastFedAt: now, storedHungerAgeMs: 0, hungerHistory: [], escapedAt: null })
+  ctx.db.update(schema.dinos).set({ hunger: newHunger, lastFedAt: now, storedHungerAgeMs: 0, hungerHistory: [], habitatClock: null, escapedAt: null })
     .where(eq(schema.dinos.id, dinoId)).run();
   track(ctx, userId, 'dinos_rescued', 1);
   return { fee, species };
