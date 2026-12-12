@@ -4,7 +4,7 @@ import { Scheduler } from '../src/core/scheduler.js';
 import { mulberry32 } from '../src/core/rolls.js';
 import type { Ctx } from '../src/core/context.js';
 import type { ChatInputCommandInteraction, Interaction, AutocompleteInteraction } from 'discord.js';
-import { ApplicationCommandOptionType } from 'discord.js';
+import { ApplicationCommandOptionType, ChannelType, PermissionsBitField } from 'discord.js';
 import { ModuleRegistry } from '../src/core/modules.js';
 import { ALL_MODULES } from '../src/core/module-list.js';
 import { EMOJI_FALLBACK, setEmojiMap, clearEmojiMap } from '../src/core/emojis.js';
@@ -13,7 +13,11 @@ import { validateMessagePayload, validateAutocompleteChoices } from './lib/disco
 export { mulberry32 } from '../src/core/rolls.js';
 
 export function makeCtx(overrides: Partial<Ctx> & { nowMs?: number } = {}): Ctx & { setNow(ms: number): void; notifications: Array<{ userId: string; originGuildId: string | null; message: string }> } {
-  const db = overrides.db ?? createDb(':memory:'); migrateDb(db);
+  const db = overrides.db ?? createDb(':memory:');
+  // Fresh test installations predate the synthetic game epoch. A reopened DB retains its actual cutoff.
+  const fresh = !db.$client.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'users'").get();
+  migrateDb(db);
+  if (fresh) db.$client.exec('UPDATE food_order_clock SET latest_at_ms = -1, last_lifecycle_at_ms = -1 WHERE id = 1');
   let nowMs = overrides.nowMs ?? 0;
   const notifications: Array<{ userId: string; originGuildId: string | null; message: string }> = [];
   return {
@@ -113,8 +117,11 @@ export interface FakeInteraction {
 }
 
 let nextCommandId = 0;
+export function newFoodOrder(ctx: Ctx) {
+  return { id: `fixture-order-${++nextCommandId}`, createdAt: ctx.now() + 1 };
+}
 export function fakeCommand(opts: {
-  name: string; sub?: string; user: string; guild?: string; interactionId?: string;
+  name: string; sub?: string; user: string; guild?: string; interactionId?: string; createdTimestamp?: number;
   options?: Record<string, string | number | boolean | { id: string; bot?: boolean }>;
 }): FakeInteraction {
   const replies: unknown[] = [];
@@ -128,9 +135,19 @@ export function fakeCommand(opts: {
       }
     }
   }
+  const sequence = ++nextCommandId;
   const raw = {
-    id: opts.interactionId ?? `fixture-command-${++nextCommandId}`,
+    id: opts.interactionId ?? `fixture-command-${sequence}`,
+    createdTimestamp: opts.createdTimestamp ?? Date.UTC(2026, 11, 1) + sequence,
     commandName: opts.name,
+    authorizingIntegrationOwners: { guildId: opts.guild ?? null },
+    guild: opts.guild ? {
+      members: { me: { id: 'bot' } },
+      channels: { fetch: async (id: string) => ({
+        id, guildId: opts.guild, type: ChannelType.GuildText,
+        permissionsFor: () => new PermissionsBitField(['ViewChannel', 'SendMessages']),
+      }) },
+    } : null,
     user: { id: opts.user, displayName: opts.user },
     guildId: opts.guild ?? null,
     deferred: false, replied: false,
@@ -226,6 +243,7 @@ export function fakeButton(opts: {
   const deferOpts: unknown[] = [];
   const label = `button ${opts.customId}`;
   const raw = {
+    createdTimestamp: Date.UTC(2026, 11, 1) + ++nextCommandId,
     customId: opts.customId,
     user: { id: opts.user, displayName: opts.user },
     guildId: opts.guild ?? null,

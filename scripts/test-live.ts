@@ -335,8 +335,7 @@ const select = async (m: string, customId: string, user: string, values: string[
 const sweepCapture = async (): Promise<Capture> => {
   const replies: unknown[] = [];
   const sender: Sender = {
-    // Alerts are DM-only: alertSweepHandler passes originGuildId: null, so
-    // deliverNotification never reaches the channel branch. Throwing here makes a
+    // Care alerts use the private DM path. Throwing here makes a
     // routing regression fail loudly instead of silently posting to the wrong place.
     channelSend: async () => { throw new Error('alerts are DM-only — routing regression'); },
     dmSend: async (_userId, payload) => { replies.push(payload); },
@@ -365,7 +364,8 @@ const sweepCapture = async (): Promise<Capture> => {
   ctx.db.update(schema.users)
     .set({ lastCollectAt: ctx.now() - 12 * 3_600_000 })
     .where(eq(schema.users.discordId, P1)).run();
-  await alertSweepHandler(sender, ctx as Ctx)({
+  const sweepCtx: Ctx = { ...ctx, config: { ...ctx.config, modules: { ...ctx.config.modules, park: true } } };
+  await alertSweepHandler(sender, sweepCtx)({
     id: 1, kind: ALERT_TIMER, userId: '0', refId: 0, originGuildId: null,
     firesAt: ctx.now(), handledAt: null,
   });

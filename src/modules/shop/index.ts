@@ -3,7 +3,7 @@ import { eq } from 'drizzle-orm';
 import type { ModuleManifest } from '../../core/modules.js';
 import type { Rarity } from '../../data/types.js';
 import { getOrCreateUser } from '../park/service.js';
-import { dailyEggOffers, buyEgg, buyFood, lastFoodReceipt, eggPriceAt, foodPriceAt, todaysDeal, roundCharge, notInRotation, ShopError } from './service.js';
+import { dailyEggOffers, buyEgg, buyFood, foodOrderRejection, lastFoodReceipt, eggPriceAt, foodPriceAt, todaysDeal, roundCharge, notInRotation, ShopError } from './service.js';
 import { deliverEggReceipt, deliverReceipt } from './receipt.js';
 import { EggReceiptError, UsedEggConfirmation } from './purchase.js';
 import { eventMods } from '../../core/world.js';
@@ -57,6 +57,9 @@ export const shopModule: ModuleManifest = {
         .addSubcommand((s) => s.setName('food').setDescription('Buy food')
           .addStringOption((o) => o.setName('item').setDescription('Food — type to search').setRequired(true).setAutocomplete(true))
           .addIntegerOption((o) => o.setName('units').setDescription('How many').setRequired(true).setMinValue(1))),
+      canUpdatePlayer(ctx, i) {
+        return i.options.getSubcommand() !== 'food' || !foodOrderRejection(ctx, i.user.id, i.createdTimestamp);
+      },
       async execute(ctx, i) {
         const sub = i.options.getSubcommand();
         if (sub === 'receipt') {
@@ -69,9 +72,9 @@ export const shopModule: ModuleManifest = {
           });
           return;
         }
-        const user = getOrCreateUser(ctx, i.user.id, i.user.displayName);
         try {
           if (sub === 'view') {
+            const user = getOrCreateUser(ctx, i.user.id, i.user.displayName);
             const now = ctx.now();
             const offers = dailyEggOffers(user.ratingHighWater, now);
             const eggLines = offers.length ? offers.map((r) => `• ${rarityEmoji(r)}${r} egg — ${eggPriceAt(r, now).toLocaleString()} cash`).join('\n') : 'No eggs today.';
@@ -121,6 +124,7 @@ export const shopModule: ModuleManifest = {
             attach(embed, payload, 'image', assetImage('banners', 'shop_food_market', i.user.id));
             await i.reply(payload);
           } else if (sub === 'egg') {
+            const user = getOrCreateUser(ctx, i.user.id, i.user.displayName);
             const rarity = i.options.getString('rarity', true) as Rarity;
             const offers = dailyEggOffers(user.ratingHighWater, ctx.now());
             if (!offers.includes(rarity)) { await i.reply({ content: notInRotation(rarity), flags: MessageFlags.Ephemeral }); return; }
@@ -151,7 +155,7 @@ export const shopModule: ModuleManifest = {
           } else {
             const units = i.options.getInteger('units', true);
             if (!i.id) throw new ShopError('Could not identify this order. Open a fresh food command.');
-            const { food, total, receiptId, replay } = buyFood(ctx, i.user.id, i.options.getString('item', true), units, i.id);
+            const { food, total, receiptId, replay } = buyFood(ctx, i.user.id, i.options.getString('item', true), units, { id: i.id, createdAt: i.createdTimestamp });
             const notice = replay
               ? 'This food order was already processed. You can check your latest purchase with `/shop receipt`.'
               : `Food order #${receiptId} was recorded for ${total.toLocaleString()} cash. Check your park and balance, or open \`/shop receipt\` for your latest purchase.`;

@@ -1,3 +1,4 @@
+import { withIncomeChange } from '../park/income.js';
 import { and, eq } from 'drizzle-orm';
 import { schema } from '../../core/db/index.js';
 import type { Ctx } from '../../core/context.js';
@@ -5,6 +6,7 @@ import type { Rarity } from '../../data/types.js';
 import { RARITY } from '../../data/rarity.js';
 import { getSpecies, speciesByRarity } from '../../data/species/index.js';
 import { rollSellShards } from '../../core/rolls.js';
+import { saleBlockReason } from './sale-eligibility.js';
 import { locksFor } from '../../core/locks.js';
 import { mythicUnlocked, recomputeRating } from '../park/rating.js';
 import { SHARD_DAILY_CAP, SHARD_WINDOW_MS, MYTHIC_SHARD_COST, SELL_CASH } from '../../data/sell.js';
@@ -38,30 +40,30 @@ export function sellCashAt(rarity: Rarity, now: number): number {
 }
 
 export function sellDino(ctx: Ctx, userId: string, dinoId: number): { cash: number; shards: number; capped: boolean } {
-  const dino = ctx.db.select().from(schema.dinos)
-    .where(and(eq(schema.dinos.id, dinoId), eq(schema.dinos.userId, userId))).get();
-  if (!dino) throw new ShardError('You do not own that dino.');
-  if (locksFor(ctx, userId).dinos.has(dinoId)) throw new ShardError('That dino is locked (pending trade or breeding).');
-  const species = getSpecies(dino.speciesId);
-  if (species.rarity === 'mythic') throw new ShardError('Mythics cannot be sold.');
-  const user = ctx.db.select().from(schema.users).where(eq(schema.users.discordId, userId)).get()!;
-  const now = ctx.now();
-  let windowStart = user.shardsWindowStart; let windowEarned = user.shardsWindowEarned;
-  if (now - windowStart >= SHARD_WINDOW_MS) { windowStart = now; windowEarned = 0; }
-  const rolled = dino.viaTrade ? 0 : rollSellShards(species.rarity, ctx.rng);
-  const allowed = Math.max(0, SHARD_DAILY_CAP - windowEarned);
-  const shards = Math.min(rolled, allowed);
-  const cash = sellCashAt(species.rarity, now);
-  ctx.db.transaction(() => {
+  return withIncomeChange(ctx, [userId], (now) => {
+    const dino = ctx.db.select().from(schema.dinos)
+      .where(and(eq(schema.dinos.id, dinoId), eq(schema.dinos.userId, userId))).get();
+    if (!dino) throw new ShardError('You do not own that dino.');
+    const species = getSpecies(dino.speciesId);
+    const blocked = saleBlockReason(species.rarity, locksFor(ctx, userId).dinos.has(dinoId));
+    if (blocked) throw new ShardError(blocked);
+    const user = ctx.db.select().from(schema.users).where(eq(schema.users.discordId, userId)).get()!;
+    let windowStart = user.shardsWindowStart; let windowEarned = user.shardsWindowEarned;
+    if (now - windowStart >= SHARD_WINDOW_MS) { windowStart = now; windowEarned = 0; }
+    const rolled = dino.viaTrade ? 0 : rollSellShards(species.rarity, ctx.rng);
+    const allowed = Math.max(0, SHARD_DAILY_CAP - windowEarned);
+    const shards = Math.min(rolled, allowed);
+    const cash = sellCashAt(species.rarity, now);
+    // Eligibility for the new day's board uses the park before this sale.
+    track({ ...ctx, now: () => now }, userId, 'dinos_sold', 1);
     ctx.economy.apply(userId, { cash, shards }, `sell:${species.id}`, now);
     ctx.db.update(schema.users)
       .set({ shardsWindowStart: windowStart, shardsWindowEarned: windowEarned + shards })
       .where(eq(schema.users.discordId, userId)).run();
     ctx.db.delete(schema.dinos).where(eq(schema.dinos.id, dinoId)).run();
-    track(ctx, userId, 'dinos_sold', 1);
+    recomputeRating(ctx, userId);
+    return { cash, shards, capped: shards < rolled };
   });
-  recomputeRating(ctx, userId);
-  return { cash, shards, capped: shards < rolled };
 }
 
 export function previewSell(ctx: Ctx, userId: string, dinoId: number) {
@@ -76,7 +78,7 @@ export function previewSell(ctx: Ctx, userId: string, dinoId: number) {
   return {
     minShards: dino.viaTrade ? 0 : lo, maxShards: dino.viaTrade ? 0 : hi,
     cashValue: sellCashAt(species.rarity, ctx.now()),
-    sellable: species.rarity !== 'mythic' && !locksFor(ctx, userId).dinos.has(dinoId),
+    sellable: !saleBlockReason(species.rarity, locksFor(ctx, userId).dinos.has(dinoId)),
     capReached: earned >= SHARD_DAILY_CAP,
   };
 }

@@ -1,5 +1,6 @@
 import { MessageFlags } from 'discord.js';
 import type { Interaction, ChatInputCommandInteraction, ButtonInteraction, StringSelectMenuInteraction, InteractionReplyOptions } from 'discord.js';
+import { parkControlKey } from '../modules/park/control-key.js';
 import { eq } from 'drizzle-orm';
 import type { Ctx } from './context.js';
 import type { ModuleRegistry } from './modules.js';
@@ -7,20 +8,8 @@ import { schema } from './db/index.js';
 import { logger } from './logger.js';
 import { clickedIdIsOnMessage, submittedValuesAreOnMessage } from './components.js';
 
-function touchPresence(ctx: Ctx, userId: string, displayName: string, guildId: string | null): void {
-  ctx.db.update(schema.users).set({ displayName }).where(eq(schema.users.discordId, userId)).run();
-  if (guildId) {
-    ctx.db.insert(schema.userGuilds)
-      .values({ userId, guildId, lastSeenAt: ctx.now() })
-      .onConflictDoUpdate({
-        target: [schema.userGuilds.userId, schema.userGuilds.guildId],
-        set: { lastSeenAt: ctx.now() },
-      }).run();
-  }
-}
-
 export interface RouterHooks {
-  preDispatch?(ctx: Ctx, userId: string): void;
+  preDispatch?(ctx: Ctx, userId: string): Ctx | void;
   // Safe to widen to include a select, unlike ComponentDef.execute (see the select branch
   // below): dailyRouterHooks.postDispatch reads only i.user.id, i.deferred, i.replied and
   // i.followUp, all present on every member of this union.
@@ -39,7 +28,7 @@ export async function routeInteraction(
       if (cmd?.autocomplete) await cmd.autocomplete(ctx, interaction);
       else await interaction.respond([]);
     } catch (err) {
-      logger.debug({ err }, 'autocomplete failed');
+      logger.debug(interaction.commandName === 'rescue' ? { operation: 'care.rescue', stage: 'autocomplete' } : { err }, 'autocomplete failed');
       await interaction.respond([]).catch(() => {});
     }
     return;
@@ -58,16 +47,49 @@ export async function routeInteraction(
   // other kinds needs its own predicate, its own registry namespace, and its own pair of
   // guards, not an assumption that this branch already covers it.
   if (!isCommand && !isButton && !isSelect) return;
+  const accountAction = isCommand ? interaction.commandName === 'account' : interaction.customId.startsWith('account:');
+  const isClockTool = (isCommand && interaction.commandName === 'admin' && interaction.options.getSubcommand(false) === 'fast-forward')
+    || (isButton && interaction.customId.startsWith('admin:time:'));
+  const rescueAction = isCommand ? interaction.commandName === 'rescue' : interaction.customId.startsWith('rescuelist:');
+  const privateOperation = accountAction ? 'account.delete' : isClockTool ? 'admin.fast-forward' : undefined;
+  const logOperation = rescueAction ? 'care.rescue' : privateOperation;
   try {
-    touchPresence(ctx, interaction.user.id, interaction.user.displayName, interaction.guildId);
-    try {
-      hooks?.preDispatch?.(ctx, interaction.user.id);
-    } catch (err) {
-      logger.warn({ err }, 'preDispatch hook failed');
+    const cmd = isCommand ? registry.findCommand(interaction.commandName) : undefined;
+    const comp = isButton ? registry.findComponent(interaction.customId) : undefined;
+    const canUpdatePlayer = () => {
+      if (isCommand) return cmd?.canUpdatePlayer?.(ctx, interaction) ?? true;
+      if (isButton && comp?.canUpdatePlayer) {
+        return clickedIdIsOnMessage(interaction) && comp.canUpdatePlayer(ctx, interaction);
+      }
+      return true;
+    };
+    const updatePlayer = !privateOperation && canUpdatePlayer();
+    if (updatePlayer) {
+      ctx.db.update(schema.users).set({ displayName: interaction.user.displayName })
+        .where(eq(schema.users.discordId, interaction.user.id)).run();
+      try {
+        const dispatchCtx = hooks?.preDispatch?.(ctx, interaction.user.id);
+        if (dispatchCtx) ctx = dispatchCtx;
+      } catch (err) {
+        logger.warn(rescueAction ? { operation: logOperation, stage: 'preDispatch' } : { err }, 'preDispatch hook failed');
+      }
     }
+    // Hub and shop mutate synchronously before awaiting Discord. Remember the park
+    // they actually used so a delayed reply cannot award progress to its replacement.
+    const bindPost = updatePlayer && hooks?.postDispatch && (cmd?.canUpdatePlayer || comp?.canUpdatePlayer);
+    let postPark: string | undefined;
+    const waitForReply = (response: Promise<void>) => {
+      if (bindPost) {
+        try {
+          postPark = parkControlKey(ctx, interaction.user.id);
+        } catch {
+          logger.warn({ stage: 'postDispatch' }, 'could not identify park for postDispatch');
+        }
+      }
+      return response;
+    };
     if (isCommand) {
-      const cmd = registry.findCommand((interaction as ChatInputCommandInteraction).commandName);
-      if (cmd) await cmd.execute(ctx, interaction as ChatInputCommandInteraction);
+      if (cmd) await waitForReply(cmd.execute(ctx, interaction as ChatInputCommandInteraction));
     } else if (isSelect) {
       const sel = registry.findSelect((interaction as StringSelectMenuInteraction).customId);
       if (sel) {
@@ -89,7 +111,8 @@ export async function routeInteraction(
         // is known to be the bot's.
         if (!clickedIdIsOnMessage(s)) {
           logger.warn(
-            { customId: s.customId, userId: s.user.id, messageId: s.message?.id },
+            logOperation ? { operation: logOperation, stage: 'stale-control' }
+              : { customId: s.customId, userId: s.user.id, messageId: s.message?.id },
             'select id not present on its message',
           );
           await s.deferUpdate();
@@ -100,7 +123,8 @@ export async function routeInteraction(
         // that a legal option is still legal for the CURRENT state of a multi-step flow.
         if (!submittedValuesAreOnMessage(s)) {
           logger.warn(
-            { customId: s.customId, userId: s.user.id, messageId: s.message?.id, values: s.values },
+            logOperation ? { operation: logOperation, stage: 'unoffered-values' }
+              : { customId: s.customId, userId: s.user.id, messageId: s.message?.id, values: s.values },
             'select values not offered by its message',
           );
           await s.deferUpdate();
@@ -109,7 +133,6 @@ export async function routeInteraction(
         await sel.execute(ctx, s);
       }
     } else {
-      const comp = registry.findComponent((interaction as ButtonInteraction).customId);
       if (comp) {
         const b = interaction as ButtonInteraction;
         // Every clicked customId must actually be on the message it was clicked from.
@@ -135,7 +158,8 @@ export async function routeInteraction(
           // signal a legitimate flow was rejected in a shape nobody anticipated. Two
           // benign shapes are expected: pager double-clicks and a late battle:skip.
           logger.warn(
-            { customId: b.customId, userId: b.user.id, messageId: b.message?.id },
+            logOperation ? { operation: logOperation, stage: 'stale-control' }
+              : { customId: b.customId, userId: b.user.id, messageId: b.message?.id },
             'component id not present on its message',
           );
           // deferUpdate, never a bare return: a bare return paints "This interaction
@@ -151,23 +175,29 @@ export async function routeInteraction(
           // hintedRung stamps for a message nobody asked for.
           return;
         }
-        await comp.execute(ctx, b);
+        await waitForReply(comp.execute(ctx, b));
       }
     }
+    if (!updatePlayer) return;
     try {
+      if (bindPost && (!postPark || postPark !== parkControlKey(ctx, interaction.user.id))) return;
       const source = isCommand
         ? { command: (interaction as ChatInputCommandInteraction).commandName }
         : { prefix: (interaction as ButtonInteraction | StringSelectMenuInteraction).customId.split(':')[0] };
       await hooks?.postDispatch?.(
         ctx, interaction as ChatInputCommandInteraction | ButtonInteraction | StringSelectMenuInteraction, source);
     } catch (err) {
-      logger.warn({ err }, 'postDispatch hook failed');
+      logger.warn(rescueAction ? { operation: logOperation, stage: 'postDispatch' } : { err }, 'postDispatch hook failed');
     }
   } catch (err) {
     const i = interaction as ChatInputCommandInteraction | ButtonInteraction | StringSelectMenuInteraction;
-    const payload: InteractionReplyOptions = { content: 'Something went wrong — nothing was charged. Try again.', flags: MessageFlags.Ephemeral };
+    const content = accountAction ? 'Open `/account delete` to check your current account status.'
+      : isClockTool ? 'Check the park before requesting another clock preview.'
+      : rescueAction ? 'Check /dino list and your balance before opening /rescue again.'
+      : 'Something went wrong — nothing was charged. Try again.';
+    const payload: InteractionReplyOptions = { content, flags: MessageFlags.Ephemeral };
     if (i.deferred || i.replied) await i.followUp(payload).catch(() => {});
     else await i.reply(payload).catch(() => {});
-    logger.error({ err }, 'interaction handling failed');
+    logger.error(rescueAction ? { operation: logOperation, stage: 'dispatch' } : privateOperation ? { operation: privateOperation } : { err }, 'interaction handling failed');
   }
 }

@@ -1,12 +1,12 @@
 import { SlashCommandBuilder, EmbedBuilder, ActionRowBuilder, ButtonBuilder, ButtonStyle, MessageFlags } from 'discord.js';
 import type { AttachmentBuilder } from 'discord.js';
-import { eq } from 'drizzle-orm';
+import { and, eq, inArray, isNotNull } from 'drizzle-orm';
 import type { ModuleManifest } from '../../core/modules.js';
 import { schema } from '../../core/db/index.js';
-import { getOrCreateUser } from '../park/service.js';
-import { topPlayers, playerRank, type Metric, type Scope } from './service.js';
+import { displayScores, type Metric, type Scope } from './service.js';
 import { assetImage, attach } from '../../core/images.js';
 import { emojiTag } from '../../core/emojis.js';
+import { currentMemberJoins } from './membership.js';
 import { visitPayload } from '../park/visit.js';
 
 // Never call emojiTag at module scope — the app-emoji map loads after the
@@ -31,13 +31,12 @@ function formatValue(metric: Metric, value: number): string {
 // Up to five Visit buttons, one per top row — discovery starts from the board you are
 // already reading. Discord allows five buttons per action row and the board shows ten.
 // Unlike pageRow these carry NO viewer id: the message is public and the path is
-// read-only, so the id segment is the TARGET park, not an owner. Worst case is 30 of
-// Discord's 100 customId characters ('top:visit:' — 10 — plus a 20-digit snowflake).
+// read-only. A local Visit also carries the guild where the player joined.
 // No setEmoji anywhere here — a tag that resolves to '' throws rather than degrading.
-function visitRow(rows: Array<{ userId: string }>) {
+function visitRow(rows: Array<{ userId: string }>, guildId: string | null) {
   return new ActionRowBuilder<ButtonBuilder>().addComponents(
     ...rows.slice(0, 5).map((r, idx) =>
-      new ButtonBuilder().setCustomId(`top:visit:${r.userId}`)
+      new ButtonBuilder().setCustomId(guildId ? `top:local:${guildId}:${r.userId}` : `top:global:${r.userId}`)
         .setLabel(`Visit #${idx + 1}`).setStyle(ButtonStyle.Secondary)),
   );
 }
@@ -60,37 +59,169 @@ export const leaderboardsModule: ModuleManifest = {
         .addStringOption((o) => o.setName('scope').setDescription('server or global')
           .addChoices({ name: 'server', value: 'server' }, { name: 'global', value: 'global' })),
       async execute(ctx, i) {
-        getOrCreateUser(ctx, i.user.id, i.user.displayName);
         const metric = i.options.getString('metric', true) as Metric;
         const scope = (i.options.getString('scope') as Scope | null) ?? (i.guildId ? 'server' : 'global');
-        const rows = topPlayers(ctx, metric, scope, i.guildId);
+        const deadline = performance.now() + 10_000;
+        let verified = new Map<string, number>();
+        let unavailable = false;
+        let multipleBatches = false;
+        if (scope === 'server' && i.guildId) {
+          const candidates = ctx.db.select({ id: schema.leaderboardMembers.userId, joined: schema.leaderboardMembers.discordJoinedAt }).from(schema.leaderboardMembers)
+            .where(and(eq(schema.leaderboardMembers.guildId, i.guildId), isNotNull(schema.leaderboardMembers.discordJoinedAt))).all();
+          if (candidates.length) {
+            multipleBatches = candidates.length > 100;
+            await i.deferReply();
+            if (i.guild?.id === i.guildId) {
+              const absent = new Set<string>();
+              try {
+                verified = await currentMemberJoins(i.guild, candidates.map(member => member.id), deadline, absent);
+                unavailable = candidates.some(row => !verified.has(row.id) && !absent.has(row.id));
+                const stale = candidates.filter(row => absent.has(row.id) || (verified.has(row.id) && verified.get(row.id) !== row.joined));
+                if (stale.length) {
+                  const guildId = i.guild.id;
+                  ctx.db.transaction(tx => {
+                    for (const row of stale) {
+                      tx.update(schema.leaderboardMembers).set({ discordJoinedAt: null }).where(and(eq(schema.leaderboardMembers.guildId, guildId),
+                        eq(schema.leaderboardMembers.userId, row.id), eq(schema.leaderboardMembers.discordJoinedAt, row.joined!))).run();
+                    }
+                  });
+                }
+              }
+              catch { unavailable = true; }
+            } else { unavailable = true; }
+          }
+        }
+        let scores = unavailable ? [] : displayScores(ctx, metric, scope, i.guildId, verified);
+        if (multipleBatches && scores.length && i.guild) {
+          const visible = scores.slice(0, 10).map(row => row.userId);
+          if (!visible.includes(i.user.id) && scores.some(row => row.userId === i.user.id)) visible.push(i.user.id);
+          try {
+            const latest = await currentMemberJoins(i.guild, visible, deadline);
+            unavailable = visible.some(id => latest.get(id) !== verified.get(id));
+            // A Leave can also arrive while this final Discord request is pending.
+            const optIns = ctx.db.select().from(schema.leaderboardMembers)
+              .where(and(eq(schema.leaderboardMembers.guildId, i.guild.id), inArray(schema.leaderboardMembers.userId, visible))).all();
+            const stillListed = new Map(optIns.map(row => [row.userId, row.discordJoinedAt]));
+            unavailable ||= visible.some(id => stillListed.get(id) !== verified.get(id));
+          } catch { unavailable = true; }
+          if (unavailable) scores = [];
+        }
+        const rows = scores.slice(0, 10);
         const body = rows.length
           ? rows.map((r, idx) => `**${idx + 1}.** ${r.displayName} — ${formatValue(metric, r.value)}`).join('\n')
-          : 'No players yet.';
+          : unavailable ? 'Discord could not verify the server rankings. Try /top again.'
+          : scope === 'server' && i.guildId ? 'No parks are listed yet. Choose Join server rankings to show yours here.' : 'No players yet.';
         const embed = new EmbedBuilder()
           .setTitle(`🏆 Top ${metricLabel(metric)} — ${scope}`)
           .setDescription(body).setColor(0xf1c40f);
-        if (!rows.some((r) => r.userId === i.user.id)) {
-          const mine = playerRank(ctx, metric, scope, i.guildId, i.user.id);
-          if (mine) embed.setFooter({ text: `Your rank: #${mine.rank} — ${formatValue(metric, mine.value)}` });
+        const myIndex = scores.findIndex(row => row.userId === i.user.id);
+        if (myIndex >= rows.length) {
+          const value = formatValue(metric, scores[myIndex].value);
+          embed.setFooter({ text: multipleBatches ? `Your score: ${value} · outside the top 10` : `Your rank: #${myIndex + 1} — ${value}` });
         }
         const payload: {
           embeds: EmbedBuilder[];
           components: ActionRowBuilder<ButtonBuilder>[];
           files?: AttachmentBuilder[];
-        } = { embeds: [embed], components: rows.length ? [visitRow(rows)] : [] };
+        } = { embeds: [embed], components: rows.length ? [visitRow(rows, scope === 'server' ? i.guildId : null)] : [] };
+        if (scope === 'server' && i.guildId) {
+          payload.components.push(new ActionRowBuilder<ButtonBuilder>().addComponents(
+            new ButtonBuilder().setCustomId(`top:join:${i.guildId}`).setLabel('Join server rankings').setStyle(ButtonStyle.Primary),
+            new ButtonBuilder().setCustomId(`top:leave:${i.guildId}`).setLabel('Leave server rankings').setStyle(ButtonStyle.Secondary),
+          ));
+        }
         attach(embed, payload, 'image', assetImage('banners', 'leaderboards'));
-        await i.reply(payload);
+        if (i.deferred) await i.editReply(payload);
+        else await i.reply(payload);
       } },
   ],
   components: [
     {
       prefix: 'top',
       async execute(ctx, i) {
-        const [, action, targetId] = i.customId.split(':');
-        // Unknown actions absorb rather than erroring — the dex/ach/alert discipline, so
-        // a customId shape from an older deploy never shows "This interaction failed".
-        if (action !== 'visit') { await i.deferUpdate(); return; }
+        const parts = i.customId.split(':');
+        const [, action, id] = parts;
+        if (action === 'join' || action === 'leave') {
+          if (parts.length !== 3 || !i.guildId || id !== i.guildId) { await i.deferUpdate(); return; }
+          const member = { guildId: i.guildId, userId: i.user.id };
+          if (action === 'join') {
+            if (!ctx.db.select({ id: schema.users.discordId }).from(schema.users).where(eq(schema.users.discordId, i.user.id)).get()) {
+              await i.reply({ content: 'Open /hub to start your park, then choose Join server rankings.', flags: MessageFlags.Ephemeral });
+              return;
+            }
+            const guild = i.guild;
+            const retry = { content: 'Discord could not confirm your server membership. Please try Join again.', flags: MessageFlags.Ephemeral } as const;
+            if (!guild || guild.id !== member.guildId) { await i.reply(retry); return; }
+            const key = and(eq(schema.leaderboardMembers.guildId, member.guildId), eq(schema.leaderboardMembers.userId, member.userId));
+            // Reserve this Join before waiting on Discord. A later Leave deletes
+            // the row; the completion only updates an existing reservation.
+            const request = { ...member, joinRequestId: i.id };
+            ctx.db.insert(schema.leaderboardMembers).values(request).onConflictDoUpdate({
+              target: [schema.leaderboardMembers.guildId, schema.leaderboardMembers.userId], set: { joinRequestId: i.id },
+            }).run();
+            const reservation = and(key, eq(schema.leaderboardMembers.joinRequestId, i.id));
+            await i.deferUpdate();
+            let joinedAt: number | undefined;
+            try { joinedAt = (await currentMemberJoins(guild, [member.userId])).get(member.userId); }
+            catch { /* The previous enrollment stays in effect on an unavailable lookup. */ }
+            if (joinedAt === undefined || !Number.isFinite(i.createdTimestamp) || joinedAt >= i.createdTimestamp) {
+              ctx.db.update(schema.leaderboardMembers).set({ joinRequestId: null }).where(reservation).run();
+              await i.followUp(retry);
+              return;
+            }
+            ctx.db.update(schema.leaderboardMembers).set({ discordJoinedAt: joinedAt, joinRequestId: null }).where(reservation).run();
+            const listed = ctx.db.select().from(schema.leaderboardMembers).where(key).get()?.discordJoinedAt === joinedAt;
+            await i.followUp({ content: listed ? 'Your park has joined this server’s rankings.' : 'Your listing changed. Open /top to check it.',
+              flags: MessageFlags.Ephemeral });
+            return;
+          } else {
+            ctx.db.delete(schema.leaderboardMembers).where(and(
+              eq(schema.leaderboardMembers.guildId, member.guildId), eq(schema.leaderboardMembers.userId, member.userId),
+            )).run();
+          }
+          await i.reply({ content: 'You’ve left this server’s rankings. Your park can still appear on global leaderboards.', flags: MessageFlags.Ephemeral });
+          return;
+        }
+        if (action === 'visit') {
+          await i.reply({ content: 'Open /top for current park visits.', flags: MessageFlags.Ephemeral });
+          return;
+        }
+        let targetId: string;
+        if (action === 'local' && parts.length === 4 && i.guildId && id === i.guildId) {
+          targetId = parts[3];
+          const guild = i.guild;
+          const membership = () => ctx.db.select().from(schema.leaderboardMembers).where(and(
+            eq(schema.leaderboardMembers.guildId, id), eq(schema.leaderboardMembers.userId, targetId),
+          )).get();
+          const unavailable = { content: 'This park is no longer listed on this server’s leaderboard.', flags: MessageFlags.Ephemeral } as const;
+          const enrolledAt = membership()?.discordJoinedAt;
+          if (enrolledAt == null) { await i.reply(unavailable); return; }
+          await i.deferUpdate();
+          const retry = { content: 'Discord could not verify this listing. Try Visit again.', flags: MessageFlags.Ephemeral } as const;
+          if (!guild || guild.id !== id) { await i.followUp(retry); return; }
+          const deadline = performance.now() + 10_000;
+          const eligible = async () => {
+            try {
+              const absent = new Set<string>();
+              const current = (await currentMemberJoins(guild, [targetId], deadline, absent)).get(targetId);
+              if (current === undefined && !absent.has(targetId)) { await i.followUp(retry); return false; }
+              if (current === enrolledAt && membership()?.discordJoinedAt === enrolledAt) return true;
+            } catch {
+              await i.followUp(retry);
+              return false;
+            }
+            await i.followUp(unavailable);
+            return false;
+          };
+          if (!await eligible()) return;
+          const park = await visitPayload(ctx, targetId);
+          if (!park) { await i.followUp(unavailable); return; }
+          if (!await eligible()) return;
+          await i.followUp(park);
+          return;
+        } else if (action === 'global' && parts.length === 3) {
+          targetId = id;
+        } else { await i.deferUpdate(); return; }
         // The existence check stays AHEAD of the defer: deferReply commits this interaction
         // to a PUBLIC message, so answering the miss afterwards posted "That player has no
         // park yet" to the whole channel. Both sibling surfaces (/park view user:,

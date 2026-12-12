@@ -4,6 +4,7 @@ import { migrate } from 'drizzle-orm/better-sqlite3/migrator';
 import type { Database as DatabaseType } from 'better-sqlite3';
 import { fileURLToPath } from 'node:url';
 import * as schema from './schema.js';
+import { preserveLegacyIncome } from './income-cutover.js';
 
 export type Db = BetterSQLite3Database<typeof schema> & { $client: DatabaseType };
 export { schema };
@@ -28,4 +29,5 @@ export function migrateDb(db: Db): void {
   } finally {
     db.$client.pragma('foreign_keys = ON');
   }
+  preserveLegacyIncome(db);
 }
