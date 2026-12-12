@@ -39,6 +39,7 @@ export function shortfallLine(e: InsufficientFundsError): string {
 export class ReversalError extends Error {}
 
 export const FEED_BATCH_REASON = 'feed:batch:v1';
+export const FEED_REFUND_REASON = 'reverse:feed:batch:v1';
 export interface FeedBatch {
   housed: number;
   stored: number;
@@ -58,12 +59,10 @@ function batchEntries(batch: FeedBatch): [FoodId, number][] {
   return entries;
 }
 
-// Only the versioned charge reason owns this note format. Legacy transaction
-// notes and operator-authored reversal notes keep their existing meaning.
-export function readFeedBatch(row: { reason: string; note: string | null }): FeedBatch | null {
-  if (row.reason !== FEED_BATCH_REASON) return null;
+export function readFeedBatch(row: { reason: string; feedBatch: string | null }): FeedBatch | null {
+  if (row.reason !== FEED_BATCH_REASON && row.reason !== FEED_REFUND_REASON) return null;
   let receipt: FeedBatch;
-  try { receipt = JSON.parse(row.note ?? 'null'); }
+  try { receipt = JSON.parse(row.feedBatch ?? 'null'); }
   catch { throw new ReversalError('Unreadable Feed All receipt.'); }
   batchEntries(receipt);
   return receipt;
@@ -103,7 +102,7 @@ export class EconomyService {
       this.changeFoods(tx, userId, entries.map(([id, qty]) => [id, -qty]));
       return tx.insert(schema.txLog).values({
         userId, reason: FEED_BATCH_REASON, createdAt: now,
-        note: JSON.stringify({ housed: batch.housed, stored: batch.stored, foods: Object.fromEntries(entries) }),
+        feedBatch: JSON.stringify({ housed: batch.housed, stored: batch.stored, foods: Object.fromEntries(entries) }),
       }).returning({ id: schema.txLog.id }).get().id;
     }, { behavior: 'immediate' });
   }
@@ -184,13 +183,16 @@ export class EconomyService {
         .where(eq(schema.txLog.reversesId, txId)).get();
       if (existing) throw new ReversalError(`#${txId} was already reversed by #${existing.id}.`);
 
-      // A row is either a cash/shards row or a food row, never both — apply() writes them
-      // separately, so each reverses independently. A food row's opposite has nothing to say
-      // in the base cash/shards row (cash=0, shards=0), so skipBaseRow suppresses it —
-      // see post()'s own comment.
-      if (target.reason === FEED_BATCH_REASON) {
-        throw new ReversalError('This Feed All receipt needs a batch refund. No food was changed.');
+      const batch = readFeedBatch(target);
+      if (batch) {
+        this.changeFoods(tx, target.userId, Object.entries(batch.foods) as [FoodId, number][]);
+        const refund = tx.insert(schema.txLog).values({
+          userId: target.userId, reason: FEED_REFUND_REASON, feedBatch: target.feedBatch,
+          reversesId: target.id, createdAt: now, note: note ?? null,
+        }).returning({ id: schema.txLog.id }).get();
+        return { targetId: target.id, reversalId: refund.id };
       }
+      // Legacy single-asset rows still reverse independently.
       const isFoodRow = target.foodId !== null;
       const delta: WalletDelta = isFoodRow
         ? { foods: { [target.foodId as FoodId]: -target.foodDelta } }
@@ -198,7 +200,7 @@ export class EconomyService {
 
       const reversalId = this.post(tx, target.userId, delta, 'reverse', now, target.id, note ?? null, isFoodRow);
       return { targetId: target.id, reversalId };
-    });
+    }, { behavior: 'immediate' });
   }
 
   getFoodInventory(userId: string): Partial<Record<FoodId, number>> {

@@ -9,7 +9,8 @@ import { careModule } from '../src/modules/care/index.js';
 import { schema } from '../src/core/db/index.js';
 import { eq, and } from 'drizzle-orm';
 import { FEED_BATCH_REASON, readFeedBatch } from '../src/core/economy.js';
-import { movementOf, movedNothing } from '../src/modules/admin/service.js';
+import { adminReverse, movementOf, movedNothing } from '../src/modules/admin/service.js';
+import { ledgerPayload } from '../src/modules/admin/ledger.js';
 import { VERY_HUNGRY_MS } from '../src/core/autocomplete.js';
 
 const H = 3_600_000;
@@ -292,6 +293,61 @@ describe('care module', () => {
     expect(ctx.db.select().from(schema.userStats).where(eq(schema.userStats.stat, 'dinos_fed')).get()?.value).toBe(2);
     expect(feedAll(ctx, 'u1').fed).toEqual([]);
     expect(ctx.db.select().from(schema.txLog).all().length).toBe(rows.length);
+  });
+
+  it('refunds the whole receipt once, keeps both dinosaurs fed and records the operator note', () => {
+    addDino({ hunger: 30 });
+    addDino({ speciesId: 'compsognathus', hunger: 40 });
+    const pantry = () => ctx.economy.getFoodInventory('u1');
+    const before = pantry();
+    feedAll(ctx, 'u1', previewStoredMeals(ctx, 'u1').key);
+    const receipt = ctx.db.select().from(schema.txLog).all().at(-1)!;
+    const fed = ctx.db.select().from(schema.dinos).all();
+    const stats = ctx.db.select().from(schema.userStats).all();
+    // A rolled-back binary tries to write a plain zero-value reversal.
+    expect(() => ctx.db.insert(schema.txLog).values({
+      userId: 'u1', reason: 'reverse', reversesId: receipt.id, createdAt: ctx.now(),
+    }).run()).toThrow('whole-batch refund');
+    expect(() => adminReverse(ctx, 'other', receipt.id)).toThrow('different player');
+    const refund = adminReverse(ctx, 'u1', receipt.id, 'support request');
+    expect(refund.moved).toContain('+5 Ferns');
+    expect(refund.balance).toContain('Ferns');
+    expect(refund.moved).toContain('+5 Fish');
+    expect(refund.balance).toContain('Fish');
+    expect(refund.sideEffect).toBe('the dinosaurs stay fed');
+    expect(pantry()).toEqual(before);
+    expect(ctx.db.select().from(schema.dinos).all()).toEqual(fed);
+    expect(ctx.db.select().from(schema.userStats).all()).toEqual(stats);
+    const [applied] = ctx.db.select().from(schema.txLog).where(eq(schema.txLog.reversesId, receipt.id)).all();
+    expect(applied?.note).toBe('support request');
+    expect(ledgerPayload(ctx, 'u1', 1).embeds[0]?.toJSON().description).toContain(refund.moved);
+    expect(() => adminReverse(ctx, 'u1', receipt.id)).toThrow('already reversed');
+    expect(() => adminReverse(ctx, 'u1', applied!.id)).toThrow('terminal');
+    expect(pantry()).toEqual(before);
+  });
+
+  it('rolls back every refunded food if the ledger write fails and allows a retry', () => {
+    const id = ctx.economy.chargeFeedBatch('u1', { housed: 1, stored: 1, foods: { ferns: 5, fish: 5 } }, ctx.now());
+    const afterCharge = ctx.economy.getFoodInventory('u1');
+    ctx.db.$client.exec(`CREATE TRIGGER fail_refund BEFORE INSERT ON tx_log
+      WHEN NEW.reverses_id IS NOT NULL BEGIN SELECT RAISE(ABORT,'refund fixture'); END`);
+    expect(() => adminReverse(ctx, 'u1', id, 'fixture')).toThrow('refund fixture');
+    expect(ctx.economy.getFoodInventory('u1')).toEqual(afterCharge);
+    expect(ctx.notifications).toEqual([]);
+    expect(ctx.db.select().from(schema.txLog).where(eq(schema.txLog.reversesId, id)).all()).toEqual([]);
+    ctx.db.$client.exec('DROP TRIGGER fail_refund');
+    expect(adminReverse(ctx, 'u1', id).moved).toContain('+5 Ferns');
+  });
+
+  it('refuses a corrupt or pre-reset batch receipt without moving food', () => {
+    const id = ctx.economy.chargeFeedBatch('u1', { housed: 1, stored: 0, foods: { ferns: 5 } }, ctx.now());
+    const stock = food();
+    ctx.db.update(schema.txLog).set({ feedBatch: '{}' }).where(eq(schema.txLog.id, id)).run();
+    expect(() => adminReverse(ctx, 'u1', id)).toThrow('Invalid Feed All receipt');
+    ctx.db.insert(schema.txLog).values({ userId: 'u1', reason: 'admin:reset', createdAt: ctx.now() }).run();
+    expect(() => adminReverse(ctx, 'u1', id)).toThrow('predates');
+    expect(food()).toBe(stock);
+    expect(ctx.db.select().from(schema.txLog).where(eq(schema.txLog.reversesId, id)).all()).toEqual([]);
   });
 
   it('rolls back a batch receipt, pantry, clocks and progress if a dinosaur update fails', () => {

@@ -604,6 +604,10 @@ the ruleset survives the switch.
 To re-check all of this, run the assertion script in the final task of
 `docs/superpowers/plans/2026-07-26-private-repo-setup.md`.
 
+## Feed All receipts after a rollback
+
+Keep the migrated ledger and its `guard_feed_batch_refund` trigger intact. Older bot versions cannot display or refund a whole batch. Their attempt to reverse one fails before SQLite records a refund. Use a receipt-aware version for these support requests. In the private ledger, verify the returned amounts and the link to the original charge. Other feeding, care progress and historical single-food transactions keep their existing reversal rules.
+
 ## Daily trade credit cutover
 
 Stop old writers before applying migration 0029. It records qualifying pairs from the current and previous UTC days’ surviving accepted trades and preserves all earned rewards. If a pre-upgrade park reset removed a current-day trade, that pair's earlier transfer cannot be reconstructed from the trade table. For a populated game with incomplete history, pause trades across a UTC day boundary and run the migration before opening trading for the new day. A fresh game starts with no pair marks. Progress resets after upgrade preserve the daily allowance. Qualifying acceptances prune marks older than yesterday.
