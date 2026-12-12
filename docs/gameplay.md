@@ -1395,7 +1395,7 @@ open `/daily` to look at it.
 | Start a breeding | 1 | 400 cash + 4 shards | Gene Lab built |
 | Claim a breeding | 1 | 500 cash + 5 shards | Gene Lab built |
 | Splice a trait | 1 | 600 cash + 6 shards | Gene Lab built |
-| Sell 2 dinos | 2 | 500 cash (no shards) | enough sellable spares to keep one of every owned species when the board is rolled |
+| Sell 2 dinos | 2 | 500 cash (no shards) | shop enabled and enough sellable spares to keep one of every owned species when the board is rolled |
 
 Each day's three are drawn so no two share the same underlying stat, at most
 one of Incubate 2 eggs / Sell 2 dinos appears (never both), and at most one
