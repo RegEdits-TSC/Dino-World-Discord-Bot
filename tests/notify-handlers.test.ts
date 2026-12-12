@@ -1,8 +1,8 @@
 import { describe, it, expect } from 'vitest';
-import { EmbedBuilder } from 'discord.js';
+import { ChannelType, EmbedBuilder, PermissionFlagsBits, AttachmentBuilder } from 'discord.js';
 import { makeCtx } from './harness.js';
 import { schema } from '../src/core/db/index.js';
-import { eggHatchHandler, breedingReadyHandler, expeditionReturnHandler, clientSender, sendCareDm, type Sender, type NotifyPayload } from '../src/core/notify.js';
+import { eggHatchHandler, breedingReadyHandler, expeditionReturnHandler, clientSender, deliverNotification, sendCareDm, type Sender, type NotifyPayload } from '../src/core/notify.js';
 
 function capture() {
   const dms: NotifyPayload[] = [];
@@ -156,26 +156,54 @@ describe('clientSender', () => {
   it('sends to a text channel and rejects non-sendable channels', async () => {
     const sent: unknown[] = [];
     const fakeClient = {
-      channels: { fetch: async () => ({ isTextBased: () => true, send: async (p: unknown) => { sent.push(p); } }) },
+      user: { id: 'bot' },
+      channels: { fetch: async () => ({ type: ChannelType.GuildText, guildId: 'g1', permissionsFor: () => ({ has: () => true }), send: async (p: unknown) => { sent.push(p); } }) },
       users: { createDM: async () => ({ send: async (p: unknown) => { sent.push(`dm:${String(p)}`); } }) },
     };
     const s = clientSender(fakeClient as never);
-    await s.channelSend('c1', 'hello');
+    await s.channelSend('c1', 'hello', 'g1');
+    await expect(s.channelSend('c1', 'different server', 'other')).rejects.toThrow('not sendable');
     expect(sent).toEqual(['hello']);
     await s.dmSend('u1', 'direct');
     expect(sent).toEqual(['hello', 'dm:direct']);
     const badClient = { channels: { fetch: async () => ({ isTextBased: () => false }) } };
-    await expect(clientSender(badClient as never).channelSend('c1', 'x')).rejects.toThrow('not sendable');
+    await expect(clientSender(badClient as never).channelSend('c1', 'x', 'g1')).rejects.toThrow('not sendable');
+  });
+  it.each([PermissionFlagsBits.AttachFiles, PermissionFlagsBits.EmbedLinks])('keeps bulletin fields and footer when permission %s is missing', async missing => {
+    const sent: NotifyPayload[] = [];
+    const client = {
+      user: { id: 'bot' },
+      channels: { fetch: async () => ({ type: ChannelType.GuildText, guildId: 'g1',
+        permissionsFor: () => ({ has: (flag: bigint) => flag !== missing }),
+        send: async (p: NotifyPayload) => { sent.push(p); } }) },
+    };
+    const embed = new EmbedBuilder().setTitle('Cold snap').addFields({ name: 'Today', value: 'Feed cost changes' }).setFooter({ text: 'Tomorrow: Clear skies' });
+    await clientSender(client as never).channelSend('c1', {
+      embeds: [embed], files: [new AttachmentBuilder(Buffer.from('fixture'), { name: 'art.webp' })],
+    }, 'g1');
+    expect(sent).toEqual([{ content: 'Cold snap\nToday\nFeed cost changes\nTomorrow: Clear skies', allowedMentions: { parse: [] } }]);
+  });
+  it('uses the player DM fallback for a historical destination belonging to another server', async () => {
+    const ctx = makeCtx();
+    ctx.db.insert(schema.guildSettings).values({ guildId: 'original', notifyChannelId: 'legacy' }).run();
+    const sent: string[] = [];
+    const client = {
+      channels: { fetch: async () => ({ type: ChannelType.GuildText, guildId: 'other', send: async () => { sent.push('channel'); } }) },
+      users: { createDM: async (id: string) => ({ send: async () => { sent.push(id); } }) },
+    };
+    await deliverNotification(clientSender(client as never), ctx, 'player', 'original', 'Ready');
+    expect(sent).toEqual(['player']);
   });
   it('passes an object payload straight through to the configured channel and DM channel', async () => {
     const sent: unknown[] = [];
     const fakeClient = {
-      channels: { fetch: async () => ({ isTextBased: () => true, send: async (p: unknown) => { sent.push(p); } }) },
+      user: { id: 'bot' },
+      channels: { fetch: async () => ({ type: ChannelType.GuildText, guildId: 'g1', permissionsFor: () => ({ has: () => true }), send: async (p: unknown) => { sent.push(p); } }) },
       users: { createDM: async () => ({ send: async (p: unknown) => { sent.push(p); } }) },
     };
     const s = clientSender(fakeClient as never);
     const embed = new EmbedBuilder().setTitle('t');
-    await s.channelSend('c1', { content: '<@u1>', embeds: [embed] });
+    await s.channelSend('c1', { content: '<@u1>', embeds: [embed] }, 'g1');
     await s.dmSend('u1', { embeds: [embed] });
     expect(sent).toEqual([{ content: '<@u1>', embeds: [embed] }, { embeds: [embed] }]);
   });
