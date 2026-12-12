@@ -21,6 +21,7 @@ import { setMotto, setFeaturedDino, featuredFor, ShowcaseError } from './showcas
 import { defangLinks } from '../../core/text.js';
 import { escapeAt, ESCAPE_WARN_MS } from '../../core/clock.js';
 import { PADDOCKS } from '../../data/paddocks.js';
+import { replacementButton, replacementSelect, replacementMenu } from './replacement-ui.js';
 import { FACILITIES } from '../../data/facilities.js';
 import { DECOR } from '../../data/decor.js';
 import { FOODS, type FoodId } from '../../data/foods.js';
@@ -411,7 +412,8 @@ export const parkModule: ModuleManifest = {
           await i.reply({ content: `🏗️ Built **${lot.name}** (lot #${lot.id}).`, components: rows });
         } catch (e) {
           if (e instanceof DuplicateFacilityError) await i.reply({ content: `You already have a ${e.message} — upgrade it instead.`, flags: MessageFlags.Ephemeral });
-          else if (e instanceof LotLimitError) await i.reply({ content: lotSlotCapLine(ctx, i.user.id), flags: MessageFlags.Ephemeral });
+          else if (e instanceof LotLimitError) await i.reply(replacementMenu(ctx, i.user.id, kind)
+            ?? { content: lotSlotCapLine(ctx, i.user.id), flags: MessageFlags.Ephemeral });
           else if (e instanceof InsufficientFundsError) {
             const def = PADDOCKS[kind] ?? FACILITIES[kind]!;
             await i.reply({ content: `Not enough cash — the ${def.name} ${shortfallLine(e)}.`, flags: MessageFlags.Ephemeral });
@@ -697,6 +699,7 @@ export const parkModule: ModuleManifest = {
         await i.deferUpdate();
       },
     },
+    replacementSelect,
   ],
   components: [
     {
@@ -1230,6 +1233,7 @@ export const parkModule: ModuleManifest = {
         });
       },
     },
+    replacementButton,
   ],
 };
 
