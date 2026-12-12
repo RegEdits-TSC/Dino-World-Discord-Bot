@@ -17,3 +17,6 @@ jobs:
       - run: npm ci
       - run: npm run typecheck
       - run: npm test
+      - run: npm run build
+      - name: Verify compiled recovery commands
+        run: node scripts/smoke-recovery.mjs
