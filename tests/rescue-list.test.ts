@@ -97,6 +97,43 @@ describe('private rescue list', () => {
     expect(wallet()).toBe(260);
   });
 
+  it('gives a reopen route when Discord displayed a page but lost the acknowledgement', async () => {
+    const { ctx, open, pick, click, wallet } = setup(21);
+    const chosen = await pick(await open(), ['1']);
+    const press = fakeButton({ user: 'u', customId: control(chosen, 'next') });
+    const i = press.asInteraction();
+    if (!i.isButton()) throw new Error('expected button');
+    const update = i.update.bind(i);
+    vi.spyOn(i, 'update').mockImplementation(async (payload) => {
+      await update(payload);
+      throw new Error('lost acknowledgement');
+    });
+    await routeInteraction(ctx, testRegistry, i);
+    expect(await click(press.replies[0], 'confirm')).toMatchObject({ content: expect.stringContaining('reopen /rescue') });
+    expect(wallet()).toBe(500);
+  });
+
+  it('reports cancellation privately if the original message cannot be updated', async () => {
+    const { ctx, open, pick, click, wallet } = setup(1);
+    const chosen = await pick(await open(), ['1']);
+    const press = fakeButton({ user: 'u', customId: control(chosen, 'cancel') });
+    const i = press.asInteraction();
+    if (!i.isButton()) throw new Error('expected button');
+    vi.spyOn(i, 'update').mockRejectedValue(new Error('failed edit'));
+    await routeInteraction(ctx, testRegistry, i);
+    expect(press.replies[0]).toMatchObject({ flags: MessageFlags.Ephemeral, content: expect.stringContaining('Rescue cancelled') });
+    expect(await click(chosen, 'confirm')).toMatchObject({ content: expect.stringContaining('expired') });
+    expect(wallet()).toBe(500);
+  });
+
+  it('only charges once for two confirmations awaiting acknowledgement', async () => {
+    const { open, pick, click, wallet } = setup(1);
+    const chosen = await pick(await open(), ['1']);
+    const results = await Promise.all([click(chosen, 'confirm'), click(chosen, 'confirm')]);
+    expect(results.filter(r => JSON.stringify(r).includes('Rescued **1**'))).toHaveLength(1);
+    expect(wallet()).toBe(260);
+  });
+
   it('omits private Discord request details from delivery-error logging', async () => {
     const { ctx } = setup(1);
     const i = fakeCommand({ user: 'u', name: 'rescue' }).asChatInput();
