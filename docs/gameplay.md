@@ -113,6 +113,8 @@ if your current rating later drops. There is no way to buy a slot with cash.
 | 9 | 8.8★ |
 | 10 | 9.5★ |
 
+Once all ten slots are unlocked and filled, use `/build` with a facility your park is missing. Pick an empty paddock to preview the replacement. The confirmation message shows the normal facility price, the paddock and its level, and every decoration you would give up. Confirming spends the quoted cash and replaces that paddock with a level 1 facility. Paddock upgrades and decorations have no refund. Move or unassign every resident first, including an escaped dinosaur that still occupies the paddock.
+
 ### Lot types
 
 Every lot starts at level 1 with no decor. There are two kinds of paddock and
@@ -225,8 +227,7 @@ paddock are worth no more than one — it takes three *different* matching
 kinds to reach the ceiling.
 
 Decor can only be placed on paddocks, not facilities. You can stack as many
-pieces on a paddock as you like — there's no per-paddock limit and no way to
-remove one once placed. Every piece of decor you own raises your park rating's
+pieces on a paddock as you like — there's no per-paddock limit. Decorations stay on that paddock until it is replaced. Every piece of decor you own raises your park rating's
 build-out term, alongside your lot levels — until that term saturates at 40
 (see Rating and leaderboards, below). Lot levels alone can reach that cap with
 no decor at all: nine level-4 paddocks and a level-5 Visitor Center already
@@ -325,7 +326,12 @@ toward rarer or more desirable species and no duplicate protection — you can
 hatch the same species twice in a row.
 
 A newly hatched dino arrives unassigned to any paddock, and it earns nothing
-until you place it in one.
+until you place it in one. Hunger pauses while a dinosaur is unassigned, including after a trade.
+Housing it resumes hunger at the same level. Moving it also preserves time already spent at low hunger.
+A hunger-rate trait gained in storage starts affecting hunger when the dinosaur is housed.
+If one hour of escape grace remains, a move preserves that hour. A comfortable habitat pauses
+its countdown until comfort falls again. A meal starts a fresh care clock.
+You can still spend food to feed a hungry dinosaur in storage.
 
 ## 6. The roster
 
@@ -399,8 +405,8 @@ species' own share.
 
 ### Hunger
 
-Hunger drains on its own, linearly, from whatever it was last fed to down to 0
-over 48 hours — about 2.08 points per hour — and it never goes negative.
+Housed dinosaurs use 100 hunger points per 48 hours at the base rate. A dinosaur
+starting at 50 reaches zero after 24 housed hours. One starting at 150 takes 72.
 Feeding **sets** hunger to a food's fill value rather than adding to it: a
 dino sitting at 90 that eats Ferns (fills to 100) ends at exactly 100 — the
 90 is simply overwritten, not added to. Because the drain rate is fixed, a
@@ -472,9 +478,9 @@ where that same dino appears on both lines (see Park view: four tabs,
 above). `/dino list` shows the same countdown per dino — but only for an
 assigned dino with a projected escape time; an unassigned dino never shows
 this warning (it also never escapes). Separately, the food pickers tag
-a dino "VERY HUNGRY" once 36 hours have passed since it was last fed — that
-tag is based purely on time since feeding, not on actual hunger, so a dino
-fed Royal Greens can be flagged VERY HUNGRY while its real hunger — and its
+a housed dino "VERY HUNGRY" after 36 hours of housed time since its last meal.
+Time in storage does not count toward that threshold. A dino
+fed Royal Greens can still be flagged VERY HUNGRY while its real hunger — and its
 real escape risk — is still comfortably high. Treat the two warnings as
 separate signals, not the same thing.
 
@@ -484,8 +490,12 @@ average behind your rating. It can, however, still be sold.
 
 ### Rescue
 
-`/rescue` recaptures an escaped dino for a cash fee equal to four hours of
-that dino's normal income rate:
+Open `/rescue` for a private list of escaped dinosaurs. Choose individual dinosaurs or use **Select all** to include every dinosaur on the list.
+You can change the selection on any page. Review the total, then press **Confirm rescue**. If any selected rescue has changed or the
+park can no longer afford the total, the whole selection stays uncharged. A list expires
+after ten minutes. You can still use `/rescue dino` to recapture one dinosaur immediately.
+
+Each rescue costs four hours of that dinosaur's normal income:
 
 | Rarity | Rescue fee |
 | --- | --- |
@@ -507,6 +517,8 @@ immediately and the dino starts earning again right away. You can't rescue a
 dino that hasn't escaped, and if you can't afford the fee, nothing changes.
 
 ## 8. Food
+
+Open your park with `/hub` before placing your first `/shop food` order. If the Hub is turned off, parks already cleared to buy food can keep shopping. New or reset parks must wait until the bot operator enables the Hub. If you delete your park and open a new one, place a fresh order.
 
 Food is six named items — three price tiers for each diet — bought with cash
 from `/shop food` and kept in your pantry, not a single number:
@@ -544,9 +556,11 @@ units a single feed consumes depends on the dino's rarity:
 | Mythic | 160 |
 
 Leave the food option blank on `/feed one` and the game automatically picks
-the cheapest food of the right diet that you own enough of. `/feed all`
-feeds every dino whose current (already-decayed) hunger is under 100,
-skips escaped dinos, and works through the hungriest dinos first — if it
+the cheapest food of the right diet that you own enough of. A meal only spends food
+when it increases current fullness. For example, Ferns leave Royal Greens coverage
+intact while a dinosaur is still at or above 100% fullness. `/feed all`
+feeds housed dinosaurs below 100% fullness. Use `/feed all include_stored:True` for a private preview of housed and stored meals, the extra food for storage, and a confirmation button. A completed batch keeps one ledger receipt with total units of each food spent and counts of housed and stored dinosaurs fed. An operator can refund the entire receipt once. Every food goes back into the pantry and the dinosaurs stay fed. Skipped animals cost nothing. A batch that serves no meals writes no receipt. The park, Hub and reminder buttons feed only housed dinosaurs. Bulk feeding
+skips escaped dinos, and serves housed dinosaurs before stored dinosaurs, hungriest first within each group — if it
 runs out of matching food partway through, it keeps going for the rest and
 then tells you exactly what went unfed. That report groups the skipped dinos
 by diet, because the fix is one purchase per diet: each line gives the total
@@ -583,11 +597,11 @@ one expedition can be out at a time.
 The costs, durations, cash/food ranges above, and the egg odds further below
 are all calm-day numbers — Amber Storm, Fossil Rush, and other world events
 can shorten a dig, change its fee, boost its cash payout, or shift its egg
-odds a rarity step; see The world, below. The cash bonus and egg-rarity shift
-are rolled fresh when you claim rather than locked in at dispatch, so
-`/expedition claim`'s reply carries its own event header naming those two
-effects whenever either is live that day, separate from the dig-time/fee
-header shown when you started the dig.
+odds a rarity step. The event at departure sets the cash multiplier and egg
+rarity shift for the whole trip. A Fossil Rush crew earns 1.5× cash and its
+eggs shift down one rarity step, even if you collect days later. The actual
+egg, cash and food are rolled at collection. Digs already underway when this
+rule was introduced keep their original collection-day terms.
 
 Site unlocks are gated on your **best-ever** rating, so a site never
 re-locks even if your current rating later drops. On a calm day, no site's
@@ -1501,10 +1515,12 @@ doing, each worth points only up to its own ceiling:
 | Dino care | Feeding a dino — 1 point per 3 feeds | 120 |
 | Sales | Selling a dino — 3 points each | 100 |
 | Splicing | Splicing a trait — 15 points each | 90 |
-| Commerce | A completed trade (15 points) or a shop purchase (1 point) | 60 |
-| Park collections | Pressing Collect on your park, any amount — 1 point each | 60 |
+| Commerce | A completed trade (15 points) or your first food or egg purchase of the UTC day (1 point) | 60 |
+| Park collections | First park collection that pays cash each UTC day — 1 point | 60 |
 
-That's 1,335 points available against an 800-point capstone, so you can clear
+The source caps total 1,335. In a fresh 30-day season the daily collection
+limit lowers the source ceiling to 1,305, or 1,275 without trades.
+With an 800-point capstone you can clear
 the whole track without maxing a single source — and no one source can carry
 you there alone; even the two largest, Campaign and Expeditions, top out
 under a third of the capstone on their own. **The cap on each source is what
@@ -1563,18 +1579,14 @@ head start doesn't grow as later seasons pass, and it isn't paid again.
 
 ### Pacing
 
-Playing a normal mix across the nine sources clears the 800-point capstone
-around day 21 of the 30-day season, with real slack left over. Skip the Gene
-Lab entirely — no breeding, no splicing — and you can still clear it, just
-later, around day 28: two days of margin before the season ends, the
-tightest path in the ladder. Even occasional play isn't shut out: ten days
-of ordinary play reaches roughly 418 points, comfortably mid-ladder.
+In the season balance model, a player who collects daily and plays the
+modeled mix of activities reaches 408 points in ten days and the 800-point
+capstone on day 22 of 30. With the same schedule and no Gene Lab, the
+capstone takes 29 days. Both projections assume zero Commerce points.
 
-The five sources with no cooldown or facility gate at all — Dino care,
-Sales, Splicing, Commerce, and Park collections — cap out at 430 points
-combined, deliberately just over half the capstone: even a player who spent
-their very first day maxing every one of those still can't bank more than
-about 54% of the season in one sitting.
+Dino care, Sales, Splicing, Commerce, and Park collections can contribute
+up to 400 points together over a fresh season. Shopping on all 30 days earns 30 of the 60 possible Commerce
+points. Completed trades can fill the rest. Collecting every day of a new season earns 30 collection points. Extra collections still pay cash and count toward collection quests.
 
 ## 19. The world
 

@@ -39,6 +39,32 @@ function seedPendingTrade(c: ReturnType<typeof makeCtx>): { tradeId: number; din
   return { tradeId: t.id, dinoId: d.id };
 }
 
+it('rejects a transfer if an escape became due while the offer was open', () => {
+  const hour = 3_600_000;
+  ctx.setNow(38 * hour);
+  const lot = ctx.db.insert(schema.lots).values({ userId: 'a', type: 'paddock',
+    kind: 'herbivore_paddock', name: 'Paddock' }).returning().get();
+  const d = addDino('a', 'triceratops', { lotId: lot.id });
+  const t = createTrade(ctx, 'a', 'b', { ...empty, dinoIds: [d.id] }, empty);
+  ctx.setNow(41 * hour);
+  expect(() => acceptTrade(ctx, 'b', t.id)).toThrow('has escaped');
+  expect(ctx.db.select().from(schema.dinos).where(eq(schema.dinos.id, d.id)).get())
+    .toMatchObject({ userId: 'a', lotId: lot.id });
+});
+
+it.each([true, false])('transfers the existing hunger clock (initially housed: %s)', housed => {
+  const hour = 3_600_000;
+  ctx.setNow(9 * hour);
+  const lot = ctx.db.insert(schema.lots).values({ userId: 'a', type: 'paddock',
+    kind: 'herbivore_paddock', name: 'Paddock' }).returning().get();
+  const d = addDino('a', 'triceratops', housed ? { lotId: lot.id } : { storedHungerAgeMs: 4 * hour });
+  const t = createTrade(ctx, 'a', 'b', { ...empty, dinoIds: [d.id] }, empty);
+  ctx.setNow(10 * hour);
+  acceptTrade(ctx, 'b', t.id);
+  expect(ctx.db.select().from(schema.dinos).where(eq(schema.dinos.id, d.id)).get())
+    .toMatchObject({ userId: 'b', lotId: null, storedHungerAgeMs: (housed ? 10 : 4) * hour });
+});
+
 describe('createTrade', () => {
   it('locks the offered dinos and creates a pending trade', () => {
     ctx.db.update(schema.users).set({ cash: 10_000 }).where(eq(schema.users.discordId, 'b')).run();

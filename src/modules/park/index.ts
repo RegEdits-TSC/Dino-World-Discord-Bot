@@ -21,6 +21,7 @@ import { setMotto, setFeaturedDino, featuredFor, ShowcaseError } from './showcas
 import { defangLinks } from '../../core/text.js';
 import { escapeAt, ESCAPE_WARN_MS } from '../../core/clock.js';
 import { PADDOCKS } from '../../data/paddocks.js';
+import { replacementButton, replacementSelect, replacementMenu } from './replacement-ui.js';
 import { FACILITIES } from '../../data/facilities.js';
 import { DECOR } from '../../data/decor.js';
 import { FOODS, type FoodId } from '../../data/foods.js';
@@ -74,7 +75,7 @@ function dinoListPayload(ctx: Ctx, userId: string, page: number) {
         const rung = d.enrichment > 1 ? ` · enriched +${Math.round((d.enrichment - 1) * 100)}%` : '';
         const status = d.dino.escapedAt !== null
           ? `${emojiTag('dw_alert')} ESCAPED — /rescue`
-          : `${comfortPct}% comfort${rung}`;
+          : d.dino.lotId === null ? 'hunger paused' : `${comfortPct}% comfort${rung}`;
         const warn = d.dino.escapedAt === null && d.escapeAt !== null && d.escapeAt - nowMs <= ESCAPE_WARN_MS
           ? ` — ${emojiTag('dw_hunger')} escapes <t:${Math.floor(d.escapeAt / 1000)}:R>` : '';
         const loc = d.dino.lotId ? `lot ${d.dino.lotId}` : 'unassigned';
@@ -411,7 +412,8 @@ export const parkModule: ModuleManifest = {
           await i.reply({ content: `🏗️ Built **${lot.name}** (lot #${lot.id}).`, components: rows });
         } catch (e) {
           if (e instanceof DuplicateFacilityError) await i.reply({ content: `You already have a ${e.message} — upgrade it instead.`, flags: MessageFlags.Ephemeral });
-          else if (e instanceof LotLimitError) await i.reply({ content: lotSlotCapLine(ctx, i.user.id), flags: MessageFlags.Ephemeral });
+          else if (e instanceof LotLimitError) await i.reply(replacementMenu(ctx, i.user.id, kind)
+            ?? { content: lotSlotCapLine(ctx, i.user.id), flags: MessageFlags.Ephemeral });
           else if (e instanceof InsufficientFundsError) {
             const def = PADDOCKS[kind] ?? FACILITIES[kind]!;
             await i.reply({ content: `Not enough cash — the ${def.name} ${shortfallLine(e)}.`, flags: MessageFlags.Ephemeral });
@@ -513,7 +515,7 @@ export const parkModule: ModuleManifest = {
             await i.reply({ content: cleared ? '🦕 Nickname cleared.' : `🦕 Renamed to **${defangLinks(nickname!.trim())}**.` });
           } else {
             unassignDino(ctx, i.user.id, i.options.getInteger('dino', true));
-            await i.reply({ content: '🦕 Unassigned.' });
+            await i.reply({ content: '🦕 Unassigned. Hunger pauses until this dinosaur is housed again.' });
           }
         } catch (e) { if (e instanceof AssignError) await i.reply({ content: e.message, flags: MessageFlags.Ephemeral }); else throw e; }
       },
@@ -697,6 +699,7 @@ export const parkModule: ModuleManifest = {
         await i.deferUpdate();
       },
     },
+    replacementSelect,
   ],
   components: [
     {
@@ -894,11 +897,12 @@ export const parkModule: ModuleManifest = {
               await i.reply({ content: 'Not your park.', flags: MessageFlags.Ephemeral });
               return;
             }
+            await i.deferUpdate();
             settleEscapes(ctx, i.user.id);
             const { fed, skipped } = feedAll(ctx, i.user.id);
             const report = feedSkipReport(ctx, i.user.id, skipped);
             const head = fed.length === 0
-              ? (skipped.length > 0 ? '🍖 Nothing could be fed.' : '🍖 Nothing to feed — every dino is already full.')
+              ? (skipped.length > 0 ? '🍖 Nothing could be fed.' : '🍖 Nothing to feed — no housed dinosaur needs a meal.')
               : `🍖 Fed **${fed.length}** ${fed.length === 1 ? 'dino' : 'dinos'}.`;
             // Re-renders the Animals tab beneath the result line rather than collapsing to
             // a bare confirmation: alert:feedall collapses because an alert DM has nothing
@@ -1214,6 +1218,7 @@ export const parkModule: ModuleManifest = {
           return;
         }
         // feedall
+        await i.deferUpdate();
         settleEscapes(ctx, i.user.id);
         const { fed, skipped } = feedAll(ctx, i.user.id);
         // The bare count stranded the player: feedSkipReport names each skipped dino and
@@ -1222,14 +1227,15 @@ export const parkModule: ModuleManifest = {
         const head = fed.length === 0
           ? (skipped.length > 0
               ? '🍖 Nothing could be fed.'
-              : '🍖 Nothing to feed — every dino is already full.')
+              : '🍖 Nothing to feed — no housed dinosaur needs a meal.')
           : `🍖 Fed **${fed.length}** ${fed.length === 1 ? 'dino' : 'dinos'}.`;
-        await i.update({
+        await i.editReply({
           content: report ? `${head}\n\n${report}` : head,
           embeds: [], components: [], attachments: [],
         });
       },
     },
+    replacementButton,
   ],
 };
 
@@ -1347,7 +1353,9 @@ async function renderTab(
       foodLine, featured: featuredFor(ctx, user), visit,
     });
     if (tourRow) built.components.push(tourRow);
-    await i.update({ content: content ?? '', ...built, attachments: [] });
+    const payload = { content: content ?? '', ...built, attachments: [] };
+    if (i.deferred) await i.editReply(payload);
+    else await i.update(payload);
     return;
   }
   if (tab === 'lots') {
