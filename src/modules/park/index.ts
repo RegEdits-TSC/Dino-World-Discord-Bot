@@ -894,11 +894,12 @@ export const parkModule: ModuleManifest = {
               await i.reply({ content: 'Not your park.', flags: MessageFlags.Ephemeral });
               return;
             }
+            await i.deferUpdate();
             settleEscapes(ctx, i.user.id);
             const { fed, skipped } = feedAll(ctx, i.user.id);
             const report = feedSkipReport(ctx, i.user.id, skipped);
             const head = fed.length === 0
-              ? (skipped.length > 0 ? '🍖 Nothing could be fed.' : '🍖 Nothing to feed — every dino is already full.')
+              ? (skipped.length > 0 ? '🍖 Nothing could be fed.' : '🍖 Nothing to feed — no housed dinosaur needs a meal.')
               : `🍖 Fed **${fed.length}** ${fed.length === 1 ? 'dino' : 'dinos'}.`;
             // Re-renders the Animals tab beneath the result line rather than collapsing to
             // a bare confirmation: alert:feedall collapses because an alert DM has nothing
@@ -1214,6 +1215,7 @@ export const parkModule: ModuleManifest = {
           return;
         }
         // feedall
+        await i.deferUpdate();
         settleEscapes(ctx, i.user.id);
         const { fed, skipped } = feedAll(ctx, i.user.id);
         // The bare count stranded the player: feedSkipReport names each skipped dino and
@@ -1222,9 +1224,9 @@ export const parkModule: ModuleManifest = {
         const head = fed.length === 0
           ? (skipped.length > 0
               ? '🍖 Nothing could be fed.'
-              : '🍖 Nothing to feed — every dino is already full.')
+              : '🍖 Nothing to feed — no housed dinosaur needs a meal.')
           : `🍖 Fed **${fed.length}** ${fed.length === 1 ? 'dino' : 'dinos'}.`;
-        await i.update({
+        await i.editReply({
           content: report ? `${head}\n\n${report}` : head,
           embeds: [], components: [], attachments: [],
         });
@@ -1347,7 +1349,9 @@ async function renderTab(
       foodLine, featured: featuredFor(ctx, user), visit,
     });
     if (tourRow) built.components.push(tourRow);
-    await i.update({ content: content ?? '', ...built, attachments: [] });
+    const payload = { content: content ?? '', ...built, attachments: [] };
+    if (i.deferred) await i.editReply(payload);
+    else await i.update(payload);
     return;
   }
   if (tab === 'lots') {

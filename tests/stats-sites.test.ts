@@ -43,8 +43,8 @@ describe('feedDino stat tracking', () => {
     feedDino(ctx, 'u1', d.id);
     expect(readStat(ctx, 'u1', 'dinos_fed')).toBe(1);
     // Same instant as the feed above: settled hunger is exactly 100 (no time has
-    // passed since lastFedAt), so the second feed must not count.
-    feedDino(ctx, 'u1', d.id);
+    // passed since lastFedAt), so the second feed is skipped.
+    expect(() => feedDino(ctx, 'u1', d.id)).toThrow('No Ferns spent');
     expect(readStat(ctx, 'u1', 'dinos_fed')).toBe(1);
   });
 
@@ -63,9 +63,10 @@ describe('feedDino stat tracking', () => {
 
 describe('feedAll stat tracking', () => {
   it('counts dinos_fed +2 for two hungry dinos', () => {
-    addDino({ hunger: 50 });
-    addDino({ hunger: 50 });
-    ctx.setNow(48 * H);
+    const lotId = ctx.db.insert(schema.lots).values({ userId: 'u1', type: 'paddock', kind: 'herbivore_paddock', name: 'Pen' }).returning().get().id;
+    addDino({ lotId, hunger: 50 });
+    addDino({ lotId, hunger: 50 });
+    ctx.setNow(H);
     feedAll(ctx, 'u1');
     expect(readStat(ctx, 'u1', 'dinos_fed')).toBe(2);
   });
