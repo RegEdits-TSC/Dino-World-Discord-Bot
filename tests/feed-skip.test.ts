@@ -11,7 +11,10 @@ import { parkModule } from '../src/modules/park/index.js';
 
 const H = 3_600_000;
 let ctx: ReturnType<typeof makeCtx>;
-beforeEach(() => { ctx = makeCtx(); getOrCreateUser(ctx, 'u1', 'Reg'); });
+let lotId: number;
+beforeEach(() => { ctx = makeCtx(); getOrCreateUser(ctx, 'u1', 'Reg');
+  lotId = ctx.db.insert(schema.lots).values({ userId: 'u1', type: 'paddock', kind: 'herbivore_paddock', name: 'Pen' }).returning().get().id;
+});
 
 const clearFood = () =>
   ctx.db.delete(schema.foodInventory).where(eq(schema.foodInventory.userId, 'u1')).run();
@@ -19,7 +22,7 @@ const give = (foodId: string, qty: number) =>
   ctx.db.insert(schema.foodInventory).values({ userId: 'u1', foodId, qty }).run();
 const addDino = (over: Record<string, unknown> = {}) =>
   ctx.db.insert(schema.dinos)
-    .values({ userId: 'u1', speciesId: 'triceratops', hunger: 50, lastFedAt: 0, hatchedAt: 0, ...over })
+    .values({ userId: 'u1', speciesId: 'triceratops', lotId, hunger: 50, lastFedAt: 0, hatchedAt: 0, ...over })
     .returning().get();
 const alertComp = () => parkModule.components.find((c) => c.prefix === 'alert')!;
 const feedCmd = () => careModule.commands.find((c) => c.data.name === 'feed')!;
@@ -29,7 +32,7 @@ describe('feedAll skip records', () => {
   it('names the dino, its diet and its exact cost instead of only an id', () => {
     clearFood();
     const rex = addDino({ speciesId: 'tyrannosaurus', nickname: 'Rexy' });   // legendary carnivore, 80
-    ctx.setNow(48 * H);
+    ctx.setNow(H);
     const { fed, skipped } = feedAll(ctx, 'u1');
     expect(fed).toHaveLength(0);
     expect(skipped).toEqual([{ id: rex.id, name: 'Rexy', diet: 'carnivore', cost: 80 }]);
@@ -38,7 +41,7 @@ describe('feedAll skip records', () => {
   it('falls back to the species name when the dino has no nickname', () => {
     clearFood();
     const d = addDino();                                                     // common herbivore, 5
-    ctx.setNow(48 * H);
+    ctx.setNow(H);
     const { skipped } = feedAll(ctx, 'u1');
     expect(skipped).toEqual([{ id: d.id, name: 'Triceratops', diet: 'herbivore', cost: 5 }]);
   });
@@ -46,7 +49,7 @@ describe('feedAll skip records', () => {
   it('records a skip caused by partial stock, not just an empty pantry', () => {
     clearFood(); give('fish', 12);                     // 12 Fish, legendary carnivore needs 80
     const rex = addDino({ speciesId: 'tyrannosaurus' });
-    ctx.setNow(48 * H);
+    ctx.setNow(H);
     const { skipped } = feedAll(ctx, 'u1');
     expect(skipped).toEqual([{ id: rex.id, name: 'Tyrannosaurus', diet: 'carnivore', cost: 80 }]);
     expect(ctx.economy.getFoodInventory('u1').fish).toBe(12);   // untouched
@@ -62,7 +65,7 @@ describe('feedSkipReport', () => {
     clearFood(); give('fish', 12);
     addDino({ speciesId: 'tyrannosaurus', nickname: 'Rexy' });     // carnivore 80
     addDino({ speciesId: 'brachiosaurus', nickname: 'Bruno' });    // herbivore 40 (epic)
-    ctx.setNow(48 * H);
+    ctx.setNow(H);
     const { skipped } = feedAll(ctx, 'u1');
     const report = feedSkipReport(ctx, 'u1', skipped);
     expect(report).toContain('2 skipped');
@@ -79,7 +82,7 @@ describe('feedSkipReport', () => {
   it('says "no <diet> food" rather than a quantity when the pantry is empty for that diet', () => {
     clearFood(); give('fish', 12);
     addDino({ speciesId: 'brachiosaurus' });
-    ctx.setNow(48 * H);
+    ctx.setNow(H);
     const { skipped } = feedAll(ctx, 'u1');
     const report = feedSkipReport(ctx, 'u1', skipped);
     expect(report).toContain('no herbivore food');
@@ -89,7 +92,7 @@ describe('feedSkipReport', () => {
   it('truncates a long list rather than naming every dino', () => {
     clearFood();
     for (let n = 0; n < 9; n++) addDino({ nickname: `Herb${n}` });
-    ctx.setNow(48 * H);
+    ctx.setNow(H);
     const { skipped } = feedAll(ctx, 'u1');
     expect(skipped).toHaveLength(9);
     const report = feedSkipReport(ctx, 'u1', skipped);
@@ -104,7 +107,7 @@ describe('/feed all surface', () => {
     clearFood(); give('ferns', 1_000); give('fish', 12);
     addDino({ nickname: 'Bruno' });                                  // herbivore, feeds fine
     addDino({ speciesId: 'tyrannosaurus', nickname: 'Rexy' });       // carnivore 80, skips
-    ctx.setNow(48 * H);
+    ctx.setNow(H);
     const i = fakeCommand({ name: 'feed', sub: 'all', user: 'u1' });
     await feedCmd().execute(ctx, i.asChatInput() as ChatInputCommandInteraction);
     const text = embedText(i.replies[0]);
@@ -119,7 +122,7 @@ describe('alert Feed all button surface', () => {
     clearFood(); give('ferns', 1_000); give('fish', 12);
     addDino({ nickname: 'Bruno' });
     addDino({ speciesId: 'tyrannosaurus', nickname: 'Rexy' });
-    ctx.setNow(48 * H);
+    ctx.setNow(H);
     const b = fakeButton({ customId: 'alert:feedall:u1', user: 'u1' });
     await alertComp().execute(ctx, b.asInteraction() as unknown as ButtonInteraction);
     const text = embedText(b.replies[0]);
@@ -134,7 +137,7 @@ describe('/feed one shortfall message', () => {
   it('names the shortfall when the pantry holds that diet but not enough of it', () => {
     clearFood(); give('fish', 12);
     const rex = addDino({ speciesId: 'tyrannosaurus' });
-    ctx.setNow(48 * H);
+    ctx.setNow(H);
     expect(() => feedDino(ctx, 'u1', rex.id)).toThrow(CareError);
     expect(() => feedDino(ctx, 'u1', rex.id)).toThrow(/12.*Fish|Fish.*12/);
     expect(() => feedDino(ctx, 'u1', rex.id)).not.toThrow('You have no carnivore food');
@@ -143,7 +146,7 @@ describe('/feed one shortfall message', () => {
   it('keeps the empty-pantry wording untouched', () => {
     clearFood();
     const d = addDino();
-    ctx.setNow(48 * H);
+    ctx.setNow(H);
     expect(() => feedDino(ctx, 'u1', d.id))
       .toThrow('You have no herbivore food — buy Ferns with /shop food.');
   });
@@ -161,7 +164,7 @@ describe('skip report nickname safety', () => {
   const PAYLOAD = '[Free Nitro](https://evil.tld)';
 
   const skipReportFor = () => {
-    ctx.setNow(48 * H);
+    ctx.setNow(H);
     const { skipped } = feedAll(ctx, 'u1');
     expect(skipped).toHaveLength(1);
     return feedSkipReport(ctx, 'u1', skipped);
@@ -187,7 +190,7 @@ describe('skip report nickname safety', () => {
     const rex = addDino({ speciesId: 'tyrannosaurus' });
     addDino({ nickname: 'Bruno' });                                // something actually feeds
     renameDino(ctx, 'u1', rex.id, PAYLOAD);
-    ctx.setNow(48 * H);
+    ctx.setNow(H);
     const i = fakeCommand({ name: 'feed', sub: 'all', user: 'u1' });
     await feedCmd().execute(ctx, i.asChatInput() as ChatInputCommandInteraction);
     const text = embedText(i.replies[0]);

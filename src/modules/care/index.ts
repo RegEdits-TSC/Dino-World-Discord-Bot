@@ -5,7 +5,7 @@ import { schema } from '../../core/db/index.js';
 import type { Ctx } from '../../core/context.js';
 import { getOrCreateUser } from '../park/service.js';
 import { settleEscapes } from '../park/escapes.js';
-import { feedDino, feedAll, feedSkipReport, rescueDino, feedCostFor, CareError } from './service.js';
+import { feedDino, feedAll, previewStoredMeals, feedSkipReport, rescueDino, feedCostFor, CareError } from './service.js';
 import { InsufficientFundsError, shortfallLine } from '../../core/economy.js';
 import { currentHunger, hungerAgeMs } from '../../core/clock.js';
 import { getSpecies } from '../../data/species/index.js';
@@ -74,6 +74,10 @@ function settledDinos(ctx: Ctx, userId: string) {
   return ctx.db.select().from(schema.dinos).where(eq(schema.dinos.userId, userId)).all();
 }
 
+function foodAmounts(amounts: Partial<Record<FoodId, number>>) {
+  return Object.entries(amounts).map(([id, n]) => `${n} ${FOODS[id as FoodId].name}`).join(', ') || 'none';
+}
+
 export const careModule: ModuleManifest = {
   name: 'care',
   commands: [
@@ -81,16 +85,28 @@ export const careModule: ModuleManifest = {
         .addSubcommand((s) => s.setName('one').setDescription('Feed a single dino')
           .addIntegerOption((o) => o.setName('dino').setDescription('Dino — type to search').setRequired(true).setAutocomplete(true))
           .addStringOption((o) => o.setName('food').setDescription('Food — leave empty to auto-pick the cheapest').setAutocomplete(true)))
-        .addSubcommand((s) => s.setName('all').setDescription('Feed every hungry dino, hungriest first')),
+        .addSubcommand((s) => s.setName('all').setDescription('Feed hungry housed dinos first')
+          .addBooleanOption(o => o.setName('include_stored').setDescription('Preview the extra food for hungry stored dinos before spending'))),
       async execute(ctx, i) {
         getOrCreateUser(ctx, i.user.id, i.user.displayName);
         settleEscapes(ctx, i.user.id);
         try {
           if (i.options.getSubcommand() === 'all') {
+            if (i.options.getBoolean('include_stored')) {
+              const quote = previewStoredMeals(ctx, i.user.id);
+              const button = new ButtonBuilder().setCustomId(`care:bulk:${i.user.id}:${quote.key}`)
+                .setLabel('Confirm meals').setStyle(ButtonStyle.Primary);
+              await i.reply({ flags: MessageFlags.Ephemeral,
+                content: `Meals for ${quote.fed - quote.stored} housed and ${quote.stored} stored dinosaurs. `
+                  + `Extra for stored: ${foodAmounts(quote.extra)}. Total: ${foodAmounts(quote.total)}. `
+                  + `${quote.skipped} hungry dinosaurs lack a meal.`,
+                components: quote.fed ? [new ActionRowBuilder<ButtonBuilder>().addComponents(button)] : [] });
+              return;
+            }
             const { fed, skipped, spent } = feedAll(ctx, i.user.id);
             const spentText = Object.entries(spent)
               .map(([id, q]) => `−${q} ${FOODS[id as FoodId].name}`).join(', ');
-            const msg = fed.length ? `Fed ${fed.length} dino(s) (${spentText}).` : 'Nothing needed feeding.';
+            const msg = fed.length ? `Fed ${fed.length} dino(s) (${spentText}).` : 'No hungry housed dinosaurs. To include stored dinosaurs, choose include_stored.';
             const report = feedSkipReport(ctx, i.user.id, skipped);
             await i.reply(carePayload(ctx, i.user.id, report ? `${msg}\n\n${report}` : msg));
           } else {
@@ -192,6 +208,18 @@ export const careModule: ModuleManifest = {
         const [, action, uid, dinoIdRaw] = i.customId.split(':');
         // deferUpdate, never a bare return — a bare return paints "This interaction failed"
         // after three seconds, and a stale id from an older deploy lands right here.
+        if (action === 'bulk') {
+          if (i.user.id !== uid) { await i.reply({ content: 'This meal plan belongs to another player.', flags: MessageFlags.Ephemeral }); return; }
+          if (!/^[A-Za-z0-9_-]{22}$/.test(dinoIdRaw ?? '')) { await i.deferUpdate(); return; }
+          try {
+            const result = feedAll(ctx, uid, dinoIdRaw);
+            await i.update({ content: `Fed ${result.fed.length} dinosaurs. Food spent: ${foodAmounts(result.spent)}.`, components: [] });
+          } catch (err) {
+            if (!(err instanceof CareError)) throw err;
+            await i.update({ content: err.message, components: [] });
+          }
+          return;
+        }
         if (action !== 'feed') { await i.deferUpdate(); return; }
         // The /rescue reply is a PUBLIC message. feedDino resolves against the CALLER, so a
         // bystander spends nothing either way; without this they would simply be told they do

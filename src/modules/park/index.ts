@@ -898,7 +898,7 @@ export const parkModule: ModuleManifest = {
             const { fed, skipped } = feedAll(ctx, i.user.id);
             const report = feedSkipReport(ctx, i.user.id, skipped);
             const head = fed.length === 0
-              ? (skipped.length > 0 ? '🍖 Nothing could be fed.' : '🍖 Nothing to feed — every dino is already full.')
+              ? (skipped.length > 0 ? '🍖 Nothing could be fed.' : '🍖 Nothing to feed — no housed dinosaur needs a meal.')
               : `🍖 Fed **${fed.length}** ${fed.length === 1 ? 'dino' : 'dinos'}.`;
             // Re-renders the Animals tab beneath the result line rather than collapsing to
             // a bare confirmation: alert:feedall collapses because an alert DM has nothing
@@ -1222,7 +1222,7 @@ export const parkModule: ModuleManifest = {
         const head = fed.length === 0
           ? (skipped.length > 0
               ? '🍖 Nothing could be fed.'
-              : '🍖 Nothing to feed — every dino is already full.')
+              : '🍖 Nothing to feed — no housed dinosaur needs a meal.')
           : `🍖 Fed **${fed.length}** ${fed.length === 1 ? 'dino' : 'dinos'}.`;
         await i.update({
           content: report ? `${head}\n\n${report}` : head,
