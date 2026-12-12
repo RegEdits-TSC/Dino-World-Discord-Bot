@@ -1,7 +1,11 @@
 import { describe, it, expect, beforeEach } from 'vitest';
 import { eq, and } from 'drizzle-orm';
 import { makeCtx } from './harness.js';
-import { schema } from '../src/core/db/index.js';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { EconomyService } from '../src/core/economy.js';
+import { createDb, migrateDb, schema } from '../src/core/db/index.js';
 import { getOrCreateUser } from '../src/modules/park/service.js';
 import { track, STATS } from '../src/core/stats.js';
 import { rollSeason, headStartFor, seasonPoints, seasonView, claimSeason } from '../src/modules/daily/season.js';
@@ -296,6 +300,69 @@ describe('claimSeason', () => {
       .filter((r) => r.reason === 'season:rungs' && r.foodId === null);
     expect(logs).toHaveLength(1);
     expect(logs[0].cashDelta).toBe(17_000);
+  });
+
+  it('locks eligibility before either connection can pay and returns an empty receipt on retry', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'dino-rungs-'));
+    const db = createDb(join(dir, 'parks.sqlite'));
+    const second = createDb(join(dir, 'parks.sqlite'));
+    try {
+      migrateDb(db);
+      const a = { ...ctx, db, economy: new EconomyService(db) };
+      const b = { ...ctx, db: second, economy: new EconomyService(second) };
+      second.$client.pragma('busy_timeout = 0');
+      getOrCreateUser(a, 'p', 'Park');
+      rollSeason(a, 'p');
+      track(a, 'p', 'expeditions_claimed', 50);
+      track(a, 'p', 'battles_fought', 400);
+      let clocks = 0;
+      const result = claimSeason({ ...a, now: () => {
+        clocks++;
+        expect(() => claimSeason(b, 'p', 690)).toThrow(/busy|locked/i);
+        return S1;
+      } }, 'p', 690);
+      expect(clocks).toBe(1);
+      expect(result?.claimed).toHaveLength(4);
+      expect(result?.rewards).toEqual({ cash: 27000, shards: 15, foods: { royal_greens: 20 } });
+      expect(claimSeason(b, 'p', 690)?.claimed).toEqual([]);
+      expect(second.select().from(schema.seasonClaims).all()).toHaveLength(4);
+      expect(second.select().from(schema.eggs).all()).toHaveLength(1);
+      const entries = second.select().from(schema.txLog).all().filter(r => r.reason === 'season:rungs');
+      expect(entries.filter(r => r.foodId === null)).toMatchObject([{ cashDelta: 27000, shardsDelta: 15 }]);
+      expect(entries.filter(r => r.foodId !== null)).toMatchObject([{ foodId: 'royal_greens', foodDelta: 20 }]);
+    } finally {
+      second.$client.close();
+      db.$client.close();
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('rolls back all rung reservations and payments when the final egg cannot be written', () => {
+    rollSeason(ctx, 'p');
+    track(ctx, 'p', 'expeditions_claimed', 50);
+    track(ctx, 'p', 'battles_fought', 400);
+    const balances = () => ({
+      cash: cash(),
+      shards: ctx.db.select().from(schema.users).where(eq(schema.users.discordId, 'p')).get()!.shards,
+      food: ctx.db.select().from(schema.foodInventory)
+        .where(and(eq(schema.foodInventory.userId, 'p'), eq(schema.foodInventory.foodId, 'royal_greens'))).get()?.qty ?? 0,
+      eggs: ctx.db.select().from(schema.eggs).where(eq(schema.eggs.userId, 'p')).all().length,
+    });
+    const before = balances();
+    ctx.db.$client.exec("CREATE TEMP TRIGGER reject_fixture BEFORE INSERT ON eggs BEGIN SELECT RAISE(ABORT,'fixture egg failure'); END");
+    expect(() => claimSeason(ctx, 'p', 690)).toThrow('fixture egg failure');
+    expect(balances()).toEqual(before);
+    expect(claimRows()).toEqual([]);
+    expect(ctx.db.select().from(schema.txLog).all().filter(r => r.reason === 'season:rungs')).toEqual([]);
+    ctx.db.$client.exec('DROP TRIGGER reject_fixture');
+    expect(claimSeason(ctx, 'p', 690)?.eggs).toEqual(['rare']);
+    expect(balances()).toEqual({ cash: before.cash + 27000, shards: before.shards + 15, food: before.food + 20, eggs: before.eggs + 1 });
+    ctx.setNow(S2);
+    expect(claimSeason(ctx, 'p', 690)).toBeNull();
+    expect(rows().map(r => r.seasonIndex)).toEqual([690]);
+    rollSeason(ctx, 'p');
+    ctx.setNow(S1);
+    expect(claimSeason(ctx, 'p', 690)).toBeNull();
   });
 
   // Forfeiture: rungs belong to the season they were unlocked in.
