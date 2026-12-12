@@ -69,6 +69,30 @@ describe('full-park facility replacement', () => {
     expect(ctx.db.select().from(schema.txLog).all()).toMatchObject([{ cashDelta: -20_000, reason: 'replace-lot:10:carnivore_paddock:3:2:gene_lab' }]);
   });
 
+  it.each(['herbivore', 'carnivore'])('warns about losing the final matching paddock for %s dinosaurs', async diet => {
+    if (diet === 'herbivore') {
+      ctx.db.update(schema.lots).set({ kind: 'carnivore_paddock', name: 'Carnivore Paddock' }).run();
+      ctx.db.update(schema.lots).set({ kind: 'herbivore_paddock', name: 'Herbivore Paddock' }).where(eq(schema.lots.id, 10)).run();
+    }
+    const { content } = await confirmCard();
+    expect(content).toContain('At ten lots you cannot build another matching paddock for this diet.');
+    expect(content).toContain('Dinosaurs in an off-diet paddock earn less and escape sooner.');
+  });
+
+  it('preserves any resident linked to the lot and charges the listed price for a facility', async () => {
+    const { button } = await confirmCard();
+    getOrCreateUser(ctx, 'other', 'other');
+    resident(10);
+    ctx.db.update(schema.dinos).set({ userId: 'other' }).run();
+    expect(replyText((await click(button)).replies[0])).toContain('no longer available');
+    expect(cash()).toBe(50_000);
+    ctx.db.update(schema.dinos).set({ lotId: null }).run();
+    ctx.db.$client.prepare('UPDATE users SET starter_paddock = ? WHERE discord_id = ?').run('gene_lab', uid);
+    await click((await confirmCard()).button);
+    expect(cash()).toBe(30_000);
+    expect(readStat(ctx, uid, 'lots_built')).toBe(1);
+  });
+
   it.each(['resident', 'decor', 'level', 'shortfall', 'another builder', 'park changed'] as const)(
     'rechecks %s before removing the selected paddock', async change => {
       const { button } = await confirmCard();

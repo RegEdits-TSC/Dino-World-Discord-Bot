@@ -43,7 +43,7 @@ export const replacementSelect: SelectDef = {
       await i.update({
         content: `Replace empty **${source.name} #${source.id}** (level ${source.level}) with a **level 1 ${facility.name}** for **${price} cash**?\n`
           + `The paddock and its upgrades are permanently removed without a refund. Decorations removed: ${decor || 'none'}.`
-          + (lastOfKind ? `\nThis is your last ${source.name}. All ten slots will still be full after replacement.` : ''),
+          + (lastOfKind ? `\nThis is your last ${source.name}. At ten lots you cannot build another matching paddock for this diet. Dinosaurs in an off-diet paddock earn less and escape sooner.` : ''),
         components: [new ActionRowBuilder<ButtonBuilder>().addComponents(button)],
       });
     } catch (err) {
