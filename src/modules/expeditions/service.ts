@@ -9,6 +9,7 @@ import { foodsForDiet, type FoodId } from '../../data/foods.js';
 import { track } from '../../core/stats.js';
 import { RARITY_LADDER } from '../../data/breeding.js';
 import { parkControlKey } from '../park/control-key.js';
+import type { ExpeditionRewardTerms } from '../../core/db/schema.js';
 import { eventMods } from '../../core/world.js';
 
 export class ExpeditionError extends Error {}
@@ -84,9 +85,20 @@ export function activeExpedition(ctx: Ctx, userId: string, expeditionId?: number
       expeditionId === undefined ? undefined : eq(schema.expeditions.id, expeditionId)))
     .orderBy(schema.expeditions.returnsAt, schema.expeditions.id).get();
 }
-export function startExpedition(ctx: Ctx, userId: string, siteId: string, guildId: string | null, quotedFee?: number, firstDig?: { duration: number; parkKey: string }): Expedition {
+export function rewardQuote(terms: ExpeditionRewardTerms): string {
+  return `${terms.expeditionCash},${terms.expeditionOddsShift}`;
+}
+
+interface ExpeditionQuote {
+  fee: number;
+  rewards: string;
+  duration?: number;
+  firstParkKey?: string;
+}
+
+export function startExpedition(ctx: Ctx, userId: string, siteId: string, guildId: string | null, quote?: ExpeditionQuote): Expedition {
   const site = EXPEDITION_SITES[siteId];
-  if (!site) throw new ExpeditionError('Unknown site.');
+  if (!Object.hasOwn(EXPEDITION_SITES, siteId)) throw new ExpeditionError('Unknown site.');
   return ctx.db.transaction(() => {
     if (!siteUnlocked(site.unlockRating, highWater(ctx, userId))) throw new ExpeditionError('That site is not unlocked yet.');
     if (activeExpedition(ctx, userId)) throw new ExpeditionError('You already have an expedition out — claim it first.');
@@ -97,25 +109,29 @@ export function startExpedition(ctx: Ctx, userId: string, siteId: string, guildI
     const mods = eventMods(now);
     const returnsAt = now + Math.round(site.durationMs * mods.expeditionMs);
     const fee = expeditionFeeFor(site.cost, mods.expeditionFee);
-    if (quotedFee !== undefined && fee !== quotedFee) {
-      throw new ExpeditionError(`${site.name} costs ${fee.toLocaleString('en-US')} cash now, not ${quotedFee.toLocaleString('en-US')} — reopen the expedition preview for the current price.`);
+    if (quote && fee !== quote.fee) {
+      throw new ExpeditionError(`${site.name} costs ${fee.toLocaleString('en-US')} cash now, not ${quote.fee.toLocaleString('en-US')} — reopen the expedition preview for the current price.`);
     }
-    if (firstDig) {
-      if (parkControlKey(ctx, userId) !== firstDig.parkKey) throw new ExpeditionError('Your park changed. Open a new expedition preview.');
-      if (returnsAt - now !== firstDig.duration) throw new ExpeditionError('The trip time changed. Reopen the expedition preview.');
+    const rewardTerms = { expeditionCash: mods.expeditionCash, expeditionOddsShift: mods.expeditionOddsShift };
+    if (quote && quote.rewards !== rewardQuote(rewardTerms)) {
+      throw new ExpeditionError('The cash bonus or egg odds changed. Reopen the expedition preview before sending your crew.');
+    }
+    if (quote?.duration !== undefined && returnsAt - now !== quote.duration) throw new ExpeditionError('The trip time changed. Reopen the expedition preview.');
+    if (quote?.firstParkKey !== undefined) {
+      if (parkControlKey(ctx, userId) !== quote.firstParkKey) throw new ExpeditionError('Your park changed. Open a new expedition preview.');
       const previous = ctx.db.select({ id: schema.expeditions.id }).from(schema.expeditions)
         .where(eq(schema.expeditions.userId, userId)).limit(1).get();
       if (previous) throw new ExpeditionError('Your first dig already started. Use `/expedition status` or open a new dig.');
     }
     ctx.economy.apply(userId, { cash: -fee }, `expedition:${siteId}`, now);
     const exp = ctx.db.insert(schema.expeditions).values({
-      userId, siteId, departedAt: now, returnsAt, loot: null, claimedAt: null,
+      userId, siteId, departedAt: now, returnsAt, rewardTerms, loot: null, claimedAt: null,
     }).returning().get();
     ctx.scheduler.enqueue({ kind: 'expedition_return', userId, refId: exp.id, originGuildId: guildId, firesAt: returnsAt });
     return exp;
   }, { behavior: 'immediate' });
 }
-export function claimExpedition(ctx: Ctx, userId: string, expectedExpeditionId?: number): { loot: Loot; site: SiteDef; egg: Egg } {
+export function claimExpedition(ctx: Ctx, userId: string, expectedExpeditionId?: number): { loot: Loot; site: SiteDef; egg: Egg; rewardTerms: ExpeditionRewardTerms; legacy: boolean } {
   return ctx.db.transaction(() => {
     const exp = activeExpedition(ctx, userId, expectedExpeditionId);
     if (!exp && expectedExpeditionId !== undefined) {
@@ -125,9 +141,8 @@ export function claimExpedition(ctx: Ctx, userId: string, expectedExpeditionId?:
     const now = ctx.now();
     if (exp.returnsAt > now) throw new ExpeditionError('Your expedition has not returned yet.');
     const site = EXPEDITION_SITES[exp.siteId];
-    // Loot is priced at CLAIM time, unlike duration/fee — the payout has not
-    // happened yet, so there is nothing to retroactively move.
-    const mods = eventMods(now);
+    // In-flight trips from before migration 0038 retain their advertised claim-day terms.
+    const mods = exp.rewardTerms ?? eventMods(now);
     // shiftOdds is a pure array transform consuming zero rng: the draw order
     // below (eggRarity -> lootDiet -> bonusCash -> bonusFood) stays fixed, so
     // seeded fixtures in tests/expeditions.test.ts are unaffected on a calm day.
@@ -148,6 +163,6 @@ export function claimExpedition(ctx: Ctx, userId: string, expectedExpeditionId?:
     ctx.db.update(schema.expeditions).set({ claimedAt: now, loot })
       .where(eq(schema.expeditions.id, exp.id)).run();
     track(ctx, userId, 'expeditions_claimed', 1);
-    return { loot, site, egg };
+    return { loot, site, egg, rewardTerms: mods, legacy: exp.rewardTerms === null };
   }, { behavior: 'immediate' });
 }

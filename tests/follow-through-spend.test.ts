@@ -196,8 +196,8 @@ describe('Dig again — the confirm card', () => {
     expect(open.deferOpts).toHaveLength(0);
     expect(open.replies).toHaveLength(1);
     expect((open.replies[0] as { flags?: number }).flags).toBe(MessageFlags.Ephemeral);
-    expect(mintedIds(open.replies[0])).toContain('exp:againyes:u1:coastal_dig:200');
-    expect(labelOf(open.replies[0], 'exp:againyes:u1:coastal_dig:200')).toBe('Dig — 200 cash');
+    expect(mintedIds(open.replies[0])).toContain('exp:send:u1:coastal_dig:200:1,0');
+    expect(labelOf(open.replies[0], 'exp:send:u1:coastal_dig:200:1,0')).toBe('Dig — 200 cash');
     // Nothing is spent by OPENING the card — read before the click, compared after it.
     expect(cashOf(ctx, 'u1')).toBe(before);
     expect(activeExpedition(ctx, 'u1')).toBeUndefined();
@@ -208,8 +208,8 @@ describe('Dig again — the confirm card', () => {
     seedDigger(ctx);
     const b = fakeButton({ customId: 'exp:again:u1:coastal_dig', user: 'u1' });
     await routeInteraction(ctx, testRegistry, b.asInteraction());
-    expect(mintedIds(b.replies[0])).toContain('exp:againyes:u1:coastal_dig:400');
-    expect(labelOf(b.replies[0], 'exp:againyes:u1:coastal_dig:400')).toBe('Dig — 400 cash');
+    expect(mintedIds(b.replies[0])).toContain('exp:send:u1:coastal_dig:400:1,0');
+    expect(labelOf(b.replies[0], 'exp:send:u1:coastal_dig:400:1,0')).toBe('Dig — 400 cash');
     // The LAST rendered line, whole — never a substring around the number. The line above it
     // is the world-event header, whose emoji resolves through EMOJI_FALLBACK and is not what
     // this case is about.
@@ -232,7 +232,7 @@ describe('Dig again — the confirm card', () => {
     // EXPEDITION_SITES is a PLAIN object literal (src/data/sites.ts), so
     // EXPEDITION_SITES['constructor'] reads back truthy off Object.prototype and its .cost is
     // undefined. A truthiness guard would quote "undefined for NaN cash" and mint
-    // exp:againyes:u1:constructor:NaN.
+    // exp:send:u1:constructor:NaN.
     const ctx = makeCtx({ nowMs: 9 * DAY });
     seedDigger(ctx);
     for (const forged of ['exp:again:u1:constructor', 'exp:again:u1:__proto__', 'exp:again:u1']) {
@@ -277,7 +277,7 @@ describe('Dig again — the confirm click', () => {
     const ctx = makeCtx({ nowMs: 9 * DAY });
     seedDigger(ctx);
     const confirmId = await openCard(ctx);
-    expect(confirmId).toBe('exp:againyes:u1:coastal_dig:200');
+    expect(confirmId).toBe('exp:send:u1:coastal_dig:200:1,0');
 
     ctx.setNow(10 * DAY);
     const before = cashOf(ctx, 'u1');
@@ -290,6 +290,30 @@ describe('Dig again — the confirm click', () => {
     expect((click.replies[0] as { flags?: number }).flags).toBe(MessageFlags.Ephemeral);
     expect(cashOf(ctx, 'u1')).toBe(before);
     expect(digRows(ctx)).toHaveLength(beforeRows);
+    expect(activeExpedition(ctx, 'u1')).toBeUndefined();
+  });
+
+  it('refreshes the preview when rewards change at the same fee', async () => {
+    const ctx = makeCtx({ nowMs: 14 * DAY });
+    seedDigger(ctx);
+    const confirm = await openCard(ctx);
+    ctx.setNow(15 * DAY);
+    const before = cashOf(ctx, 'u1');
+    const click = fakeButton({ customId: confirm, user: 'u1' });
+    await routeInteraction(ctx, testRegistry, click.asInteraction());
+    expect(replyText(click.replies[0])).toContain('cash bonus or egg odds changed');
+    expect(cashOf(ctx, 'u1')).toBe(before);
+    expect(activeExpedition(ctx, 'u1')).toBeUndefined();
+  });
+
+  it('requires a fresh quote for old confirmation buttons', async () => {
+    const ctx = makeCtx();
+    seedDigger(ctx);
+    for (const action of ['firstyes', 'againyes']) {
+      const click = fakeButton({ customId: `exp:${action}:u1:coastal_dig:200`, user: 'u1' });
+      await routeInteraction(ctx, testRegistry, click.asInteraction());
+      expect(replyText(click.replies[0])).toContain('preview expired');
+    }
     expect(activeExpedition(ctx, 'u1')).toBeUndefined();
   });
 
@@ -351,7 +375,7 @@ describe('Dig again — the confirm click', () => {
   it('a non-integer price segment is acknowledged and dropped', async () => {
     const ctx = makeCtx({ nowMs: 9 * DAY });
     seedDigger(ctx);
-    for (const forged of ['exp:againyes:u1:coastal_dig:abc', 'exp:againyes:u1:coastal_dig']) {
+    for (const forged of ['exp:send:u1:coastal_dig:abc', 'exp:send:u1:coastal_dig']) {
       const b = fakeButton({ customId: forged, user: 'u1' });
       await routeInteraction(ctx, testRegistry, b.asInteraction());
       expect(b.replies, forged).toHaveLength(0);

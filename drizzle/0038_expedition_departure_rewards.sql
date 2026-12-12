@@ -1,0 +1,1 @@
+ALTER TABLE `expeditions` ADD `reward_terms` text;
