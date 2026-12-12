@@ -205,16 +205,18 @@ function recapture(ctx: Ctx, userId: string, dinoId: number, now: number, quote?
   return { fee, species };
 }
 
-export function rescueDino(ctx: Ctx, userId: string, dinoId: number): { fee: number; species: Species } {
-  return withIncomeChange(ctx, [userId], now => {
+export function rescueDino(context: Ctx, userId: string, dinoId: number): { fee: number; species: Species } {
+  return withIncomeChange(context, [userId], now => {
+    const ctx = { ...context, now: () => now };
     const result = recapture(ctx, userId, dinoId, now);
     recomputeRating(ctx, userId);
     return result;
   });
 }
 
-export function rescueSelected(ctx: Ctx, userId: string, parkKey: string, items: RescueItem[]): number {
-  return withIncomeChange(ctx, [userId], now => {
+export function rescueSelected(context: Ctx, userId: string, parkKey: string, items: RescueItem[]): number {
+  return withIncomeChange(context, [userId], now => {
+    const ctx = { ...context, now: () => now };
     if (!items.length || new Set(items.map(d => d.id)).size !== items.length || parkControlKey(ctx, userId) !== parkKey)
       throw new CareError('This rescue list expired. Open /rescue again.');
     const total = items.reduce((sum, item) => sum + item.fee, 0);

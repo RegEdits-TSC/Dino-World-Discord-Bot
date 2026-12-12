@@ -30,7 +30,7 @@ function render(list: RescueList) {
   const pages = Math.ceil(list.items.length / PAGE_SIZE);
   const id = (action: string) => `rescuelist:${list.token}:${list.revision}:${action}`;
   const menu = new StringSelectMenuBuilder().setCustomId(id('pick')).setPlaceholder('Choose dinosaurs on this page')
-    .setMinValues(0).setMaxValues(page.length).addOptions(page.map(d => ({
+    .setMinValues(1).setMaxValues(page.length).addOptions(page.map(d => ({
       value: String(d.id), label: `#${d.id} ${d.name} · ${money(d.fee)}`.slice(0, 100), default: list.selected.has(d.id),
     })));
   const total = list.items.reduce((sum, d) => sum + (list.selected.has(d.id) ? d.fee : 0), 0);
@@ -38,7 +38,7 @@ function render(list: RescueList) {
     new ButtonBuilder().setCustomId(id(action)).setLabel(label).setDisabled(disabled).setStyle(style);
   const controls = new ActionRowBuilder<ButtonBuilder>();
   if (pages > 1) controls.addComponents(button('prev', 'Previous', list.page === 0), button('next', 'Next', list.page + 1 === pages));
-  controls.addComponents(button('confirm', 'Confirm rescue', !list.selected.size, ButtonStyle.Primary), button('cancel', 'Cancel'));
+  controls.addComponents(button('clear', 'Clear page', !page.some(d => list.selected.has(d.id))), button('confirm', 'Confirm rescue', !list.selected.size, ButtonStyle.Primary), button('cancel', 'Cancel'));
   return { content: `**Rescue dinosaurs** · Page ${list.page + 1} of ${pages}\nSelected across all pages: **${list.selected.size}** · Total: **${money(total)}**`,
     components: [new ActionRowBuilder<StringSelectMenuBuilder>().addComponents(menu), controls] };
 }
@@ -69,7 +69,7 @@ export async function handleRescueList(ctx: Ctx, i: ButtonInteraction | StringSe
     return;
   }
   if (String(list.revision) !== revision) {
-    await i.reply({ content: 'The selection changed. Use the latest rescue list.', flags: MessageFlags.Ephemeral });
+    await i.reply({ content: 'The selection changed. Use the latest list or reopen /rescue.', flags: MessageFlags.Ephemeral });
     return;
   }
   if (action === 'pick' && i.isStringSelectMenu()) {
@@ -83,6 +83,8 @@ export async function handleRescueList(ctx: Ctx, i: ButtonInteraction | StringSe
       if (values.has(String(d.id))) list.selected.add(d.id);
       else list.selected.delete(d.id);
     }
+  } else if (action === 'clear' && i.isButton()) {
+    for (const d of pageItems(list)) list.selected.delete(d.id);
   } else if (action === 'next' && list.page + 1 < Math.ceil(list.items.length / PAGE_SIZE)) {
     list.page++;
   } else if (action === 'prev' && list.page > 0) {
@@ -106,7 +108,14 @@ export async function handleRescueList(ctx: Ctx, i: ButtonInteraction | StringSe
       content = `The rescue did not go through. ${error.message} Open /rescue for a fresh list.`;
     }
     forgetRescueList(owner);
-    await i.update({ content, components: [] });
+    try {
+      await i.update({ content, components: [] });
+    } catch {
+      // The database outcome is already known. A failed message edit cannot undo it.
+      const receipt = { content, flags: MessageFlags.Ephemeral } as const;
+      if (i.deferred || i.replied) await i.followUp(receipt);
+      else await i.reply(receipt);
+    }
     return;
   } else {
     await i.deferUpdate();
