@@ -40,9 +40,9 @@ export function incubateEgg(ctx: Ctx, userId: string, eggId: number, guildId: st
       throw new HatcheryError('All incubator slots are full. Upgrade the Hatchery Lab for more.');
     const now = ctx.now();
     const hatchesAt = now + RARITY[egg.rarity].incubationMs;
+    track({ ...ctx, now: () => now }, userId, 'eggs_incubated', 1);
     ctx.db.update(schema.eggs).set({ incubationStartedAt: now, hatchesAt })
       .where(eq(schema.eggs.id, eggId)).run();
-    track({ ...ctx, now: () => now }, userId, 'eggs_incubated', 1);
     ctx.scheduler.enqueue({ kind: 'egg_hatch', userId, refId: eggId, originGuildId: guildId, firesAt: hatchesAt });
     return { ...egg, incubationStartedAt: now, hatchesAt };
   }, { behavior: 'immediate' });

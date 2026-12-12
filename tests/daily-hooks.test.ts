@@ -7,6 +7,8 @@ import type { CommandDef, ComponentDef } from '../src/core/modules.js';
 import { makeCtx, fakeCommand, fakeButton, fakeAutocomplete, replyText, testRegistry } from './harness.js';
 import { schema } from '../src/core/db/index.js';
 import { dayKeyUTC } from '../src/core/clock.js';
+import { sellDino } from '../src/modules/shop/shards.js';
+import { incubateEgg } from '../src/modules/hatchery/service.js';
 import { buyFood } from '../src/modules/shop/service.js';
 import { track } from '../src/core/stats.js';
 import { getOrCreateUser } from '../src/modules/park/service.js';
@@ -168,6 +170,25 @@ describe('dailyRouterHooks', () => {
     const rows = ctx.db.select().from(schema.seasonProgress).all();
     expect(rows.map(r => r.seasonIndex).sort()).toEqual([0, 1]);
     expect(rows.every(r => r.baselines.shop_purchases === 0)).toBe(true);
+  });
+
+  it('prepares a new day from the inventory before an incubation or sale', () => {
+    const ctx = makeCtx({ nowMs: 86_400_000 });
+    getOrCreateUser(ctx, 'p', 'P');
+    const egg = ctx.db.insert(schema.eggs).values({ userId: 'p', source: 'shop', rarity: 'common', obtainedAt: 0 }).returning().get();
+    const dino = ctx.db.insert(schema.dinos).values({ userId: 'p', speciesId: 'triceratops', hatchedAt: 0, lastFedAt: 0 }).returning().get();
+    let reads = 0;
+    ctx.preparePlayerProgress = (at, id) => {
+      expect(at.now()).toBe(86_400_000);
+      expect(at.db.$client.inTransaction).toBe(true);
+      expect(id).toBe('p');
+      if (reads === 0) expect(at.db.select().from(schema.eggs).where(eq(schema.eggs.id, egg.id)).get()?.incubationStartedAt).toBeNull();
+      else expect(at.db.select().from(schema.dinos).where(eq(schema.dinos.id, dino.id)).get()).toBeDefined();
+      reads++;
+    };
+    incubateEgg(ctx, 'p', egg.id, null);
+    sellDino(ctx, 'p', dino.id);
+    expect(reads).toBe(2);
   });
 
   it('dates the purchase and its progress to the same instant across season rollover', () => {

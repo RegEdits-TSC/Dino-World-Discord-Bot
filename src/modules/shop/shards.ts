@@ -54,12 +54,13 @@ export function sellDino(ctx: Ctx, userId: string, dinoId: number): { cash: numb
     const allowed = Math.max(0, SHARD_DAILY_CAP - windowEarned);
     const shards = Math.min(rolled, allowed);
     const cash = sellCashAt(species.rarity, now);
+    // Eligibility for the new day's board uses the park before this sale.
+    track({ ...ctx, now: () => now }, userId, 'dinos_sold', 1);
     ctx.economy.apply(userId, { cash, shards }, `sell:${species.id}`, now);
     ctx.db.update(schema.users)
       .set({ shardsWindowStart: windowStart, shardsWindowEarned: windowEarned + shards })
       .where(eq(schema.users.discordId, userId)).run();
     ctx.db.delete(schema.dinos).where(eq(schema.dinos.id, dinoId)).run();
-    track({ ...ctx, now: () => now }, userId, 'dinos_sold', 1);
     recomputeRating(ctx, userId);
     return { cash, shards, capped: shards < rolled };
   });
