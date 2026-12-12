@@ -29,6 +29,9 @@ export function replacementQuote(ctx: Ctx, owner: string, kind: string, lotId: n
   const options = replacementOptions(ctx, owner, kind);
   const source = options?.empty.find(lot => lot.id === lotId);
   if (!options || !source) throw new ReplacementError('That replacement is no longer available. Check your Lots tab before choosing again.');
+  if (!Array.isArray(source.decor) || !source.decor.every(item => typeof item === 'string')) {
+    throw new ReplacementError('This paddock has an unidentified decoration. Choose another paddock or ask the bot owner for help.');
+  }
   const lastOfKind = options.lots.filter(lot => lot.kind === source.kind).length === 1;
   const facility = options.facility;
   const key = createHash('sha256').update(JSON.stringify([
