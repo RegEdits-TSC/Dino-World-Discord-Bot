@@ -1,7 +1,7 @@
-import { eq } from 'drizzle-orm';
+import { and, eq } from 'drizzle-orm';
 import * as schema from '../../core/db/schema.js';
 import type { Ctx } from '../../core/context.js';
-import type { ClockDino } from '../../core/clock.js';
+import { elapsedGrace, hungerAgeMs, type ClockDino, type HabitatClock } from '../../core/clock.js';
 import { getSpecies } from '../../data/species/index.js';
 import { FACILITIES } from '../../data/facilities.js';
 import { PADDOCKS } from '../../data/paddocks.js';
@@ -49,6 +49,25 @@ export function capHours(lots: Lot[]): number {
   return levelValue(FACILITIES.visitor_center.capHours, facilityLevel(lots, 'visitor_center'), 8);
 }
 
+export function clockDino(d: typeof schema.dinos.$inferSelect, lot?: Lot | null): ClockDino {
+  const paddock = lot?.type === 'paddock' ? lot : null;
+  return {
+    species: getSpecies(d.speciesId),
+    paddock: paddock ? PADDOCKS[paddock.kind] : null,
+    decor: paddock?.decor ?? [],
+    hungerAtFed: d.hunger, lastFedAt: d.lastFedAt, escapedAt: d.escapedAt,
+    traits: d.traits, hungerHistory: d.hungerHistory, habitatClock: d.habitatClock,
+  };
+}
+
+export function habitatChange(ctx: Ctx, d: typeof schema.dinos.$inferSelect, now: number, previousLot?: Lot): HabitatClock {
+  const sinceAgeMs = hungerAgeMs(d, now);
+  if (d.lotId === null) return d.habitatClock ?? { sinceAgeMs, graceUsedMs: 0 };
+  const lot = previousLot ?? ctx.db.select().from(schema.lots)
+    .where(and(eq(schema.lots.id, d.lotId), eq(schema.lots.userId, d.userId))).get();
+  return { sinceAgeMs, graceUsedMs: elapsedGrace(clockDino(d, lot), now) };
+}
+
 export function toClockDinos(ctx: Pick<Ctx, 'db'>, userId: string): { clockDinos: ClockDino[]; lots: Lot[]; user: User; dinos: Array<typeof schema.dinos.$inferSelect> } {
   const user = ctx.db.select().from(schema.users)
     .where(eq(schema.users.discordId, userId)).get()!;
@@ -57,16 +76,6 @@ export function toClockDinos(ctx: Pick<Ctx, 'db'>, userId: string): { clockDinos
   const lotById = new Map(lots.map((l) => [l.id, l]));
   const dinos = ctx.db.select().from(schema.dinos)
     .where(eq(schema.dinos.userId, userId)).all();
-  const clockDinos: ClockDino[] = dinos.map((d) => {
-    const lot = d.lotId != null ? lotById.get(d.lotId) : undefined;
-    const isPaddock = lot?.type === 'paddock';
-    return {
-      species: getSpecies(d.speciesId),
-      paddock: isPaddock ? PADDOCKS[lot!.kind] : null,
-      decor: isPaddock ? lot!.decor : [],
-      hungerAtFed: d.hunger, lastFedAt: d.lastFedAt, escapedAt: d.escapedAt,
-      traits: d.traits,
-    };
-  });
+  const clockDinos = dinos.map(d => clockDino(d, d.lotId === null ? null : lotById.get(d.lotId)));
   return { clockDinos, lots, user, dinos };
 }

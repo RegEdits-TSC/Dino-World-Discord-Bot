@@ -1,0 +1,1 @@
+ALTER TABLE `dinos` ADD `hunger_history` text DEFAULT '[]' NOT NULL;

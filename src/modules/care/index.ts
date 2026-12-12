@@ -7,7 +7,7 @@ import { getOrCreateUser } from '../park/service.js';
 import { settleEscapes } from '../park/escapes.js';
 import { feedDino, feedAll, feedSkipReport, rescueDino, feedCostFor, CareError } from './service.js';
 import { InsufficientFundsError, shortfallLine } from '../../core/economy.js';
-import { hungerAt, drainMsFor } from '../../core/clock.js';
+import { currentHunger, hungerAgeMs } from '../../core/clock.js';
 import { getSpecies } from '../../data/species/index.js';
 import { FOODS, foodsForDiet, type FoodId } from '../../data/foods.js';
 import { matches, respondRanked, emptyRow, dinoLabel, VERY_HUNGRY_MS } from '../../core/autocomplete.js';
@@ -30,7 +30,7 @@ function carePayload(ctx: Ctx, userId: string, description: string) {
   const embed = new EmbedBuilder().setTitle(`${emojiTag('dw_food')} Care`).setColor(0x3ba55c).setDescription(description);
   const now = ctx.now();
   const dinos = ctx.db.select().from(schema.dinos).where(eq(schema.dinos.userId, userId)).all();
-  const neglected = dinos.some((d) => d.escapedAt === null && now - d.lastFedAt >= VERY_HUNGRY_MS);
+  const neglected = dinos.some((d) => d.escapedAt === null && hungerAgeMs(d, now) >= VERY_HUNGRY_MS);
   const payload: { embeds: EmbedBuilder[]; files?: AttachmentBuilder[] } = { embeds: [embed] };
   attach(embed, payload, 'image', assetImage('banners', neglected ? 'care_neglect' : 'care', userId));
   return payload;
@@ -151,8 +151,8 @@ export const careModule: ModuleManifest = {
         await respondRanked(i, dinos
           .map((d) => ({ d, species: getSpecies(d.speciesId) }))
           .filter(({ d, species }) => matches(q, d.id, species.name, species.rarity))
-          .sort((a, b) => hungerAt(a.d.hunger, a.d.lastFedAt, now, drainMsFor(a.d.traits))
-                        - hungerAt(b.d.hunger, b.d.lastFedAt, now, drainMsFor(b.d.traits)))
+          .sort((a, b) => currentHunger(a.d, now)
+                        - currentHunger(b.d, now))
           .map(({ d, species }) => ({ value: d.id, label: dinoLabel(d, species, now), valid: d.escapedAt === null })));
       } },
     { data: new SlashCommandBuilder().setName('rescue').setDescription('Recapture an escaped dino')
@@ -215,7 +215,7 @@ export const careModule: ModuleManifest = {
         const dino = ctx.db.select().from(schema.dinos)
           .where(and(eq(schema.dinos.id, dinoId), eq(schema.dinos.userId, i.user.id))).get();
         if (dino && dino.escapedAt === null
-            && hungerAt(dino.hunger, dino.lastFedAt, ctx.now(), drainMsFor(dino.traits)) >= 100) {
+            && currentHunger(dino, ctx.now()) >= 100) {
           await i.update({
             ...carePayload(ctx, i.user.id, `Your ${getSpecies(dino.speciesId).name} is already full.`),
             content: '', components: [], attachments: [],

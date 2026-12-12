@@ -1,4 +1,6 @@
+import { escapeMoment, hungerAgeMs } from '../../core/clock.js';
 import { dayIndex } from '../../core/world.js';
+import { clockDino, habitatChange } from '../park/clock-state.js';
 import { withIncomeChange } from '../park/income.js';
 import { sum, and, eq, gt, inArray, lt, lte, or } from 'drizzle-orm';
 import { schema } from '../../core/db/index.js';
@@ -56,10 +58,13 @@ export function verifySide(ctx: Ctx, userId: string, side: TradeSide, opts: { fo
   const escrowed = (r: LockReason | undefined): boolean =>
     r !== undefined && !(r.kind === 'trade' && r.tradeId === opts.forTradeId);
   for (const id of side.dinoIds) {
-    const d = ctx.db.select().from(schema.dinos).where(and(eq(schema.dinos.id, id), eq(schema.dinos.userId, userId))).get();
-    if (!d) throw new TradeError(`You do not own dino #${id}.`);
+    const row = ctx.db.select({ dino: schema.dinos, lot: schema.lots }).from(schema.dinos)
+      .leftJoin(schema.lots, and(eq(schema.dinos.lotId, schema.lots.id), eq(schema.lots.userId, userId)))
+      .where(and(eq(schema.dinos.id, id), eq(schema.dinos.userId, userId))).get();
+    if (!row) throw new TradeError(`You do not own dino #${id}.`);
+    const d = row.dino;
     if (escrowed(locks.dinos.get(id))) throw new TradeError(`Dino #${id} is already in a pending trade or breeding.`);
-    if (d.escapedAt !== null) throw new TradeError(`Dino #${id} has escaped — rescue it first.`);
+    if (escapeMoment(clockDino(d, row.lot), ctx.now()) !== null) throw new TradeError(`Dino #${id} has escaped — rescue it first.`);
     if (getSpecies(d.speciesId).rarity === 'mythic') throw new TradeError('Mythics cannot be traded.');
   }
   for (const id of side.eggIds) {
@@ -104,10 +109,13 @@ function moveItems(ctx: Ctx, side: TradeSide, toUser: string): void {
     // the only handle back to which species just moved.
     const moving = ctx.db.select().from(schema.dinos)
       .where(inArray(schema.dinos.id, side.dinoIds)).all();
-    for (const d of moving) recordSpeciesSeen(ctx, toUser, d.speciesId);
-    ctx.db.update(schema.dinos)
-      .set({ userId: toUser, tradeListed: false, lotId: null, viaTrade: true })
-      .where(inArray(schema.dinos.id, side.dinoIds)).run();
+    for (const d of moving) {
+      recordSpeciesSeen(ctx, toUser, d.speciesId);
+      ctx.db.update(schema.dinos).set({
+        userId: toUser, tradeListed: false, lotId: null, viaTrade: true,
+        storedHungerAgeMs: hungerAgeMs(d, ctx.now()), habitatClock: habitatChange(ctx, d, ctx.now()),
+      }).where(eq(schema.dinos.id, d.id)).run();
+    }
   }
   // Eggs are deliberately NOT credited: eggs.speciesId is nullable (a wild egg rolls
   // its species at hatch), and hatchEgg credits the hatcher itself.

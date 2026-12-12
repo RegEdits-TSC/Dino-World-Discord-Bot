@@ -325,7 +325,12 @@ toward rarer or more desirable species and no duplicate protection — you can
 hatch the same species twice in a row.
 
 A newly hatched dino arrives unassigned to any paddock, and it earns nothing
-until you place it in one.
+until you place it in one. Hunger pauses while a dinosaur is unassigned, including after a trade.
+Housing it resumes hunger at the same level. Moving it also preserves time already spent at low hunger.
+A hunger-rate trait gained in storage starts affecting hunger when the dinosaur is housed.
+If one hour of escape grace remains, a move preserves that hour. A comfortable habitat pauses
+its countdown until comfort falls again. A meal starts a fresh care clock.
+You can still spend food to feed a hungry dinosaur in storage.
 
 ## 6. The roster
 
@@ -399,8 +404,8 @@ species' own share.
 
 ### Hunger
 
-Hunger drains on its own, linearly, from whatever it was last fed to down to 0
-over 48 hours — about 2.08 points per hour — and it never goes negative.
+Housed dinosaurs use 100 hunger points per 48 hours at the base rate. A dinosaur
+starting at 50 reaches zero after 24 housed hours. One starting at 150 takes 72.
 Feeding **sets** hunger to a food's fill value rather than adding to it: a
 dino sitting at 90 that eats Ferns (fills to 100) ends at exactly 100 — the
 90 is simply overwritten, not added to. Because the drain rate is fixed, a
@@ -472,9 +477,9 @@ where that same dino appears on both lines (see Park view: four tabs,
 above). `/dino list` shows the same countdown per dino — but only for an
 assigned dino with a projected escape time; an unassigned dino never shows
 this warning (it also never escapes). Separately, the food pickers tag
-a dino "VERY HUNGRY" once 36 hours have passed since it was last fed — that
-tag is based purely on time since feeding, not on actual hunger, so a dino
-fed Royal Greens can be flagged VERY HUNGRY while its real hunger — and its
+a housed dino "VERY HUNGRY" after 36 hours of housed time since its last meal.
+Time in storage does not count toward that threshold. A dino
+fed Royal Greens can still be flagged VERY HUNGRY while its real hunger — and its
 real escape risk — is still comfortably high. Treat the two warnings as
 separate signals, not the same thing.
 

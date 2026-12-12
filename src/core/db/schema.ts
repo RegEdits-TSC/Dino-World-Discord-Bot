@@ -1,5 +1,6 @@
 import { sqliteTable, text, integer, real, primaryKey, check, uniqueIndex, index } from 'drizzle-orm/sqlite-core';
 import { sql } from 'drizzle-orm';
+import type { HabitatClock, HungerInterval } from '../clock.js';
 import { DUEL_START_RATING } from '../../data/battle/constants.js';
 
 export const users = sqliteTable('users', {
@@ -124,6 +125,9 @@ export const dinos = sqliteTable('dinos', {
   nickname: text('nickname'),
   hunger: integer('hunger').notNull().default(100),
   lastFedAt: integer('last_fed_at_ms').notNull(),
+  storedHungerAgeMs: integer('stored_hunger_age_ms').notNull().default(0),
+  hungerHistory: text('hunger_history', { mode: 'json' }).$type<HungerInterval[]>().notNull().default([]),
+  habitatClock: text('habitat_clock', { mode: 'json' }).$type<HabitatClock>(),
   escapedAt: integer('escaped_at_ms'),
   viaTrade: integer('via_trade', { mode: 'boolean' }).notNull().default(false),
   battleXp: integer('battle_xp').notNull().default(0),

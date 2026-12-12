@@ -74,7 +74,7 @@ function dinoListPayload(ctx: Ctx, userId: string, page: number) {
         const rung = d.enrichment > 1 ? ` · enriched +${Math.round((d.enrichment - 1) * 100)}%` : '';
         const status = d.dino.escapedAt !== null
           ? `${emojiTag('dw_alert')} ESCAPED — /rescue`
-          : `${comfortPct}% comfort${rung}`;
+          : d.dino.lotId === null ? 'hunger paused' : `${comfortPct}% comfort${rung}`;
         const warn = d.dino.escapedAt === null && d.escapeAt !== null && d.escapeAt - nowMs <= ESCAPE_WARN_MS
           ? ` — ${emojiTag('dw_hunger')} escapes <t:${Math.floor(d.escapeAt / 1000)}:R>` : '';
         const loc = d.dino.lotId ? `lot ${d.dino.lotId}` : 'unassigned';
@@ -513,7 +513,7 @@ export const parkModule: ModuleManifest = {
             await i.reply({ content: cleared ? '🦕 Nickname cleared.' : `🦕 Renamed to **${defangLinks(nickname!.trim())}**.` });
           } else {
             unassignDino(ctx, i.user.id, i.options.getInteger('dino', true));
-            await i.reply({ content: '🦕 Unassigned.' });
+            await i.reply({ content: '🦕 Unassigned. Hunger pauses until this dinosaur is housed again.' });
           }
         } catch (e) { if (e instanceof AssignError) await i.reply({ content: e.message, flags: MessageFlags.Ephemeral }); else throw e; }
       },
