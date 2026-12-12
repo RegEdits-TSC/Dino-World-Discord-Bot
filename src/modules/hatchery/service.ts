@@ -27,23 +27,25 @@ export function incubatingCount(ctx: Ctx, userId: string): number {
 }
 
 export function incubateEgg(ctx: Ctx, userId: string, eggId: number, guildId: string | null): Egg {
-  const egg = ctx.db.select().from(schema.eggs)
-    .where(and(eq(schema.eggs.id, eggId), eq(schema.eggs.userId, userId))).get();
-  if (!egg) throw new HatcheryError('You do not own that egg.');
-  // Trade escrow: hatching CONSUMES the egg, so unlike battling a locked dino
-  // (src/modules/battles/service.ts) it would make the pending trade unfulfillable.
-  if (locksFor(ctx, userId).eggs.has(eggId)) throw new HatcheryError('That egg is locked in a pending trade.');
-  if (egg.incubationStartedAt !== null) throw new HatcheryError('That egg is already incubating.');
-  const lots = ctx.db.select().from(schema.lots).where(eq(schema.lots.userId, userId)).all();
-  if (incubatingCount(ctx, userId) >= incubatorSlots(lots))
-    throw new HatcheryError('All incubator slots are full. Upgrade the Hatchery Lab for more.');
-  const now = ctx.now();
-  const hatchesAt = now + RARITY[egg.rarity].incubationMs;
-  ctx.db.update(schema.eggs).set({ incubationStartedAt: now, hatchesAt })
-    .where(eq(schema.eggs.id, eggId)).run();
-  track(ctx, userId, 'eggs_incubated', 1);
-  ctx.scheduler.enqueue({ kind: 'egg_hatch', userId, refId: eggId, originGuildId: guildId, firesAt: hatchesAt });
-  return { ...egg, incubationStartedAt: now, hatchesAt };
+  return ctx.db.transaction(() => {
+    const egg = ctx.db.select().from(schema.eggs)
+      .where(and(eq(schema.eggs.id, eggId), eq(schema.eggs.userId, userId))).get();
+    if (!egg) throw new HatcheryError('You do not own that egg.');
+    // Trade escrow: hatching CONSUMES the egg, so unlike battling a locked dino
+    // (src/modules/battles/service.ts) it would make the pending trade unfulfillable.
+    if (locksFor(ctx, userId).eggs.has(eggId)) throw new HatcheryError('That egg is locked in a pending trade.');
+    if (egg.incubationStartedAt !== null) throw new HatcheryError('That egg is already incubating.');
+    const lots = ctx.db.select().from(schema.lots).where(eq(schema.lots.userId, userId)).all();
+    if (incubatingCount(ctx, userId) >= incubatorSlots(lots))
+      throw new HatcheryError('All incubator slots are full. Upgrade the Hatchery Lab for more.');
+    const now = ctx.now();
+    const hatchesAt = now + RARITY[egg.rarity].incubationMs;
+    track({ ...ctx, now: () => now }, userId, 'eggs_incubated', 1);
+    ctx.db.update(schema.eggs).set({ incubationStartedAt: now, hatchesAt })
+      .where(eq(schema.eggs.id, eggId)).run();
+    ctx.scheduler.enqueue({ kind: 'egg_hatch', userId, refId: eggId, originGuildId: guildId, firesAt: hatchesAt });
+    return { ...egg, incubationStartedAt: now, hatchesAt };
+  }, { behavior: 'immediate' });
 }
 
 export function hatchEgg(ctx: Ctx, userId: string, eggId: number): { species: Species; dinoId: number; traits: string[] } {
@@ -67,8 +69,10 @@ export function hatchEgg(ctx: Ctx, userId: string, eggId: number): { species: Sp
   const traits = egg.source === 'breeding' ? egg.traits
     : rollTraits(ctx.rng, eventMods(ctx.now()).hatchTraitOdds ?? undefined);
   const dinoId = ctx.db.transaction(() => {
+    const now = ctx.now();
+    track({ ...ctx, now: () => now }, userId, 'eggs_hatched', 1);
     const dino = ctx.db.insert(schema.dinos).values({
-      userId, lotId: null, speciesId: species.id, hunger: 100, lastFedAt: ctx.now(), hatchedAt: ctx.now(),
+      userId, lotId: null, speciesId: species.id, hunger: 100, lastFedAt: now, hatchedAt: now,
       // Provenance survives the hatch: without this the dino takes the column default and a
       // traded egg launders into a full-shard sale, reopening the alt-to-main funnel that
       // moveItems (src/modules/trading/service.ts) closes for dinos.
@@ -76,7 +80,6 @@ export function hatchEgg(ctx: Ctx, userId: string, eggId: number): { species: Sp
       traits,
     }).returning().get();
     ctx.db.delete(schema.eggs).where(eq(schema.eggs.id, eggId)).run();
-    track(ctx, userId, 'eggs_hatched', 1);
     // Inside the transaction on purpose: a rolled-back hatch must not credit the dex.
     recordSpeciesSeen(ctx, userId, species.id);
     return dino.id;

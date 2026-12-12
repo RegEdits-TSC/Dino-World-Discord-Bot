@@ -29,8 +29,9 @@ export const duelsModule: ModuleManifest = {
         .addSubcommand((s) => s.setName('record').setDescription('Duel rating, record and recent opponents')
           .addUserOption((o) => o.setName('player').setDescription('Whose record — defaults to yours'))),
       async execute(ctx, i) {
-        getOrCreateUser(ctx, i.user.id, i.user.displayName);
         const sub = i.options.getSubcommand();
+        const who = sub === 'record' ? i.options.getUser('player') : null;
+        if (!who || who.id === i.user.id) getOrCreateUser(ctx, i.user.id, i.user.displayName);
         if (sub === 'squad') {
           const ids = ['dino1', 'dino2', 'dino3']
             .map((n) => i.options.getInteger(n))
@@ -53,7 +54,6 @@ export const duelsModule: ModuleManifest = {
           return;
         }
         if (sub === 'record') {
-          const who = i.options.getUser('player');
           const targetId = who?.id ?? i.user.id;
           try {
             const record = duelRecord(ctx, targetId);

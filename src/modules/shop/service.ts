@@ -144,8 +144,11 @@ export function buyFood(ctx: Ctx, userId: string, foodId: string, units: number)
   if (units <= 0) throw new ShopError('Amount must be positive.');
   const food = (FOODS as Record<string, FoodDef | undefined>)[foodId];
   if (!food) throw new ShopError('Unknown food.');
-  const total = units * foodPriceAt(food, ctx.now());
-  ctx.economy.apply(userId, { cash: -total, foods: { [food.id]: units } }, `shop-food:${food.id}:${units}`, ctx.now());
-  track(ctx, userId, 'shop_purchases', 1);   // one purchase transaction, never scaled by units
-  return { food, total };
+  return ctx.db.transaction(() => {
+    const now = ctx.now();
+    const total = units * foodPriceAt(food, now);
+    ctx.economy.apply(userId, { cash: -total, foods: { [food.id]: units } }, `shop-food:${food.id}:${units}`, now);
+    track({ ...ctx, now: () => now }, userId, 'shop_purchases', 1);
+    return { food, total };
+  }, { behavior: 'immediate' });
 }
