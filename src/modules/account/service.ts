@@ -36,6 +36,8 @@ export function resolveDeletion(ctx: Ctx, userId: string, token: string, confirm
     // their reversal links. A legacy park reset may already have removed the trade row.
     const dealReasons = sql`SELECT 'trade:' || id FROM trades WHERE from_user = ${userId} OR to_user = ${userId}
       UNION SELECT reason FROM tx_log WHERE user_id = ${userId} AND reason GLOB 'trade:[0-9]*'`;
+    // Batch receipts contain counts and catalog food keys only. A matching digit in
+    // another park's food total is not a reference to this account.
     tx.run(sql`UPDATE tx_log SET note = NULL WHERE note IS NOT NULL AND
       (instr(note, ${userId}) > 0 OR reverses_id IN (SELECT id FROM tx_log WHERE reason IN (${dealReasons})))`);
     tx.run(sql`UPDATE tx_log SET reason = 'trade', note = NULL WHERE reason IN (${dealReasons})`);

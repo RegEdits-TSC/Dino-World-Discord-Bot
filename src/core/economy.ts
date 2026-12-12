@@ -38,6 +38,36 @@ export function shortfallLine(e: InsufficientFundsError): string {
 
 export class ReversalError extends Error {}
 
+export const FEED_BATCH_REASON = 'feed:batch:v1';
+export const FEED_REFUND_REASON = 'reverse:feed:batch:v1';
+export interface FeedBatch {
+  housed: number;
+  stored: number;
+  foods: Partial<Record<FoodId, number>>;
+}
+
+function batchEntries(batch: FeedBatch): [FoodId, number][] {
+  if (!batch || Object.keys(batch).length !== 3 || !Number.isSafeInteger(batch.housed) || batch.housed < 0
+    || !Number.isSafeInteger(batch.stored) || batch.stored < 0 || batch.housed + batch.stored < 1
+    || !batch.foods || typeof batch.foods !== 'object' || Array.isArray(batch.foods)) {
+    throw new ReversalError('Invalid Feed All receipt.');
+  }
+  const entries = Object.entries(batch.foods) as [FoodId, number][];
+  if (!entries.length || entries.some(([id, qty]) => !Object.hasOwn(FOODS, id) || !Number.isSafeInteger(qty) || qty <= 0)) {
+    throw new ReversalError('Invalid food totals in Feed All receipt.');
+  }
+  return entries;
+}
+
+export function readFeedBatch(row: { reason: string; feedBatch: string | null }): FeedBatch | null {
+  if (row.reason !== FEED_BATCH_REASON && row.reason !== FEED_REFUND_REASON) return null;
+  let receipt: FeedBatch;
+  try { receipt = JSON.parse(row.feedBatch ?? 'null'); }
+  catch { throw new ReversalError('Unreadable Feed All receipt.'); }
+  batchEntries(receipt);
+  return receipt;
+}
+
 // The handle drizzle hands a transaction callback. NOT `Db` — a transaction is a narrower
 // type, and typing the shared helper's parameter as `Db` will not compile.
 type Tx = Parameters<Parameters<Db['transaction']>[0]>[0];
@@ -49,7 +79,35 @@ export class EconomyService {
     return this.db.transaction(tx => this.post(tx, userId, delta, reason, now, null, null, false));
   }
 
-  // The single writer for every wallet movement. Called inside an open transaction by both
+  // Every food debit uses the same balance guard and clamps listed inventory.
+  private changeFoods(tx: Tx, userId: string, foodEntries: [FoodId, number][]): void {
+    for (const [foodId, qty] of foodEntries) {
+      const row = tx.select().from(schema.foodInventory)
+        .where(and(eq(schema.foodInventory.userId, userId), eq(schema.foodInventory.foodId, foodId))).get();
+      const held = row?.qty ?? 0;
+      const next = held + qty;
+      if (next < 0) throw new InsufficientFundsError('food', -qty, held, foodId);
+      if (row) {
+        tx.update(schema.foodInventory).set({ qty: next, listedQty: Math.min(row.listedQty, next) })
+          .where(and(eq(schema.foodInventory.userId, userId), eq(schema.foodInventory.foodId, foodId))).run();
+      } else {
+        tx.insert(schema.foodInventory).values({ userId, foodId, qty: next }).run();
+      }
+    }
+  }
+
+  chargeFeedBatch(userId: string, batch: FeedBatch, now: number): number {
+    const entries = batchEntries(batch);
+    return this.db.transaction(tx => {
+      this.changeFoods(tx, userId, entries.map(([id, qty]) => [id, -qty]));
+      return tx.insert(schema.txLog).values({
+        userId, reason: FEED_BATCH_REASON, createdAt: now,
+        feedBatch: JSON.stringify({ housed: batch.housed, stored: batch.stored, foods: Object.fromEntries(entries) }),
+      }).returning({ id: schema.txLog.id }).get().id;
+    }, { behavior: 'immediate' });
+  }
+
+  // The writer for ordinary wallet movements. Called inside an open transaction by both
   // apply() and reverse() so the balance guards and the audit rows can never diverge.
   // skipBaseRow: true only for reversing a food row — that reversal's cash/shards delta is
   // zero by construction, and writing that empty base row anyway would drop an orphan row
@@ -74,19 +132,7 @@ export class EconomyService {
       cash: sql`${schema.users.cash} + ${cash}`,
       shards: sql`${schema.users.shards} + ${shards}`,
     }).where(eq(schema.users.discordId, userId)).run();
-    for (const [foodId, qty] of foodEntries) {
-      const row = tx.select().from(schema.foodInventory)
-        .where(and(eq(schema.foodInventory.userId, userId), eq(schema.foodInventory.foodId, foodId))).get();
-      const held = row?.qty ?? 0;
-      const next = held + qty;
-      if (next < 0) throw new InsufficientFundsError('food', -qty, held, foodId);
-      if (row) {
-        tx.update(schema.foodInventory).set({ qty: next, listedQty: Math.min(row.listedQty, next) })
-          .where(and(eq(schema.foodInventory.userId, userId), eq(schema.foodInventory.foodId, foodId))).run();
-      } else {
-        tx.insert(schema.foodInventory).values({ userId, foodId, qty: next }).run();
-      }
-    }
+    this.changeFoods(tx, userId, foodEntries);
     let baseId: number | null = null;
     if (!skipBaseRow) {
       const base = tx.insert(schema.txLog)
@@ -137,10 +183,16 @@ export class EconomyService {
         .where(eq(schema.txLog.reversesId, txId)).get();
       if (existing) throw new ReversalError(`#${txId} was already reversed by #${existing.id}.`);
 
-      // A row is either a cash/shards row or a food row, never both — apply() writes them
-      // separately, so each reverses independently. A food row's opposite has nothing to say
-      // in the base cash/shards row (cash=0, shards=0), so skipBaseRow suppresses it —
-      // see post()'s own comment.
+      const batch = readFeedBatch(target);
+      if (batch) {
+        this.changeFoods(tx, target.userId, Object.entries(batch.foods) as [FoodId, number][]);
+        const refund = tx.insert(schema.txLog).values({
+          userId: target.userId, reason: FEED_REFUND_REASON, feedBatch: target.feedBatch,
+          reversesId: target.id, createdAt: now, note: note ?? null,
+        }).returning({ id: schema.txLog.id }).get();
+        return { targetId: target.id, reversalId: refund.id };
+      }
+      // Legacy single-asset rows still reverse independently.
       const isFoodRow = target.foodId !== null;
       const delta: WalletDelta = isFoodRow
         ? { foods: { [target.foodId as FoodId]: -target.foodDelta } }
@@ -148,7 +200,7 @@ export class EconomyService {
 
       const reversalId = this.post(tx, target.userId, delta, 'reverse', now, target.id, note ?? null, isFoodRow);
       return { targetId: target.id, reversalId };
-    });
+    }, { behavior: 'immediate' });
   }
 
   getFoodInventory(userId: string): Partial<Record<FoodId, number>> {

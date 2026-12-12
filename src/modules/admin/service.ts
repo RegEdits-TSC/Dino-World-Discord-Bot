@@ -8,7 +8,7 @@ import { recomputeRating } from '../park/rating.js';
 import { settleEscapes } from '../park/escapes.js';
 import { ENERGY_CAP, DUEL_START_RATING } from '../../data/battle/constants.js';
 import { recordSpeciesSeen } from '../../core/species-seen.js';
-import { InsufficientFundsError, ReversalError } from '../../core/economy.js';
+import { FEED_BATCH_REASON, FEED_REFUND_REASON, readFeedBatch, InsufficientFundsError, ReversalError } from '../../core/economy.js';
 import { knownSideEffectFor, UNRECOGNISED_SIDE_EFFECT } from '../../data/tx-reasons.js';
 import { logger } from '../../core/logger.js';
 
@@ -61,6 +61,18 @@ export function resetBoundaryOf(rows: Array<typeof schema.txLog.$inferSelect>): 
 // named, never keyed: `meat_basic` is a code identifier, not something to put in front of a
 // human, and an id the catalog no longer carries falls back to itself rather than crashing.
 export function movementOf(r: typeof schema.txLog.$inferSelect): string {
+  if (r.reason === FEED_BATCH_REASON || r.reason === FEED_REFUND_REASON) {
+    try {
+      const batch = readFeedBatch(r)!;
+      const sign = r.reason === FEED_BATCH_REASON ? '-' : '+';
+      const totals = (Object.entries(batch.foods) as [FoodId, number][])
+        .map(([id, qty]) => `${sign}${qty.toLocaleString('en-US')} ${FOODS[id].name}`).join(', ');
+      return `${totals} (${batch.housed} housed, ${batch.stored} stored)`;
+    } catch (err) {
+      if (!(err instanceof ReversalError)) throw err;
+      return 'unreadable Feed All receipt';
+    }
+  }
   if (movedNothing(r)) return 'no movement';
   const sign = (n: number) => `${n > 0 ? '+' : ''}${n.toLocaleString('en-US')}`;
   if (r.foodId !== null && r.foodDelta !== 0) {
@@ -81,7 +93,7 @@ export function movementOf(r: typeof schema.txLog.$inferSelect): string {
 // rendered STRING to get this — that is the same mistake knownSideEffectFor exists to prevent,
 // and it breaks silently the next time the wording is edited.
 export function movedNothing(r: typeof schema.txLog.$inferSelect): boolean {
-  if (r.foodId !== null && r.foodDelta !== 0) return false;
+  if (r.reason === FEED_BATCH_REASON || r.reason === FEED_REFUND_REASON || (r.foodId !== null && r.foodDelta !== 0)) return false;
   return r.cashDelta === 0 && r.shardsDelta === 0;
 }
 
@@ -89,15 +101,19 @@ export function movedNothing(r: typeof schema.txLog.$inferSelect): boolean {
 // the balance their click produced rather than the one it started from. The affected food is
 // listed only when the reversed row moved food; cash and shards always are, because those are
 // the two the operator is about to be asked about if the figure looks wrong.
-function holdingsOf(ctx: Ctx, userId: string, foodId: string | null): string {
+function holdingsOf(ctx: Ctx, userId: string, foodIds: string[]): string {
   const u = ctx.db.select().from(schema.users).where(eq(schema.users.discordId, userId)).get();
   const parts = [
     `${(u?.cash ?? 0).toLocaleString('en-US')} cash`,
     `${(u?.shards ?? 0).toLocaleString('en-US')} shards`,
   ];
-  if (foodId !== null && Object.hasOwn(FOODS, foodId)) {
-    const held = ctx.economy.getFoodInventory(userId)[foodId as FoodId] ?? 0;
-    parts.push(`${held.toLocaleString('en-US')} ${FOODS[foodId as FoodId].name}`);
+  if (foodIds.length) {
+    const inventory = ctx.economy.getFoodInventory(userId);
+    for (const id of foodIds) {
+      if (!Object.hasOwn(FOODS, id)) continue;
+      const held = inventory[id as FoodId] ?? 0;
+      parts.push(`${held.toLocaleString('en-US')} ${FOODS[id as FoodId].name}`);
+    }
   }
   return parts.join(' · ');
 }
@@ -141,6 +157,7 @@ function isCharge(r: typeof schema.txLog.$inferSelect): boolean {
 // operator to ignore the column the ledger had just cleaned up. Neither surface may re-derive
 // this; both call here.
 export function sideEffectNoteFor(r: typeof schema.txLog.$inferSelect): string {
+  if (r.reason === FEED_BATCH_REASON) return 'the dinosaurs stay fed';
   return knownSideEffectFor(r.reason) ?? (isCharge(r) ? UNRECOGNISED_SIDE_EFFECT : '');
 }
 
@@ -424,50 +441,53 @@ export interface ReversalOutcome {
 export function adminReverse(
   ctx: Ctx, targetId: string, txId: number, note?: string,
 ): ReversalOutcome {
-  const row = ctx.db.select().from(schema.txLog).where(eq(schema.txLog.id, txId)).get();
-  if (!row) throw new AdminError(`No transaction #${txId}.`);
-  if (row.userId !== targetId) throw new AdminError(`#${txId} belongs to a different player.`);
-  // A marker moved no money, so reversing it is economically inert — but it would mint a
-  // nonsense "reverses #<marker>" row into the very ledger this feature exists to make
-  // readable, and EconomyService.reverse would accept it: its guards know nothing about
-  // markers. The refusal lives HERE rather than in core because a reset marker is an admin
-  // concept, and core has no business knowing the reason string this module stamps.
-  if (row.reason === RESET_MARKER_REASON) {
-    throw new AdminError(`#${txId} marks an account reset, not a charge — there is nothing to reverse.`);
-  }
-  const resetBoundary = resetBoundaryOf(ctx.db.select().from(schema.txLog)
-    .where(and(eq(schema.txLog.userId, targetId), eq(schema.txLog.reason, RESET_MARKER_REASON))).all());
-  // adminReset clears every per-player table except this one and restores new-player defaults,
-  // so a charge from before that line names money this account has nothing left to show for.
-  // Crediting it back would pay a fresh start for a park that was already erased. Compared on
-  // the ledger ID, exactly as the ledger view compares it — see resetBoundaryOf for why the
-  // timestamp is the wrong key and for what this cannot see.
-  if (row.id < resetBoundary) {
-    throw new AdminError(`#${txId} predates this player’s reset and cannot be reversed.`);
-  }
   // Interior whitespace is COLLAPSED, not merely trimmed at the ends. The ledger renders one
   // row per line, so a note carrying a newline would inject a line of the operator's own text
   // into the middle of the embed, indistinguishable from a real ledger row. Collapsing runs
   // before the cap, so what is stored is what the cap governs.
   const trimmed = note?.replace(/\s+/g, ' ').trim().slice(0, NOTE_MAX) || undefined;
 
-  let reversalId: number;
-  try {
-    ({ reversalId } = ctx.economy.reverse(txId, ctx.now(), trimmed));
-  } catch (e) {
-    if (e instanceof ReversalError) throw new AdminError(e.message);
-    if (e instanceof InsufficientFundsError) {
-      throw new AdminError(`Cannot reverse #${txId}: ${shortfallOf(ctx, row, e)}`);
+  const { row, applied } = ctx.db.transaction(() => {
+    const row = ctx.db.select().from(schema.txLog).where(eq(schema.txLog.id, txId)).get();
+    if (!row) throw new AdminError(`No transaction #${txId}.`);
+    if (row.userId !== targetId) throw new AdminError(`#${txId} belongs to a different player.`);
+    // A marker moved no money, so reversing it is economically inert — but it would mint a
+    // nonsense "reverses #<marker>" row into the very ledger this feature exists to make
+    // readable, and EconomyService.reverse would accept it: its guards know nothing about
+    // markers. The refusal lives HERE rather than in core because a reset marker is an admin
+    // concept, and core has no business knowing the reason string this module stamps.
+    if (row.reason === RESET_MARKER_REASON) {
+      throw new AdminError(`#${txId} marks an account reset, not a charge — there is nothing to reverse.`);
     }
-    throw e;
-  }
+    const resetBoundary = resetBoundaryOf(ctx.db.select().from(schema.txLog)
+      .where(and(eq(schema.txLog.userId, targetId), eq(schema.txLog.reason, RESET_MARKER_REASON))).all());
+    // adminReset clears every per-player table except this one and restores new-player defaults,
+    // so a charge from before that line names money this account has nothing left to show for.
+    // Crediting it back would pay a fresh start for a park that was already erased. Compared on
+    // the ledger ID, exactly as the ledger view compares it — see resetBoundaryOf for why the
+    // timestamp is the wrong key and for what this cannot see.
+    if (row.id < resetBoundary) {
+      throw new AdminError(`#${txId} predates this player’s reset and cannot be reversed.`);
+    }
+    let reversalId: number;
+    try {
+      ({ reversalId } = ctx.economy.reverse(txId, ctx.now(), trimmed));
+    } catch (e) {
+      if (e instanceof ReversalError) throw new AdminError(e.message);
+      if (e instanceof InsufficientFundsError) {
+        throw new AdminError(`Cannot reverse #${txId}: ${shortfallOf(ctx, row, e)}`);
+      }
+      throw e;
+    }
 
-  // Read back rather than re-derived from the target's own deltas. The compensating row is the
-  // record of what was actually applied, and quoting anything else to the operator is a second
-  // derivation that can disagree with the ledger they are about to open. Its id came from the
-  // committed transaction, so a miss here is an impossible state, not a not-found case.
-  const applied = ctx.db.select().from(schema.txLog).where(eq(schema.txLog.id, reversalId)).get();
-  if (!applied) throw new Error(`Reversal #${reversalId} committed but could not be read back.`);
+    // Read back rather than re-derived from the target's own deltas. The compensating row is the
+    // record of what was actually applied, and quoting anything else to the operator is a second
+    // derivation that can disagree with the ledger they are about to open. Its id came from the
+    // same transaction, so a miss here is an invariant failure.
+    const applied = ctx.db.select().from(schema.txLog).where(eq(schema.txLog.id, reversalId)).get();
+    if (!applied) throw new Error(`Reversal #${reversalId} committed but could not be read back.`);
+    return { row, applied };
+  }, { behavior: 'immediate' });
 
   // AFTER the commit, never inside it: an unreachable player must not roll back a completed
   // reversal, which is why the send is fired rather than awaited. The rejection is LOGGED and
@@ -488,10 +508,12 @@ export function adminReverse(
   // the RIGHT player passes every guard above, and reversing a payout by mistake claws cash
   // OUT of them. Naming the row, the amount and the resulting balance is what makes that
   // visible in the moment rather than in a support ticket a week later.
+  const batch = readFeedBatch(applied);
+  const foodIds = batch ? Object.keys(batch.foods) : applied.foodId ? [applied.foodId] : [];
   return {
     txId: row.id,
     moved: movementOf(applied),
-    balance: holdingsOf(ctx, targetId, applied.foodId),
+    balance: holdingsOf(ctx, targetId, foodIds),
     sideEffect: sideEffectNoteFor(row),
     notified,
   };
