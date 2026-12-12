@@ -6,6 +6,7 @@ import type { Rarity } from '../../data/types.js';
 import { RARITY } from '../../data/rarity.js';
 import { getSpecies, speciesByRarity } from '../../data/species/index.js';
 import { rollSellShards } from '../../core/rolls.js';
+import { saleBlockReason } from './sale-eligibility.js';
 import { locksFor } from '../../core/locks.js';
 import { mythicUnlocked, recomputeRating } from '../park/rating.js';
 import { SHARD_DAILY_CAP, SHARD_WINDOW_MS, MYTHIC_SHARD_COST, SELL_CASH } from '../../data/sell.js';
@@ -68,14 +69,14 @@ function saleState(ctx: Ctx, userId: string, dinoId: number, now: number) {
 
 export function previewSell(ctx: Ctx, userId: string, dinoId: number) {
   const { species, quote } = saleState(ctx, userId, dinoId, ctx.now());
-  return { ...quote, sellable: species.rarity !== 'mythic' && !locksFor(ctx, userId).dinos.has(dinoId) };
+  return { ...quote, sellable: !saleBlockReason(species.rarity, locksFor(ctx, userId).dinos.has(dinoId)) };
 }
 
 export function sellDino(ctx: Ctx, userId: string, dinoId: number, expected?: SaleQuote) {
   return withIncomeChange(ctx, [userId], now => {
     const { species, viaTrade, quote, remaining, windowStart, earned } = saleState(ctx, userId, dinoId, now);
-    if (species.rarity === 'mythic') throw new ShardError('Mythics cannot be sold.');
-    if (locksFor(ctx, userId).dinos.has(dinoId)) throw new ShardError('That dino is locked (pending trade or breeding).');
+    const blocked = saleBlockReason(species.rarity, species.rarity !== 'mythic' && locksFor(ctx, userId).dinos.has(dinoId));
+    if (blocked) throw new ShardError(blocked);
     if (expected && (expected.cashValue !== quote.cashValue || expected.minShards !== quote.minShards || expected.maxShards !== quote.maxShards)) {
       throw new SaleQuoteChanged(quote);
     }

@@ -5,7 +5,7 @@ import type { FoodId } from './foods.js';
 // account with no dinos can't be handed a 'battles' quest and told to fight.
 // 'none' quests are always safe to roll; the others require the matching
 // system to already be in play (see the daily-loop design spec).
-export type QuestRequirement = 'none' | 'income' | 'battles' | 'trading' | 'genelab';
+export type QuestRequirement = 'none' | 'income' | 'battles' | 'trading' | 'genelab' | 'spare-dinosaurs';
 
 export interface QuestDef {
   id: string;
@@ -105,7 +105,7 @@ export const QUESTS: QuestDef[] = [
   {
     id: 'sell_2', stat: 'dinos_sold', target: 2,
     rewards: { cash: 500 },
-    description: 'Sell 2 dinos.', requirement: 'none',
+    description: 'Sell 2 dinos.', requirement: 'spare-dinosaurs',
   },
 ];
 

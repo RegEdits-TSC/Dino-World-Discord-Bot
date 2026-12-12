@@ -8,6 +8,7 @@ import { ACHIEVEMENTS, TIER_REWARDS, type AchievementTrack } from '../../data/ac
 import { mulberry32, hashSeed, shuffle } from '../../core/rolls.js';
 import { facilityLevel, capHours } from '../park/service.js';
 import { RARITY } from '../../data/rarity.js';
+import { hasSpareDinosaurs } from '../shop/sale-eligibility.js';
 import { getSpecies } from '../../data/species/index.js';
 import { modProduct } from '../../data/traits.js';
 import { TRADE_MIN_RATING } from '../../data/trade.js';
@@ -20,6 +21,8 @@ function eligible(ctx: Ctx, userId: string, q: QuestDef): boolean {
   switch (q.requirement) {
     case 'none':
       return true;
+    case 'spare-dinosaurs':
+      return ctx.config.modules.shop === true && typeof q.target === 'number' && hasSpareDinosaurs(ctx, userId, q.target);
     case 'income':
       return ctx.db.select().from(schema.dinos)
         .where(and(eq(schema.dinos.userId, userId), isNotNull(schema.dinos.lotId))).get() !== undefined;
