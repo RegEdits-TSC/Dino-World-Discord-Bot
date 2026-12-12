@@ -209,6 +209,9 @@ describe('dailyRouterHooks', () => {
       prepared.preparePlayerProgress?.(at, id);
     } }, 'p', 'coastal_dig_1', [dino.id]);
     expect(first).toBe(false);
+    const board = ctx.db.select().from(schema.dailyQuests).all();
+    expect(board.length).toBeGreaterThan(0);
+    expect(board.every(row => row.dayKey === dayKeyUTC(ctx.now()))).toBe(true);
     expect(ctx.db.select().from(schema.battleProgress).all()).toHaveLength(1);
   });
 
