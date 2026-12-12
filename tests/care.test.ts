@@ -211,6 +211,7 @@ describe('care module', () => {
     const click = async (key: string, user: string) => {
       const b = fakeButton({ customId: key, user });
       await careModule.components[0].execute(ctx, b.asInteraction() as never);
+      if (replyText(b.replies[0]).includes('plan has changed')) expect(b.replyKinds).toEqual(['followUp']);
       return replyText(b.replies[0]);
     };
     const snapshot = food();
@@ -218,6 +219,11 @@ describe('care module', () => {
     expect(food()).toBe(snapshot);
     expect(await click(first, 'other')).toContain('another player');
     expect(food()).toBe(snapshot);
+    const extra = addDino({ lotId: lot.id, speciesId: 'compsognathus', hunger: 100 });
+    ctx.db.delete(schema.foodInventory).where(eq(schema.foodInventory.foodId, 'fish')).run();
+    ctx.setNow(1); // Just became hungry, but there is no fish; only the displayed skipped count changes.
+    expect(await click(first, 'u1')).toContain('plan has changed');
+    ctx.db.delete(schema.dinos).where(eq(schema.dinos.id, extra.id)).run();
     ctx.db.update(schema.foodInventory).set({ qty: 5 }).where(eq(schema.foodInventory.foodId, 'ferns')).run();
     expect(await click(first, 'u1')).toContain('plan has changed');
     expect(food()).toBe(5);

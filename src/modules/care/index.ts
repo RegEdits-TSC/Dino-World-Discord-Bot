@@ -106,7 +106,7 @@ export const careModule: ModuleManifest = {
             const { fed, skipped, spent } = feedAll(ctx, i.user.id);
             const spentText = Object.entries(spent)
               .map(([id, q]) => `−${q} ${FOODS[id as FoodId].name}`).join(', ');
-            const msg = fed.length ? `Fed ${fed.length} dino(s) (${spentText}).` : 'No hungry housed dinosaurs. To include stored dinosaurs, choose include_stored.';
+            const msg = fed.length ? `Fed ${fed.length} dino(s) (${spentText}).` : (skipped.length ? 'No housed meals could be served.' : 'No hungry housed dinosaurs. To include stored dinosaurs, choose include_stored.');
             const report = feedSkipReport(ctx, i.user.id, skipped);
             await i.reply(carePayload(ctx, i.user.id, report ? `${msg}\n\n${report}` : msg));
           } else {
@@ -211,12 +211,13 @@ export const careModule: ModuleManifest = {
         if (action === 'bulk') {
           if (i.user.id !== uid) { await i.reply({ content: 'This meal plan belongs to another player.', flags: MessageFlags.Ephemeral }); return; }
           if (!/^[A-Za-z0-9_-]{22}$/.test(dinoIdRaw ?? '')) { await i.deferUpdate(); return; }
+          await i.deferUpdate();
           try {
             const result = feedAll(ctx, uid, dinoIdRaw);
-            await i.update({ content: `Fed ${result.fed.length} dinosaurs. Food spent: ${foodAmounts(result.spent)}.`, components: [] });
+            await i.editReply({ content: `Fed ${result.fed.length} dinosaurs. Food spent: ${foodAmounts(result.spent)}.`, components: [] });
           } catch (err) {
             if (!(err instanceof CareError)) throw err;
-            await i.update({ content: err.message, components: [] });
+            await i.followUp({ content: err.message, flags: MessageFlags.Ephemeral });
           }
           return;
         }

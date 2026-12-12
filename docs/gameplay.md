@@ -553,7 +553,7 @@ the cheapest food of the right diet that you own enough of. A meal only spends f
 when it increases current fullness. For example, Ferns leave Royal Greens coverage
 intact while a dinosaur is still at or above 100% fullness. `/feed all`
 feeds housed dinosaurs below 100% fullness. Use `/feed all include_stored:True` for a private preview of housed and stored meals, the extra food for storage, and a confirmation button. The park, Hub and reminder buttons feed only housed dinosaurs. Bulk feeding
-skips escaped dinos, and works through the hungriest dinos first — if it
+skips escaped dinos, and serves housed dinosaurs before stored dinosaurs, hungriest first within each group — if it
 runs out of matching food partway through, it keeps going for the rest and
 then tells you exactly what went unfed. That report groups the skipped dinos
 by diet, because the fix is one purchase per diet: each line gives the total

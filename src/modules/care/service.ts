@@ -139,7 +139,7 @@ function planBulkFeed(ctx: Ctx, userId: string, includeStored: boolean, now: num
 
 function mealKey(ctx: Ctx, userId: string, plan: ReturnType<typeof planBulkFeed>) {
   const terms = [...plan.meals].sort((a, b) => a.id - b.id).map(m => [m.id, m.stored, m.food.id, m.cost, m.lastFedAt]);
-  return createHash('sha256').update(JSON.stringify([parkControlKey(ctx, userId), terms])).digest('base64url').slice(0, 22);
+  return createHash('sha256').update(JSON.stringify([parkControlKey(ctx, userId), terms, plan.skipped.length])).digest('base64url').slice(0, 22);
 }
 
 export function previewStoredMeals(ctx: Ctx, userId: string) {

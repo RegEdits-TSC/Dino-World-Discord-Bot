@@ -42,7 +42,7 @@ export const hubModule: ModuleManifest = {
         if (action === 'feedall') {
           const { fed, skipped } = feedAll(ctx, i.user.id);
           const report = feedSkipReport(ctx, i.user.id, skipped);
-          const msg = fed.length ? `🍖 Fed ${fed.length} dino(s).` : 'Nothing needed feeding.';
+          const msg = fed.length ? `🍖 Fed ${fed.length} dino(s).` : (skipped.length ? 'No housed meals could be served.' : 'No hungry housed dinosaurs.');
           // hubView is called AFTER the feed so the card reflects it — re-rendering from a
           // view read before the write would show the pre-feed state under a line saying
           // the feed happened.
