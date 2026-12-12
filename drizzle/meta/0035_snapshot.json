@@ -1,7 +1,7 @@
 {
   "version": "6",
   "dialect": "sqlite",
-  "id": "94070322-8932-4d1c-a383-3c9c7e34bfcc",
+  "id": "534d8047-4a4b-4c78-80bf-c39347e13277",
   "prevId": "b31ceb4e-930d-47cb-92a6-03480b0f0dc4",
   "tables": {
     "account_deletion_requests": {
@@ -1951,13 +1951,6 @@
           "notNull": false,
           "autoincrement": false
         },
-        "feed_batch": {
-          "name": "feed_batch",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false,
-          "autoincrement": false
-        },
         "note": {
           "name": "note",
           "type": "text",
@@ -2115,6 +2108,13 @@
         "park_instance": {
           "name": "park_instance",
           "type": "text",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
+        "last_shop_credit_day": {
+          "name": "last_shop_credit_day",
+          "type": "integer",
           "primaryKey": false,
           "notNull": false,
           "autoincrement": false

@@ -1,4 +1,5 @@
-import { describe, it, expect } from 'vitest';
+import { adminReset } from '../src/modules/admin/service.js';
+import { describe, it, expect, vi } from 'vitest';
 import { SlashCommandBuilder } from 'discord.js';
 import { eq } from 'drizzle-orm';
 import { routeInteraction } from '../src/core/router.js';
@@ -10,7 +11,7 @@ import { dayKeyUTC } from '../src/core/clock.js';
 import { track } from '../src/core/stats.js';
 import { getOrCreateUser } from '../src/modules/park/service.js';
 import { rollDailyQuests, questProgress } from '../src/modules/daily/service.js';
-import { seasonBadges } from '../src/modules/daily/season.js';
+import { rollSeason, seasonBadges } from '../src/modules/daily/season.js';
 import { dailyRouterHooks } from '../src/modules/daily/hooks.js';
 
 function sc(name: string) {
@@ -140,6 +141,24 @@ describe('dailyRouterHooks', () => {
     const i2 = fakeCommand({ name: 'play', user: uid });
     await routeInteraction(ctx, registry, i2.asInteraction(), dailyRouterHooks);
     expect(i2.replies).toHaveLength(1); // no second followUp
+  });
+
+  it('keeps the replacement season hint available when a reset happens during followUp', async () => {
+    const ctx = makeCtx();
+    const uid = 'season-hint-reset';
+    getOrCreateUser(ctx, uid, uid);
+    rollSeason(ctx, uid);
+    track(ctx, uid, 'expeditions_claimed', 50);
+    const action = fakeCommand({ name: 'play', user: uid });
+    const deliver = action.asChatInput().followUp.bind(action.asChatInput());
+    const follow = vi.spyOn(action.asChatInput(), 'followUp').mockImplementationOnce(async (payload) => {
+      adminReset(ctx, uid);
+      rollSeason(ctx, uid);
+      return deliver(payload);
+    });
+    await routeInteraction(ctx, regWith([playCmd]), action.asInteraction(), dailyRouterHooks);
+    expect(follow).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ content: expect.stringContaining('/season') }));
+    expect(ctx.db.select().from(schema.seasonProgress).get()?.hintedRung).toBe(-1);
   });
 
   it('one action crossing two quests produces exactly one followUp and stamps both rows', async () => {

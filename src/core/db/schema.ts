@@ -3,10 +3,21 @@ import { sql } from 'drizzle-orm';
 import type { HabitatClock, HungerInterval } from '../clock.js';
 import { DUEL_START_RATING } from '../../data/battle/constants.js';
 
+// One aggregate clock. It stores no user, guild, interaction ID or order details.
+export const foodOrderClock = sqliteTable('food_order_clock', {
+  id: integer('id').primaryKey(),
+  latestAt: integer('latest_at_ms').notNull().default(0),
+  lastLifecycleAt: integer('last_lifecycle_at_ms'),
+});
+
 export const users = sqliteTable('users', {
   discordId: text('discord_id').primaryKey(),
   // Old parks use the empty key until deleted. Each newly opened park gets a new identity for Discord controls.
   parkInstance: text('park_instance'),
+  foodOrdersAfter: integer('food_orders_after_ms'),
+  hubOpenedAt: integer('hub_opened_at_ms'),
+  lastShopCreditDay: integer('last_shop_credit_day'),
+  lastCollectionCreditDay: integer('last_collection_credit_day'),
   // NULL covers both pre-pilot parks and grants already delivered. Only a new park opts in.
   starterPaddock: text('starter_paddock', { enum: ['awaiting_hatch', 'herbivore_paddock', 'carnivore_paddock'] }),
   displayName: text('display_name').notNull().default(''),
@@ -137,7 +148,7 @@ export const dinos = sqliteTable('dinos', {
   // match either way, and the second column additionally serves the paddock-occupancy check in
   // park/dinos.ts for the same write cost — lot_id only moves on assign/unassign, so the
   // frequent writes (feed, battle XP, splice) never relocate a row within this index.
-}, (t) => [index('dinos_user_lot').on(t.userId, t.lotId)]);
+}, (t) => [index('dinos_user_lot').on(t.userId, t.lotId), index('dinos_lot').on(t.lotId)]);
 
 export const eggs = sqliteTable('eggs', {
   id: integer('id').primaryKey({ autoIncrement: true }),
@@ -187,11 +198,14 @@ export const breedings = sqliteTable('breedings', {
   // claimed_at_ms is nullable and SQLite indexes NULLs, so `claimed_at_ms IS NULL` uses it.
 }, (t) => [index('breedings_user_claimed').on(t.userId, t.claimedAt)]);
 
+export interface ExpeditionRewardTerms { expeditionCash: number; expeditionOddsShift: -1 | 0 | 1 }
+
 export const expeditions = sqliteTable('expeditions', {
   id: integer('id').primaryKey({ autoIncrement: true }),
   userId: text('user_id').notNull().references(() => users.discordId),
   siteId: text('site_id').notNull(),
   departedAt: integer('departed_at_ms').notNull(),
+  rewardTerms: text('reward_terms', { mode: 'json' }).$type<ExpeditionRewardTerms>(),
   returnsAt: integer('returns_at_ms').notNull(),
   loot: text('loot', { mode: 'json' })
     .$type<{ eggRarity: string; cash: number; food: { foodId: string; qty: number } } | null>(),
