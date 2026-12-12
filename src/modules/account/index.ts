@@ -31,7 +31,7 @@ export const accountModule: ModuleManifest = {
       await i.deferUpdate();
       const [, action, token, extra] = i.customId.split(':');
       const result = !extra && token && (action === 'delete' || action === 'cancel')
-        ? resolveDeletion(ctx, i.user.id, token, action === 'delete') : 'expired';
+        ? resolveDeletion(ctx, i.user.id, token, action === 'delete', i.createdTimestamp) : 'expired';
       if (result === 'expired') {
         await i.followUp({ content: 'This confirmation is no longer available. Open `/account delete` for a fresh one.', flags: MessageFlags.Ephemeral });
         return;

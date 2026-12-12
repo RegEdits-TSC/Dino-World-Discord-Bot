@@ -1,8 +1,8 @@
 import { describe, it, expect, beforeEach } from 'vitest';
 import { eq } from 'drizzle-orm';
-import { makeCtx } from './harness.js';
+import { makeCtx, newFoodOrder } from './harness.js';
 import { schema } from '../src/core/db/index.js';
-import { getOrCreateUser, buildLot, upgradeLot, collectIncome } from '../src/modules/park/service.js';
+import { getOrCreateUser, buildLot, upgradeLot, collectIncome, openParkFromHub } from '../src/modules/park/service.js';
 import { feedDino, feedAll, rescueDino, CareError } from '../src/modules/care/service.js';
 import { incubateEgg, hatchEgg } from '../src/modules/hatchery/service.js';
 import { startExpedition, claimExpedition, ExpeditionError } from '../src/modules/expeditions/service.js';
@@ -31,20 +31,20 @@ const addDino = (over: Record<string, unknown> = {}) =>
 
 describe('feedDino stat tracking', () => {
   it('counts dinos_fed once for a hungry dino', () => {
-    const d = addDino({ hunger: 100, lastFedAt: 0 });
-    ctx.setNow(24 * H);                      // hunger has drained below 100 by now
+    const d = addDino({ hunger: 50 });
+    ctx.setNow(24 * H);
     feedDino(ctx, 'u1', d.id);
     expect(readStat(ctx, 'u1', 'dinos_fed')).toBe(1);
   });
 
   it('does not count re-feeding an already-full dino (anti-farm)', () => {
-    const d = addDino({ hunger: 100, lastFedAt: 0 });
+    const d = addDino({ hunger: 50 });
     ctx.setNow(24 * H);
     feedDino(ctx, 'u1', d.id);
     expect(readStat(ctx, 'u1', 'dinos_fed')).toBe(1);
     // Same instant as the feed above: settled hunger is exactly 100 (no time has
-    // passed since lastFedAt), so the second feed must not count.
-    feedDino(ctx, 'u1', d.id);
+    // passed since lastFedAt), so the second feed is skipped.
+    expect(() => feedDino(ctx, 'u1', d.id)).toThrow('No Ferns spent');
     expect(readStat(ctx, 'u1', 'dinos_fed')).toBe(1);
   });
 
@@ -53,7 +53,7 @@ describe('feedDino stat tracking', () => {
   // rollback. Rollback itself is proven at the substrate level by "a rolled-back
   // transaction leaves no trace" in tests/stats.test.ts.
   it('counts nothing when the feed is rejected before its transaction (no matching food)', () => {
-    const d = addDino({ hunger: 100, lastFedAt: 0 });
+    const d = addDino({ hunger: 50 });
     ctx.setNow(24 * H);
     ctx.db.delete(schema.foodInventory).run();
     expect(() => feedDino(ctx, 'u1', d.id)).toThrow(CareError);
@@ -63,9 +63,10 @@ describe('feedDino stat tracking', () => {
 
 describe('feedAll stat tracking', () => {
   it('counts dinos_fed +2 for two hungry dinos', () => {
-    addDino({ hunger: 100, lastFedAt: 0 });
-    addDino({ hunger: 100, lastFedAt: 0 });
-    ctx.setNow(48 * H);
+    const lotId = ctx.db.insert(schema.lots).values({ userId: 'u1', type: 'paddock', kind: 'herbivore_paddock', name: 'Pen' }).returning().get().id;
+    addDino({ lotId, hunger: 50 });
+    addDino({ lotId, hunger: 50 });
+    ctx.setNow(H);
     feedAll(ctx, 'u1');
     expect(readStat(ctx, 'u1', 'dinos_fed')).toBe(2);
   });
@@ -244,7 +245,8 @@ describe('shop stat tracking', () => {
   });
 
   it('buyFood counts shop_purchases once regardless of units bought', () => {
-    buyFood(ctx, 'u1', 'fish', 5);
+    openParkFromHub(ctx, 'u1', 'Reg', 0);
+    buyFood(ctx, 'u1', 'fish', 5, newFoodOrder(ctx));
     expect(readStat(ctx, 'u1', 'shop_purchases')).toBe(1);
   });
 

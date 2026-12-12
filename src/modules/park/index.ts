@@ -2,7 +2,8 @@ import { SlashCommandBuilder, MessageFlags, EmbedBuilder, ActionRowBuilder, Butt
 import { eq, and } from 'drizzle-orm';
 import type { ModuleManifest } from '../../core/modules.js';
 import { schema } from '../../core/db/index.js';
-import { getOrCreateUser, buildLot, upgradeLot, upgradeCostFor, maxLevelFor, collectIncome, pendingIncome, LotLimitError, UnknownKindError, DuplicateFacilityError, StaleLevelError, toClockDinos, needsAttentionCount, type User, type Lot } from './service.js';
+import { getOrCreateUser, buildLot, upgradeLot, upgradeCostFor, maxLevelFor, collectIncome, pendingIncome, LotLimitError, BuildQuoteError, UnknownKindError, DuplicateFacilityError, StaleLevelError, toClockDinos, needsAttentionCount, type User, type Lot } from './service.js';
+import { parkControlKey } from './control-key.js';
 import { incomeCapAt } from './income.js';
 import { feedAll, feedSkipReport } from '../care/service.js';
 import { settleEscapes } from './escapes.js';
@@ -20,6 +21,7 @@ import { setMotto, setFeaturedDino, featuredFor, ShowcaseError } from './showcas
 import { defangLinks } from '../../core/text.js';
 import { escapeAt, ESCAPE_WARN_MS } from '../../core/clock.js';
 import { PADDOCKS } from '../../data/paddocks.js';
+import { replacementButton, replacementSelect, replacementMenu } from './replacement-ui.js';
 import { FACILITIES } from '../../data/facilities.js';
 import { DECOR } from '../../data/decor.js';
 import { FOODS, type FoodId } from '../../data/foods.js';
@@ -73,7 +75,7 @@ function dinoListPayload(ctx: Ctx, userId: string, page: number) {
         const rung = d.enrichment > 1 ? ` · enriched +${Math.round((d.enrichment - 1) * 100)}%` : '';
         const status = d.dino.escapedAt !== null
           ? `${emojiTag('dw_alert')} ESCAPED — /rescue`
-          : `${comfortPct}% comfort${rung}`;
+          : d.dino.lotId === null ? 'hunger paused' : `${comfortPct}% comfort${rung}`;
         const warn = d.dino.escapedAt === null && d.escapeAt !== null && d.escapeAt - nowMs <= ESCAPE_WARN_MS
           ? ` — ${emojiTag('dw_hunger')} escapes <t:${Math.floor(d.escapeAt / 1000)}:R>` : '';
         const loc = d.dino.lotId ? `lot ${d.dino.lotId}` : 'unassigned';
@@ -237,6 +239,7 @@ export const parkModule: ModuleManifest = {
         .addSubcommand((s) => s.setName('alerts').setDescription('Turn proactive park alerts on or off')
           .addStringOption((o) => o.setName('state').setDescription('On or off').setRequired(true)
             .addChoices({ name: 'on', value: 'on' }, { name: 'off', value: 'off' })))
+        .addSubcommand((s) => s.setName('claim-paddock').setDescription('Claim your saved first-hatch paddock in an open lot'))
         .addSubcommand((s) => s.setName('landmark').setDescription('Your park landmark — the prestige ladder'))
         .addSubcommand((s) => s.setName('motto').setDescription('The line visitors see on your park card')
           .addStringOption((o) => o.setName('text').setDescription('Up to 80 characters — leave blank to clear').setRequired(false).setMaxLength(80)))
@@ -248,6 +251,23 @@ export const parkModule: ModuleManifest = {
         // fallthrough: /park previously reported success for any subcommand nobody had
         // implemented, because the last branch WAS the dashboard.
         switch (i.options.getSubcommand()) {
+          case 'claim-paddock': {
+            const kind = user.starterPaddock;
+            if (!kind || kind === 'awaiting_hatch') {
+              await i.reply({ content: 'You have no saved first-hatch paddock to claim.', flags: MessageFlags.Ephemeral });
+              return;
+            }
+            try {
+              const lot = buildLot(ctx, i.user.id, kind, { requireFree: true });
+              await i.reply({ content: `Your free **${lot.name}** is ready in lot #${lot.id}.`,
+                components: [buildDinoRow(i.user.id, lot.id)], flags: MessageFlags.Ephemeral });
+            } catch (e) {
+              if (e instanceof LotLimitError) await i.reply({ content: `Your free paddock is saved. ${lotSlotCapLine(ctx, i.user.id)}`, flags: MessageFlags.Ephemeral });
+              else if (e instanceof BuildQuoteError) await i.reply({ content: 'This free paddock has already been claimed.', flags: MessageFlags.Ephemeral });
+              else throw e;
+            }
+            return;
+          }
           case 'rename': {
             // Defanged before it is stored, the same way setMotto/renameDino are: parkName
             // reaches landmarkPayload's public embed DESCRIPTION (`/park landmark`), where
@@ -392,7 +412,8 @@ export const parkModule: ModuleManifest = {
           await i.reply({ content: `🏗️ Built **${lot.name}** (lot #${lot.id}).`, components: rows });
         } catch (e) {
           if (e instanceof DuplicateFacilityError) await i.reply({ content: `You already have a ${e.message} — upgrade it instead.`, flags: MessageFlags.Ephemeral });
-          else if (e instanceof LotLimitError) await i.reply({ content: lotSlotCapLine(ctx, i.user.id), flags: MessageFlags.Ephemeral });
+          else if (e instanceof LotLimitError) await i.reply(replacementMenu(ctx, i.user.id, kind)
+            ?? { content: lotSlotCapLine(ctx, i.user.id), flags: MessageFlags.Ephemeral });
           else if (e instanceof InsufficientFundsError) {
             const def = PADDOCKS[kind] ?? FACILITIES[kind]!;
             await i.reply({ content: `Not enough cash — the ${def.name} ${shortfallLine(e)}.`, flags: MessageFlags.Ephemeral });
@@ -494,7 +515,7 @@ export const parkModule: ModuleManifest = {
             await i.reply({ content: cleared ? '🦕 Nickname cleared.' : `🦕 Renamed to **${defangLinks(nickname!.trim())}**.` });
           } else {
             unassignDino(ctx, i.user.id, i.options.getInteger('dino', true));
-            await i.reply({ content: '🦕 Unassigned.' });
+            await i.reply({ content: '🦕 Unassigned. Hunger pauses until this dinosaur is housed again.' });
           }
         } catch (e) { if (e instanceof AssignError) await i.reply({ content: e.message, flags: MessageFlags.Ephemeral }); else throw e; }
       },
@@ -597,7 +618,11 @@ export const parkModule: ModuleManifest = {
         if (!submittedValuesAreOnMessage(i)) { await i.deferUpdate(); return; }
         const value = i.values[0]!;
         const user = ctx.db.select().from(schema.users)
-          .where(eq(schema.users.discordId, i.user.id)).get()!;
+          .where(eq(schema.users.discordId, i.user.id)).get();
+        if (!user) {
+          await i.reply({ content: 'This park is no longer available.', flags: MessageFlags.Ephemeral });
+          return;
+        }
         if (action === 'build') {
           // Defence in depth over Task 0a, which is what actually closed this: the tables
           // are null-prototype now and buildLot owns an Object.hasOwn check of its own.
@@ -609,21 +634,14 @@ export const parkModule: ModuleManifest = {
             return;
           }
           const def = PADDOCKS[value] ?? FACILITIES[value]!;
-          // The confirm carries the lot COUNT it was minted against, the same way
-          // park:upgyes carries the level it was minted against. Build has no level to
-          // anchor on and its price never moves, so the count is what makes the id
-          // single-use: buildLot only ever increases it and nothing outside adminReset
-          // removes a lot, so the second of two clicks racing the first repaint provably
-          // reads a different count and is rejected. Facilities were already safe
-          // (DuplicateFacilityError stops the second), but paddocks are duplicable by
-          // design and lotSlots caps at 10 with no demolish path anywhere — a doubled
-          // paddock burns a slot permanently.
+          const free = user.starterPaddock === value;
+          // Pin all terms the writer must recheck, including the park across a reset or recreation.
           const lotCount = ctx.db.select().from(schema.lots)
             .where(eq(schema.lots.userId, i.user.id)).all().length;
           await i.update(confirmPayload(
             user,
-            `Build **${def.name}** for **${def.buildCost.toLocaleString('en-US')}** cash?`,
-            `park:buildyes:${i.user.id}:${value}:${lotCount}`, `park:buildno:${i.user.id}`,
+            `Build **${def.name}** for **${(free ? 0 : def.buildCost).toLocaleString('en-US')}** cash?`,
+            `park:construct:${i.user.id}:${value}:${lotCount}:${free ? 0 : def.buildCost}:${parkControlKey(ctx, i.user.id)}`, `park:buildno:${i.user.id}`,
             `Build ${def.name}`,
           ));
           return;
@@ -681,6 +699,7 @@ export const parkModule: ModuleManifest = {
         await i.deferUpdate();
       },
     },
+    replacementSelect,
   ],
   components: [
     {
@@ -878,11 +897,12 @@ export const parkModule: ModuleManifest = {
               await i.reply({ content: 'Not your park.', flags: MessageFlags.Ephemeral });
               return;
             }
+            await i.deferUpdate();
             settleEscapes(ctx, i.user.id);
             const { fed, skipped } = feedAll(ctx, i.user.id);
             const report = feedSkipReport(ctx, i.user.id, skipped);
             const head = fed.length === 0
-              ? (skipped.length > 0 ? '🍖 Nothing could be fed.' : '🍖 Nothing to feed — every dino is already full.')
+              ? (skipped.length > 0 ? '🍖 Nothing could be fed.' : '🍖 Nothing to feed — no housed dinosaur needs a meal.')
               : `🍖 Fed **${fed.length}** ${fed.length === 1 ? 'dino' : 'dinos'}.`;
             // Re-renders the Animals tab beneath the result line rather than collapsing to
             // a bare confirmation: alert:feedall collapses because an alert DM has nothing
@@ -971,7 +991,7 @@ export const parkModule: ModuleManifest = {
           }
           case 'builddino': {
             // park:builddino:<uid>:<lotId> — minted on the PUBLIC /build reply and on the
-            // ephemeral follow-up park:buildyes sends. routeInteraction dispatches on the
+            // ephemeral follow-up park:construct sends. routeInteraction dispatches on the
             // PREFIX alone, so both segments have to be here and both are re-read: the lot id
             // rides in the id rather than only in the label because a Discord message is
             // durable and its label is never re-derived.
@@ -1023,10 +1043,20 @@ export const parkModule: ModuleManifest = {
               await i.reply({ content: 'Not your park.', flags: MessageFlags.Ephemeral });
               return;
             }
+            const park = ctx.db.select({ id: schema.users.discordId }).from(schema.users)
+              .where(eq(schema.users.discordId, uid)).get();
+            if (!park) {
+              await i.reply({ content: 'This park is no longer available.', flags: MessageFlags.Ephemeral });
+              return;
+            }
             await renderTab(ctx, i, i.user.id, 'lots', false);
             return;
           }
-          case 'buildyes': {
+          case 'starteryes':
+          case 'buildyes':
+            await i.reply({ content: 'Open the Lots tab for a fresh build quote.', flags: MessageFlags.Ephemeral });
+            return;
+          case 'construct': {
             if (i.user.id !== uid) {
               await i.reply({ content: 'Not your park.', flags: MessageFlags.Ephemeral });
               return;
@@ -1041,35 +1071,15 @@ export const parkModule: ModuleManifest = {
               });
               return;
             }
-            // park:buildyes:<uid>:<kind>:<lotCount> — the count anchor, validated in the
-            // same order upgyes validates its level: integer parse first, then a FRESH
-            // read, both before any write. It is what makes this id single-use, which
-            // matters most for paddocks: they are duplicable by design, so a second click
-            // landing before the first repaint would build a second one, and lotSlots caps
-            // at 10 with no demolish path short of adminReset — the slot is gone for good.
-            const offeredCount = Number(parts[4]);
-            if (!Number.isInteger(offeredCount)) {
-              await i.reply({
-                content: 'That build button is no longer valid — open `/park view` again.',
-                flags: MessageFlags.Ephemeral,
-              });
-              return;
-            }
-            // NO `await` may sit between this read and buildLot below. better-sqlite3 is
-            // synchronous and Node is single-threaded, so a check-then-write with no
-            // suspension point between them cannot interleave with a second interaction;
-            // introducing one here reopens the very race this anchor closes.
-            const lotCount = ctx.db.select().from(schema.lots)
-              .where(eq(schema.lots.userId, i.user.id)).all().length;
-            if (lotCount !== offeredCount) {
-              await i.reply({
-                content: `Your park has ${lotCount} lot${lotCount === 1 ? '' : 's'} now, not ${offeredCount} — open \`/park view\` again to build.`,
-                flags: MessageFlags.Ephemeral,
-              });
+            const count = Number(parts[4]);
+            const price = Number(parts[5]);
+            if (parts.length !== 7 || !/^\d+$/.test(parts[4]) || !/^\d+$/.test(parts[5]) ||
+                !Number.isSafeInteger(count) || !Number.isSafeInteger(price) || !/^[\w-]{22}$/.test(parts[6])) {
+              await i.reply({ content: 'That build button is no longer valid — open \`/park view\` again to build.', flags: MessageFlags.Ephemeral });
               return;
             }
             try {
-              const lot = buildLot(ctx, i.user.id, kind);
+              const lot = buildLot(ctx, i.user.id, kind, { quote: { count, price, parkKey: parts[6] } });
               await renderTab(ctx, i, i.user.id, 'lots', false, `🏗️ Built **${lot.name}** (lot #${lot.id}).`);
               // The Lots tab's Build… dropdown is the path /park view actively pushes players
               // toward, so this confirm owes the same follow-through the /build slash reply
@@ -1092,7 +1102,9 @@ export const parkModule: ModuleManifest = {
               // and "already max level" in upgradeLot, and UnknownKindError is likewise
               // overloaded. Reusing /upgrade's mapping would tell a player "already max
               // level" when they meant "all lots full".
-              if (e instanceof DuplicateFacilityError) {
+              if (e instanceof BuildQuoteError) {
+                await i.reply({ content: e.message, flags: MessageFlags.Ephemeral });
+              } else if (e instanceof DuplicateFacilityError) {
                 await i.reply({ content: `You already have a ${e.message} — upgrade it instead.`, flags: MessageFlags.Ephemeral });
               } else if (e instanceof LotLimitError) {
                 await i.reply({ content: lotSlotCapLine(ctx, i.user.id), flags: MessageFlags.Ephemeral });
@@ -1206,6 +1218,7 @@ export const parkModule: ModuleManifest = {
           return;
         }
         // feedall
+        await i.deferUpdate();
         settleEscapes(ctx, i.user.id);
         const { fed, skipped } = feedAll(ctx, i.user.id);
         // The bare count stranded the player: feedSkipReport names each skipped dino and
@@ -1214,14 +1227,15 @@ export const parkModule: ModuleManifest = {
         const head = fed.length === 0
           ? (skipped.length > 0
               ? '🍖 Nothing could be fed.'
-              : '🍖 Nothing to feed — every dino is already full.')
+              : '🍖 Nothing to feed — no housed dinosaur needs a meal.')
           : `🍖 Fed **${fed.length}** ${fed.length === 1 ? 'dino' : 'dinos'}.`;
-        await i.update({
+        await i.editReply({
           content: report ? `${head}\n\n${report}` : head,
           embeds: [], components: [], attachments: [],
         });
       },
     },
+    replacementButton,
   ],
 };
 
@@ -1245,7 +1259,7 @@ function lotsTab(user: User, lots: Lot[], visit: boolean) {
   // the capacity progression. Filtering here keeps the menu honest, but it is NOT the
   // guard: buildLot re-checks both, and a stale menu is rejected there.
   const buildable = full ? [] : [
-    ...Object.entries(PADDOCKS).map(([kind, d]) => ({ kind, name: d.name, cost: d.buildCost })),
+    ...Object.entries(PADDOCKS).map(([kind, d]) => ({ kind, name: d.name, cost: user.starterPaddock === kind ? 0 : d.buildCost })),
     ...Object.entries(FACILITIES)
       .filter(([kind]) => !owned.has(kind))
       .map(([kind, d]) => ({ kind, name: d.name, cost: d.buildCost })),
@@ -1339,7 +1353,9 @@ async function renderTab(
       foodLine, featured: featuredFor(ctx, user), visit,
     });
     if (tourRow) built.components.push(tourRow);
-    await i.update({ content: content ?? '', ...built, attachments: [] });
+    const payload = { content: content ?? '', ...built, attachments: [] };
+    if (i.deferred) await i.editReply(payload);
+    else await i.update(payload);
     return;
   }
   if (tab === 'lots') {

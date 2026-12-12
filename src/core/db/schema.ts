@@ -1,11 +1,25 @@
 import { sqliteTable, text, integer, real, primaryKey, check, uniqueIndex, index } from 'drizzle-orm/sqlite-core';
 import { sql } from 'drizzle-orm';
+import type { HabitatClock, HungerInterval } from '../clock.js';
 import { DUEL_START_RATING } from '../../data/battle/constants.js';
+
+// One aggregate clock. It stores no user, guild, interaction ID or order details.
+export const foodOrderClock = sqliteTable('food_order_clock', {
+  id: integer('id').primaryKey(),
+  latestAt: integer('latest_at_ms').notNull().default(0),
+  lastLifecycleAt: integer('last_lifecycle_at_ms'),
+});
 
 export const users = sqliteTable('users', {
   discordId: text('discord_id').primaryKey(),
   // Old parks use the empty key until deleted. Each newly opened park gets a new identity for Discord controls.
   parkInstance: text('park_instance'),
+  foodOrdersAfter: integer('food_orders_after_ms'),
+  hubOpenedAt: integer('hub_opened_at_ms'),
+  lastShopCreditDay: integer('last_shop_credit_day'),
+  lastCollectionCreditDay: integer('last_collection_credit_day'),
+  // NULL covers both pre-pilot parks and grants already delivered. Only a new park opts in.
+  starterPaddock: text('starter_paddock', { enum: ['awaiting_hatch', 'herbivore_paddock', 'carnivore_paddock'] }),
   displayName: text('display_name').notNull().default(''),
   parkName: text('park_name').notNull().default("New Park"),
   parkRating: integer('park_rating').notNull().default(0),
@@ -122,6 +136,9 @@ export const dinos = sqliteTable('dinos', {
   nickname: text('nickname'),
   hunger: integer('hunger').notNull().default(100),
   lastFedAt: integer('last_fed_at_ms').notNull(),
+  storedHungerAgeMs: integer('stored_hunger_age_ms').notNull().default(0),
+  hungerHistory: text('hunger_history', { mode: 'json' }).$type<HungerInterval[]>().notNull().default([]),
+  habitatClock: text('habitat_clock', { mode: 'json' }).$type<HabitatClock>(),
   escapedAt: integer('escaped_at_ms'),
   viaTrade: integer('via_trade', { mode: 'boolean' }).notNull().default(false),
   battleXp: integer('battle_xp').notNull().default(0),
@@ -131,7 +148,7 @@ export const dinos = sqliteTable('dinos', {
   // match either way, and the second column additionally serves the paddock-occupancy check in
   // park/dinos.ts for the same write cost — lot_id only moves on assign/unassign, so the
   // frequent writes (feed, battle XP, splice) never relocate a row within this index.
-}, (t) => [index('dinos_user_lot').on(t.userId, t.lotId)]);
+}, (t) => [index('dinos_user_lot').on(t.userId, t.lotId), index('dinos_lot').on(t.lotId)]);
 
 export const eggs = sqliteTable('eggs', {
   id: integer('id').primaryKey({ autoIncrement: true }),
@@ -181,11 +198,14 @@ export const breedings = sqliteTable('breedings', {
   // claimed_at_ms is nullable and SQLite indexes NULLs, so `claimed_at_ms IS NULL` uses it.
 }, (t) => [index('breedings_user_claimed').on(t.userId, t.claimedAt)]);
 
+export interface ExpeditionRewardTerms { expeditionCash: number; expeditionOddsShift: -1 | 0 | 1 }
+
 export const expeditions = sqliteTable('expeditions', {
   id: integer('id').primaryKey({ autoIncrement: true }),
   userId: text('user_id').notNull().references(() => users.discordId),
   siteId: text('site_id').notNull(),
   departedAt: integer('departed_at_ms').notNull(),
+  rewardTerms: text('reward_terms', { mode: 'json' }).$type<ExpeditionRewardTerms>(),
   returnsAt: integer('returns_at_ms').notNull(),
   loot: text('loot', { mode: 'json' })
     .$type<{ eggRarity: string; cash: number; food: { foodId: string; qty: number } } | null>(),
@@ -244,8 +264,8 @@ export const txLog = sqliteTable('tx_log', {
   // A spent confirmation survives egg hatching, refunds and park resets with its original charge.
   purchaseMessageId: text('purchase_message_id'),
   purchasedEggId: integer('purchased_egg_id'),
-  // Operator's free-text reason for a reversal. Kept out of `reason`, which is structured
-  // (build:<kind>, landmark:<tier>) and is what the side-effect table keys on.
+  // Machine-written food totals are separate from optional operator notes, which may be redacted.
+  feedBatch: text('feed_batch'),
   note: text('note'),
   // PARTIAL: only reversal rows carry a reverses_id, so an ordinary charge — on what will
   // become the largest table in the schema — pays essentially nothing, while the
