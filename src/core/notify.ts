@@ -3,14 +3,16 @@ import { EmbedBuilder, ActionRowBuilder, ButtonBuilder, ButtonStyle } from 'disc
 import type { Client, AttachmentBuilder } from 'discord.js';
 import { schema } from './db/index.js';
 import type { Ctx } from './context.js';
-import { logger } from './logger.js';
+import { deliveryErrorFields, logger } from './logger.js';
 import { EXPEDITION_SITES } from '../data/sites.js';
 import { assetImage, attach } from './images.js';
 
 // What a passive notification can carry. A bare string stays legal, so
-// Ctx.notify's `message: string` and every one of its call sites are unaffected.
+// existing text-only callers use the same delivery path as richer messages.
 export type NotifyPayload = string | {
   content?: string;
+  nonce?: string;
+  enforceNonce?: boolean;
   embeds?: EmbedBuilder[];
   files?: AttachmentBuilder[];
   components?: ActionRowBuilder<ButtonBuilder>[];
@@ -46,13 +48,13 @@ export async function deliverNotification(sender: Sender, ctx: Ctx, userId: stri
       const gs = ctx.db.select().from(schema.guildSettings).where(eq(schema.guildSettings.guildId, originGuildId)).get();
       if (gs?.notifyChannelId) {
         try { await sender.channelSend(gs.notifyChannelId, withMention(userId, payload)); return; }
-        catch (e) { logger.warn({ err: e, guild: originGuildId }, 'notify channel send failed'); }
+        catch (e) { logger.warn(deliveryErrorFields(e), 'notify channel send failed'); }
       }
     }
     try { await sender.dmSend(userId, payload); return; }
-    catch (e) { logger.warn({ err: e, userId }, 'notify DM failed'); }
+    catch (e) { logger.warn(deliveryErrorFields(e), 'notify DM failed'); }
     // silent
-  } catch (e) { logger.warn({ err: e, userId }, 'notify delivery failed'); }
+  } catch (e) { logger.warn(deliveryErrorFields(e), 'notify delivery failed'); }
 }
 
 export function clientSender(client: Client): Sender {
@@ -80,7 +82,7 @@ export function eggHatchHandler(sender: Sender, ctx: Ctx) {
         new ButtonBuilder().setCustomId(`hatch:crack:${egg.id}`)
           .setLabel('🥚 Hatch').setStyle(ButtonStyle.Primary))];
       await deliverNotification(sender, ctx, t.userId, t.originGuildId, payload);
-    } catch (e) { logger.warn({ err: e }, 'notify handler failed'); }
+    } catch (e) { logger.warn({ ...deliveryErrorFields(e), handler: 'hatch', stage: 'prepare' }, 'notify handler failed'); }
   };
 }
 export function breedingReadyHandler(sender: Sender, ctx: Ctx) {
@@ -99,7 +101,7 @@ export function breedingReadyHandler(sender: Sender, ctx: Ctx) {
         new ButtonBuilder().setCustomId(`breed:claim:${b.id}`)
           .setLabel('🧬 Claim').setStyle(ButtonStyle.Primary))];
       await deliverNotification(sender, ctx, t.userId, t.originGuildId, payload);
-    } catch (e) { logger.warn({ err: e }, 'notify handler failed'); }
+    } catch (e) { logger.warn({ ...deliveryErrorFields(e), handler: 'breeding', stage: 'prepare' }, 'notify handler failed'); }
   };
 }
 export function expeditionReturnHandler(sender: Sender, ctx: Ctx) {
@@ -119,6 +121,6 @@ export function expeditionReturnHandler(sender: Sender, ctx: Ctx) {
         new ButtonBuilder().setCustomId(`exp:claim:${t.userId}:${exp.id}`)
           .setLabel('🧭 Claim').setStyle(ButtonStyle.Primary))];
       await deliverNotification(sender, ctx, t.userId, t.originGuildId, payload);
-    } catch (e) { logger.warn({ err: e }, 'notify handler failed'); }
+    } catch (e) { logger.warn({ ...deliveryErrorFields(e), handler: 'expedition', stage: 'prepare' }, 'notify handler failed'); }
   };
 }
