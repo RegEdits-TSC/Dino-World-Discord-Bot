@@ -20,6 +20,7 @@ const source = () => join(root, 'source.db');
 beforeEach(() => {
   root = mkdtempSync(join(tmpdir(), 'dw-recovery-'));
   db = createDb(source());
+  db.$client.function('unixepoch', (_precision: string) => -0.001); // cutover before this fixture opens at epoch zero
   migrateDb(db);
 });
 afterEach(() => {
