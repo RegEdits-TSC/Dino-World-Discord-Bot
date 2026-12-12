@@ -23,7 +23,7 @@ export function dailyEggOffers(highWater: number, now: number): Rarity[] {
   const rng = mulberry32(day);
   const canLegendary = ceiling === 'legendary';
   const base: Rarity[] = pool.filter((r) => r !== 'legendary');
-  // Fisher-Yates (shuffle, src/core/rolls.ts) â€” not `sort(() => rng() - 0.5)`,
+  // Fisher-Yates (shuffle, src/core/rolls.ts) — not `sort(() => rng() - 0.5)`,
   // a comparator shuffle that's measurably biased AND whose draw COUNT varies
   // with base.length, which is exactly what made the old legendary roll below
   // consume a different number of prior draws per rarity ceiling.
@@ -33,16 +33,16 @@ export function dailyEggOffers(highWater: number, now: number): Rarity[] {
 }
 
 // Distinct from WORLD_SALT (0x2c0, src/core/world.ts) and from
-// dailyEggOffers' own UNSALTED mulberry32(day) above â€” a fresh, independently
+// dailyEggOffers' own UNSALTED mulberry32(day) above — a fresh, independently
 // salted generator, so for any given day the deal's draws don't retrace
 // either existing per-day stream. (mulberry32(day ^ DEAL_SALT) is still
 // bit-identical to dailyEggOffers' mulberry32(day) stream for whichever OTHER
-// day equals `day ^ DEAL_SALT` â€” harmless, since that's a different day's
+// day equals `day ^ DEAL_SALT` — harmless, since that's a different day's
 // offers shuffle, not this day's, but worth being precise about.)
 const DEAL_SALT = 0xface;
 
 /**
- * Today's discounted egg rarity and food item, drawn from `offers` â€” never
+ * Today's discounted egg rarity and food item, drawn from `offers` — never
  * the whole ladder. /shop egg rejects any rarity outside `offers` before it
  * ever reaches buyEgg (src/modules/shop/index.ts), so a deal outside `offers`
  * would be unbuyable.
@@ -51,7 +51,7 @@ const DEAL_SALT = 0xface;
  * one consumes a variable number of draws depending on the caller's rarity
  * ceiling (Fisher-Yates draws base.length - 1, plus one more when the
  * legendary roll executes), so a deal riding that same stream would differ
- * per player â€” the opposite of a global, everyone-sees-the-same-shop deal.
+ * per player — the opposite of a global, everyone-sees-the-same-shop deal.
  */
 export function dailyDeal(offers: Rarity[], now: number): { rarity: Rarity; food: FoodId } {
   const day = Math.floor(now / 86_400_000);
@@ -66,11 +66,11 @@ export function dailyDeal(offers: Rarity[], now: number): { rarity: Rarity; food
  * The one global daily deal. Computed from the uncommon-ceiling offers
  * (highWater 0) rather than any specific player's own rotation, because that
  * ceiling band is the one place dailyEggOffers' pool (2 entries: common,
- * uncommon) is never truncated by the slice(0, 3) below the epic ceiling â€”
+ * uncommon) is never truncated by the slice(0, 3) below the epic ceiling —
  * order is shuffled but the SET is always both rarities. Same for the rare
  * ceiling's exactly-3-entry pool. So the deal is always visible and buyable
- * by every player at the uncommon or rare ceiling â€” precisely the population
- * Defect 8.2 exists to help, since below a 4.0â˜… (epic-ceiling) best-ever
+ * by every player at the uncommon or rare ceiling — precisely the population
+ * Defect 8.2 exists to help, since below a 4.0★ (epic-ceiling) best-ever
  * rating the offer SET cannot vary at all and the deal is the only day-to-day
  * variety those players get. eggPriceAt/foodPriceAt below and /shop view's
  * banner (src/modules/shop/index.ts) all call this one function, so the
@@ -81,19 +81,19 @@ export function todaysDeal(now: number): { rarity: Rarity; food: FoodId } {
 }
 
 /**
- * Round-with-floor at 1 cash â€” the shape every shop charge shares with
+ * Round-with-floor at 1 cash — the shape every shop charge shares with
  * feedCostFor (src/modules/care/service.ts:28-32) and expeditionFeeFor
  * (src/modules/expeditions/service.ts:36-38). Round, not ceil: ceil is
  * float-unsafe on an integer x fractional-multiplier product (e.g. an
  * 8_000 * 1.1 style product can land on a .0000000000003 tail) and there is
  * no Math.ceil left on any money value in this repo. Exported as its own
- * (base, mult) pure function â€” same shape as expeditionFeeFor/
- * expeditionCashFor â€” for two reasons: a fractional multiplier can be unit
+ * (base, mult) pure function — same shape as expeditionFeeFor/
+ * expeditionCashFor — for two reasons: a fractional multiplier can be unit
  * tested directly (no shipped world event produces a fractional eggPrice
- * product against any SHOP_EGG_PRICES rarity â€” bumper_harvest's 1.25 and
+ * product against any SHOP_EGG_PRICES rarity — bumper_harvest's 1.25 and
  * market_panic's 0.7 both land on exact integers for every price in the
- * table), and it lets a second multiplier â€” the daily-deal discount
- * (DEAL_EGG_DISCOUNT/DEAL_FOOD_DISCOUNT, src/data/shop.ts) â€” compose cleanly
+ * table), and it lets a second multiplier — the daily-deal discount
+ * (DEAL_EGG_DISCOUNT/DEAL_FOOD_DISCOUNT, src/data/shop.ts) — compose cleanly
  * by folding into `mult` before this call in eggPriceAt/foodPriceAt below,
  * with no parallel code path.
  */
@@ -103,7 +103,7 @@ export function roundCharge(base: number, mult: number): number {
 
 // Egg price after the day's world event AND the day's deal. Exported so the
 // /shop view lines, the rarity autocomplete label, and buyEgg's own charge
-// all read one number â€” the deal discount folds straight into the `mult`
+// all read one number — the deal discount folds straight into the `mult`
 // argument here, so there is no separate "quote" vs "charge" computation to
 // let drift apart.
 export function eggPriceAt(rarity: Rarity, now: number): number {
@@ -112,8 +112,8 @@ export function eggPriceAt(rarity: Rarity, now: number): number {
 }
 
 // Per-unit food price after the day's world event AND the day's deal.
-// buyFood multiplies this ALREADY-ROUNDED per-unit price by units â€” never
-// rounds the raw units*unitCost*mult product â€” because the quote everywhere
+// buyFood multiplies this ALREADY-ROUNDED per-unit price by units — never
+// rounds the raw units*unitCost*mult product — because the quote everywhere
 // (/shop view, the food autocomplete label) is the per-unit price; charging
 // anything else would desync the display from the charge for units > 1.
 export function foodPriceAt(food: FoodDef, now: number): number {
@@ -122,7 +122,7 @@ export function foodPriceAt(food: FoodDef, now: number): number {
 }
 
 export function notInRotation(rarity: string): string {
-  return `A ${rarity} egg isn't in today's rotation â€” see /shop view.`;
+  return `A ${rarity} egg isn't in today's rotation — see /shop view.`;
 }
 
 export function buyEgg(ctx: Ctx, userId: string, rarity: Rarity, confirmation?: EggConfirmation): Egg {
@@ -133,7 +133,7 @@ export function buyEgg(ctx: Ctx, userId: string, rarity: Rarity, confirmation?: 
       const user = ctx.db.select().from(schema.users).where(eq(schema.users.discordId, userId)).get()!;
       if (!dailyEggOffers(user.ratingHighWater, now).includes(rarity)) throw new ShopError(notInRotation(rarity));
       if (price !== confirmation.price) {
-        throw new ShopError(`A ${rarity} egg costs ${price.toLocaleString('en-US')} cash now, not ${confirmation.price.toLocaleString('en-US')} â€” open the Buy another card for the current price.`);
+        throw new ShopError(`A ${rarity} egg costs ${price.toLocaleString('en-US')} cash now, not ${confirmation.price.toLocaleString('en-US')} — open the Buy another card for the current price.`);
       }
     }
     const chargeId = ctx.economy.apply(userId, { cash: -price }, `shop-egg:${rarity}`, now);
@@ -179,16 +179,10 @@ export function buyFood(ctx: Ctx, userId: string, foodId: string, units: number,
     const food = FOODS[foodId as FoodId];
     const now = ctx.now();
     const total = units * foodPriceAt(food, now);
-<<<<<<< HEAD
     if (!Number.isSafeInteger(total)) throw new ShopError('That food order is too large.');
     const receiptId = ctx.economy.apply(userId, { cash: -total, foods: { [food.id]: units } }, `shop-food:${food.id}:${units}`, now);
     if (key !== null) ctx.db.update(log).set({ purchaseMessageId: key }).where(eq(log.id, receiptId)).run();
-    recordShopPurchase(ctx, userId, now);
-    return { food, total, receiptId, replay: false as const };
-=======
-    ctx.economy.apply(userId, { cash: -total, foods: { [food.id]: units } }, `shop-food:${food.id}:${units}`, now);
     recordDailyAction(ctx, userId, 'shop_purchases', now);
-    return { food, total };
->>>>>>> 06a2c616418c73f362931e7b3057ec1b3c681d73
+    return { food, total, receiptId, replay: false as const };
   }, { behavior: 'immediate' });
 }

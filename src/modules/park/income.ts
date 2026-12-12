@@ -2,8 +2,8 @@ import { eq } from 'drizzle-orm';
 import type { Ctx } from '../../core/context.js';
 import * as schema from '../../core/db/schema.js';
 import { incomeBetween } from '../../core/clock.js';
-import { recordDailyAction } from '../daily/action-credit.js';
 import { track } from '../../core/stats.js';
+import { recordDailyAction } from '../daily/action-credit.js';
 import { capHours, facilityBonusPct, toClockDinos, type User, type Lot } from './clock-state.js';
 
 export interface IncomePark {
@@ -88,7 +88,8 @@ export function collectIncome(ctx: Ctx, userId: string): { amount: number } {
         lastCollectAt: now, incomeWindowStart: start > now ? start : null, incomeSettledAt: start,
         pendingParkCash: Math.max(0, pending - amount),
       }).where(eq(schema.users.discordId, userId)).run();
-      track({ ...ctx, now: () => now }, userId, 'income_collected', amount);
+      const award = { ...ctx, now: () => now };
+      track(award, userId, 'income_collected', amount);
       recordDailyAction(ctx, userId, 'income_collections', now);
     }
     return { amount };
