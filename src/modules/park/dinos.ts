@@ -9,6 +9,7 @@ import { comfortAt, escapeAt, enrichmentAt, hungerAgeMs } from '../../core/clock
 import { defangLinks } from '../../core/text.js';
 import { toClockDinos, type Lot } from './service.js';
 import { settleEscapes } from './escapes.js';
+import { habitatChange } from './clock-state.js';
 import { withIncomeChange } from './income.js';
 import { recomputeRating } from './rating.js';
 
@@ -89,7 +90,8 @@ export function assignDino(ctx: Ctx, userId: string, dinoId: number, lotId: numb
     if (!opts.allowMismatch && paddock.diet !== species.diet)
       throw new DietMismatchError(species.name, species.diet, paddock.name);
     const clock = dino.lotId === null ? { lastFedAt: now - dino.storedHungerAgeMs, storedHungerAgeMs: 0 } : {};
-    ctx.db.update(schema.dinos).set({ lotId, ...clock }).where(eq(schema.dinos.id, dinoId)).run();
+    const habitatClock = dino.lotId === lotId ? dino.habitatClock : habitatChange(ctx, dino, now);
+    ctx.db.update(schema.dinos).set({ lotId, ...clock, habitatClock }).where(eq(schema.dinos.id, dinoId)).run();
     recomputeRating(ctx, userId);
   });
 }
@@ -128,17 +130,22 @@ export function unassignDino(ctx: Ctx, userId: string, dinoId: number): void {
     const dino = ctx.db.select().from(schema.dinos)
       .where(and(eq(schema.dinos.id, dinoId), eq(schema.dinos.userId, userId))).get();
     if (!dino) throw new AssignError('You do not own that dino.');
-    ctx.db.update(schema.dinos).set({ lotId: null, storedHungerAgeMs: hungerAgeMs(dino, now) }).where(eq(schema.dinos.id, dinoId)).run();
+    ctx.db.update(schema.dinos).set({ lotId: null, storedHungerAgeMs: hungerAgeMs(dino, now), habitatClock: habitatChange(ctx, dino, now) }).where(eq(schema.dinos.id, dinoId)).run();
     recomputeRating(ctx, userId);
   });
 }
 
 export function decorateLot(ctx: Ctx, userId: string, lotId: number, decorKind: string): void {
-  withIncomeChange(ctx, [userId], () => {
+  withIncomeChange(ctx, [userId], now => {
     const lot = ownedPaddock(ctx, userId, lotId);
     const def = DECOR[decorKind];
     if (!def) throw new AssignError('Unknown decoration.');
     ctx.economy.apply(userId, { cash: -def.cost }, `decorate:${decorKind}`, ctx.now());
+    settleEscapes(ctx, userId, now);
+    const residents = ctx.db.select().from(schema.dinos).where(and(eq(schema.dinos.userId, userId), eq(schema.dinos.lotId, lotId))).all();
+    for (const d of residents) {
+      ctx.db.update(schema.dinos).set({ habitatClock: habitatChange(ctx, d, now, lot) }).where(eq(schema.dinos.id, d.id)).run();
+    }
     ctx.db.update(schema.lots).set({ decor: [...lot.decor, decorKind] })
       .where(eq(schema.lots.id, lotId)).run();
     recomputeRating(ctx, userId);

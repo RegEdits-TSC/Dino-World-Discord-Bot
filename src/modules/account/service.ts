@@ -3,6 +3,7 @@ import { and, eq, gt, lte, sql } from 'drizzle-orm';
 import type { Ctx } from '../../core/context.js';
 import { schema } from '../../core/db/index.js';
 import { TRADE_EXPIRY_MS } from '../../data/trade.js';
+import { forgetRescueList } from '../care/rescue-list.js';
 import { forgetBattleSquads } from '../battles/index.js';
 
 const requests = schema.accountDeletionRequests;
@@ -65,6 +66,9 @@ export function resolveDeletion(ctx: Ctx, userId: string, token: string, confirm
     tx.delete(schema.users).where(eq(schema.users.discordId, userId)).run();
     return 'deleted';
   }, { behavior: 'immediate' });
-  if (result === 'deleted') forgetBattleSquads(userId);
+  if (result === 'deleted') {
+    forgetBattleSquads(userId);
+    forgetRescueList(userId);
+  }
   return result;
 }

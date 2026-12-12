@@ -327,6 +327,8 @@ hatch the same species twice in a row.
 A newly hatched dino arrives unassigned to any paddock, and it earns nothing
 until you place it in one. Hunger pauses while a dinosaur is unassigned, including after a trade.
 Housing it resumes hunger at the same level. Moving it also preserves time already spent at low hunger.
+A hunger-rate trait gained in storage starts affecting hunger when the dinosaur is housed.
+Time already spent approaching escape still counts. A meal starts a fresh care clock.
 You can still spend food to feed a hungry dinosaur in storage.
 
 ## 6. The roster
@@ -486,8 +488,12 @@ average behind your rating. It can, however, still be sold.
 
 ### Rescue
 
-`/rescue` recaptures an escaped dino for a cash fee equal to four hours of
-that dino's normal income rate:
+Open `/rescue` for a private list of escaped dinosaurs. Select animals on one or more pages,
+review the total, then press **Confirm rescue**. If any selected rescue has changed or the
+park can no longer afford the total, the whole selection stays uncharged. A list expires
+after ten minutes. You can still use `/rescue dino` to recapture one dinosaur immediately.
+
+Each rescue costs four hours of that dinosaur's normal income:
 
 | Rarity | Rescue fee |
 | --- | --- |

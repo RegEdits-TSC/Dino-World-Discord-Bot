@@ -3,6 +3,7 @@ import { and, eq } from 'drizzle-orm';
 import type { ModuleManifest } from '../../core/modules.js';
 import { schema } from '../../core/db/index.js';
 import type { Ctx } from '../../core/context.js';
+import { handleRescueList, openRescueList } from './rescue-list.js';
 import { getOrCreateUser } from '../park/service.js';
 import { settleEscapes } from '../park/escapes.js';
 import { feedDino, feedAll, feedSkipReport, rescueDino, feedCostFor, CareError } from './service.js';
@@ -155,13 +156,14 @@ export const careModule: ModuleManifest = {
                         - currentHunger(b.d, now))
           .map(({ d, species }) => ({ value: d.id, label: dinoLabel(d, species, now), valid: d.escapedAt === null })));
       } },
-    { data: new SlashCommandBuilder().setName('rescue').setDescription('Recapture an escaped dino')
-        .addIntegerOption((o) => o.setName('dino').setDescription('Dino — type to search').setRequired(true).setAutocomplete(true)),
+    { data: new SlashCommandBuilder().setName('rescue').setDescription('Open your private rescue list or recapture one dinosaur')
+        .addIntegerOption((o) => o.setName('dino').setDescription('Recapture this dinosaur immediately').setAutocomplete(true)),
       async execute(ctx, i) {
         getOrCreateUser(ctx, i.user.id, i.user.displayName);
         settleEscapes(ctx, i.user.id);
         try {
-          const dinoId = i.options.getInteger('dino', true);
+          const dinoId = i.options.getInteger('dino');
+          if (dinoId === null) { await openRescueList(ctx, i); return; }
           const { species, fee } = rescueDino(ctx, i.user.id, dinoId);
           await i.reply(rescuePayload(species.name, fee, i.user.id, dinoId));
         } catch (e) {
@@ -181,6 +183,7 @@ export const careModule: ModuleManifest = {
           .map(({ d, species }) => ({ value: d.id, label: dinoLabel(d, species, now), valid: d.escapedAt !== null })));
       } },
   ],
+  selects: [{ prefix: 'rescuelist', execute: handleRescueList }],
   components: [
     {
       // The care module's first component prefix. It must be the FIRST customId segment and
@@ -254,5 +257,6 @@ export const careModule: ModuleManifest = {
         }
       },
     },
+    { prefix: 'rescuelist', execute: handleRescueList },
   ],
 };

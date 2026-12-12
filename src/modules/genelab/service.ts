@@ -4,7 +4,7 @@ import type { Ctx } from '../../core/context.js';
 import type { Rarity } from '../../data/types.js';
 import { getSpecies } from '../../data/species/index.js';
 import { locksFor, lockLabel } from '../../core/locks.js';
-import { hungerAt, drainMsFor } from '../../core/clock.js';
+import { currentHunger, hungerAgeMs, drainMsFor } from '../../core/clock.js';
 import { eventMods } from '../../core/world.js';
 import { breedingSlots } from '../park/service.js';
 import { withIncomeChange } from '../park/income.js';
@@ -109,7 +109,7 @@ export function startBreeding(
     if (until > now) throw new BreedError(`Dino #${d.id} is still cooling down from its last breeding.`);
     // Hunger is derived, never read off the column: a dino that has not been fed for
     // a day and a half still stores 100 while actually sitting near zero.
-    if (hungerAt(d.hunger, d.lastFedAt, now, drainMsFor(d.traits)) < BREED_MIN_HUNGER)
+    if (currentHunger(d, now) < BREED_MIN_HUNGER)
       throw new BreedError(`Dino #${d.id} is too hungry to breed — feed it first.`);
   }
 
@@ -254,11 +254,16 @@ export function spliceDino(ctx: Ctx, userId: string, dinoId: number, slot: numbe
     // Throws InsufficientFundsError if the player cannot pay; the outer transaction
     // means a failed update can never leave them charged.
     ctx.economy.apply(userId, { shards: -SPLICE_SHARD_COST }, `splice:${dinoId}`, ctx.now());
-    // Preserve drain already incurred in storage when a splice changes its rate.
-    const storedClock = d.lotId === null && drainMsFor(before) !== drainMsFor(after)
-      ? { storedHungerAgeMs: d.storedHungerAgeMs * drainMsFor(after) / drainMsFor(before) }
-      : {};
-    ctx.db.update(schema.dinos).set({ traits: after, ...storedClock }).where(eq(schema.dinos.id, dinoId)).run();
+    const age = hungerAgeMs(d, ctx.now());
+    const previousRate = drainMsFor(before);
+    const history = [...d.hungerHistory];
+    const last = history.at(-1);
+    if (d.lotId === null && previousRate !== drainMsFor(after) && age > (last?.endAgeMs ?? 0)) {
+      // Freeze the interval already lived. Repeated splices without housed time add nothing.
+      if (last?.drainMs === previousRate) history[history.length - 1] = { endAgeMs: age, drainMs: previousRate };
+      else history.push({ endAgeMs: age, drainMs: previousRate });
+    }
+    ctx.db.update(schema.dinos).set({ traits: after, hungerHistory: history }).where(eq(schema.dinos.id, dinoId)).run();
     track(ctx, userId, 'splices_done', 1);
     return { before, after };
   });

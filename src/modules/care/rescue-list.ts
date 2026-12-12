@@ -1,0 +1,117 @@
+import { randomUUID } from 'node:crypto';
+import { ActionRowBuilder, ButtonBuilder, ButtonStyle, MessageFlags, StringSelectMenuBuilder,
+  type ButtonInteraction, type ChatInputCommandInteraction, type StringSelectMenuInteraction } from 'discord.js';
+import type { Ctx } from '../../core/context.js';
+import { InsufficientFundsError, shortfallLine } from '../../core/economy.js';
+import { parkControlKey } from '../park/control-key.js';
+import { CareError, escapedRoster, rescueSelected, type RescueItem } from './service.js';
+
+const PAGE_SIZE = 20;
+const LIFETIME = 10 * 60_000;
+interface RescueList {
+  token: string; park: string; page: number; revision: number; items: RescueItem[]; selected: Set<number>;
+  expiresAt: number; timer: ReturnType<typeof setTimeout>;
+}
+const lists = new Map<string, RescueList>();
+const money = (n: number) => '$' + n.toLocaleString('en-US');
+
+export function forgetRescueList(userId: string): void {
+  const old = lists.get(userId);
+  if (old) clearTimeout(old.timer);
+  lists.delete(userId);
+}
+
+function pageItems(list: RescueList) {
+  return list.items.slice(list.page * PAGE_SIZE, (list.page + 1) * PAGE_SIZE);
+}
+
+function render(list: RescueList) {
+  const page = pageItems(list);
+  const pages = Math.ceil(list.items.length / PAGE_SIZE);
+  const id = (action: string) => `rescuelist:${list.token}:${list.revision}:${action}`;
+  const menu = new StringSelectMenuBuilder().setCustomId(id('pick')).setPlaceholder('Choose dinosaurs on this page')
+    .setMinValues(0).setMaxValues(page.length).addOptions(page.map(d => ({
+      value: String(d.id), label: `#${d.id} ${d.name} · ${money(d.fee)}`.slice(0, 100), default: list.selected.has(d.id),
+    })));
+  const total = list.items.reduce((sum, d) => sum + (list.selected.has(d.id) ? d.fee : 0), 0);
+  const button = (action: string, label: string, disabled = false, style = ButtonStyle.Secondary) =>
+    new ButtonBuilder().setCustomId(id(action)).setLabel(label).setDisabled(disabled).setStyle(style);
+  const controls = new ActionRowBuilder<ButtonBuilder>();
+  if (pages > 1) controls.addComponents(button('prev', 'Previous', list.page === 0), button('next', 'Next', list.page + 1 === pages));
+  controls.addComponents(button('confirm', 'Confirm rescue', !list.selected.size, ButtonStyle.Primary), button('cancel', 'Cancel'));
+  return { content: `**Rescue dinosaurs** · Page ${list.page + 1} of ${pages}\nSelected across all pages: **${list.selected.size}** · Total: **${money(total)}**`,
+    components: [new ActionRowBuilder<StringSelectMenuBuilder>().addComponents(menu), controls] };
+}
+
+export async function openRescueList(ctx: Ctx, i: ChatInputCommandInteraction) {
+  const owner = i.user.id;
+  forgetRescueList(owner);
+  const park = parkControlKey(ctx, owner);
+  const items = escapedRoster(ctx, owner);
+  if (!park || !items.length) {
+    await i.reply({ content: 'All your dinosaurs are accounted for.', flags: MessageFlags.Ephemeral });
+    return;
+  }
+  const token = randomUUID();
+  const timer = setTimeout(() => { if (lists.get(owner)?.token === token) forgetRescueList(owner); }, LIFETIME);
+  timer.unref();
+  const list = { token, park, items, selected: new Set<number>(), page: 0, revision: 0, expiresAt: Date.now() + LIFETIME, timer };
+  lists.set(owner, list);
+  await i.reply({ ...render(list), flags: MessageFlags.Ephemeral });
+}
+
+export async function handleRescueList(ctx: Ctx, i: ButtonInteraction | StringSelectMenuInteraction) {
+  const owner = i.user.id;
+  const [, token, revision, action] = i.customId.split(':');
+  const list = lists.get(owner);
+  if (!list || token !== list.token || Date.now() >= list.expiresAt || parkControlKey(ctx, owner) !== list.park) {
+    await i.reply({ content: 'This rescue list expired. Open /rescue again.', flags: MessageFlags.Ephemeral });
+    return;
+  }
+  if (String(list.revision) !== revision) {
+    await i.reply({ content: 'The selection changed. Use the latest rescue list.', flags: MessageFlags.Ephemeral });
+    return;
+  }
+  if (action === 'pick' && i.isStringSelectMenu()) {
+    const page = pageItems(list);
+    const values = new Set(i.values);
+    if ([...values].some(v => !page.some(d => String(d.id) === v))) {
+      await i.reply({ content: 'Choose dinosaurs from this page.', flags: MessageFlags.Ephemeral });
+      return;
+    }
+    for (const d of page) {
+      if (values.has(String(d.id))) list.selected.add(d.id);
+      else list.selected.delete(d.id);
+    }
+  } else if (action === 'next' && list.page + 1 < Math.ceil(list.items.length / PAGE_SIZE)) {
+    list.page++;
+  } else if (action === 'prev' && list.page > 0) {
+    list.page--;
+  } else if (action === 'cancel') {
+    forgetRescueList(owner);
+    await i.update({ content: 'Rescue cancelled.', components: [] });
+    return;
+  } else if (action === 'confirm' && list.selected.size && i.isButton()) {
+    const items = list.items.filter(d => list.selected.has(d.id));
+    let content: string;
+    try {
+      const total = rescueSelected(ctx, owner, list.park, items);
+      content = `Rescued **${items.length}** for **${money(total)}**. Check on them with /dino list.`;
+    } catch (error) {
+      if (error instanceof InsufficientFundsError) {
+        await i.reply({ content: `This selection ${shortfallLine(error)}. Choose fewer dinosaurs or collect income.`, flags: MessageFlags.Ephemeral });
+        return;
+      }
+      if (!(error instanceof CareError)) throw error;
+      content = `The rescue did not go through. ${error.message} Open /rescue for a fresh list.`;
+    }
+    forgetRescueList(owner);
+    await i.update({ content, components: [] });
+    return;
+  } else {
+    await i.deferUpdate();
+    return;
+  }
+  list.revision++;
+  await i.update(render(list));
+}
