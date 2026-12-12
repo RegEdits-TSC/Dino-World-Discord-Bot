@@ -1,8 +1,9 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { eq } from 'drizzle-orm';
 import { MessageFlags } from 'discord.js';
 import { fakeButton, fakeCommand, fakeSelect, makeCtx, testRegistry, type FakeInteraction } from './harness.js';
 import { routeInteraction } from '../src/core/router.js';
+import { logger } from '../src/core/logger.js';
 import { schema } from '../src/core/db/index.js';
 import { readStat } from '../src/core/stats.js';
 import { getOrCreateUser } from '../src/modules/park/service.js';
@@ -48,6 +49,40 @@ describe('private rescue list', () => {
     expect(wallet()).toBe(20);
     expect(readStat(ctx, 'u', 'dinos_rescued')).toBe(2);
     expect(escapedRoster(ctx, 'u')).toHaveLength(19);
+  });
+
+  it('clears all choices on one page while retaining choices on another', async () => {
+    const { open, pick, click, wallet } = setup(21);
+    const first = await pick(await open(), ['1']);
+    const second = await pick(await click(first, 'next'), ['21']);
+    const cleared = await click(second, 'clear');
+    expect(cleared).toMatchObject({ content: expect.stringContaining('$240') });
+    await click(cleared, 'confirm');
+    expect(wallet()).toBe(260);
+  });
+
+  it('delivers a private receipt after a failed update without charging again', async () => {
+    const { ctx, open, pick, click, wallet } = setup(1);
+    const view = await pick(await open(), ['1']);
+    const press = fakeButton({ user: 'u', customId: control(view, 'confirm') });
+    const i = press.asInteraction();
+    if (!i.isButton()) throw new Error('expected button');
+    vi.spyOn(i, 'update').mockRejectedValue(new Error('synthetic delivery failure'));
+    await routeInteraction(ctx, testRegistry, i);
+    expect(press.replies[0]).toMatchObject({ flags: MessageFlags.Ephemeral, content: expect.stringContaining('Rescued **1**') });
+    expect(await click(view, 'confirm')).toMatchObject({ content: expect.stringContaining('expired') });
+    expect(wallet()).toBe(260);
+  });
+
+  it('omits private Discord request details from delivery-error logging', async () => {
+    const { ctx } = setup(1);
+    const i = fakeCommand({ user: 'u', name: 'rescue' }).asChatInput();
+    const log = vi.spyOn(logger, 'error').mockImplementation(() => {});
+    try {
+      vi.spyOn(i, 'reply').mockRejectedValueOnce(Object.assign(new Error('fixture'), { requestBody: { json: 'private-roster-fixture' } }));
+      await routeInteraction(ctx, testRegistry, i);
+      expect(log).toHaveBeenCalledWith({ operation: 'care.rescue', stage: 'dispatch' }, expect.any(String));
+    } finally { log.mockRestore(); }
   });
 
   it('keeps an unaffordable selection editable, supports deselection and cancel', async () => {

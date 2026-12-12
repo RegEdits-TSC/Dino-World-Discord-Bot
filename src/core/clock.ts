@@ -141,20 +141,20 @@ function comfortCrossing(d: ClockDino): number | null {
   const hungerThreshold = (ESCAPE_COMFORT / fit) * 100;   // hunger% where comfort == threshold
   const crossing = ageAtHunger(d, hungerThreshold);
   const anchor = d.habitatClock;
-  if (anchor && crossing <= anchor.sinceAgeMs) return d.lastFedAt + anchor.sinceAgeMs - anchor.graceUsedMs;
-  return d.lastFedAt + crossing;
+  return d.lastFedAt + Math.max(crossing, anchor?.sinceAgeMs ?? 0);
 }
 
 export function elapsedGrace(d: ClockDino, now: number): number {
   const crossing = comfortCrossing(d);
-  return crossing === null ? 0 : Math.max(0, Math.min(GRACE_MS, now - crossing));
+  const used = d.habitatClock?.graceUsedMs ?? 0;
+  return crossing === null ? used : Math.min(GRACE_MS, used + Math.max(0, now - crossing));
 }
 
 /** Raw escape instant (crossing + grace), independent of any observation time. */
 export function escapeAt(d: ClockDino): number | null {
   if (d.escapedAt !== null) return d.escapedAt;
   const crossing = comfortCrossing(d);
-  return crossing === null ? null : crossing + GRACE_MS;
+  return crossing === null ? null : crossing + GRACE_MS - (d.habitatClock?.graceUsedMs ?? 0);
 }
 
 /** The escape instant if the dino has escaped as of `from`, else null. */

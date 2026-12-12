@@ -27,7 +27,7 @@ export async function routeInteraction(
       if (cmd?.autocomplete) await cmd.autocomplete(ctx, interaction);
       else await interaction.respond([]);
     } catch (err) {
-      logger.debug(deliveryErrorFields(err), 'autocomplete failed');
+      logger.debug(interaction.commandName === 'rescue' ? { operation: 'care.rescue', stage: 'autocomplete' } : deliveryErrorFields(err), 'autocomplete failed');
       await interaction.respond([]).catch(() => {});
     }
     return;
@@ -50,7 +50,9 @@ export async function routeInteraction(
   const accountAction = isCommand ? interaction.commandName === 'account' : interaction.customId.startsWith('account:');
   const isClockTool = (isCommand && interaction.commandName === 'admin' && interaction.options.getSubcommand(false) === 'fast-forward')
     || (isButton && interaction.customId.startsWith('admin:time:'));
+  const rescueAction = isCommand ? interaction.commandName === 'rescue' : interaction.customId.startsWith('rescuelist:');
   const privateOperation = accountAction ? 'account.delete' : isClockTool ? 'admin.fast-forward' : undefined;
+  const logOperation = rescueAction ? 'care.rescue' : privateOperation;
   try {
     if (!privateOperation) {
       ctx.db.update(schema.users).set({ displayName: interaction.user.displayName })
@@ -59,7 +61,7 @@ export async function routeInteraction(
         const dispatchCtx = hooks?.preDispatch?.(ctx, interaction.user.id);
         if (dispatchCtx) ctx = dispatchCtx;
       } catch (err) {
-        logger.warn(deliveryErrorFields(err), 'preDispatch hook failed');
+        logger.warn(rescueAction ? { operation: logOperation, stage: 'preDispatch' } : deliveryErrorFields(err), 'preDispatch hook failed');
       }
     }
     if (isCommand) {
@@ -90,7 +92,8 @@ export async function routeInteraction(
         // is known to be the bot's.
         if (!clickedIdIsOnMessage(s)) {
           logger.warn(
-            { customId: s.customId, userId: s.user.id, messageId: s.message?.id },
+            logOperation ? { operation: logOperation, stage: 'stale-control' }
+              : { customId: s.customId, userId: s.user.id, messageId: s.message?.id },
             'select id not present on its message',
           );
           await s.deferUpdate();
@@ -101,7 +104,8 @@ export async function routeInteraction(
         // that a legal option is still legal for the CURRENT state of a multi-step flow.
         if (!submittedValuesAreOnMessage(s)) {
           logger.warn(
-            { customId: s.customId, userId: s.user.id, messageId: s.message?.id, values: s.values },
+            logOperation ? { operation: logOperation, stage: 'unoffered-values' }
+              : { customId: s.customId, userId: s.user.id, messageId: s.message?.id, values: s.values },
             'select values not offered by its message',
           );
           await s.deferUpdate();
@@ -137,7 +141,7 @@ export async function routeInteraction(
           // signal a legitimate flow was rejected in a shape nobody anticipated. Two
           // benign shapes are expected: pager double-clicks and a late battle:skip.
           logger.warn(
-            privateOperation ? { operation: privateOperation, stage: 'stale-control' }
+            logOperation ? { operation: logOperation, stage: 'stale-control' }
               : b.customId.startsWith('trade:') ? { operation: 'trade.list', stage: 'stale-control' }
               : { customId: b.customId, userId: b.user.id, messageId: b.message?.id },
             'component id not present on its message',
@@ -166,12 +170,13 @@ export async function routeInteraction(
       await hooks?.postDispatch?.(
         ctx, interaction as ChatInputCommandInteraction | ButtonInteraction | StringSelectMenuInteraction, source);
     } catch (err) {
-      logger.warn(deliveryErrorFields(err), 'postDispatch hook failed');
+      logger.warn(rescueAction ? { operation: logOperation, stage: 'postDispatch' } : deliveryErrorFields(err), 'postDispatch hook failed');
     }
   } catch (err) {
     const i = interaction as ChatInputCommandInteraction | ButtonInteraction | StringSelectMenuInteraction;
     let content = accountAction ? 'Open `/account delete` to check your current account status.'
       : isClockTool ? 'Check the park before requesting another clock preview.'
+      : rescueAction ? 'Check /dino list and your balance before opening /rescue again.'
       : 'Something went wrong. Check your park and balance before trying again.';
     if (err instanceof InteractionFailure && err.stage === 'confirmation') {
       content = err.operation === 'trade.availability'
@@ -181,6 +186,6 @@ export async function routeInteraction(
     const payload: InteractionReplyOptions = { content, flags: MessageFlags.Ephemeral };
     if (i.deferred || i.replied) await i.followUp(payload).catch(() => {});
     else await i.reply(payload).catch(() => {});
-    logger.error(privateOperation ? { operation: privateOperation } : { operation, stage: 'dispatch', ...deliveryErrorFields(err) }, 'interaction handling failed');
+    logger.error(rescueAction ? { operation: logOperation, stage: 'dispatch' } : privateOperation ? { operation: privateOperation } : { operation, stage: 'dispatch', ...deliveryErrorFields(err) }, 'interaction handling failed');
   }
 }

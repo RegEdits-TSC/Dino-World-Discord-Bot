@@ -108,6 +108,19 @@ describe('stored dinosaur clocks', () => {
     expect(row().hungerHistory).toEqual([]);
   });
 
+  it('pauses already used grace through a temporarily comfortable habitat', () => {
+    const { ctx, id, lot } = setup(100);
+    const other = ctx.db.insert(schema.lots).values({ userId: 'u', type: 'paddock',
+      kind: 'carnivore_paddock', name: 'Other' }).returning().get();
+    assignDino(ctx, 'u', id, other.id, { allowMismatch: true });
+    ctx.setNow(30 * H);
+    expect(listDinos(ctx, 'u')[0].escapeAt).toBeCloseTo(32 * H);
+    assignDino(ctx, 'u', id, lot.id);
+    expect(listDinos(ctx, 'u')[0].escapeAt).toBeCloseTo(34 * H);
+    assignDino(ctx, 'u', id, other.id, { allowMismatch: true });
+    expect(listDinos(ctx, 'u')[0].escapeAt).toBeCloseTo(32 * H);
+  });
+
   it('keeps depleted legacy hunger but starts the full grace period on first placement', () => {
     const { ctx, id, row, lot } = setup(100);
     ctx.db.update(schema.dinos).set({ lotId: null, storedHungerAgeMs: 7 * DAY_MS }).run();
