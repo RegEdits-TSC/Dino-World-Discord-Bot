@@ -1,5 +1,11 @@
 # Operations Runbook
 
+## Account deletion and restores
+
+Migration 0030 adds deletion confirmations, individual duel results, outgoing offer counts and a park identity for live duel challenges. Stop older workers before migrating, then deploy the updated slash commands. Run a two-park deletion rehearsal on a disposable database. Confirm the partner's holdings and duel result, a fresh start for the returning player, and the absence of the old listing and reminders.
+
+A snapshot carries the accounts, shared records and unexpired confirmations that existed when it was taken. Before reopening a restored game, discard outstanding deletion confirmations and verify that deletions since the recovery point have been reapplied. If the erased accounts cannot be reliably identified, use a verified post-deletion recovery point or keep the restored game offline. The live database retains no identity list of former players. A send already submitted to Discord may arrive after confirmation. Earlier messages and historical logs have separate retention.
+
 This guide covers deploying Dino World to production, running it as a system service, managing backups, and the release smoke test checklist.
 
 ## Deploying to a VPS
@@ -39,9 +45,10 @@ This guide covers deploying Dino World to production, running it as a system ser
    never at runtime) whose install script downloads an ~83 MB ffmpeg binary from
    a GitHub release, so this step needs network access to GitHub even though the
    running bot never touches ffmpeg. If you build in CI or on a separate machine
-   and deploy only the compiled `dist/` here, prefer `npm ci --omit=dev` for
-   *this* machine's install instead — it skips `ffmpeg-static` and every other
-   `devDependency`, since none of them are needed to run `node dist/index.js`.
+   and deploy a prebuilt release, ship `dist/`, `drizzle/`, `assets/`, `modules.json`,
+   `package.json` and `package-lock.json` together. Run `npm ci --omit=dev` on the
+   destination and skip step 4. Use `node dist/deploy-commands.js` and
+   `node dist/deploy-emojis.js` for steps 5 and 6.
 
 4. **Build the TypeScript**:
    ```bash
@@ -70,6 +77,8 @@ This guide covers deploying Dino World to production, running it as a system ser
    ```
 
    Use ordinary filesystem paths for persistent games. The explicit `:memory:` setting is for disposable development sessions and loses all progress on exit. Existing installations start with their current initialized file. If an established service reports a missing or uninitialized database, check its configured path, working directory and storage mount. Use the [restore procedure](#restore-and-verify) if the file is gone. Initializing a fresh file starts a new empty game.
+
+   If first-time initialization fails after reserving the file, stop all writers and correct the reported error. Preserve the incomplete file and any matching SQLite sidecars together in a separate directory. Confirm the configured path was intended for a new game and is now vacant before retrying the same init command. An established park should follow the restore procedure.
 
    Start the bot:
    - **Direct**: `node dist/index.js`
@@ -288,6 +297,7 @@ After `npm run deploy-commands`, confirm the new command set is live by exercisi
 - `/trade offer user:@someone give-cash:10` then the recipient runs `/trade accept id:<n>` — the escrow swap completes; `/trade list`, `/trade decline`, `/trade cancel` respond.
 - `/top metric:rating` and `/top metric:collection scope:global` — leaderboards render.
 - `/guests view` — attendance and the attraction catalog render; `/guests build attraction:picnic_lawn` responds.
+- `/admin reminders user:@player` shows the latest recorded outcome and attempt count per egg, expedition or breeding reminder. Use the optional page number for earlier results. The bot owner receives a private response. Discord acceptance confirms submission, and an interrupted or ambiguous send appears as unconfirmed. Earlier releases have no activity delivery evidence. Support lookup hides records at 30 days. Cleanup runs at startup and every 15 minutes while the bot is running. A player reset removes their records. The existing timer queue and previously created backups have separate lifetimes.
 - `/admin inspect user:@you` — returns your raw state (owner only).
 - `/world` — today's event, season, and turnover countdown render, with the event banner image; `/settings world-news state:on` — confirms the opt-in bulletin toggle (run as a user with Manage Guild permission).
 
@@ -612,3 +622,42 @@ the ruleset survives the switch.
 
 To re-check all of this, run the assertion script in the final task of
 `docs/superpowers/plans/2026-07-26-private-repo-setup.md`.
+
+## Feed All receipts after a rollback
+
+Keep the migrated ledger and its `guard_feed_batch_refund` trigger intact. Older bot versions cannot display or refund a whole batch. Their attempt to reverse one fails before SQLite records a refund. Use a receipt-aware version for these support requests. In the private ledger, verify the returned amounts and the link to the original charge. Other feeding, care progress and historical single-food transactions keep their existing reversal rules.
+
+## Daily trade credit cutover
+
+Stop old writers before applying migration 0029. It records qualifying pairs from the current and previous UTC days’ surviving accepted trades and preserves all earned rewards. If a pre-upgrade park reset removed a current-day trade, that pair's earlier transfer cannot be reconstructed from the trade table. For a populated game with incomplete history, pause trades across a UTC day boundary and run the migration before opening trading for the new day. A fresh game starts with no pair marks. Progress resets after upgrade preserve the daily allowance. Qualifying acceptances prune marks older than yesterday.
+
+## Expedition rewards across upgrade and rollback
+
+Migration 0038 adds a nullable reward snapshot. Trips already underway keep their original collection-day rule. Each new trip saves its departure cash multiplier and egg rarity shift when the dispatch fee is charged. Run a single bot version during the switch. Players can reopen an old confirmation card for a fresh quote. Older slash-command suggestions contain only a site ID, the same value a player can type directly. A submission in that format starts a currently unlocked site at its current terms, including a previously locked choice submitted after the player unlocks it. To get a checked quote across the upgrade, select the site again in Discord’s command picker.
+
+Before switching back to an older expedition handler, stop writers and check the upgraded database:
+
+```sql
+SELECT count(*) FROM expeditions
+WHERE claimed_at_ms IS NULL AND reward_terms IS NOT NULL;
+```
+
+If the count is positive, keep the snapshot-aware claim handler available so those players can collect their promised rewards. An older handler would price those trips using the collection-day event.
+
+## Daily world news after an upgrade or restore
+
+Stop old workers before applying migration 0028. A due legacy world-news timer may have posted to some servers before a shutdown. If that timer is still due, or an earlier broadcast finished today, the migration reserves the current UTC day for every existing server, including those that changed their opt-in or channel. The next day resumes normally. Members can use `/world` throughout.
+
+A restored database can predate a post that Discord already accepted. When that day’s delivery is uncertain, keep world broadcasts offline until the next UTC day or reconcile the affected servers’ day markers before restarting. Keep guild opt-ins and channel choices intact.
+
+## Trade listings after a restore or rollback
+
+Before running a version older than migration 0027, disable trading. An older version can disclose unlisted items or transfer an item with its old owner's listing still attached. After restoring a snapshot or running any older version that could change inventory, keep trading disabled until an operator reconciles each listing with its owner's current consent. If that consent is unavailable, clear only the `dinos.trade_listed`, `eggs.trade_listed` and `food_inventory.listed_qty` values to zero in one transaction on the upgraded database. Verify all three counts of nonzero values are zero before inviting players to list again. Preserve holdings, quantities, balances and pending offers with their original deadlines. Enable trading on the version that enforces opt-in listings and sync its slash commands.
+
+## Server rankings after a restore or rollback
+
+Starting with migration 0022, each server’s rankings require an explicit Join. Historical presence rows do not establish consent. A restored snapshot can reinstate a membership that the player withdrew during the lost interval. Keep `leaderboards` disabled until withdrawals are reconciled or membership is rebuilt from fresh consent. For a rollback to an older binary that reads historical presence, disable `leaderboards` before starting it. Previously posted Discord messages retain their content.
+
+Migration 0026 ties each new Join to the player’s current Discord membership in that server. Earlier opt-ins stay hidden until the player chooses Join again in each server. Parks and scores carry over. A failed membership lookup withholds the local rankings until a later request succeeds. Before starting an older binary that ignores this membership check, disable the leaderboards module.
+
+If a player has left the Discord server, they can request withdrawal from the bot operator using their own Discord account. Verify the requesting account’s ID and the server ID privately. An authorized operator can remove that one membership using a bound statement on the game database: `DELETE FROM leaderboard_members WHERE guild_id = ? AND user_id = ?`. Verify that the same pair is absent and record the withdrawal for recovery reconciliation. Keep other memberships and global scores intact. Never accept a display name as proof of account ownership.

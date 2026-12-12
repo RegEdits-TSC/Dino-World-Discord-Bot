@@ -4,9 +4,10 @@ import type { Ctx } from '../../core/context.js';
 import type { Rarity } from '../../data/types.js';
 import { getSpecies } from '../../data/species/index.js';
 import { locksFor, lockLabel } from '../../core/locks.js';
-import { hungerAt, drainMsFor } from '../../core/clock.js';
+import { currentHunger, hungerAgeMs, drainMsFor } from '../../core/clock.js';
 import { eventMods } from '../../core/world.js';
 import { breedingSlots } from '../park/service.js';
+import { withIncomeChange } from '../park/income.js';
 import {
   modProduct, pickTrait, rollSlotCount, spliceTrait, TRAITS, BRED_SLOT_ODDS, type TraitDomain, type TraitId,
 } from '../../data/traits.js';
@@ -108,7 +109,7 @@ export function startBreeding(
     if (until > now) throw new BreedError(`Dino #${d.id} is still cooling down from its last breeding.`);
     // Hunger is derived, never read off the column: a dino that has not been fed for
     // a day and a half still stores 100 while actually sitting near zero.
-    if (hungerAt(d.hunger, d.lastFedAt, now, drainMsFor(d.traits)) < BREED_MIN_HUNGER)
+    if (currentHunger(d, now) < BREED_MIN_HUNGER)
       throw new BreedError(`Dino #${d.id} is too hungry to breed — feed it first.`);
   }
 
@@ -145,7 +146,7 @@ export function startBreeding(
       userId, parentA: a.id, parentB: b.id, rarity: sa.rarity, viaTrade,
       startedAt: now, readyAt,
     }).returning().get();
-    track(ctx, userId, 'breedings_started', 1);
+    track({ ...ctx, now: () => now }, userId, 'breedings_started', 1);
     // Inserting the pending row IS the parent lock — locksFor derives escrow from it,
     // so there is no flag to set and nothing to sweep.
     ctx.scheduler.enqueue({ kind: 'breeding_ready', userId, refId: row.id, originGuildId: guildId, firesAt: readyAt });
@@ -221,7 +222,7 @@ export function claimBreeding(ctx: Ctx, userId: string, breedingId: number): { e
     ctx.db.update(schema.breedings)
       .set({ claimedAt: now, traits, speciesId: egg.speciesId })
       .where(eq(schema.breedings.id, breedingId)).run();
-    track(ctx, userId, 'breedings_claimed', 1);
+    track({ ...ctx, now: () => now }, userId, 'breedings_claimed', 1);
     return { egg, upgraded: reallyUpgraded };
   });
 }
@@ -233,28 +234,37 @@ export function claimBreeding(ctx: Ctx, userId: string, breedingId: number): { e
  * using — the one-trait-per-domain rule holds without this function checking it.
  */
 export function spliceDino(ctx: Ctx, userId: string, dinoId: number, slot: number): { before: string[]; after: string[] } {
-  const d = ownedDino(ctx, userId, dinoId);
-  if (locksFor(ctx, userId).dinos.has(dinoId))
-    throw new BreedError('That dino is busy — it is locked in a trade or breeding.');
-  if (d.escapedAt !== null) throw new BreedError('That dino has escaped — rescue it first.');
-  // Number.isInteger, not isFinite: the custom id is client-supplied, and a fractional
-  // slot like 0.5 passes both a finite check AND the range check below (0.5 <= 1), then
-  // reaches spliceTrait, where `out[0.5] = picked` sets a non-index property that
-  // JSON.stringify silently drops — shards get debited for a trait write that never
-  // happens. This guard is what keeps spliceDino safe even if a caller's own
-  // parsing (e.g. the confirm button's Number.isInteger check) is ever bypassed or removed.
-  if (!Number.isInteger(slot)) throw new BreedError('Pick trait slot 1 or 2.');
-  if (slot < 0 || slot > Math.min(d.traits.length, 1))
-    throw new BreedError('That dino has no trait in slot 2 yet — splice slot 1 first.');
+  return withIncomeChange(ctx, [userId], () => {
+    const d = ownedDino(ctx, userId, dinoId);
+    if (locksFor(ctx, userId).dinos.has(dinoId))
+      throw new BreedError('That dino is busy — it is locked in a trade or breeding.');
+    if (d.escapedAt !== null) throw new BreedError('That dino has escaped — rescue it first.');
+    // Number.isInteger, not isFinite: the custom id is client-supplied, and a fractional
+    // slot like 0.5 passes both a finite check AND the range check below (0.5 <= 1), then
+    // reaches spliceTrait, where `out[0.5] = picked` sets a non-index property that
+    // JSON.stringify silently drops — shards get debited for a trait write that never
+    // happens. This guard is what keeps spliceDino safe even if a caller's own
+    // parsing (e.g. the confirm button's Number.isInteger check) is ever bypassed or removed.
+    if (!Number.isInteger(slot)) throw new BreedError('Pick trait slot 1 or 2.');
+    if (slot < 0 || slot > Math.min(d.traits.length, 1))
+      throw new BreedError('That dino has no trait in slot 2 yet — splice slot 1 first.');
 
-  const before = d.traits;
-  const after = spliceTrait(before, slot, ctx.rng);
-  ctx.db.transaction(() => {
+    const before = d.traits;
+    const after = spliceTrait(before, slot, ctx.rng);
     // Throws InsufficientFundsError if the player cannot pay; the outer transaction
     // means a failed update can never leave them charged.
     ctx.economy.apply(userId, { shards: -SPLICE_SHARD_COST }, `splice:${dinoId}`, ctx.now());
-    ctx.db.update(schema.dinos).set({ traits: after }).where(eq(schema.dinos.id, dinoId)).run();
+    const age = hungerAgeMs(d, ctx.now());
+    const previousRate = drainMsFor(before);
+    const history = [...d.hungerHistory];
+    const last = history.at(-1);
+    if (d.lotId === null && previousRate !== drainMsFor(after) && age > (last?.endAgeMs ?? 0)) {
+      // Freeze the interval already lived. Repeated splices without housed time add nothing.
+      if (last?.drainMs === previousRate) history[history.length - 1] = { endAgeMs: age, drainMs: previousRate };
+      else history.push({ endAgeMs: age, drainMs: previousRate });
+    }
+    ctx.db.update(schema.dinos).set({ traits: after, hungerHistory: history }).where(eq(schema.dinos.id, dinoId)).run();
     track(ctx, userId, 'splices_done', 1);
+    return { before, after };
   });
-  return { before, after };
 }

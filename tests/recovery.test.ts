@@ -9,10 +9,10 @@ import { prepareDatabase } from '../src/core/db/recovery.js';
 import { EconomyService } from '../src/core/economy.js';
 import { eggHatchHandler } from '../src/core/notify.js';
 import { Scheduler } from '../src/core/scheduler.js';
-import { getOrCreateUser } from '../src/modules/park/service.js';
+import { getOrCreateUser, openParkFromHub } from '../src/modules/park/service.js';
 import { incubateEgg, hatchEgg } from '../src/modules/hatchery/service.js';
 import { buyFood } from '../src/modules/shop/service.js';
-import { makeCtx } from './harness.js';
+import { makeCtx, newFoodOrder } from './harness.js';
 
 let root: string;
 let db: Db;
@@ -20,6 +20,7 @@ const source = () => join(root, 'source.db');
 beforeEach(() => {
   root = mkdtempSync(join(tmpdir(), 'dw-recovery-'));
   db = createDb(source());
+  db.$client.function('unixepoch', (_precision: string) => -0.001); // cutover before this fixture opens at epoch zero
   migrateDb(db);
 });
 afterEach(() => {
@@ -42,7 +43,7 @@ function snapshotRows(db: Db) {
 describe('database recovery', () => {
   it('captures committed WAL state and resumes a pending hatch on an isolated restore', async () => {
     const ctx = contextFor(db);
-    getOrCreateUser(ctx, 'keeper', 'Keeper');
+    openParkFromHub(ctx, 'keeper', 'Keeper', 0);
     getOrCreateUser(ctx, 'neighbor', 'Neighbor');
     db.$client.exec("UPDATE users SET alerts_enabled = 0 WHERE discord_id = 'keeper'");
     const lot = db.insert(schema.lots).values({ userId: 'keeper', type: 'paddock', kind: 'herbivore_paddock', name: 'West' }).returning().get();
@@ -52,14 +53,14 @@ describe('database recovery', () => {
     const side = { dinoIds: [], eggIds: [], foods: {}, cash: 0 };
     db.insert(schema.trades).values({ fromUser: 'keeper', toUser: 'neighbor', offer: { ...side, cash: 10 }, request: side, createdAt: 0 }).run();
     db.insert(schema.seasonClaims).values({ userId: 'keeper', seasonIndex: 0, rung: 0, claimedAt: 0 }).run();
-    buyFood(ctx, 'keeper', 'ferns', 2);
+    buyFood(ctx, 'keeper', 'ferns', 2, newFoodOrder(ctx));
     const before = snapshotRows(db);
     expect(existsSync(source() + '-wal')).toBe(true);
 
     const backup = await prepareDatabase('backup', source(), join(root, 'backup'));
     expect(backup.players).toBe(2);
     const snapshotBytes = readFileSync(backup.path);
-    buyFood(ctx, 'keeper', 'ferns', 3);
+    buyFood(ctx, 'keeper', 'ferns', 3, newFoodOrder(ctx));
     const restored = await prepareDatabase('restore', backup.path, join(root, 'restored'));
     const candidate = createDb(restored.path);
     try {

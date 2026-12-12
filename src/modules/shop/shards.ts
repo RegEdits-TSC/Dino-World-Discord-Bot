@@ -1,3 +1,4 @@
+import { withIncomeChange } from '../park/income.js';
 import { and, eq } from 'drizzle-orm';
 import { schema } from '../../core/db/index.js';
 import type { Ctx } from '../../core/context.js';
@@ -5,9 +6,11 @@ import type { Rarity } from '../../data/types.js';
 import { RARITY } from '../../data/rarity.js';
 import { getSpecies, speciesByRarity } from '../../data/species/index.js';
 import { rollSellShards } from '../../core/rolls.js';
+import { saleBlockReason } from './sale-eligibility.js';
 import { locksFor } from '../../core/locks.js';
 import { mythicUnlocked, recomputeRating } from '../park/rating.js';
 import { SHARD_DAILY_CAP, SHARD_WINDOW_MS, MYTHIC_SHARD_COST, SELL_CASH } from '../../data/sell.js';
+import { purchaseEgg, type EggConfirmation } from './purchase.js';
 import { track } from '../../core/stats.js';
 import { eventMods } from '../../core/world.js';
 export { SHARD_DAILY_CAP } from '../../data/sell.js';
@@ -66,44 +69,40 @@ function saleState(ctx: Ctx, userId: string, dinoId: number, now: number) {
 
 export function previewSell(ctx: Ctx, userId: string, dinoId: number) {
   const { species, quote } = saleState(ctx, userId, dinoId, ctx.now());
-  return { ...quote, sellable: species.rarity !== 'mythic' && !locksFor(ctx, userId).dinos.has(dinoId) };
+  return { ...quote, sellable: !saleBlockReason(species.rarity, locksFor(ctx, userId).dinos.has(dinoId)) };
 }
 
 export function sellDino(ctx: Ctx, userId: string, dinoId: number, expected?: SaleQuote) {
-  return ctx.db.transaction(() => {
-    const now = ctx.now();
+  return withIncomeChange(ctx, [userId], now => {
     const { species, viaTrade, quote, remaining, windowStart, earned } = saleState(ctx, userId, dinoId, now);
-    if (species.rarity === 'mythic') throw new ShardError('Mythics cannot be sold.');
-    if (locksFor(ctx, userId).dinos.has(dinoId)) throw new ShardError('That dino is locked (pending trade or breeding).');
+    const blocked = saleBlockReason(species.rarity, species.rarity !== 'mythic' && locksFor(ctx, userId).dinos.has(dinoId));
+    if (blocked) throw new ShardError(blocked);
     if (expected && (expected.cashValue !== quote.cashValue || expected.minShards !== quote.minShards || expected.maxShards !== quote.maxShards)) {
       throw new SaleQuoteChanged(quote);
     }
     const rolled = viaTrade ? 0 : rollSellShards(species.rarity, ctx.rng);
     const shards = Math.min(rolled, remaining);
     const cash = quote.cashValue;
+    track({ ...ctx, now: () => now }, userId, 'dinos_sold', 1);
     ctx.economy.apply(userId, { cash, shards }, `sell:${species.id}`, now);
     ctx.db.update(schema.users)
       .set({ shardsWindowStart: windowStart, shardsWindowEarned: earned + shards })
       .where(eq(schema.users.discordId, userId)).run();
     ctx.db.delete(schema.dinos).where(eq(schema.dinos.id, dinoId)).run();
-    track(ctx, userId, 'dinos_sold', 1);
     recomputeRating(ctx, userId);
     return { cash, shards, capped: shards < rolled };
   });
 }
 
-export function buyMythicEgg(ctx: Ctx, userId: string, speciesId: string): Egg {
-  const user = ctx.db.select().from(schema.users).where(eq(schema.users.discordId, userId)).get()!;
-  if (!mythicUnlocked(user.ratingHighWater)) throw new ShardError('Reach 8★ park rating to unlock Mythic purchases.');
-  const species = getSpecies(speciesId);
-  if (species.rarity !== 'mythic') throw new ShardError('That is not a Mythic species.');
-  return ctx.db.transaction(() => {
-    ctx.economy.apply(userId, { shards: -MYTHIC_SHARD_COST }, `mythic:${speciesId}`, ctx.now());
-    const egg = ctx.db.insert(schema.eggs).values({
-      userId, rarity: 'mythic', speciesId, source: 'shop', obtainedAt: ctx.now(),
-    }).returning().get();
-    track(ctx, userId, 'shop_purchases', 1);
-    return egg;
+export function buyMythicEgg(ctx: Ctx, userId: string, speciesId: string, confirmation?: EggConfirmation): Egg {
+  return purchaseEgg(ctx, userId, confirmation, now => {
+    const user = ctx.db.select().from(schema.users).where(eq(schema.users.discordId, userId)).get()!;
+    if (!mythicUnlocked(user.ratingHighWater)) throw new ShardError('Reach 8★ park rating to unlock Mythic purchases.');
+    const species = getSpecies(speciesId);
+    if (species.rarity !== 'mythic') throw new ShardError('That is not a Mythic species.');
+    if (confirmation && confirmation.price !== MYTHIC_SHARD_COST) throw new ShardError('The price changed. Open /mythic for the current price.');
+    const chargeId = ctx.economy.apply(userId, { shards: -MYTHIC_SHARD_COST }, `mythic:${speciesId}`, now);
+    return { rarity: 'mythic', speciesId, chargeId };
   });
 }
 

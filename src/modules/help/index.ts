@@ -19,8 +19,8 @@ function gettingStarted(modules: Ctx['config']['modules']): string {
     steps.push('**When the crew returns** — Collect the egg with `/expedition claim`.');
   }
   if (modules.hatchery) steps.push('Use `/eggs` to find the egg ID, then `/incubate egg:<id>` to start its own hatch timer. When it is ready, use `/hatch egg:<id>`.');
-  if (modules.park) steps.push('**After the hatch** — Check the dinosaur’s diet. Save for a Herbivore Paddock or Carnivore Paddock to match it. Construct it with `/build`, then use `/dino assign` to start earning park income.'
-    + (modules.battles ? ' Wins in `/battle fight` can help pay for the paddock.' : ''));
+  if (modules.park) steps.push('**After the hatch** — Check the dinosaur’s diet. New parks get a free matching Herbivore Paddock or Carnivore Paddock with their first hatch. If your lots are full, use `/park claim-paddock` when a slot opens. Use `/dino assign` to start earning park income.'
+    + (modules.battles ? ' For later paddocks, wins in `/battle fight` help you save for `/build`.' : ''));
   if (modules.care) steps.push('Use `/feed all` to care for your dinosaurs.');
   if (modules.hub) steps.push('Open `/hub` to see what is ready next.');
   return steps.join('\n') || 'Open the Discord command picker to see which Dino World activities are available here.';
@@ -30,12 +30,13 @@ export const HELP_TOPICS: Record<string, HelpTopic> = {
   'getting-started': { title: '🦕 Getting started', art: { kind: 'banners', name: 'help' }, body: gettingStarted({ hub: true, expeditions: true, hatchery: true, park: true, care: true, battles: true }) },
   park: { title: '🏞️ Park', body: [
     '`/park view [user]` — dashboard, park map, Collect button. Add `user` to visit someone else\'s park, read-only, with a Next park ▶ button to keep browsing.',
+    '`/park claim-paddock` — claim a saved first-hatch paddock for free once a lot opens.',
     '`/park rename name:<text>` — rename your park.',
     '`/park motto [text]` — the line visitors see on your park card (up to 80 characters; leave blank to clear).',
     '`/park feature [dino]` — pick one dino to display on your park card; leave blank to clear.',
     '`/park alerts state:on|off` — DM warnings before a dino escapes, when income caps, and when another player duels your park. On by default.',
     '`/park landmark` — your park\'s prestige monument: a six-rung ladder from 5,000,000 to 160,000,000. Purely cosmetic, and the one place endgame cash has to go.',
-    '`/build kind:<lot>` — build on an empty lot. Paddocks stack; one facility of each kind, so upgrade rather than rebuild.',
+    '`/build kind:<lot>` — build on an empty lot. Paddocks stack. At the full ten-lot cap, choose a missing facility to preview replacing an empty paddock.',
     '`/upgrade lot:<id>` — raise a lot one level.',
     '`/decorate lot:<id> item:<decor>` — matching biome decor lifts fit to 100%, then a 2nd/3rd distinct matching kind adds +5%/+10% to income and escape resistance (never rating).',
     'Income accrues while dinos are comfortable, up to your Visitor Center cap — collect often.',
@@ -75,7 +76,7 @@ export const HELP_TOPICS: Record<string, HelpTopic> = {
     'Offers expire after a while; offered items are locked until resolved.',
   ].join('\n') },
   ranks: { title: '🏆 Ranks', art: { kind: 'banners', name: 'leaderboards' }, body: [
-    '`/top metric:<rating|cash|collection|legacy|stars|duels|season|attendance> [scope]` — server or global leaderboards.',
+    '`/top metric:<rating|cash|collection|legacy|stars|duels|season|attendance> [scope]` — server or global leaderboards. Choose Join server rankings on a server board to list your park there.',
     'Up to five Visit buttons sit under the board — click one to jump straight into that player\'s park.',
     'Rating grows with dinos, lots, and comfort; it gates expeditions, shop tiers, and Mythics.',
   ].join('\n') },
@@ -96,7 +97,7 @@ export const HELP_TOPICS: Record<string, HelpTopic> = {
     `\`/splice dino:<id> slot:<1|2>\` — spend ${SPLICE_SHARD_COST} shards to re-roll one trait slot. The replacement is random and can be worse than what you had.`,
   ].join('\n') },
   daily: { title: 'Daily quests', art: { kind: 'banners', name: 'daily' }, body: [
-    '`/daily` — see today\'s 3 quests, your streak, and claim any that are complete.',
+    '`/daily` — see today\'s available quests and claim completed ones. Open an empty board to protect your streak.',
     'Quests reset every day at UTC midnight; anything left unclaimed is forfeited, not carried over.',
     'Claiming on consecutive days builds a streak — milestones at 3, 7, 14 days, then every 30 days after, pay a bonus chest of cash, shards, or an egg.',
     'Breaking your streak resets it to 1. Chests only ever pay once, the first time a streak passes a new personal-best milestone.',

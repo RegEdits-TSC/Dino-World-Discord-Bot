@@ -4,6 +4,9 @@ import type { ModuleManifest } from '../../core/modules.js';
 import { schema } from '../../core/db/index.js';
 import { getOrCreateUser } from '../park/service.js';
 import { incubateEgg, hatchEgg, HatcheryError } from './service.js';
+import { MYTHIC_SHARD_COST } from '../../data/sell.js';
+import { deliverEggReceipt } from '../shop/receipt.js';
+import { EggReceiptError, UsedEggConfirmation } from '../shop/purchase.js';
 import { buyMythicEgg, mythicSpeciesChoices, ShardError } from '../shop/shards.js';
 import { locksFor } from '../../core/locks.js';
 import { getSpecies } from '../../data/species/index.js';
@@ -79,9 +82,9 @@ export const hatcheryModule: ModuleManifest = {
         const speciesId = i.options.getString('species', true);
         const species = getSpecies(speciesId);
         const row = new ActionRowBuilder<ButtonBuilder>().addComponents(
-          new ButtonBuilder().setCustomId(`mythic:confirm:${speciesId}`).setLabel('🌟 Confirm — 500 shards').setStyle(ButtonStyle.Danger),
+          new ButtonBuilder().setCustomId(`mythic:buy:${i.user.id}:${speciesId}:${MYTHIC_SHARD_COST}`).setLabel(`🌟 Confirm — ${MYTHIC_SHARD_COST} shards`).setStyle(ButtonStyle.Danger),
         );
-        await i.reply({ content: `Spend **500 shards** on a Mythic **${species.name}** egg?`, components: [row], flags: MessageFlags.Ephemeral });
+        await i.reply({ content: `Spend **${MYTHIC_SHARD_COST} shards** on a Mythic **${species.name}** egg?`, components: [row], flags: MessageFlags.Ephemeral });
       } },
   ],
   components: [
@@ -164,7 +167,7 @@ export const hatcheryModule: ModuleManifest = {
         if (action !== 'crack') { await i.deferUpdate(); return; }
         const idStr = a2;
         try {
-          const { species, dinoId, traits } = hatchEgg(ctx, i.user.id, Number(idStr));
+          const { species, dinoId, traits, starterLot, reservedPaddock } = hatchEgg(ctx, i.user.id, Number(idStr));
           const payload = revealPayload(species, Number(idStr));
           // Traits field appended after revealPayload's Diet/Biome/Income/hr fields —
           // added here rather than inside revealPayload so the two attach() calls
@@ -175,18 +178,22 @@ export const hatcheryModule: ModuleManifest = {
           // park: id minted while park is off is a button that silently answers nothing. The
           // gate belongs at the MINT — the handler lives in the module that may be absent, so
           // it cannot possibly refuse on its own behalf.
+          if (starterLot) payload.embeds[0].addFields({ name: 'First hatch', value: `Your free **${starterLot.name}** is ready in lot #${starterLot.id}. Assign your dinosaur to move it in.` });
+          if (reservedPaddock) payload.embeds[0].addFields({ name: 'First hatch', value: ctx.config.modules.park
+            ? `Your free **${reservedPaddock}** is saved. When a lot opens, use \`/park claim-paddock\`.`
+            : `Your free **${reservedPaddock}** is saved until park building is available.` });
           if (ctx.config.modules.park) {
             const eligible = eligiblePaddocks(ctx, i.user.id, dinoId);
             // PUSHED, never assigned: revealPayload's empty components array is what this
             // i.update uses to strip the crack button, and an assignment would work by
             // accident today and break the moment revealPayload mints a row of its own.
-            payload.components.push(assignRow(i.user.id, dinoId, eligible));
+            if (eligible.length || !reservedPaddock) payload.components.push(assignRow(i.user.id, dinoId, eligible));
             // The footer is decided HERE, beside the control, because it is a function of
             // which of assignRow's three shapes was just minted — something revealPayload
             // cannot see. With an Assign control on the card, "Next: /dino assign" was the
             // exact instruction this change exists to replace, so it goes. With only "Build a
             // paddock", the pointer is still the step AFTER building, so it stays.
-            if (eligible.length === 0) {
+            if (eligible.length === 0 && !reservedPaddock) {
               payload.embeds[0].setFooter({
                 text: 'Build a paddock, then /dino assign — unassigned dinos earn nothing.',
               });
@@ -198,13 +205,18 @@ export const hatcheryModule: ModuleManifest = {
         }
       } },
     { prefix: 'mythic', async execute(ctx, i) {
-        const [, action, speciesId] = i.customId.split(':');
-        // Same reason as the hatch handler above: an unrecognised action must acknowledge.
-        if (action !== 'confirm') { await i.deferUpdate(); return; }
+        const parts = i.customId.split(':');
+        const [, action, uid, speciesId, price] = parts;
+        if (action === 'confirm') {
+          await i.reply({ content: 'This older confirmation has expired. Open /mythic for a fresh quote.', flags: MessageFlags.Ephemeral });
+          return;
+        }
+        if (action !== 'buy' || parts.length !== 5 || !/^\d+$/.test(price) || !mythicChoices.some(s => s.value === speciesId)) { await i.deferUpdate(); return; }
+        if (uid !== i.user.id) { await i.reply({ content: 'That is not your purchase.', flags: MessageFlags.Ephemeral }); return; }
         getOrCreateUser(ctx, i.user.id, i.user.displayName);
         try {
-          const egg = buyMythicEgg(ctx, i.user.id, speciesId);
-          await i.update({
+          const egg = buyMythicEgg(ctx, uid, speciesId, { messageId: i.message.id, price: Number(price) });
+          await deliverEggReceipt(i, egg.id, () => i.update({
             // `/incubate egg:<id>`, never `/incubate <id>`: the option is NAMED, so the old
             // text was not valid Discord syntax.
             content: `🌟 A Mythic **${getSpecies(egg.speciesId!).name}** egg is yours (#${egg.id})! Incubate it with \`/incubate egg:${egg.id}\`.`,
@@ -213,9 +225,10 @@ export const hatcheryModule: ModuleManifest = {
             // disabled hatchery module means this handler never ran either. A gate would be
             // a condition that cannot be false.
             components: [incubateRow(i.user.id, egg.id)],
-          });
+          }));
         } catch (e) {
-          if (e instanceof ShardError) await i.reply({ content: e.message, flags: MessageFlags.Ephemeral });
+          if (e instanceof UsedEggConfirmation) await deliverEggReceipt(i, e.eggId, () => i.reply({ content: e.message, flags: MessageFlags.Ephemeral }));
+          else if (e instanceof ShardError || e instanceof EggReceiptError) await i.reply({ content: e.message, flags: MessageFlags.Ephemeral });
           else if (e instanceof InsufficientFundsError) await i.reply({ content: `Not enough shards — a Mythic egg ${shortfallLine(e)}.`, flags: MessageFlags.Ephemeral });
           else throw e;
         }

@@ -10,9 +10,8 @@ import { getOrCreateUser } from '../park/service.js';
 import { createTrade, acceptTrade, declineTrade, cancelTrade, expireStale, listTrades, TradeError } from './service.js';
 import { parseIdList } from './validate.js';
 import { InsufficientFundsError } from '../../core/economy.js';
-import { matches, respondRanked, emptyRow, listCompleter, type ListCandidate } from '../../core/autocomplete.js';
-import { locksFor } from '../../core/locks.js';
-import { getSpecies } from '../../data/species/index.js';
+import { matches, respondRanked, emptyRow, listCompleter } from '../../core/autocomplete.js';
+import { animals, listedFood, setAvailability } from './listings.js';
 import { FOODS, type FoodId } from '../../data/foods.js';
 import { TRADE_MAX_ITEMS_PER_SIDE } from '../../data/trade.js';
 import { paginate, pageRow } from '../../core/paginate.js';
@@ -36,25 +35,14 @@ function summarize(side: TradeSide, e: (name: string) => string = (n) => EMOJI_F
   return parts.join(' + ') || 'nothing';
 }
 
-function tradeableDinos(ctx: Ctx, userId: string): ListCandidate[] {
-  const locks = locksFor(ctx, userId);   // one batched read, not one per row
-  return ctx.db.select().from(schema.dinos).where(eq(schema.dinos.userId, userId)).all()
-    .filter((d) => !locks.dinos.has(d.id) && d.escapedAt === null && getSpecies(d.speciesId).rarity !== 'mythic')
-    .map((d) => {
-      const s = getSpecies(d.speciesId);
-      return { id: d.id, label: `🦖 ${s.name} (${s.rarity})` };
-    });
-}
-
-function tradeableEggs(ctx: Ctx, userId: string): ListCandidate[] {
-  const locks = locksFor(ctx, userId);   // one batched read, not one per row
-  return ctx.db.select().from(schema.eggs).where(eq(schema.eggs.userId, userId)).all()
-    .filter((e) => !locks.eggs.has(e.id) && e.rarity !== 'mythic' && e.incubationStartedAt === null)
-    .map((e) => ({ id: e.id, label: `🥚 ${e.rarity} egg` }));
+function tradeStillExists(ctx: Ctx, id: number): () => boolean {
+  return () => !!ctx.db.select({ id: schema.trades.id }).from(schema.trades).where(eq(schema.trades.id, id)).get();
 }
 
 // Reserve the recipient's window before contacting Discord. A timeout can mean the DM arrived.
 async function notifyNewOffer(ctx: Ctx, recipient: string, offerId: number, message: string): Promise<void> {
+  const maySend = tradeStillExists(ctx, offerId);
+  if (!maySend()) return;
   const alerts = schema.alertsSent;
   const now = ctx.now();
   const timestamps = { sentAt: now, firedForMs: now };
@@ -65,7 +53,7 @@ async function notifyNewOffer(ctx: Ctx, recipient: string, offerId: number, mess
       set: timestamps,
       setWhere: lte(alerts.sentAt, now - DAY_MS),
     }).run();
-  if (reserved.changes) await ctx.notify(recipient, null, { content: message, nonce: `trade-${offerId}`, enforceNonce: true });
+  if (reserved.changes) await ctx.notify(recipient, null, { content: message, nonce: `trade-${offerId}`, enforceNonce: true }, maySend);
 }
 
 function tradeListPayload(ctx: Ctx, userId: string, page: number) {
@@ -99,6 +87,9 @@ export const tradingModule: ModuleManifest = {
           .addIntegerOption((o) => o.setName('want-cash').setDescription('Cash you want').setMinValue(0))
           .addStringOption((o) => o.setName('want-food').setDescription('Food item you want').setAutocomplete(true))
           .addIntegerOption((o) => o.setName('want-food-qty').setDescription('How many of the food item').setMinValue(1)))
+        .addSubcommand((s) => s.setName('availability').setDescription('Choose what players across servers can request from your park')
+          .addStringOption(o => o.setName('item').setDescription('Search your items and see how much is listed').setRequired(true).setAutocomplete(true))
+          .addIntegerOption(o => o.setName('amount').setDescription('Food units to list, or 1 for a dinosaur or egg. Use 0 to withdraw.').setRequired(true).setMinValue(0)))
         .addSubcommand((s) => s.setName('list').setDescription('Your pending trades'))
         .addSubcommand((s) => s.setName('accept').setDescription('Accept a trade')
           .addIntegerOption((o) => o.setName('id').setDescription('Trade — type to search').setRequired(true).setAutocomplete(true)))
@@ -108,10 +99,19 @@ export const tradingModule: ModuleManifest = {
           .addIntegerOption((o) => o.setName('id').setDescription('Trade — type to search').setRequired(true).setAutocomplete(true))),
       async execute(ctx, i) {
         const sub = i.options.getSubcommand();
-        const operation = ['offer', 'accept', 'decline', 'cancel', 'list'].includes(sub) ? `trade.${sub}` : 'trade';
+        const operation = ['offer', 'accept', 'decline', 'cancel', 'list', 'availability'].includes(sub) ? `trade.${sub}` : 'trade';
         let committed = false;
         try {
           getOrCreateUser(ctx, i.user.id, i.user.displayName);
+          if (sub === 'availability') {
+            const amount = i.options.getInteger('amount', true);
+            setAvailability(ctx, i.user.id, i.options.getString('item', true), amount);
+            committed = true;
+            await i.reply({ content: amount
+              ? `Listed ${amount} for trade across servers. You choose whether to accept each offer.`
+              : 'Withdrawn from new requests. Existing offers keep their original deadline.', flags: MessageFlags.Ephemeral });
+            return;
+          }
           expireStale(ctx, i.user.id);
           if (sub === 'offer') {
             const target = i.options.getUser('user', true);
@@ -162,7 +162,7 @@ export const tradingModule: ModuleManifest = {
             attach(acceptEmbed, acceptPayload, 'image', assetImage('banners', 'trading'));
             await Promise.all([
               i.reply({ ...acceptPayload, flags: MessageFlags.Ephemeral }),
-              ctx.notify(t.fromUser, null, `✅ **${i.user.displayName}** accepted your trade #${t.id}!`),
+              ctx.notify(t.fromUser, null, `✅ **${i.user.displayName}** accepted your trade #${t.id}!`, tradeStillExists(ctx, t.id)),
             ]);
           } else if (sub === 'decline') {
             const declineId = i.options.getInteger('id', true);
@@ -170,7 +170,7 @@ export const tradingModule: ModuleManifest = {
             committed = true;
             await Promise.all([
               i.reply({ content: '❌ Trade declined.', flags: MessageFlags.Ephemeral }),
-              ctx.notify(senderId, null, `❌ Your trade #${declineId} was declined.`),
+              ctx.notify(senderId, null, `❌ Your trade #${declineId} was declined.`, tradeStillExists(ctx, declineId)),
             ]);
           } else {
             cancelTrade(ctx, i.user.id, i.options.getInteger('id', true));
@@ -192,6 +192,20 @@ export const tradingModule: ModuleManifest = {
         }
       },
       async autocomplete(ctx, i) {
+        if (i.options.getSubcommand() === 'availability') {
+          const q = String(i.options.getFocused(true).value);
+          const entries = (['dino', 'egg'] as const).flatMap(kind => animals(ctx, i.user.id, kind, 'manage').map(a => ({
+            value: `${kind}:${a.id}`, valid: true,
+            label: `${a.label} #${a.id} — ${a.listed ? 'listed' : 'private'}${a.eligible ? '' : ' (currently unavailable)'}`,
+          })));
+          const listed = listedFood(ctx, i.user.id);
+          const stock = ctx.economy.getFoodInventory(i.user.id);
+          for (const f of Object.values(FOODS)) {
+            if (stock[f.id]) entries.push({ value: `food:${f.id}`, valid: true, label: `${f.name} — ${listed[f.id] ?? 0} listed of ${stock[f.id]} held` });
+          }
+          await respondRanked(i, entries.filter(e => matches(q, e.value, e.label)));
+          return;
+        }
         const sub = i.options.getSubcommand();
         if (sub === 'accept' || sub === 'decline' || sub === 'cancel') {
           expireStale(ctx, i.user.id);
@@ -224,13 +238,19 @@ export const tradingModule: ModuleManifest = {
               if (typeof target !== 'string') { await i.respond([{ name: 'Pick the user option first', value: '-' }]); return; }
               ownerId = target;
             }
+            if (focused.name === 'want-food') {
+              const stock = listedFood(ctx, ownerId);
+              await respondRanked(i, Object.values(FOODS)
+                .filter(f => stock[f.id] && matches(String(focused.value), f.id, f.name, f.diet))
+                .map(f => ({ value: f.id, valid: true, label: `${f.fallback} ${f.name} — ${stock[f.id]} available` })));
+              return;
+            }
             const inv = ctx.economy.getFoodInventory(ownerId);
             const q = String(focused.value);
-            const who = focused.name === 'give-food' ? 'you hold' : 'they hold';
             await respondRanked(i, Object.values(FOODS)
               .filter((f) => matches(q, f.id, f.name, f.diet))
               .map((f) => ({ value: f.id, valid: (inv[f.id] ?? 0) > 0,
-                label: `${f.fallback} ${f.name} — ${who} ${inv[f.id] ?? 0}` })));
+                label: `${f.fallback} ${f.name} — you hold ${inv[f.id] ?? 0}` })));
             return;
           }
           const isWant = focused.name.startsWith('want-');
@@ -242,10 +262,10 @@ export const tradingModule: ModuleManifest = {
             if (typeof target !== 'string') { await i.respond([{ name: 'Pick the user option first', value: '-' }]); return; }
             ownerId = target;
           }
-          const candidates = isDino ? tradeableDinos(ctx, ownerId) : tradeableEggs(ctx, ownerId);
+          const candidates = animals(ctx, ownerId, isDino ? 'dino' : 'egg', isWant ? 'want' : 'give');
           const rows = listCompleter(String(focused.value), candidates, { maxItems: TRADE_MAX_ITEMS_PER_SIDE });
           await i.respond(rows.length ? rows
-            : [{ name: candidates.length ? 'No more matches' : (isWant ? 'They have no tradeable items' : 'You have no tradeable items'), value: '-' }]);
+            : [{ name: candidates.length ? 'No more matches' : (isWant ? 'No items listed for trade' : 'You have no tradeable items'), value: '-' }]);
           return;
         }
         await i.respond([]);

@@ -16,8 +16,8 @@ import { ATTENDANCE_MILESTONES } from '../src/data/attendance.js';
 
 // The gate task-14-brief.md exists to build: hubView is a READ, and every task before this
 // one only CLAIMS that. This file targets hubView and hubCardPayload DIRECTLY — never a
-// routed click — because routeInteraction itself writes users.displayName and a user_guilds
-// row through touchPresence before dispatch, and the hub's own component handlers
+// routed click — because routeInteraction itself updates users.displayName
+// before dispatch, and the hub's own component handlers
 // legitimately write (getOrCreateUser, settleEscapes). A gate built on a routed click would
 // either fail on those or have to whitelist so much it proved nothing.
 //
@@ -266,6 +266,7 @@ describe('the hub no-write gate, with today\'s claim rows already seeded', () =>
     // The real writers, in the order the real commands call them: both snapshot baselines
     // off current stats, so every track below has to come after them or it lands in the
     // baseline instead of in the progress.
+    Object.assign(ctx.config.modules, { expeditions: true, hatchery: true });
     rollDailyQuests(ctx, 'u1');
     rollSeason(ctx, 'u1');
 

@@ -8,11 +8,12 @@ import { logger } from './core/logger.js';
 import { ModuleRegistry } from './core/modules.js';
 import { clientSender, deliverNotification, eggHatchHandler, expeditionReturnHandler, breedingReadyHandler } from './core/notify.js';
 import { routeInteraction } from './core/router.js';
+import { pruneActivityHistory } from './core/activity-history.js';
 import { Scheduler } from './core/scheduler.js';
 import { ALL_MODULES } from './core/module-list.js';
 import { dailyRouterHooks } from './modules/daily/hooks.js';
 import { armWorldBroadcast, worldBroadcastHandler } from './modules/world/broadcast.js';
-import { ALERT_TIMER, armAlertSweep, alertSweepHandler } from './modules/park/alert-sweep.js';
+import { armAlertSweep, registerCareSweep } from './modules/park/alert-sweep.js';
 import type { Ctx } from './core/context.js';
 
 // Registered before any other statement so a failure DURING startup is caught too — a throw
@@ -44,7 +45,7 @@ const ctx: Ctx = {
   db, economy: new EconomyService(db), config, scheduler,
   now: () => Date.now(), rng: Math.random,
   sleep: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
-  notify: (userId, originGuildId, message) => deliverNotification(sender, ctx, userId, originGuildId, message),
+  notify: (userId, originGuildId, message, maySend) => deliverNotification(sender, ctx, userId, originGuildId, message, maySend),
 };
 const registry = new ModuleRegistry(ALL_MODULES, config.modules);
 // parse: [] — nothing in a message ever pings from parsed text. Several commands echo
@@ -58,12 +59,20 @@ scheduler.register('egg_hatch', eggHatchHandler(sender, ctx));
 scheduler.register('expedition_return', expeditionReturnHandler(sender, ctx));
 scheduler.register('breeding_ready', breedingReadyHandler(sender, ctx));
 scheduler.register('world_broadcast', worldBroadcastHandler(sender, ctx));
-scheduler.register(ALERT_TIMER, alertSweepHandler(sender, ctx));
+registerCareSweep(ctx, sender);
+
+// Activity history expires even when care sweeps are disabled or no player logs in.
+function expireReminderHistory(): void {
+  try { pruneActivityHistory(ctx); }
+  catch { logger.error('Activity reminder history cleanup failed'); }
+}
+expireReminderHistory();
+setInterval(expireReminderHistory, 15 * 60_000);
 
 setInterval(() => { scheduler.tick(Date.now()).catch((e) => logger.error({ err: e }, 'scheduler tick failed')); }, 30_000);
 
 client.on(Events.InteractionCreate, (i) => {
-  routeInteraction(ctx, registry, i, dailyRouterHooks).catch((e) => logger.error({ err: e }, 'route failed'));
+  routeInteraction(ctx, registry, i, config.modules.daily ? dailyRouterHooks : undefined).catch((e) => logger.error({ err: e }, 'route failed'));
 });
 client.on('error', (e) => logger.error({ err: e }, 'discord client error'));
 client.once(Events.ClientReady, (c) => {

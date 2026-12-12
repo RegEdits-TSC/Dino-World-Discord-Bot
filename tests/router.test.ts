@@ -1,8 +1,8 @@
 import { describe, it, expect, vi } from 'vitest';
 import { SlashCommandBuilder, MessageFlags } from 'discord.js';
 import type { Interaction } from 'discord.js';
-import { logger } from '../src/core/logger.js';
 import { shopModule } from '../src/modules/shop/index.js';
+import { logger } from '../src/core/logger.js';
 import { routeInteraction } from '../src/core/router.js';
 import { ModuleRegistry } from '../src/core/modules.js';
 import type { ComponentDef } from '../src/core/modules.js';
@@ -13,7 +13,7 @@ import { eq } from 'drizzle-orm';
 import { track } from '../src/core/stats.js';
 import { dayKeyUTC } from '../src/core/clock.js';
 import { SEASON_DAYS } from '../src/core/world.js';
-import { getOrCreateUser } from '../src/modules/park/service.js';
+import { getOrCreateUser, openParkFromHub } from '../src/modules/park/service.js';
 import { dailyRouterHooks } from '../src/modules/daily/hooks.js';
 import { rollSeason, seasonView } from '../src/modules/daily/season.js';
 import { rollDailyQuests } from '../src/modules/daily/service.js';
@@ -42,7 +42,7 @@ describe('routeInteraction', () => {
       }
     } finally { log.mockRestore(); ctx.db.$client.close(); }
   });
-  it('dispatches a command to the owning module and upserts user_guilds', async () => {
+  it('dispatches a command without recording guild membership', async () => {
     const ctx = makeCtx();
     ctx.db.insert(schema.users).values({ discordId: 'u1', lastCollectAt: 0, createdAt: 0 }).run();
     let ran = false;
@@ -54,7 +54,7 @@ describe('routeInteraction', () => {
     const i = fakeCommand({ name: 'ping', user: 'u1', guild: 'g1' });
     await routeInteraction(ctx, registry, i.asInteraction());
     expect(ran).toBe(true);
-    expect(ctx.db.select().from(schema.userGuilds).all()).toMatchObject([{ userId: 'u1', guildId: 'g1' }]);
+    expect(ctx.db.select().from(schema.userGuilds).all()).toEqual([]);
   });
 
   it('dispatches a button to the owning component', async () => {
@@ -87,6 +87,7 @@ describe('routeInteraction', () => {
   it('gives accurate recovery guidance when the shop commits and Discord loses the receipt', async () => {
     const ctx = makeCtx();
     const user = getOrCreateUser(ctx, 'u1', 'u1');
+    openParkFromHub(ctx, 'u1', 'u1', 0);
     const before = ctx.economy.getFoodInventory('u1').ferns ?? 0;
     const i = fakeCommand({ name: 'shop', sub: 'food', user: 'u1', options: { item: 'ferns', units: 1 } });
     vi.spyOn(i.asChatInput(), 'reply').mockRejectedValueOnce(new Error('synthetic delivery failure'));
@@ -99,7 +100,7 @@ describe('routeInteraction', () => {
     expect(replyText(i.replies[0])).not.toContain('nothing was charged');
   });
 
-  it('upserts user_guilds on repeated interactions from the same user+guild (update path)', async () => {
+  it('refreshes the display name without recording membership', async () => {
     const ctx = makeCtx();
     ctx.db.insert(schema.users).values({ discordId: 'u1', lastCollectAt: 0, createdAt: 0 }).run();
     const registry = new ModuleRegistry([{
@@ -114,7 +115,7 @@ describe('routeInteraction', () => {
     await routeInteraction(ctx, registry, fakeCommand({ name: 'ping', user: 'u1', guild: 'g1' }).asInteraction());
 
     const rows = ctx.db.select().from(schema.userGuilds).all();
-    expect(rows).toMatchObject([{ userId: 'u1', guildId: 'g1', lastSeenAt: 2000 }]);
+    expect(rows).toEqual([]);
     expect(ctx.db.select().from(schema.users).all()[0].displayName).toBe('u1');
   });
 
@@ -167,14 +168,14 @@ describe('routeInteraction', () => {
     expect(fi.replies).toHaveLength(2);
     expect(replyText(fi.replies[1])).toContain('Something went wrong');
   });
-  it('unknown command is a silent no-op but presence still writes', async () => {
+  it('unknown command does not record membership', async () => {
     const ctx = makeCtx();
     ctx.db.insert(schema.users).values({ discordId: 'u1', lastCollectAt: 0, createdAt: 0 }).run();
     const reg = new ModuleRegistry([], {});
     const fi = fakeCommand({ name: 'ghost', user: 'u1', guild: 'g1' });
     await routeInteraction(ctx, reg, fi.asInteraction());
     expect(fi.replies).toHaveLength(0);
-    expect(ctx.db.select().from(schema.userGuilds).all()).toHaveLength(1);
+    expect(ctx.db.select().from(schema.userGuilds).all()).toHaveLength(0);
   });
   it('first-ever user (no users row) routes without crashing; displayName update no-ops', async () => {
     const ctx = makeCtx();
@@ -182,7 +183,7 @@ describe('routeInteraction', () => {
     const fi = fakeCommand({ name: 'ghost', user: 'new-user', guild: 'g1' });
     await routeInteraction(ctx, reg, fi.asInteraction());
     expect(ctx.db.select().from(schema.users).all()).toHaveLength(0);
-    expect(ctx.db.select().from(schema.userGuilds).all()).toHaveLength(1);
+    expect(ctx.db.select().from(schema.userGuilds).all()).toHaveLength(0);
   });
   it('unmatched button customId is a silent no-op', async () => {
     const ctx = makeCtx();
@@ -533,13 +534,13 @@ describe('router component guard', () => {
     expect(b.deferOpts).toHaveLength(0);
   });
 
-  it('still writes presence on a rejected click', async () => {
+  it('does not record guild membership on a rejected click', async () => {
     const ctx = guardCtx();
     let ran = false;
     const b = fakeButton({ customId: 'm:go', user: 'u1', guild: 'g1', componentIds: [] });
     await routeInteraction(ctx, regWith(async () => { ran = true; }), b.asInteraction());
     expect(ran).toBe(false);
-    expect(ctx.db.select().from(schema.userGuilds).all()).toMatchObject([{ userId: 'u1', guildId: 'g1' }]);
+    expect(ctx.db.select().from(schema.userGuilds).all()).toEqual([]);
     expect(b.deferOpts).toHaveLength(1);
   });
 });
@@ -566,6 +567,7 @@ describe('router component guard — every live component surface still routes',
     const ctx = makeCtx();
     ctx.setNow(SEASON_1);
     const user = getOrCreateUser(ctx, 'u1', 'u1');
+    Object.assign(ctx.config.modules, { expeditions: true, hatchery: true });
     rollDailyQuests(ctx, 'u1');
     rollSeason(ctx, 'u1');
     // Past the first attendance milestone (200), so /guests mints its claim button.

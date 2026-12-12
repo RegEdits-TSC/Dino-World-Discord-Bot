@@ -3,12 +3,15 @@ import { ButtonStyle } from 'discord.js';
 import { schema } from '../../core/db/index.js';
 import type { Ctx } from '../../core/context.js';
 import { locksFor } from '../../core/locks.js';
+import { PADDOCKS } from '../../data/paddocks.js';
+import { lotSlots } from '../../data/progression.js';
 import { EXPEDITION_SITES } from '../../data/sites.js';
 import { fmtDuration } from '../../core/autocomplete.js';
 import { activeExpedition, expeditionFeeFor } from '../expeditions/service.js';
 import { activeBreedings } from '../genelab/service.js';
-import { escapeAt, ESCAPE_WARN_MS, accruedIncome, DAY_MS } from '../../core/clock.js';
-import { toClockDinos, capHours, facilityBonusPct, facilityLevel, maxLevelFor } from '../park/service.js';
+import { escapeAt, ESCAPE_WARN_MS, DAY_MS } from '../../core/clock.js';
+import { toClockDinos, facilityLevel, maxLevelFor } from '../park/service.js';
+import { incomeCapAt, collectibleIncome } from '../park/income.js';
 import { incubatingCount, incubatorSlots } from '../hatchery/service.js';
 import { eventMods, seasonIndexFor, SEASON_DAYS } from '../../core/world.js';
 import { TRADE_EXPIRY_MS } from '../../data/trade.js';
@@ -260,15 +263,8 @@ export function hubView(ctx: Ctx, userId: string): HubSignal[] {
     });
   }
 
-  // accruedIncome directly, not pendingIncome: pendingIncome opens with its own
-  // toClockDinos, and this function has already paid for one.
-  const capMs = capHours(lots) * 3_600_000;
-  const pending = accruedIncome(
-    clockDinos, facilityBonusPct(lots), capHours(lots), user.lastCollectAt, now);
-  // The instant the park stopped earning, and whether it has passed. Capped is a strict
-  // SUBSET of pending — it is the same `pending > 0` with one extra term — so both rows fire
-  // together, and the pair has to be computed once here for the CLAIM section to reuse it.
-  const cappedAtMs = user.lastCollectAt + capMs;
+  const pending = collectibleIncome({ clockDinos, lots, user }, now);
+  const cappedAtMs = incomeCapAt(user, lots);
   const capped = pending > 0 && now >= cappedAtMs;
   if (capped) {
     out.push({
@@ -479,6 +475,12 @@ export function hubView(ctx: Ctx, userId: string): HubSignal[] {
         control: { customId: `exp:again:${userId}:${site.id}:first`, label: 'Preview Coastal Dig', style: ButtonStyle.Primary },
       });
     }
+  }
+  if (ctx.config.modules.park && user.starterPaddock && user.starterPaddock !== 'awaiting_hatch') {
+    const room = lots.length < lotSlots(user.ratingHighWater);
+    out.push({ id: 'starter-paddock', section: room ? 'claim' : 'goals', lossAtMs: null,
+      text: room ? `Your free ${PADDOCKS[user.starterPaddock].name} is ready. Use \`/park claim-paddock\`.`
+        : `Your free ${PADDOCKS[user.starterPaddock].name} is saved until you unlock a lot.` });
   }
   const gate = nextRatingGate(user.ratingHighWater);
   if (gate !== null) {

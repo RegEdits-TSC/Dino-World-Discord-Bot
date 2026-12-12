@@ -1,16 +1,120 @@
 import { describe, it, expect } from 'vitest';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { eq } from 'drizzle-orm';
 import { makeCtx } from './harness.js';
-import { schema } from '../src/core/db/index.js';
+import { schema, createDb } from '../src/core/db/index.js';
 import {
-  alreadySent, recordSent, recordEscapeSent, pruneAlertRecords,
-  ESCAPE_TIERS, ALERT_RECORD_TTL_MS, ALERT_INSTANT_EPSILON_MS,
+  alreadySent, reserveCareDm, finishCareDm, pruneAlertRecords, type AlertKind,
+  ESCAPE_TIERS, CARE_RETRY_DELAY_MS, ALERT_RECORD_TTL_MS, ALERT_INSTANT_EPSILON_MS,
 } from '../src/modules/park/alert-record.js';
+
+function recordSent(ctx: ReturnType<typeof makeCtx>, userId: string, kind: AlertKind, refId: number, tier: string, firedForMs: number) {
+  const reserved = reserveCareDm(ctx, userId, [{ kind, refId, tier, firedForMs }], ctx.now())!;
+  finishCareDm(ctx, userId, reserved, ctx.now(), 'delivered');
+}
 
 const seed = (ctx: ReturnType<typeof makeCtx>) =>
   ctx.db.insert(schema.users).values({ discordId: 'u1', lastCollectAt: 0, createdAt: 0 }).run();
 
 describe('alert record', () => {
+  it.each([true, false])('keeps a genuine heads-up after a muted last call (prior send: %s)', prior => {
+    const ctx = makeCtx(); seed(ctx);
+    const instant = 80_000_000;
+    if (prior) recordSent(ctx, 'u1', 'escape', 1, 'heads_up', instant);
+    const keys = reserveCareDm(ctx, 'u1', [{ kind: 'escape', refId: 1, tier: 'last_call', firedForMs: instant }], 0)!;
+    finishCareDm(ctx, 'u1', keys, 0, 'muted');
+    expect(alreadySent(ctx, 'u1', 'escape', 1, 'heads_up', instant + 30 * 60_000)).toBe(prior);
+  });
+
+  it('a delayed last-call completion preserves a newer heads-up for a different escape instant', () => {
+    const ctx = makeCtx(); seed(ctx);
+    const first = 80_000_000;
+    const later = first + ALERT_INSTANT_EPSILON_MS + 1;
+    const keys = reserveCareDm(ctx, 'u1', [{ kind: 'escape', refId: 1, tier: 'last_call', firedForMs: first }], 0)!;
+    ctx.setNow(1000);
+    recordSent(ctx, 'u1', 'escape', 1, 'heads_up', later);
+    finishCareDm(ctx, 'u1', keys, 0, 'delivered');
+    expect(alreadySent(ctx, 'u1', 'escape', 1, 'heads_up', later)).toBe(true);
+    const row = ctx.db.select().from(schema.alertsSent).where(eq(schema.alertsSent.tier, 'heads_up')).get();
+    expect(row).toMatchObject({ firedForMs: later, deliveryState: 'delivered', sentAt: 1000 });
+  });
+
+  it('retains a failed heads-up’s original retry deadline when a later last call is muted', () => {
+    const ctx = makeCtx(); seed(ctx);
+    const key = { kind: 'escape' as const, refId: 1, tier: 'heads_up', firedForMs: 80_000_000 };
+    const headsUp = reserveCareDm(ctx, 'u1', [key], 0)!;
+    finishCareDm(ctx, 'u1', headsUp, 0, 'retryable');
+    ctx.setNow(1000);
+    const last = reserveCareDm(ctx, 'u1', [{ ...key, tier: 'last_call' }], ctx.now())!;
+    finishCareDm(ctx, 'u1', last, ctx.now(), 'muted');
+    expect(reserveCareDm(ctx, 'u1', [key], CARE_RETRY_DELAY_MS - 1)).toBeNull();
+    expect(reserveCareDm(ctx, 'u1', [key], CARE_RETRY_DELAY_MS)?.[0]?.attempts).toBe(2);
+  });
+
+  it('suppresses a heads-up within tolerance of the most recent last call', () => {
+    const ctx = makeCtx(); seed(ctx);
+    const instant = 80_000_000;
+    const shift = 90 * 60_000;
+    recordSent(ctx, 'u1', 'escape', 7, 'heads_up', instant);
+    recordSent(ctx, 'u1', 'escape', 7, 'last_call', instant + shift);
+    expect(alreadySent(ctx, 'u1', 'escape', 7, 'heads_up', instant + 2 * shift)).toBe(true);
+    expect(alreadySent(ctx, 'u1', 'escape', 7, 'heads_up', instant + 3 * shift)).toBe(false);
+  });
+
+  it('keeps a higher tier authoritative if the earlier DM setup fails late', () => {
+    const ctx = makeCtx(); seed(ctx);
+    const headsUp = { kind: 'escape' as const, refId: 7, tier: 'heads_up', firedForMs: 80_000_000 };
+    const first = reserveCareDm(ctx, 'u1', [headsUp], ctx.now())!;
+    ctx.setNow(1_000_000);
+    const lastCall = reserveCareDm(ctx, 'u1', [{ ...headsUp, tier: 'last_call' }], ctx.now())!;
+    finishCareDm(ctx, 'u1', lastCall, ctx.now(), 'delivered');
+    finishCareDm(ctx, 'u1', first, 0, 'retryable');
+    ctx.setNow(2_000_000);
+    expect(reserveCareDm(ctx, 'u1', [headsUp], ctx.now())).toBeNull();
+    expect(ctx.db.select().from(schema.alertsSent).all().map(r => [r.tier, r.deliveryState]).sort())
+      .toEqual([['heads_up', 'covered'], ['last_call', 'delivered']]);
+  });
+
+  it('uses the same eligibility timestamp for selection and reservation, with backoff from the confirmed failure', () => {
+    const ctx = makeCtx(); seed(ctx);
+    const old = { kind: 'income_cap' as const, refId: 0, tier: '', firedForMs: 10 };
+    const fresh = { kind: 'escape' as const, refId: 7, tier: 'last_call', firedForMs: 99 };
+    const attempted = reserveCareDm(ctx, 'u1', [old], 0)!;
+    ctx.setNow(20 * 60_000);
+    finishCareDm(ctx, 'u1', attempted, 0, 'retryable');
+    const selectionTime = ctx.now() + 15 * 60_000 - 1;
+    ctx.setNow(selectionTime + 1);
+    expect(alreadySent(ctx, 'u1', old.kind, old.refId, old.tier, old.firedForMs, selectionTime)).toBe(true);
+    expect(reserveCareDm(ctx, 'u1', [fresh], selectionTime)).toHaveLength(1);
+    expect(reserveCareDm(ctx, 'u1', [old], ctx.now())?.[0].attempts).toBe(2);
+  });
+
+  it('keeps an interrupted attempt uncertain after restart and ignores a late result for an older instant', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'dw-care-'));
+    const path = join(dir, 'test.db');
+    let ctx = makeCtx({ db: createDb(path) });
+    try {
+      seed(ctx);
+      const key = { kind: 'escape' as const, refId: 7, tier: 'heads_up', firedForMs: 5000 };
+      const old = reserveCareDm(ctx, 'u1', [key], 0)!;
+      expect(old).toHaveLength(1);
+      ctx.db.$client.close();
+      ctx = makeCtx({ db: createDb(path), nowMs: 86_400_000 });
+      expect(reserveCareDm(ctx, 'u1', [key], ctx.now())).toBeNull();
+      const moved = { ...key, firedForMs: key.firedForMs + 86_400_000 };
+      const fresh = reserveCareDm(ctx, 'u1', [moved], ctx.now())!;
+      expect(fresh).toHaveLength(1);
+      finishCareDm(ctx, 'u1', old, 0, 'retryable');
+      expect(ctx.db.select().from(schema.alertsSent).get()).toMatchObject({ firedForMs: moved.firedForMs, deliveryState: 'uncertain', attempts: 1 });
+      finishCareDm(ctx, 'u1', fresh, ctx.now(), 'delivered');
+      expect(ctx.db.select().from(schema.alertsSent).get()?.deliveryState).toBe('delivered');
+    } finally {
+      if (ctx.db.$client.open) ctx.db.$client.close();
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
   it('reports not-sent for an unseen key and sent after recording it', () => {
     const ctx = makeCtx(); seed(ctx);
     expect(alreadySent(ctx, 'u1', 'escape', 7, 'heads_up', 5000)).toBe(false);
@@ -47,10 +151,10 @@ describe('alert record', () => {
   it('recordSent overwrites rather than throwing on the composite primary key', () => {
     const ctx = makeCtx(); seed(ctx);
     recordSent(ctx, 'u1', 'escape', 7, 'heads_up', 5000);
-    expect(() => recordSent(ctx, 'u1', 'escape', 7, 'heads_up', 9000)).not.toThrow();
+    expect(() => recordSent(ctx, 'u1', 'escape', 7, 'heads_up', 9_000_000)).not.toThrow();
     const rows = ctx.db.select().from(schema.alertsSent).all();
     expect(rows).toHaveLength(1);
-    expect(rows[0].firedForMs).toBe(9000);
+    expect(rows[0].firedForMs).toBe(9_000_000);
   });
 
   it('tier collapse: firing last_call also marks heads_up for the same instant', () => {
@@ -58,14 +162,14 @@ describe('alert record', () => {
     // collapse, the wider heads_up window is still satisfied next sweep and its key is
     // still free, so the player gets a second, less urgent warning after the urgent one.
     const ctx = makeCtx(); seed(ctx);
-    recordEscapeSent(ctx, 'u1', 7, 'last_call', 5000);
+    recordSent(ctx, 'u1', 'escape', 7, 'last_call', 5000);
     expect(alreadySent(ctx, 'u1', 'escape', 7, 'last_call', 5000)).toBe(true);
     expect(alreadySent(ctx, 'u1', 'escape', 7, 'heads_up', 5000)).toBe(true);
   });
 
   it('tier collapse never runs backwards: firing heads_up leaves last_call free', () => {
     const ctx = makeCtx(); seed(ctx);
-    recordEscapeSent(ctx, 'u1', 7, 'heads_up', 5000);
+    recordSent(ctx, 'u1', 'escape', 7, 'heads_up', 5000);
     expect(alreadySent(ctx, 'u1', 'escape', 7, 'heads_up', 5000)).toBe(true);
     expect(alreadySent(ctx, 'u1', 'escape', 7, 'last_call', 5000)).toBe(false);
   });
