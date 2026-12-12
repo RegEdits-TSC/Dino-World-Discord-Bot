@@ -11,5 +11,5 @@ export interface Ctx {
   // instant-resolve stub in tests (makeCtx) and scripts/test-live.ts so suites never wait.
   sleep(ms: number): Promise<void>;
   // Fire-and-forget player notification (channel→DM fallback). Never throws.
-  notify(userId: string, originGuildId: string | null, message: string): Promise<void>;
+  notify(userId: string, originGuildId: string | null, message: string, maySend?: () => boolean): Promise<void>;
 }

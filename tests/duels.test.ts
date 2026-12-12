@@ -592,6 +592,8 @@ describe('/duel challenge', () => {
   const duelRows = () => ctx.db.select().from(schema.duels).all();
   function pairWithDinos(): void {
     getOrCreateUser(ctx, 'a', 'A'); getOrCreateUser(ctx, 'b', 'B');
+    // Model two pre-migration accounts so these fixtures also exercise unsigned legacy cards.
+    ctx.db.update(schema.users).set({ parkInstance: null }).run();
     addDino('a', weak.id, 0); addDino('b', weak.id, 0);
   }
 
@@ -1027,7 +1029,8 @@ describe('duel notification', () => {
     addDino('a', weak.id, 0); addDino('b', weak.id, 0);
     const i = fakeCommand({ name: 'duel', sub: 'challenge', user: 'a', guild: 'g1', options: { opponent: 'b' } });
     await duelsModule.commands[0].execute(ctx, i.asChatInput());
-    const b = fakeButton({ customId: `duel:accept:a:b:${DUEL_CHALLENGE_TTL_MS}`, user: 'b', guild: 'g1' });
+    const posted = i.replies[0] as { components: { toJSON(): { components: { custom_id: string }[] } }[] };
+    const b = fakeButton({ customId: posted.components[0]!.toJSON().components[0]!.custom_id, user: 'b', guild: 'g1' });
     await duelsModule.components[0].execute(ctx, b.asInteraction() as unknown as ButtonInteraction);
     expect(ctx.notifications).toEqual([]);
   });
