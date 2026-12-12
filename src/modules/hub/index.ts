@@ -45,13 +45,15 @@ export const hubModule: ModuleManifest = {
           await i.reply({ content: 'Not your hub.', flags: MessageFlags.Ephemeral });
           return;
         }
+        if (action === 'feedall') await i.deferUpdate();
         if (action === 'open') {
           if (!openParkFromHub(ctx, i.user.id, i.user.displayName, i.createdTimestamp)) {
             await i.reply({ content: EXPIRED_OPEN, flags: MessageFlags.Ephemeral });
             return;
           }
         } else if (!currentHubRequest(ctx, uid, i.createdTimestamp, false)) {
-          await i.reply({ content: EXPIRED_OPEN, flags: MessageFlags.Ephemeral });
+          if (i.deferred) await i.followUp({ content: EXPIRED_OPEN, flags: MessageFlags.Ephemeral });
+          else await i.reply({ content: EXPIRED_OPEN, flags: MessageFlags.Ephemeral });
           return;
         }
         settleEscapes(ctx, i.user.id);
@@ -62,7 +64,7 @@ export const hubModule: ModuleManifest = {
           // hubView is called AFTER the feed so the card reflects it — re-rendering from a
           // view read before the write would show the pre-feed state under a line saying
           // the feed happened.
-          await i.update({
+          await i.editReply({
             content: report ? `${msg}\n\n${report}` : msg,
             ...hubCardPayload(hubView(ctx, i.user.id), i.user.id),
             attachments: [],
