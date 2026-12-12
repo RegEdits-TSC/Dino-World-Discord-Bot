@@ -1,4 +1,4 @@
-import { and, eq } from 'drizzle-orm';
+import { and, eq, isNotNull } from 'drizzle-orm';
 import { schema } from '../../core/db/index.js';
 import type { Ctx } from '../../core/context.js';
 import type { Species, Diet, Rarity } from '../../data/types.js';
@@ -14,6 +14,8 @@ import { RECAPTURE_FEE_HOURS } from '../../data/care.js';
 import { modProduct } from '../../data/traits.js';
 import { track } from '../../core/stats.js';
 import { eventMods } from '../../core/world.js';
+import { InsufficientFundsError } from '../../core/economy.js';
+import { parkControlKey } from '../park/control-key.js';
 import { foodEmoji } from '../../core/emojis.js';
 
 export class CareError extends Error {}
@@ -168,25 +170,59 @@ export function feedSkipReport(ctx: Ctx, userId: string, skipped: FeedSkip[]): s
   return lines.join('\n');
 }
 
+export interface RescueItem { id: number; escapedAt: number; fee: number; name: string }
+
+function rescueFee(species: Species): number {
+  return RECAPTURE_FEE_HOURS * RARITY[species.rarity].incomePerHr;
+}
+
+export function escapedRoster(ctx: Ctx, userId: string): RescueItem[] {
+  return ctx.db.select().from(schema.dinos).where(and(eq(schema.dinos.userId, userId), isNotNull(schema.dinos.escapedAt)))
+    .orderBy(schema.dinos.id).all().map(d => {
+      const species = getSpecies(d.speciesId);
+      return { id: d.id, escapedAt: d.escapedAt!, fee: rescueFee(species), name: d.nickname || species.name };
+    });
+}
+
+function recapture(ctx: Ctx, userId: string, dinoId: number, now: number, quote?: RescueItem) {
+  const dino = ctx.db.select().from(schema.dinos)
+    .where(and(eq(schema.dinos.id, dinoId), eq(schema.dinos.userId, userId))).get();
+  if (!dino) throw new CareError('You do not own that dino.');
+  if (dino.escapedAt === null) throw new CareError('That dino has not escaped.');
+  const species = getSpecies(dino.speciesId);
+  const lot = dino.lotId != null
+    ? ctx.db.select().from(schema.lots).where(eq(schema.lots.id, dino.lotId)).get() : undefined;
+  // Escaped dinos always have a paddock (unassigned dinos never escape); the 0.5
+  // fallback is defensive only, in case that invariant is ever violated.
+  const fit = lot && lot.type === 'paddock' ? paddockFit(species, PADDOCKS[lot.kind], lot.decor) : 0.5;
+  const fee = rescueFee(species);
+  if (quote && (quote.escapedAt !== dino.escapedAt || quote.fee !== fee))
+    throw new CareError('A selected rescue changed. Open /rescue for a fresh list.');
+  const newHunger = Math.min(100, Math.round(50 / fit));   // comfort re-evaluates to ~0.5 (spec §3.4)
+  ctx.economy.apply(userId, { cash: -fee }, `rescue:${species.id}`, ctx.now());
+  ctx.db.update(schema.dinos).set({ hunger: newHunger, lastFedAt: now, storedHungerAgeMs: 0, hungerHistory: [], escapedAt: null })
+    .where(eq(schema.dinos.id, dinoId)).run();
+  track(ctx, userId, 'dinos_rescued', 1);
+  return { fee, species };
+}
+
 export function rescueDino(ctx: Ctx, userId: string, dinoId: number): { fee: number; species: Species } {
   return withIncomeChange(ctx, [userId], now => {
-    const dino = ctx.db.select().from(schema.dinos)
-      .where(and(eq(schema.dinos.id, dinoId), eq(schema.dinos.userId, userId))).get();
-    if (!dino) throw new CareError('You do not own that dino.');
-    if (dino.escapedAt === null) throw new CareError('That dino has not escaped.');
-    const species = getSpecies(dino.speciesId);
-    const lot = dino.lotId != null
-      ? ctx.db.select().from(schema.lots).where(eq(schema.lots.id, dino.lotId)).get() : undefined;
-    // Escaped dinos always have a paddock (unassigned dinos never escape); the 0.5
-    // fallback is defensive only, in case that invariant is ever violated.
-    const fit = lot && lot.type === 'paddock' ? paddockFit(species, PADDOCKS[lot.kind], lot.decor) : 0.5;
-    const fee = RECAPTURE_FEE_HOURS * RARITY[species.rarity].incomePerHr;
-    const newHunger = Math.min(100, Math.round(50 / fit));   // comfort re-evaluates to ~0.5 (spec §3.4)
-    ctx.economy.apply(userId, { cash: -fee }, `rescue:${species.id}`, ctx.now());
-    ctx.db.update(schema.dinos).set({ hunger: newHunger, lastFedAt: now, storedHungerAgeMs: 0, hungerHistory: [], escapedAt: null })
-      .where(eq(schema.dinos.id, dinoId)).run();
-    track(ctx, userId, 'dinos_rescued', 1);
+    const result = recapture(ctx, userId, dinoId, now);
     recomputeRating(ctx, userId);
-    return { fee, species };
+    return result;
+  });
+}
+
+export function rescueSelected(ctx: Ctx, userId: string, parkKey: string, items: RescueItem[]): number {
+  return withIncomeChange(ctx, [userId], now => {
+    if (!items.length || new Set(items.map(d => d.id)).size !== items.length || parkControlKey(ctx, userId) !== parkKey)
+      throw new CareError('This rescue list expired. Open /rescue again.');
+    const total = items.reduce((sum, item) => sum + item.fee, 0);
+    const wallet = ctx.db.select({ cash: schema.users.cash }).from(schema.users).where(eq(schema.users.discordId, userId)).get()!;
+    if (wallet.cash < total) throw new InsufficientFundsError('cash', total, wallet.cash);
+    for (const item of items) recapture(ctx, userId, item.id, now, item);
+    recomputeRating(ctx, userId);
+    return total;
   });
 }

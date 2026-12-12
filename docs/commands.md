@@ -47,7 +47,7 @@ Run `/account delete` for a private review. Choose **Permanently delete my accou
 | --- | --- | --- |
 | `/feed one` | Feed a single dino | Autocomplete: dino, food. Food must match the dino's diet |
 | `/feed all` | Feed every hungry dino, hungriest first | |
-| `/rescue` | Recapture a dino that escaped | Autocomplete: dino. The reply carries a **🍖 Feed it** button — a recaptured dino comes back hungry. Feeding spends food rather than cash, so that button takes effect on the first click, the same as **Feed all** on `/park view` |
+| `/rescue` | Choose escaped dinosaurs privately, review their total fee and confirm once | With the optional `dino` argument, immediately rescue that one dinosaur. Its reply carries a **🍖 Feed it** button — a recaptured dino comes back hungry. Feeding spends food rather than cash, so that button takes effect on the first click, the same as **Feed all** on `/park view` |
 
 ## 🧬 Gene Lab
 
