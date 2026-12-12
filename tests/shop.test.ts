@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeEach } from 'vitest';
+import { describe, it, expect, beforeEach, vi } from 'vitest';
 import { MessageFlags, type ButtonInteraction } from 'discord.js';
 import { makeCtx, fakeCommand, fakeButton, replyText } from './harness.js';
 import { getOrCreateUser } from '../src/modules/park/service.js';
@@ -37,6 +37,35 @@ describe('shop', () => {
     expect(ctx.economy.getFoodInventory('u1').fish).toBe(before + 50);
     expect(bal().cash).toBe(200_500 - 600);
     expect(() => buyFood(ctx, 'u1', 'pizza', 1)).toThrow(ShopError);
+  });
+  it('rolls back the food order if purchase progress fails, then allows a fresh purchase', () => {
+    const state = () => ({
+      cash: bal().cash,
+      food: ctx.economy.getFoodInventory('u1'),
+      ledger: ctx.db.select().from(schema.txLog).orderBy(schema.txLog.id).all(),
+      stats: ctx.db.select().from(schema.userStats).all(),
+    });
+    const before = state();
+    ctx.db.$client.exec("CREATE TRIGGER fail_food_progress BEFORE INSERT ON user_stats WHEN NEW.stat = 'shop_purchases' BEGIN SELECT RAISE(ABORT, 'fixture'); END;");
+    expect(() => buyFood(ctx, 'u1', 'ferns', 2, 'retry-order')).toThrow(/fixture/);
+    expect(state()).toEqual(before);
+
+    ctx.db.$client.exec('DROP TRIGGER fail_food_progress');
+    const boughtAt = DAY - 1;
+    vi.spyOn(ctx, 'now').mockReturnValueOnce(boughtAt).mockReturnValue(DAY);
+    const { total } = buyFood(ctx, 'u1', 'ferns', 2, 'retry-order');
+    expect(total).toBe(2 * foodPriceAt(FOODS.ferns, boughtAt));
+    const after = state();
+    expect(after.cash).toBe(before.cash - total);
+    expect(after.food.ferns).toBe((before.food.ferns ?? 0) + 2);
+    const rows = after.ledger.slice(before.ledger.length);
+    const receipt = { userId: 'u1', reason: 'shop-food:ferns:2', createdAt: boughtAt };
+    expect(rows).toHaveLength(2);
+    expect(rows).toEqual(expect.arrayContaining([
+      expect.objectContaining({ ...receipt, cashDelta: -total, foodId: null, foodDelta: 0, purchaseMessageId: 'food:retry-order' }),
+      expect.objectContaining({ ...receipt, cashDelta: 0, foodId: 'ferns', foodDelta: 2 }),
+    ]));
+    expect(after.stats).toContainEqual(expect.objectContaining({ stat: 'shop_purchases', value: 1 }));
   });
   it('buyEgg rejects mythic', () => {
     expect(() => buyEgg(ctx, 'u1', 'mythic')).toThrow(ShopError);
