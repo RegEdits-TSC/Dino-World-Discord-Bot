@@ -8,6 +8,7 @@ import { assignDino, listDinos, unassignDino } from '../src/modules/park/dinos.j
 import { getOrCreateUser } from '../src/modules/park/service.js';
 import { pendingIncome } from '../src/modules/park/income.js';
 import { feedAll, feedDino } from '../src/modules/care/service.js';
+import { spliceDino } from '../src/modules/genelab/service.js';
 import { adminFastForward } from '../src/modules/admin/service.js';
 
 const H = 3_600_000;
@@ -61,6 +62,30 @@ describe('stored dinosaur clocks', () => {
     expect(feedAll(ctx, 'u').fed).toEqual([]);
     assignDino(ctx, 'u', id, lot.id);
     expect(currentHunger(row(), ctx.now())).toBe(hunger);
+  });
+
+  it('keeps the same stored hunger through a splice that changes its drain rate', () => {
+    const { ctx, id, lot, row } = setup(100, ['hardy']);
+    ctx.setNow(24 * H + 123);
+    unassignDino(ctx, 'u', id);
+    const hunger = currentHunger(row(), ctx.now());
+    ctx.economy.apply('u', { shards: 100 }, 'seed', ctx.now());
+    const result = spliceDino({ ...ctx, rng: () => 0 }, 'u', id, 0);
+    expect(result.after).toEqual(['prolific']);
+    expect(currentHunger(row(), ctx.now())).toBeCloseTo(hunger, 10);
+    ctx.setNow(30 * DAY_MS);
+    assignDino(ctx, 'u', id, lot.id);
+    expect(currentHunger(row(), ctx.now())).toBeCloseTo(hunger, 10);
+    expect(currentHunger(row(), ctx.now() + H)).toBeCloseTo(hunger - 100 / 48);
+  });
+
+  it('preserves an escape that fell due before unassignment', () => {
+    const { ctx, id, row } = setup(100);
+    const deadline = listDinos(ctx, 'u')[0].escapeAt!;
+    ctx.setNow(deadline + 1);
+    unassignDino(ctx, 'u', id);
+    expect(row()).toMatchObject({ lotId: null, escapedAt: deadline });
+    expect(() => feedDino(ctx, 'u', id)).toThrow('escaped');
   });
 
   it('feeding a hungry stored dino spends food once through feed-all and freezes the new level', () => {
