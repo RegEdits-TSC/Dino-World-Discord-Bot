@@ -1,5 +1,6 @@
 import { MessageFlags } from 'discord.js';
 import type { Interaction, ChatInputCommandInteraction, ButtonInteraction, StringSelectMenuInteraction, InteractionReplyOptions } from 'discord.js';
+import { parkControlKey } from '../modules/park/control-key.js';
 import { eq } from 'drizzle-orm';
 import type { Ctx } from './context.js';
 import type { ModuleRegistry } from './modules.js';
@@ -53,7 +54,17 @@ export async function routeInteraction(
   const privateOperation = accountAction ? 'account.delete' : isClockTool ? 'admin.fast-forward' : undefined;
   const logOperation = rescueAction ? 'care.rescue' : privateOperation;
   try {
-    if (!privateOperation) {
+    const cmd = isCommand ? registry.findCommand(interaction.commandName) : undefined;
+    const comp = isButton ? registry.findComponent(interaction.customId) : undefined;
+    const canUpdatePlayer = () => {
+      if (isCommand) return cmd?.canUpdatePlayer?.(ctx, interaction) ?? true;
+      if (isButton && comp?.canUpdatePlayer) {
+        return clickedIdIsOnMessage(interaction) && comp.canUpdatePlayer(ctx, interaction);
+      }
+      return true;
+    };
+    const updatePlayer = !privateOperation && canUpdatePlayer();
+    if (updatePlayer) {
       ctx.db.update(schema.users).set({ displayName: interaction.user.displayName })
         .where(eq(schema.users.discordId, interaction.user.id)).run();
       try {
@@ -62,9 +73,22 @@ export async function routeInteraction(
         logger.warn(rescueAction ? { operation: logOperation, stage: 'preDispatch' } : { err }, 'preDispatch hook failed');
       }
     }
+    // Hub and shop mutate synchronously before awaiting Discord. Remember the park
+    // they actually used so a delayed reply cannot award progress to its replacement.
+    const bindPost = updatePlayer && hooks?.postDispatch && (cmd?.canUpdatePlayer || comp?.canUpdatePlayer);
+    let postPark: string | undefined;
+    const waitForReply = (response: Promise<void>) => {
+      if (bindPost) {
+        try {
+          postPark = parkControlKey(ctx, interaction.user.id);
+        } catch {
+          logger.warn({ stage: 'postDispatch' }, 'could not identify park for postDispatch');
+        }
+      }
+      return response;
+    };
     if (isCommand) {
-      const cmd = registry.findCommand((interaction as ChatInputCommandInteraction).commandName);
-      if (cmd) await cmd.execute(ctx, interaction as ChatInputCommandInteraction);
+      if (cmd) await waitForReply(cmd.execute(ctx, interaction as ChatInputCommandInteraction));
     } else if (isSelect) {
       const sel = registry.findSelect((interaction as StringSelectMenuInteraction).customId);
       if (sel) {
@@ -108,7 +132,6 @@ export async function routeInteraction(
         await sel.execute(ctx, s);
       }
     } else {
-      const comp = registry.findComponent((interaction as ButtonInteraction).customId);
       if (comp) {
         const b = interaction as ButtonInteraction;
         // Every clicked customId must actually be on the message it was clicked from.
@@ -151,11 +174,12 @@ export async function routeInteraction(
           // hintedRung stamps for a message nobody asked for.
           return;
         }
-        await comp.execute(ctx, b);
+        await waitForReply(comp.execute(ctx, b));
       }
     }
-    if (privateOperation) return;
+    if (!updatePlayer) return;
     try {
+      if (bindPost && (!postPark || postPark !== parkControlKey(ctx, interaction.user.id))) return;
       const source = isCommand
         ? { command: (interaction as ChatInputCommandInteraction).commandName }
         : { prefix: (interaction as ButtonInteraction | StringSelectMenuInteraction).customId.split(':')[0] };

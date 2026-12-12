@@ -24,7 +24,7 @@ Run `/account delete` for a private review. Choose **Permanently delete my accou
 | `/park landmark` | Your park's prestige monument — the six-rung cash-sink ladder | Shows the built and next rungs with a Build button. Purely cosmetic. Also reachable from the Prestige tab of `/park view` |
 | `/park motto` | The line visitors see on the Park tab of your park card | Up to 80 characters. Leave the option blank to clear it |
 | `/park feature` | Feature one of your dinos on the Animals tab of your park card | Autocomplete: dino. Shows its name and art to anyone visiting. Leave the option blank to clear it. An escaped dino is still a valid choice |
-| `/build` | Build on an empty lot | Also offered as a **Build…** dropdown on the Lots tab of `/park view`, behind a confirm — pick a menu option and it doesn't charge until you confirm. Either way, building a paddock carries a **🦕 Assign a dino** button that opens a private dropdown of your free dinos that eat the right food |
+| `/build` | Build on an empty lot, or replace an empty paddock when all ten lots are full | Choose a missing facility to preview a replacement. Only the final confirmation spends cash and removes the paddock. When you have a free slot, the Lots tab of `/park view` also offers a **Build…** dropdown with a confirmation. At the cap, start replacement with `/build`. Either way, building a paddock carries a **🦕 Assign a dino** button that opens a private dropdown of your free dinos that eat the right food |
 | `/upgrade` | Upgrade a lot to the next level | Autocomplete: lot, and the suggestion quotes the price. Costs are also quoted in the insufficient-funds reply. Also offered as an **Upgrade…** dropdown on the Lots tab of `/park view`, behind a confirm |
 | `/decorate` | Add decor to a paddock | Autocomplete: lot, item |
 | `/dino list` | List every dino you own, with nickname and trait line | Paginated, 10 per page |
@@ -62,9 +62,9 @@ Run `/account delete` for a private review. Choose **Permanently delete my accou
 
 | Command | What it does | Notes |
 | --- | --- | --- |
-| `/expedition start` | Send a dig crew out to a site | Autocomplete: site. Also offered as a **🧭 Dig again** button on the `/expedition claim` reply, which quotes today's fee and asks you to confirm before it charges |
+| `/expedition start` | Send a dig crew out to a site | Autocomplete: site. Also offered as a **🧭 Dig again** button on the `/expedition claim` reply, which quotes the fee and departure rewards before charging |
 | `/expedition status` | Check how long your active expedition has left | |
-| `/expedition claim` | Collect the rewards from a returned expedition | Reply names any live cash/egg-odds world event effect, and carries an **🥚 Incubate** button for the egg you just found plus a **🧭 Dig again** button for the same site. Dig again quotes today's fee and asks you to confirm before it charges |
+| `/expedition claim` | Collect the rewards from a returned expedition | Reply shows the cash multiplier and egg rarity shift used for that trip, and carries an **🥚 Incubate** button for the egg you just found plus a **🧭 Dig again** button for the same site. Dig again quotes today's fee and asks you to confirm before it charges |
 
 ## ⚔️ Battles
 
@@ -79,7 +79,8 @@ Run `/account delete` for a private review. Choose **Permanently delete my accou
 | --- | --- | --- |
 | `/shop view` | Today's eggs, food, decor, and the Daily Deal | The egg set is stable below a 4.0★ best-ever rating — the Daily Deal is what actually changes day to day |
 | `/shop egg` | Buy an egg | Autocomplete: rarity. Only rarities currently on offer. The reply carries an **🥚 Incubate** button for the egg you just bought and a **🥚 Buy another** button that quotes today's price and asks you to confirm before it charges |
-| `/shop food` | Buy food by item and quantity | Autocomplete: item |
+| `/shop food` | Buy food by item and quantity in one step | Open your park with `/hub` first. If the Hub is off, new and reset parks must wait for the bot operator to enable it. Each new command places an order |
+| `/shop receipt` | Privately check your latest food purchase | Shows item, quantity, original charge and purchase time |
 | `/sell` | Sell a dino for cash and shards | Autocomplete: dino |
 
 ## 🤝 Trading
