@@ -204,7 +204,13 @@ describe('dailyRouterHooks', () => {
       if (first) {
         expect(at.now()).toBe(86_400_000);
         expect(at.db.select().from(schema.battleProgress).all()).toEqual([]);
+        prepared.preparePlayerProgress?.(at, id);
+        const drawn = at.db.select().from(schema.dailyQuests).where(eq(schema.dailyQuests.userId, id)).all();
+        expect(drawn.length).toBeGreaterThan(0);
+        expect(drawn.every(row => row.dayKey === dayKeyUTC(at.now()))).toBe(true);
+        expect(at.db.select().from(schema.battleProgress).all()).toEqual([]);
         first = false;
+        return;
       }
       prepared.preparePlayerProgress?.(at, id);
     } }, 'p', 'coastal_dig_1', [dino.id]);
