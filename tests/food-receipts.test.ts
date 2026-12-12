@@ -65,7 +65,7 @@ describe('one-step food orders', () => {
     const deliver = command.reply.bind(command);
     let release!: () => void;
     const pending = new Promise<void>(resolve => { release = resolve; });
-    vi.spyOn(command, 'reply').mockImplementationOnce(async payload => {
+    const reply = vi.spyOn(command, 'reply').mockImplementationOnce(async payload => {
       await pending;
       return deliver(payload);
     });
@@ -80,6 +80,7 @@ describe('one-step food orders', () => {
       let finished = false;
       const routed = routeInteraction(ctx, testRegistry, action.asInteraction(), hooks).then(() => { finished = true; });
       await new Promise<void>(resolve => setImmediate(resolve));
+      expect(reply).toHaveBeenCalledTimes(1);
       expect(finished).toBe(false);
       release();
       await routed;
