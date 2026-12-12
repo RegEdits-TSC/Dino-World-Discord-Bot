@@ -222,7 +222,9 @@ describe('keeper badge', () => {
     }
     expect(await click('other')).toContain('Not your');
     expect(c.db.select().from(schema.users).all()).toHaveLength(1);
+    track(c, 'p', 'expeditions_claimed', 20);
     expect(await click('p')).toContain('Done — Collect');
+    expect(c.db.select().from(schema.seasonClaims).all()).toHaveLength(0);
     c.setNow(START + 30 * DAY); expect(await click('p')).toContain('ended');
     c.setNow(START); adminReset(c, 'p');
     expect(await click('p')).toContain('expired');

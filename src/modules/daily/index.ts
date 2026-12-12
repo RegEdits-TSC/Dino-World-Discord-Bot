@@ -6,9 +6,9 @@ import { rollDailyQuests, protectEmptyBoard, claimQuests, claimAchievements } fr
 import { hubPayload, claimPayload, achievementsPayload, claimAllPayload } from './embeds.js';
 import { currentRow, rollSeason, seasonView, claimSeason } from './season.js';
 import { hasNewerSeason, keeperAvailable, keeperDetails } from './keeper.js';
+import { seasonIndexFor } from '../../core/world.js';
 import { parkControlKey } from '../park/control-key.js';
 import { seasonPayload, seasonClaimPayload } from './season-embeds.js';
-import { seasonIndexFor } from '../../core/world.js';
 
 export const dailyModule: ModuleManifest = {
   name: 'daily',
@@ -93,7 +93,7 @@ export const dailyModule: ModuleManifest = {
         if (action !== 'claim' && action !== 'keeper') { await i.deferUpdate(); return; }
         if (i.user.id !== uid) { await i.reply({ content: 'Not your season track.', flags: MessageFlags.Ephemeral }); return; }
         const offered = Number(indexStr);
-        if (!Number.isInteger(offered) || offered !== seasonIndexFor(ctx.now())) {
+        if (action === 'keeper' && offered !== seasonIndexFor(ctx.now())) {
           await i.reply({ content: 'That season has ended — run **/season** for the current one.', flags: MessageFlags.Ephemeral });
           return;
         }
@@ -105,8 +105,11 @@ export const dailyModule: ModuleManifest = {
             flags: MessageFlags.Ephemeral });
           return;
         }
-        rollSeason(ctx, i.user.id);
-        const result = claimSeason(ctx, i.user.id);
+        const result = claimSeason(ctx, i.user.id, offered);
+        if (!result) {
+          await i.reply({ content: 'That season has ended — run **/season** for the current one.', flags: MessageFlags.Ephemeral });
+          return;
+        }
         if (!result.claimed.length) {
           await i.reply({ content: 'Nothing to claim yet — keep playing.', flags: MessageFlags.Ephemeral });
           return;

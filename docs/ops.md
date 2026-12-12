@@ -45,9 +45,10 @@ This guide covers deploying Dino World to production, running it as a system ser
    never at runtime) whose install script downloads an ~83 MB ffmpeg binary from
    a GitHub release, so this step needs network access to GitHub even though the
    running bot never touches ffmpeg. If you build in CI or on a separate machine
-   and deploy only the compiled `dist/` here, prefer `npm ci --omit=dev` for
-   *this* machine's install instead — it skips `ffmpeg-static` and every other
-   `devDependency`, since none of them are needed to run `node dist/index.js`.
+   and deploy a prebuilt release, ship `dist/`, `drizzle/`, `assets/`, `modules.json`,
+   `package.json` and `package-lock.json` together. Run `npm ci --omit=dev` on the
+   destination and skip step 4. Use `node dist/deploy-commands.js` and
+   `node dist/deploy-emojis.js` for steps 5 and 6.
 
 4. **Build the TypeScript**:
    ```bash
@@ -76,6 +77,8 @@ This guide covers deploying Dino World to production, running it as a system ser
    ```
 
    Use ordinary filesystem paths for persistent games. The explicit `:memory:` setting is for disposable development sessions and loses all progress on exit. Existing installations start with their current initialized file. If an established service reports a missing or uninitialized database, check its configured path, working directory and storage mount. Use the [restore procedure](#restore-and-verify) if the file is gone. Initializing a fresh file starts a new empty game.
+
+   If first-time initialization fails after reserving the file, stop all writers and correct the reported error. Preserve the incomplete file and any matching SQLite sidecars together in a separate directory. Confirm the configured path was intended for a new game and is now vacant before retrying the same init command. An established park should follow the restore procedure.
 
    Start the bot:
    - **Direct**: `node dist/index.js`
