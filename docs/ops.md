@@ -608,6 +608,19 @@ To re-check all of this, run the assertion script in the final task of
 
 Stop old writers before applying migration 0029. It records qualifying pairs from the current and previous UTC days’ surviving accepted trades and preserves all earned rewards. If a pre-upgrade park reset removed a current-day trade, that pair's earlier transfer cannot be reconstructed from the trade table. For a populated game with incomplete history, pause trades across a UTC day boundary and run the migration before opening trading for the new day. A fresh game starts with no pair marks. Progress resets after upgrade preserve the daily allowance. Qualifying acceptances prune marks older than yesterday.
 
+## Expedition rewards across upgrade and rollback
+
+Migration 0038 adds a nullable reward snapshot. Trips already underway keep their original collection-day rule. Each new trip saves its departure cash multiplier and egg rarity shift when the dispatch fee is charged. Run a single bot version during the switch. Players can reopen an old confirmation card for a fresh quote.
+
+Before switching back to an older expedition handler, stop writers and check the upgraded database:
+
+```sql
+SELECT count(*) FROM expeditions
+WHERE claimed_at_ms IS NULL AND reward_terms IS NOT NULL;
+```
+
+If the count is positive, keep the snapshot-aware claim handler available so those players can collect their promised rewards. An older handler would price those trips using the collection-day event.
+
 ## Daily world news after an upgrade or restore
 
 Stop old workers before applying migration 0028. A due legacy world-news timer may have posted to some servers before a shutdown. If that timer is still due, or an earlier broadcast finished today, the migration reserves the current UTC day for every existing server, including those that changed their opt-in or channel. The next day resumes normally. Members can use `/world` throughout.

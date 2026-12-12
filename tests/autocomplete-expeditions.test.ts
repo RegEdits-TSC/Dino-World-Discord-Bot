@@ -1,3 +1,4 @@
+import { MessageFlags } from 'discord.js';
 import { describe, it, expect } from 'vitest';
 import { makeCtx, fakeAutocomplete, fakeCommand } from './harness.js';
 import { expeditionsModule } from '../src/modules/expeditions/index.js';
@@ -45,6 +46,28 @@ describe('/expedition start site autocomplete', () => {
     ctx.setNow(14 * day);
     await start();
     expect(ctx.db.select().from(schema.expeditions).get()?.rewardTerms).toEqual({ expeditionCash: 1.5, expeditionOddsShift: -1 });
+  });
+
+  it('reports the shortfall for a quoted site and requires a new choice for a newly unlocked site', async () => {
+    const ctx = makeCtx();
+    getOrCreateUser(ctx, 'u1', 'Digger');
+    const ac = fakeAutocomplete({ name: 'expedition', sub: 'start', user: 'u1', focused: { name: 'site', value: '' } });
+    await cmd().autocomplete!(ctx, ac.asAutocomplete());
+    const choices = ac.replies[0] as Array<{ name: string; value: string }>;
+    const submit = async (value: string) => {
+      const i = fakeCommand({ name: 'expedition', sub: 'start', user: 'u1', options: { site: value } });
+      await cmd().execute(ctx, i.asChatInput());
+      return i.replies[0];
+    };
+    ctx.db.update(schema.users).set({ cash: 45 }).run();
+    expect(await submit(choices[0].value)).toMatchObject({ flags: MessageFlags.Ephemeral,
+      content: 'Not enough cash — Coastal Dig costs 200, you have 45 (155 short).' });
+    expect(ctx.db.select().from(schema.users).get()?.cash).toBe(45);
+    expect(choices[1].name).toContain('LOCKED');
+    ctx.db.update(schema.users).set({ cash: 2000, ratingHighWater: 300 }).run();
+    expect(await submit(choices[1].value)).toMatchObject({ flags: MessageFlags.Ephemeral, content: expect.stringContaining('was locked') });
+    expect(ctx.db.select().from(schema.users).get()?.cash).toBe(2000);
+    expect(ctx.db.select().from(schema.expeditions).all()).toEqual([]);
   });
 
   it('missing user row = high-water 0, no row created', async () => {

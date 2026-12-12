@@ -86,7 +86,7 @@ export const expeditionsModule: ModuleManifest = {
             const fee = expeditionFeeFor(s.cost, mods.expeditionFee);
             const duration = Math.round(s.durationMs * mods.expeditionMs);
             return {
-              value: unlocked ? `${s.id}:${fee}:${duration}:${rewardQuote(mods)}` : s.id, valid: unlocked,
+              value: unlocked ? `${s.id}:${fee}:${duration}:${rewardQuote(mods)}` : `${s.id}:locked`, valid: unlocked,
               label: unlocked
                 // 'en-US' pinned: labels are asserted verbatim in tests.
                 ? `🧭 ${s.name} — ${fee.toLocaleString('en-US')} cash, ${fmtDuration(duration)}${rewards}`
@@ -97,12 +97,13 @@ export const expeditionsModule: ModuleManifest = {
       async execute(ctx, i) {
         getOrCreateUser(ctx, i.user.id, i.user.displayName);
         const sub = i.options.getSubcommand();
+        const [siteId, ...terms] = sub === 'start' ? i.options.getString('site', true).split(':') : [];
         try {
           if (sub === 'start') {
-            const [site, ...terms] = i.options.getString('site', true).split(':');
+            if (terms[0] === 'locked') throw new ExpeditionError('That site was locked when selected. Choose an unlocked site to see its terms.');
             if (terms.length && terms.length !== 3) throw new ExpeditionError('Choose a dig site again to see the current terms.');
             const quote = terms.length ? { fee: Number(terms[0]), duration: Number(terms[1]), rewards: terms[2] } : undefined;
-            const exp = startExpedition(ctx, i.user.id, site, i.guildId, quote);
+            const exp = startExpedition(ctx, i.user.id, siteId, i.guildId, quote);
             const header = eventHeaderLine(exp.departedAt, EXPEDITION_START_HEADER_KEYS);
             await i.reply(sitePayload(exp.siteId, `${header}\n\nCrew dispatched — back <t:${Math.floor(exp.returnsAt / 1000)}:R>.`));
           } else if (sub === 'status') {
@@ -144,12 +145,7 @@ export const expeditionsModule: ModuleManifest = {
         } catch (e) {
           if (e instanceof ExpeditionError) await i.reply({ content: e.message, flags: MessageFlags.Ephemeral });
           else if (e instanceof InsufficientFundsError) {
-            // Only `start` charges — claimExpedition credits and nothing else — but the site
-            // option is read behind the `sub` check rather than unconditionally, because
-            // getString('site', true) THROWS on a subcommand that does not declare it.
-            const what = sub === 'start'
-              ? EXPEDITION_SITES[i.options.getString('site', true)].name
-              : 'that expedition';
+            const what = EXPEDITION_SITES[siteId]?.name ?? 'that expedition';
             await i.reply({ content: `Not enough cash — ${what} ${shortfallLine(e)}.`, flags: MessageFlags.Ephemeral });
           }
           else throw e;
