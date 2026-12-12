@@ -10,7 +10,7 @@ import {
 import { routeInteraction } from '../src/core/router.js';
 import { schema } from '../src/core/db/index.js';
 import { getOrCreateUser, buildLot } from '../src/modules/park/service.js';
-import { startExpedition, activeExpedition, expeditionFeeFor } from '../src/modules/expeditions/service.js';
+import { startExpedition, activeExpedition, expeditionFeeFor, rewardQuote } from '../src/modules/expeditions/service.js';
 import { feedCostFor } from '../src/modules/care/service.js';
 import { dailyEggOffers, eggPriceAt } from '../src/modules/shop/service.js';
 import { mythicSpeciesChoices } from '../src/modules/shop/shards.js';
@@ -674,6 +674,7 @@ const GRAPH: GraphRow[] = [
       // would bake in both seedOwner's grant AND users.cash's schema default, and a change to
       // either would fail this line while blaming the Dig again handler.
       const cashAtOpen = cashOf(ctx);
+      const quote = rewardQuote(eventMods(ctx.now()));
       const b = await clickSurface(ctx, `exp:again:${OWNER}:coastal_dig`, 'the Dig again card');
       // Two steps, never one: opening the card charges nothing at all.
       expect(cashOf(ctx), 'opening the Dig again card charged the player').toBe(cashAtOpen);
@@ -681,9 +682,9 @@ const GRAPH: GraphRow[] = [
         'opening the Dig again card started an expedition').toBeUndefined();
       return {
         payload: b.replies[0],
-        required: [`exp:againyes:${OWNER}:coastal_dig:${price}`],
-        exactly: [`exp:againyes:${OWNER}:coastal_dig:${price}`],
-        follow: `exp:againyes:${OWNER}:coastal_dig:${price}`,
+        required: [`exp:send:${OWNER}:coastal_dig:${price}:${quote}`],
+        exactly: [`exp:send:${OWNER}:coastal_dig:${price}:${quote}`],
+        follow: `exp:send:${OWNER}:coastal_dig:${price}:${quote}`,
         async effect() {
           expect(cashOf(ctx), 'the confirmed dig did not charge exactly the price it quoted')
             .toBe(cashAtOpen - price);
@@ -795,7 +796,7 @@ describe('a spend confirm refuses a price that moved under it', () => {
     const card = fakeButton({ customId: open, user: OWNER, componentIds: [open] });
     await routeInteraction(ctx, testRegistry, card.asInteraction());
     const minted = controlsOf(card.replies[0], open).map((c) => c.custom_id);
-    const stale = `exp:againyes:${OWNER}:coastal_dig:${quoted}`;
+    const stale = `exp:send:${OWNER}:coastal_dig:${quoted}:${rewardQuote(eventMods(ctx.now()))}`;
     expect(minted, `the card did not quote ${quoted}`).toContain(stale);
 
     ctx.setNow(after * DAY_MS);
