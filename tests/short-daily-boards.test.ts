@@ -3,6 +3,8 @@ import { eq } from 'drizzle-orm';
 import { DAY_MS } from '../src/core/clock.js';
 import { schema } from '../src/core/db/index.js';
 import { track } from '../src/core/stats.js';
+import { collectIncome } from '../src/modules/park/income.js';
+import { ENERGY_REGEN_MS } from '../src/data/battle/constants.js';
 import { feedCostFor } from '../src/modules/care/service.js';
 import { dailyQuestPool } from '../src/modules/daily/quest-pool.js';
 import { dailyModule } from '../src/modules/daily/index.js';
@@ -51,6 +53,42 @@ describe('short daily boards', () => {
       expect(candidates(ctx)).toEqual(['feed_3', 'feed_8']);
       ctx.setNow(20 * DAY_MS);
       expect(candidates(ctx)).toEqual([]);
+    } finally { ctx.db.$client.close(); }
+  });
+
+  it('can reserve cash for another diet by feeding already-owned premium food', () => {
+    const ctx = park();
+    try {
+      ctx.setNow(DAY_MS - 1);
+      Object.assign(ctx.config.modules, { care: true, shop: true });
+      ctx.db.delete(schema.foodInventory).run();
+      ctx.economy.apply(owner, { foods: { fruit_basket: 10 } }, 'fixture', ctx.now());
+      ctx.db.update(schema.users).set({ cash: 60 }).run();
+      for (const speciesId of ['triceratops', 'triceratops', 'compsognathus']) {
+        ctx.db.insert(schema.dinos).values({ userId: owner, speciesId, hunger: 50, lastFedAt: ctx.now(), hatchedAt: 0 }).run();
+      }
+      expect(candidates(ctx)).toContain('feed_3');
+    } finally { ctx.db.$client.close(); }
+  });
+
+  it('counts two paying collections through the park service and excludes energy regenerating at reset', () => {
+    const ctx = park();
+    try {
+      ctx.setNow(DAY_MS);
+      housed(ctx);
+      Object.assign(ctx.config.modules, { park: true, battles: true });
+      ctx.db.update(schema.users).set({ lastCollectAt: ctx.now() }).run();
+      expect(candidates(ctx)).toContain('collect_twice');
+      ctx.setNow(DAY_MS + 3_600_000);
+      expect(collectIncome(ctx, owner).amount).toBeGreaterThan(0);
+      ctx.setNow(DAY_MS + 7_200_000);
+      expect(collectIncome(ctx, owner).amount).toBeGreaterThan(0);
+      ctx.db.insert(schema.battleProgress).values({ userId: owner, stageId: 'coastal_dig_1' }).run();
+      ctx.setNow(2 * DAY_MS - 10);
+      ctx.db.update(schema.users).set({ energy: 0, energyUpdatedAt: 2 * DAY_MS - ENERGY_REGEN_MS }).run();
+      expect(candidates(ctx)).not.toContain('win_1');
+      ctx.db.update(schema.users).set({ energyUpdatedAt: 2 * DAY_MS - ENERGY_REGEN_MS - 1 }).run();
+      expect(candidates(ctx)).toContain('win_1');
     } finally { ctx.db.$client.close(); }
   });
 
