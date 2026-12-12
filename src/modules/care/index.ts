@@ -88,12 +88,13 @@ export const careModule: ModuleManifest = {
         .addSubcommand((s) => s.setName('all').setDescription('Feed hungry housed dinos first')
           .addBooleanOption(o => o.setName('include_stored').setDescription('Preview the extra food for hungry stored dinos before spending'))),
       async execute(ctx, i) {
-        const includeStored = i.options.getSubcommand() === 'all' && i.options.getBoolean('include_stored');
-        if (includeStored) await i.deferReply({ flags: MessageFlags.Ephemeral });
+        const bulk = i.options.getSubcommand() === 'all';
+        const includeStored = bulk && i.options.getBoolean('include_stored');
+        if (bulk) await i.deferReply(includeStored ? { flags: MessageFlags.Ephemeral } : {});
         getOrCreateUser(ctx, i.user.id, i.user.displayName);
         settleEscapes(ctx, i.user.id);
         try {
-          if (i.options.getSubcommand() === 'all') {
+          if (bulk) {
             if (includeStored) {
               const quote = previewStoredMeals(ctx, i.user.id);
               const button = new ButtonBuilder().setCustomId(`care:bulk:${i.user.id}:${quote.key}`)
@@ -109,7 +110,7 @@ export const careModule: ModuleManifest = {
               .map(([id, q]) => `−${q} ${FOODS[id as FoodId].name}`).join(', ');
             const msg = fed.length ? `Fed ${fed.length} dino(s) (${spentText}).` : (skipped.length ? 'No housed meals could be served.' : 'No hungry housed dinosaurs. To include stored dinosaurs, choose include_stored.');
             const report = feedSkipReport(ctx, i.user.id, skipped);
-            await i.reply(carePayload(ctx, i.user.id, report ? `${msg}\n\n${report}` : msg));
+            await i.editReply(carePayload(ctx, i.user.id, report ? `${msg}\n\n${report}` : msg));
           } else {
             const { species, food, cost } = feedDino(ctx, i.user.id,
               i.options.getInteger('dino', true), i.options.getString('food') ?? undefined);
