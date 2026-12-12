@@ -1,4 +1,4 @@
-import { and, eq, isNotNull } from 'drizzle-orm';
+import { and, eq, gt, isNotNull } from 'drizzle-orm';
 import { schema } from '../../core/db/index.js';
 import type { Ctx } from '../../core/context.js';
 import { seasonIndexFor, seasonFor, seasonDay, seasonNumberOf, SEASON_DAYS, type Season } from '../../core/world.js';
@@ -167,10 +167,13 @@ export function claimSeason(context: Ctx, userId: string, offered?: number): Sea
   return context.db.transaction(() => {
     const now = context.now();
     const ctx = { ...context, now: () => now };
-    if (offered !== undefined) {
-      if (offered !== seasonIndexFor(now)) return null;
-      rollSeason(ctx, userId);
-    }
+    const index = seasonIndexFor(now);
+    if (offered !== undefined && offered !== index) return null;
+    const progress = schema.seasonProgress;
+    const newer = ctx.db.select({ index: progress.seasonIndex }).from(progress)
+      .where(and(eq(progress.userId, userId), gt(progress.seasonIndex, index))).limit(1).get();
+    if (newer) return offered === undefined ? { claimed: [], rewards: { cash: 0, shards: 0, foods: {} }, eggs: [] } : null;
+    if (offered !== undefined) rollSeason(ctx, userId);
     const view = seasonView(ctx, userId);
     const claimable = view?.rungs.filter(r => r.unlocked && !r.claimed) ?? [];
     if (!view || !claimable.length) return { claimed: [], rewards: { cash: 0, shards: 0, foods: {} }, eggs: [] };

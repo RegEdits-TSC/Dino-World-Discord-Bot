@@ -341,17 +341,28 @@ describe('claimSeason', () => {
     rollSeason(ctx, 'p');
     track(ctx, 'p', 'expeditions_claimed', 50);
     track(ctx, 'p', 'battles_fought', 400);
-    const before = cash();
+    const balances = () => ({
+      cash: cash(),
+      shards: ctx.db.select().from(schema.users).where(eq(schema.users.discordId, 'p')).get()!.shards,
+      food: ctx.db.select().from(schema.foodInventory)
+        .where(and(eq(schema.foodInventory.userId, 'p'), eq(schema.foodInventory.foodId, 'royal_greens'))).get()?.qty ?? 0,
+      eggs: ctx.db.select().from(schema.eggs).where(eq(schema.eggs.userId, 'p')).all().length,
+    });
+    const before = balances();
     ctx.db.$client.exec("CREATE TEMP TRIGGER reject_fixture BEFORE INSERT ON eggs BEGIN SELECT RAISE(ABORT,'fixture egg failure'); END");
     expect(() => claimSeason(ctx, 'p', 690)).toThrow('fixture egg failure');
-    expect(cash()).toBe(before);
+    expect(balances()).toEqual(before);
     expect(claimRows()).toEqual([]);
     expect(ctx.db.select().from(schema.txLog).all().filter(r => r.reason === 'season:rungs')).toEqual([]);
     ctx.db.$client.exec('DROP TRIGGER reject_fixture');
     expect(claimSeason(ctx, 'p', 690)?.eggs).toEqual(['rare']);
+    expect(balances()).toEqual({ cash: before.cash + 27000, shards: before.shards + 15, food: before.food + 20, eggs: before.eggs + 1 });
     ctx.setNow(S2);
     expect(claimSeason(ctx, 'p', 690)).toBeNull();
     expect(rows().map(r => r.seasonIndex)).toEqual([690]);
+    rollSeason(ctx, 'p');
+    ctx.setNow(S1);
+    expect(claimSeason(ctx, 'p', 690)).toBeNull();
   });
 
   // Forfeiture: rungs belong to the season they were unlocked in.
