@@ -41,9 +41,9 @@ export function incubateEgg(ctx: Ctx, userId: string, eggId: number, guildId: st
       throw new HatcheryError('All incubator slots are full. Upgrade the Hatchery Lab for more.');
     const now = ctx.now();
     const hatchesAt = now + RARITY[egg.rarity].incubationMs;
+    track({ ...ctx, now: () => now }, userId, 'eggs_incubated', 1);
     ctx.db.update(schema.eggs).set({ incubationStartedAt: now, hatchesAt })
       .where(eq(schema.eggs.id, eggId)).run();
-    track({ ...ctx, now: () => now }, userId, 'eggs_incubated', 1);
     ctx.scheduler.enqueue({ kind: 'egg_hatch', userId, refId: eggId, originGuildId: guildId, firesAt: hatchesAt });
     return { ...egg, incubationStartedAt: now, hatchesAt };
   }, { behavior: 'immediate' });
@@ -72,6 +72,7 @@ export function hatchEgg(context: Ctx, userId: string, eggId: number) {
     // seeded ['fleet', 'prodigy'] replay pins this).
     const traits = egg.source === 'breeding' ? egg.traits
       : rollTraits(ctx.rng, eventMods(ctx.now()).hatchTraitOdds ?? undefined);
+    trackSeasonAction(ctx, userId, 'eggs_hatched', 1, 'hatch');
     const dino = ctx.db.insert(schema.dinos).values({
       userId, lotId: null, speciesId: species.id, hunger: 100, lastFedAt: ctx.now(), hatchedAt: ctx.now(),
       // Provenance survives the hatch: without this the dino takes the column default and a
@@ -81,7 +82,6 @@ export function hatchEgg(context: Ctx, userId: string, eggId: number) {
       traits,
     }).returning().get();
     ctx.db.delete(schema.eggs).where(eq(schema.eggs.id, eggId)).run();
-    trackSeasonAction(ctx, userId, 'eggs_hatched', 1, 'hatch');
     // Inside the transaction on purpose: a rolled-back hatch must not credit the dex.
     recordSpeciesSeen(ctx, userId, species.id);
     recomputeRating(ctx, userId);

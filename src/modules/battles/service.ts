@@ -146,6 +146,8 @@ export function runFight(ctx: Ctx, userId: string, stageId: string, dinoIds: num
   // economy.apply opens its own transaction; better-sqlite3 nests it as a
   // savepoint inside this one (the sellDino/claimExpedition shape).
   ctx.db.transaction(() => {
+    const award = { ...ctx, now: () => now };
+    trackSeasonAction(award, userId, 'battles_fought', 1);
     ctx.db.update(schema.users).set({ energy: energyAfter, energyUpdatedAt: settled.updatedAtMs })
       .where(eq(schema.users.discordId, userId)).run();
     if (won) {
@@ -165,8 +167,6 @@ export function runFight(ctx: Ctx, userId: string, stageId: string, dinoIds: num
         userId, stageId, stars, firstClearedAt: won ? now : null, attempts: 1,
       }).run();
     }
-    const award = { ...ctx, now: () => now };
-    trackSeasonAction(award, userId, 'battles_fought', 1);
     if (won) track(award, userId, 'battles_won', 1);
     if (firstClear) track(award, userId, 'stages_first_cleared', 1);
     squadRows.forEach((d, k) => {

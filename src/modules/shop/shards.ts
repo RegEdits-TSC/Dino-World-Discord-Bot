@@ -83,12 +83,12 @@ export function sellDino(ctx: Ctx, userId: string, dinoId: number, expected?: Sa
     const rolled = viaTrade ? 0 : rollSellShards(species.rarity, ctx.rng);
     const shards = Math.min(rolled, remaining);
     const cash = quote.cashValue;
+    trackSeasonAction({ ...ctx, now: () => now }, userId, 'dinos_sold', 1);
     ctx.economy.apply(userId, { cash, shards }, `sell:${species.id}`, now);
     ctx.db.update(schema.users)
       .set({ shardsWindowStart: windowStart, shardsWindowEarned: earned + shards })
       .where(eq(schema.users.discordId, userId)).run();
     ctx.db.delete(schema.dinos).where(eq(schema.dinos.id, dinoId)).run();
-    trackSeasonAction({ ...ctx, now: () => now }, userId, 'dinos_sold', 1);
     recomputeRating(ctx, userId);
     return { cash, shards, capped: shards < rolled };
   });
