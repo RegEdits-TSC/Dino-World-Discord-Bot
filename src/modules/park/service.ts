@@ -1,4 +1,7 @@
-import { eq, and } from 'drizzle-orm';
+import { randomUUID } from 'node:crypto';
+import { replacementQuote, ReplacementError } from './replacement.js';
+import { parkControlKey } from './control-key.js';
+import { eq, and, isNull } from 'drizzle-orm';
 import { schema } from '../../core/db/index.js';
 import type { Ctx } from '../../core/context.js';
 import { escapeAt, ESCAPE_WARN_MS, type ClockDino } from '../../core/clock.js';
@@ -12,6 +15,8 @@ import { withIncomeChange } from './income.js';
 export { capHours, facilityBonusPct, facilityLevel, levelValue, toClockDinos, type User, type Lot } from './clock-state.js';
 export { collectIncome, pendingIncome } from './income.js';
 import { track } from '../../core/stats.js';
+import { rollDailyQuests } from '../daily/service.js';
+import { rollSeason } from '../daily/season.js';
 
 export const BASE_LOT_SLOTS = 3;
 // A paddock has no FACILITIES entry and PaddockDef (src/data/types.ts) carries no maxLevel
@@ -24,6 +29,7 @@ export function maxLevelFor(kind: string): number {
   return FACILITIES[kind]?.maxLevel ?? PADDOCK_MAX_LEVEL;
 }
 export class LotLimitError extends Error {}
+export class BuildQuoteError extends Error {}
 export class UnknownKindError extends Error {}
 // Carries the facility's display name as its message so /build can name it in the reply.
 // LotLimitError has no message, which is why its text is hardcoded at the call site.
@@ -44,8 +50,9 @@ export function getOrCreateUser(ctx: Ctx, userId: string, displayName: string): 
     .where(eq(schema.users.discordId, userId)).get();
   if (existing) return existing;
   return ctx.db.transaction(() => {
+    ctx.db.delete(schema.accountDeletionRequests).where(eq(schema.accountDeletionRequests.userId, userId)).run();
     const u = ctx.db.insert(schema.users).values({
-      discordId: userId, displayName, lastCollectAt: ctx.now(), createdAt: ctx.now(),
+      discordId: userId, parkInstance: randomUUID(), starterPaddock: 'awaiting_hatch', displayName, lastCollectAt: ctx.now(), createdAt: ctx.now(),
     }).returning().get();
     for (const [foodId, qty] of Object.entries(STARTER_FOOD)) {
       ctx.db.insert(schema.foodInventory).values({ userId, foodId, qty }).run();
@@ -54,20 +61,56 @@ export function getOrCreateUser(ctx: Ctx, userId: string, displayName: string): 
   });
 }
 
+export function currentHubRequest(ctx: Ctx, userId: string, issuedAt: number, opening: boolean): boolean {
+  if (!Number.isSafeInteger(issuedAt)) return false;
+  const park = ctx.db.select({ openedAt: schema.users.hubOpenedAt }).from(schema.users)
+    .where(eq(schema.users.discordId, userId)).get();
+  if (park?.openedAt != null) {
+    return issuedAt > park.openedAt;
+  }
+  if (!opening && !park) return false;
+  const clock = ctx.db.select().from(schema.foodOrderClock).where(eq(schema.foodOrderClock.id, 1)).get();
+  return clock?.lastLifecycleAt == null || issuedAt > clock.lastLifecycleAt;
+}
+
+/** Only an explicit Hub opening enables new food orders for a new or reset park. */
+export function openParkFromHub(ctx: Ctx, userId: string, displayName: string, issuedAt: number): boolean {
+  return ctx.db.transaction(() => {
+    if (!currentHubRequest(ctx, userId, issuedAt, true)) return false;
+    const park = getOrCreateUser(ctx, userId, displayName);
+    if (park.foodOrdersAfter !== null) return true;
+    const clock = ctx.db.select().from(schema.foodOrderClock).where(eq(schema.foodOrderClock.id, 1)).get();
+    // A food command may already have been delivered before this Hub invocation.
+    ctx.db.update(schema.users).set({
+      hubOpenedAt: issuedAt, foodOrdersAfter: Math.max(issuedAt, clock?.latestAt ?? 0),
+    }).where(and(eq(schema.users.discordId, userId), isNull(schema.users.foodOrdersAfter))).run();
+    if (ctx.config.modules.daily) {
+      rollDailyQuests(ctx, userId);
+      rollSeason(ctx, userId);
+    }
+    return true;
+  }, { behavior: 'immediate' });
+}
+
 // Returns 0 without a Gene Lab, unlike capHours/incubatorSlots: there is no free
 // breeding slot the way every park gets a free incubator.
 export function breedingSlots(lots: Lot[]): number {
   return levelValue(FACILITIES.gene_lab.breedingSlots, facilityLevel(lots, 'gene_lab'), 0);
 }
 
-export function buildLot(ctx: Ctx, userId: string, kind: string): Lot {
+interface BuildOptions {
+  requireFree?: boolean;
+  quote?: { count: number; price: number; parkKey: string };
+  replacement?: { lotId: number; key: string };
+}
+export function buildLot(ctx: Ctx, userId: string, kind: string, options: BuildOptions = {}): Lot {
   // Explicit, even though Task 0a's null-prototype tables already make the old
   // `!paddock && !facility` test sound: CLAUDE.md's rule is that boundaries get
   // validation, and a reader arriving here should see why this is safe without first
   // having to know how the table was constructed.
   if (!Object.hasOwn(PADDOCKS, kind) && !Object.hasOwn(FACILITIES, kind)) throw new UnknownKindError(kind);
   const paddock = PADDOCKS[kind]; const facility = FACILITIES[kind];
-  return withIncomeChange(ctx, [userId], () => {
+  return withIncomeChange(ctx, [userId], now => {
     const lots = ctx.db.select().from(schema.lots)
       .where(eq(schema.lots.userId, userId)).all();
     // One facility per kind. capHours/incubatorSlots/facilityBonusPct each resolve a kind
@@ -75,19 +118,42 @@ export function buildLot(ctx: Ctx, userId: string, kind: string): Lot {
     // building more of one kind IS the capacity progression.
     // Checked before the slot cap: with 3 base slots and 4 facility kinds a player who owns
     // all four is already capped, and naming the facility is the more actionable message.
+    const replacement = options.replacement && replacementQuote(ctx, userId, kind, options.replacement.lotId);
+    if (replacement && replacement.key !== options.replacement?.key) {
+      throw new ReplacementError('The quoted paddock or facility terms changed. Open a new preview with `/build`.');
+    }
     if (facility && lots.some((l) => l.kind === kind)) throw new DuplicateFacilityError(facility.name);
-    const user = ctx.db.select().from(schema.users).where(eq(schema.users.discordId, userId)).get()!;
-    if (lots.length >= lotSlots(user.ratingHighWater)) throw new LotLimitError();
-    const cost = paddock ? paddock.buildCost : facility!.buildCost;
+    const user = ctx.db.select().from(schema.users).where(eq(schema.users.discordId, userId)).get();
+    if (!user) throw new BuildQuoteError('This park is no longer available.');
+    const free = Boolean(paddock) && user.starterPaddock === kind;
+    const cost = free ? 0 : (paddock ?? facility!).buildCost;
+    const quote = options.quote;
+    if (quote && lots.length !== quote.count) {
+      throw new BuildQuoteError(`Your park has ${lots.length} lot${lots.length === 1 ? '' : 's'} now, not ${quote.count} — open \`/park view\` again to build.`);
+    }
+    if ((options.requireFree || quote?.price === 0) && !free) throw new BuildQuoteError('This free paddock is no longer available.');
+    if (quote && quote.price !== cost) throw new BuildQuoteError(free
+      ? 'Your matching paddock is now free. Open the Lots tab for a fresh quote.'
+      : 'The price changed. Open the Lots tab for a fresh quote.');
+    if (quote && parkControlKey(ctx, userId) !== quote.parkKey) throw new BuildQuoteError('Your park changed. Open the Lots tab for a fresh quote.');
+    if (!replacement && lots.length >= lotSlots(user.ratingHighWater)) throw new LotLimitError();
     // Charge + insert must be atomic: EconomyService.apply commits its own transaction,
     // so without this outer transaction a failed insert after a successful charge would
     // leave the user debited with no lot to show for it.
-    ctx.economy.apply(userId, { cash: -cost }, `build:${kind}`, ctx.now());
+    if (replacement) {
+      const old = replacement.source;
+      ctx.db.delete(schema.lots).where(eq(schema.lots.id, old.id)).run();
+      ctx.economy.apply(userId, { cash: -cost }, `replace-lot:${old.id}:${old.kind}:${old.level}:${old.decor.length}:${kind}`, now);
+    } else if (free) {
+      ctx.db.update(schema.users).set({ starterPaddock: null }).where(eq(schema.users.discordId, userId)).run();
+    } else {
+      ctx.economy.apply(userId, { cash: -cost }, `build:${kind}`, now);
+    }
     const built = ctx.db.insert(schema.lots).values({
       userId, type: paddock ? 'paddock' : 'facility', kind,
       name: paddock ? paddock.name : facility!.name,
     }).returning().get();
-    track(ctx, userId, 'lots_built', 1);
+    if (!free) track(ctx, userId, 'lots_built', 1);
     recomputeRating(ctx, userId);
     return built;
   });

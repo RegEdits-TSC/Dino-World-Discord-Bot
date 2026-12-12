@@ -1,3 +1,4 @@
+import { setAvailability } from '../src/modules/trading/listings.js';
 import { describe, expect, it } from 'vitest';
 import { eq } from 'drizzle-orm';
 import { makeCtx } from './harness.js';
@@ -169,6 +170,7 @@ describe('earned park cash', () => {
     const amounts = [pendingIncome(ctx, player), pendingIncome(ctx, other)];
     expect(amounts[0]).toBeGreaterThan(amounts[1]);
     const side = (id: number) => ({ cash: 0, foods: {}, dinoIds: [id], eggIds: [] });
+    setAvailability(ctx, other, `dino:${animal.id}`, 1);
     const trade = createTrade(ctx, player, other, side(dino.id), side(animal.id));
     acceptTrade(ctx, other, trade.id);
     expect(ctx.db.select().from(schema.dinos).all().map(d => d.lotId)).toEqual([null, null]);

@@ -24,6 +24,7 @@ const AUTOCOMPLETE_OPTIONS: Record<string, string[]> = {
   'dino rename': ['dino'],
   'decorate': ['lot', 'item'],
   'park feature': ['dino'],
+  'trade availability': ['item'],
   'trade offer': ['give-dinos', 'give-eggs', 'give-food', 'want-dinos', 'want-eggs', 'want-food'],
   'trade accept': ['id'],
   'trade decline': ['id'],
@@ -49,7 +50,7 @@ function collect(name: string, opts: OptJson[] | undefined, out: Map<string, boo
 describe('builder contract', () => {
   it('every builder serializes (Discord would accept the deploy body)', () => {
     const body = registry.commands().map((c) => c.data.toJSON());
-    expect(body).toHaveLength(30);
+    expect(body).toHaveLength(31);
     for (const b of body) expect(b.name).toMatch(/^[a-z-]+$/);
   });
 

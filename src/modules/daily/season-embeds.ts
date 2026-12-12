@@ -10,7 +10,11 @@ const SEASON_NAMES: Record<string, string> = { wet: 'Wet Season', dry: 'Dry Seas
 export function seasonPayload(view: SeasonView, userId: string): Payload {
   const sources = view.breakdown
     .filter((b) => b.points > 0)
-    .map((b) => `${b.source.name} **${b.points}**/${b.source.cap}`)
+    .map(({ source, points }) => {
+      if (source.id === 'collections') return `${source.name} **${points}** (1 per UTC day)`;
+      const note = source.id === 'commerce' ? ' (shopping: 1 per UTC day)' : '';
+      return `${source.name} **${points}**/${source.cap}${note}`;
+    })
     .join(' · ') || 'No progress yet — play anything.';
   const rungs = view.rungs.map((r) => {
     const mark = r.claimed ? '✅' : r.unlocked ? '🎁' : '🔒';

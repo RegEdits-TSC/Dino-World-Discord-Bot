@@ -4,21 +4,22 @@ import type { Ctx } from '../../core/context.js';
 import type { Rarity } from '../../data/types.js';
 import { FOODS, STARTER_FOOD, type FoodId } from '../../data/foods.js';
 import { getSpecies } from '../../data/species/index.js';
-import { getOrCreateUser } from '../park/service.js';
 import { recomputeRating } from '../park/rating.js';
 import { settleEscapes } from '../park/escapes.js';
 import { ENERGY_CAP, DUEL_START_RATING } from '../../data/battle/constants.js';
 import { recordSpeciesSeen } from '../../core/species-seen.js';
-import { InsufficientFundsError, ReversalError } from '../../core/economy.js';
+import { FEED_BATCH_REASON, FEED_REFUND_REASON, readFeedBatch, InsufficientFundsError, ReversalError } from '../../core/economy.js';
 import { knownSideEffectFor, UNRECOGNISED_SIDE_EFFECT } from '../../data/tx-reasons.js';
 import { logger } from '../../core/logger.js';
+
+import { recordParkRemoval, RESET_MARKER_REASON } from '../park/control-key.js';
 
 export class AdminError extends Error {}
 
 // The tx_log reason adminReset stamps on the zero-delta boundary marker it writes below.
 // Exported so the ledger (src/modules/admin/ledger.ts) derives the reset boundary from the
 // same literal rather than a second hand-typed copy that could silently drift from this one.
-export const RESET_MARKER_REASON = 'admin:reset';
+export { RESET_MARKER_REASON } from '../park/control-key.js';
 
 // Where a player's ledger was last cut by a reset — the NEWEST marker row's ID, or 0 when
 // they have never been reset. Shared with the ledger view (src/modules/admin/ledger.ts)
@@ -60,6 +61,18 @@ export function resetBoundaryOf(rows: Array<typeof schema.txLog.$inferSelect>): 
 // named, never keyed: `meat_basic` is a code identifier, not something to put in front of a
 // human, and an id the catalog no longer carries falls back to itself rather than crashing.
 export function movementOf(r: typeof schema.txLog.$inferSelect): string {
+  if (r.reason === FEED_BATCH_REASON || r.reason === FEED_REFUND_REASON) {
+    try {
+      const batch = readFeedBatch(r)!;
+      const sign = r.reason === FEED_BATCH_REASON ? '-' : '+';
+      const totals = (Object.entries(batch.foods) as [FoodId, number][])
+        .map(([id, qty]) => `${sign}${qty.toLocaleString('en-US')} ${FOODS[id].name}`).join(', ');
+      return `${totals} (${batch.housed} housed, ${batch.stored} stored)`;
+    } catch (err) {
+      if (!(err instanceof ReversalError)) throw err;
+      return 'unreadable Feed All receipt';
+    }
+  }
   if (movedNothing(r)) return 'no movement';
   const sign = (n: number) => `${n > 0 ? '+' : ''}${n.toLocaleString('en-US')}`;
   if (r.foodId !== null && r.foodDelta !== 0) {
@@ -80,7 +93,7 @@ export function movementOf(r: typeof schema.txLog.$inferSelect): string {
 // rendered STRING to get this — that is the same mistake knownSideEffectFor exists to prevent,
 // and it breaks silently the next time the wording is edited.
 export function movedNothing(r: typeof schema.txLog.$inferSelect): boolean {
-  if (r.foodId !== null && r.foodDelta !== 0) return false;
+  if (r.reason === FEED_BATCH_REASON || r.reason === FEED_REFUND_REASON || (r.foodId !== null && r.foodDelta !== 0)) return false;
   return r.cashDelta === 0 && r.shardsDelta === 0;
 }
 
@@ -88,15 +101,19 @@ export function movedNothing(r: typeof schema.txLog.$inferSelect): boolean {
 // the balance their click produced rather than the one it started from. The affected food is
 // listed only when the reversed row moved food; cash and shards always are, because those are
 // the two the operator is about to be asked about if the figure looks wrong.
-function holdingsOf(ctx: Ctx, userId: string, foodId: string | null): string {
+function holdingsOf(ctx: Ctx, userId: string, foodIds: string[]): string {
   const u = ctx.db.select().from(schema.users).where(eq(schema.users.discordId, userId)).get();
   const parts = [
     `${(u?.cash ?? 0).toLocaleString('en-US')} cash`,
     `${(u?.shards ?? 0).toLocaleString('en-US')} shards`,
   ];
-  if (foodId !== null && Object.hasOwn(FOODS, foodId)) {
-    const held = ctx.economy.getFoodInventory(userId)[foodId as FoodId] ?? 0;
-    parts.push(`${held.toLocaleString('en-US')} ${FOODS[foodId as FoodId].name}`);
+  if (foodIds.length) {
+    const inventory = ctx.economy.getFoodInventory(userId);
+    for (const id of foodIds) {
+      if (!Object.hasOwn(FOODS, id)) continue;
+      const held = inventory[id as FoodId] ?? 0;
+      parts.push(`${held.toLocaleString('en-US')} ${FOODS[id as FoodId].name}`);
+    }
   }
   return parts.join(' · ');
 }
@@ -140,6 +157,7 @@ function isCharge(r: typeof schema.txLog.$inferSelect): boolean {
 // operator to ignore the column the ledger had just cleaned up. Neither surface may re-derive
 // this; both call here.
 export function sideEffectNoteFor(r: typeof schema.txLog.$inferSelect): string {
+  if (r.reason === FEED_BATCH_REASON) return 'the dinosaurs stay fed';
   return knownSideEffectFor(r.reason) ?? (isCharge(r) ? UNRECOGNISED_SIDE_EFFECT : '');
 }
 
@@ -147,16 +165,23 @@ export interface GiveArgs {
   cash?: number; food?: { foodId: FoodId; qty: number }; shards?: number; eggRarity?: Rarity; dinoSpecies?: string;
 }
 
+export function requireExistingPark(ctx: Ctx, targetId: string) {
+  const park = ctx.db.select({ instance: schema.users.parkInstance }).from(schema.users)
+    .where(eq(schema.users.discordId, targetId)).get();
+  if (!park) throw new AdminError('This player needs to open their own park first.');
+  return park;
+}
+
 // Grant resources to a player. Atomic; currency via economy.apply; rating recomputed after.
-export function adminGive(ctx: Ctx, targetId: string, displayName: string, args: GiveArgs): void {
+export function adminGive(ctx: Ctx, targetId: string, args: GiveArgs): void {
   const { cash = 0, food, shards = 0, eggRarity, dinoSpecies } = args;
   if (!cash && !food && !shards && !eggRarity && !dinoSpecies) throw new AdminError('Nothing to give.');
   if (food && !(food.foodId in FOODS)) throw new AdminError(`Unknown food: ${food.foodId}`);
   if (dinoSpecies) {
     try { getSpecies(dinoSpecies); } catch { throw new AdminError(`Unknown species: ${dinoSpecies}`); }
   }
-  getOrCreateUser(ctx, targetId, displayName);
   ctx.db.transaction(() => {
+    requireExistingPark(ctx, targetId);
     if (cash || food || shards) ctx.economy.apply(targetId,
       { cash, shards, foods: food ? { [food.foodId]: food.qty } : {} }, 'admin:give', ctx.now());
     if (eggRarity) ctx.db.insert(schema.eggs).values({
@@ -168,12 +193,12 @@ export function adminGive(ctx: Ctx, targetId: string, displayName: string, args:
       }).run();
       recordSpeciesSeen(ctx, targetId, dinoSpecies);
     }
-  });
-  recomputeRating(ctx, targetId);
+    recomputeRating(ctx, targetId);
+  }, { behavior: 'immediate' });
 }
 
 // Reset a player to a fresh start: delete their content, restore new-player defaults. One transaction.
-export function adminReset(ctx: Ctx, targetId: string): void {
+export function adminReset(ctx: Ctx, targetId: string, issuedAt = ctx.now()): void {
   ctx.db.transaction(() => {
     // A zero-delta boundary marker, not a charge — this is what lets the ledger
     // (src/modules/admin/ledger.ts) tell a pre-reset charge from a post-reset one. It has
@@ -182,6 +207,7 @@ export function adminReset(ctx: Ctx, targetId: string): void {
     // because tx_log has no other reader that can see "a reset happened here." It has to be
     // written in THIS transaction, not after it: a rolled-back reset must leave no marker,
     // the same guarantee every other row this function deletes or rewrites already gets.
+    recordParkRemoval(ctx, issuedAt);
     ctx.db.insert(schema.txLog).values({
       userId: targetId, cashDelta: 0, shardsDelta: 0, reason: RESET_MARKER_REASON, createdAt: ctx.now(),
     }).run();
@@ -233,6 +259,8 @@ export function adminReset(ctx: Ctx, targetId: string): void {
     // exists. The columns below matter as much as the rows: SQLite reuses row ids after
     // a delete, so a surviving duel_squad could silently field dinos this account
     // hatches next — the same argument the featuredDinoId comment makes.
+    ctx.db.delete(schema.personalOfferUsage).where(eq(schema.personalOfferUsage.userId, targetId)).run();
+    ctx.db.delete(schema.personalDuelResults).where(eq(schema.personalDuelResults.userId, targetId)).run();
     ctx.db.delete(schema.duels)
       .where(or(eq(schema.duels.challengerId, targetId), eq(schema.duels.defenderId, targetId))).run();
     // alertsEnabled is deliberately NOT reset. Every other column here is progress or a
@@ -245,8 +273,9 @@ export function adminReset(ctx: Ctx, targetId: string): void {
     // null, but SQLite reuses row ids after a delete, so a stale id surviving a reset can be
     // re-hit by the account's next hatch and silently feature a dino nobody chose.
     ctx.db.update(schema.users).set({
+      foodOrdersAfter: null, hubOpenedAt: null,
       cash: 500, shards: 0, parkRating: 0, ratingHighWater: 0, parkName: 'New Park',
-      shardsWindowStart: 0, shardsWindowEarned: 0, lastCollectAt: ctx.now(),
+      shardsWindowStart: 0, shardsWindowEarned: 0, lastCollectAt: ctx.now(), lastShopCreditDay: null, lastCollectionCreditDay: null,
       pendingParkCash: 0, incomeSettledAt: null, incomeWindowStart: null, legacyIncomeUntil: null,
       energy: ENERGY_CAP, energyUpdatedAt: ctx.now(),
       questStreak: 0, questStreakBest: 0, lastQuestClaimAt: 0, landmarkTier: 0,
@@ -278,7 +307,8 @@ const HOUR_MS = 3_600_000;
 export function adminFastForward(ctx: Ctx, targetId: string, hours: number): number {
   if (hours < 1 || hours > 720) throw new AdminError('hours must be between 1 and 720.');
   const shift = hours * HOUR_MS;
-  ctx.db.transaction(() => {
+  return ctx.db.transaction(() => {
+    requireExistingPark(ctx, targetId);
     ctx.db.update(schema.users).set({
       lastCollectAt: sql`${schema.users.lastCollectAt} - ${shift}`,
       incomeSettledAt: sql`${schema.users.incomeSettledAt} - ${shift}`,
@@ -363,8 +393,8 @@ export function adminFastForward(ctx: Ctx, targetId: string, hours: number): num
     // is a property of the pair.
     ctx.db.update(schema.duels).set({ createdAt: sql`${schema.duels.createdAt} - ${shift}` })
       .where(or(eq(schema.duels.challengerId, targetId), eq(schema.duels.defenderId, targetId))).run();
-  });
-  return settleEscapes(ctx, targetId).length;
+    return settleEscapes(ctx, targetId).length;
+  }, { behavior: 'immediate' });
 }
 
 // The operator's free-text reason, capped before it is stored. /admin ledger renders the note
@@ -413,50 +443,53 @@ export interface ReversalOutcome {
 export function adminReverse(
   ctx: Ctx, targetId: string, txId: number, note?: string,
 ): ReversalOutcome {
-  const row = ctx.db.select().from(schema.txLog).where(eq(schema.txLog.id, txId)).get();
-  if (!row) throw new AdminError(`No transaction #${txId}.`);
-  if (row.userId !== targetId) throw new AdminError(`#${txId} belongs to a different player.`);
-  // A marker moved no money, so reversing it is economically inert — but it would mint a
-  // nonsense "reverses #<marker>" row into the very ledger this feature exists to make
-  // readable, and EconomyService.reverse would accept it: its guards know nothing about
-  // markers. The refusal lives HERE rather than in core because a reset marker is an admin
-  // concept, and core has no business knowing the reason string this module stamps.
-  if (row.reason === RESET_MARKER_REASON) {
-    throw new AdminError(`#${txId} marks an account reset, not a charge — there is nothing to reverse.`);
-  }
-  const resetBoundary = resetBoundaryOf(ctx.db.select().from(schema.txLog)
-    .where(and(eq(schema.txLog.userId, targetId), eq(schema.txLog.reason, RESET_MARKER_REASON))).all());
-  // adminReset clears every per-player table except this one and restores new-player defaults,
-  // so a charge from before that line names money this account has nothing left to show for.
-  // Crediting it back would pay a fresh start for a park that was already erased. Compared on
-  // the ledger ID, exactly as the ledger view compares it — see resetBoundaryOf for why the
-  // timestamp is the wrong key and for what this cannot see.
-  if (row.id < resetBoundary) {
-    throw new AdminError(`#${txId} predates this player’s reset and cannot be reversed.`);
-  }
   // Interior whitespace is COLLAPSED, not merely trimmed at the ends. The ledger renders one
   // row per line, so a note carrying a newline would inject a line of the operator's own text
   // into the middle of the embed, indistinguishable from a real ledger row. Collapsing runs
   // before the cap, so what is stored is what the cap governs.
   const trimmed = note?.replace(/\s+/g, ' ').trim().slice(0, NOTE_MAX) || undefined;
 
-  let reversalId: number;
-  try {
-    ({ reversalId } = ctx.economy.reverse(txId, ctx.now(), trimmed));
-  } catch (e) {
-    if (e instanceof ReversalError) throw new AdminError(e.message);
-    if (e instanceof InsufficientFundsError) {
-      throw new AdminError(`Cannot reverse #${txId}: ${shortfallOf(ctx, row, e)}`);
+  const { row, applied } = ctx.db.transaction(() => {
+    const row = ctx.db.select().from(schema.txLog).where(eq(schema.txLog.id, txId)).get();
+    if (!row) throw new AdminError(`No transaction #${txId}.`);
+    if (row.userId !== targetId) throw new AdminError(`#${txId} belongs to a different player.`);
+    // A marker moved no money, so reversing it is economically inert — but it would mint a
+    // nonsense "reverses #<marker>" row into the very ledger this feature exists to make
+    // readable, and EconomyService.reverse would accept it: its guards know nothing about
+    // markers. The refusal lives HERE rather than in core because a reset marker is an admin
+    // concept, and core has no business knowing the reason string this module stamps.
+    if (row.reason === RESET_MARKER_REASON) {
+      throw new AdminError(`#${txId} marks an account reset, not a charge — there is nothing to reverse.`);
     }
-    throw e;
-  }
+    const resetBoundary = resetBoundaryOf(ctx.db.select().from(schema.txLog)
+      .where(and(eq(schema.txLog.userId, targetId), eq(schema.txLog.reason, RESET_MARKER_REASON))).all());
+    // adminReset clears every per-player table except this one and restores new-player defaults,
+    // so a charge from before that line names money this account has nothing left to show for.
+    // Crediting it back would pay a fresh start for a park that was already erased. Compared on
+    // the ledger ID, exactly as the ledger view compares it — see resetBoundaryOf for why the
+    // timestamp is the wrong key and for what this cannot see.
+    if (row.id < resetBoundary) {
+      throw new AdminError(`#${txId} predates this player’s reset and cannot be reversed.`);
+    }
+    let reversalId: number;
+    try {
+      ({ reversalId } = ctx.economy.reverse(txId, ctx.now(), trimmed));
+    } catch (e) {
+      if (e instanceof ReversalError) throw new AdminError(e.message);
+      if (e instanceof InsufficientFundsError) {
+        throw new AdminError(`Cannot reverse #${txId}: ${shortfallOf(ctx, row, e)}`);
+      }
+      throw e;
+    }
 
-  // Read back rather than re-derived from the target's own deltas. The compensating row is the
-  // record of what was actually applied, and quoting anything else to the operator is a second
-  // derivation that can disagree with the ledger they are about to open. Its id came from the
-  // committed transaction, so a miss here is an impossible state, not a not-found case.
-  const applied = ctx.db.select().from(schema.txLog).where(eq(schema.txLog.id, reversalId)).get();
-  if (!applied) throw new Error(`Reversal #${reversalId} committed but could not be read back.`);
+    // Read back rather than re-derived from the target's own deltas. The compensating row is the
+    // record of what was actually applied, and quoting anything else to the operator is a second
+    // derivation that can disagree with the ledger they are about to open. Its id came from the
+    // same transaction, so a miss here is an invariant failure.
+    const applied = ctx.db.select().from(schema.txLog).where(eq(schema.txLog.id, reversalId)).get();
+    if (!applied) throw new Error(`Reversal #${reversalId} committed but could not be read back.`);
+    return { row, applied };
+  }, { behavior: 'immediate' });
 
   // AFTER the commit, never inside it: an unreachable player must not roll back a completed
   // reversal, which is why the send is fired rather than awaited. The rejection is LOGGED and
@@ -477,10 +510,12 @@ export function adminReverse(
   // the RIGHT player passes every guard above, and reversing a payout by mistake claws cash
   // OUT of them. Naming the row, the amount and the resulting balance is what makes that
   // visible in the moment rather than in a support ticket a week later.
+  const batch = readFeedBatch(applied);
+  const foodIds = batch ? Object.keys(batch.foods) : applied.foodId ? [applied.foodId] : [];
   return {
     txId: row.id,
     moved: movementOf(applied),
-    balance: holdingsOf(ctx, targetId, applied.foodId),
+    balance: holdingsOf(ctx, targetId, foodIds),
     sideEffect: sideEffectNoteFor(row),
     notified,
   };
