@@ -17,6 +17,7 @@
 // a truthy value for `constructor` or `__proto__` and claim a side effect that is not there.
 const SIDE_EFFECTS = Object.assign(Object.create(null) as Record<string, string>, {
   build: 'the lot still stands',
+  'replace-lot': 'the new facility still stands; the previous paddock, upgrades and decorations are gone',
   upgrade: 'the lot keeps its level',
   landmark: 'the landmark tier stays raised',
   attraction: 'the attraction row remains',

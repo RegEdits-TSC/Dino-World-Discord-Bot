@@ -6,6 +6,8 @@ import type { LandmarkDef } from '../../data/landmarks.js';
 import { assetImage, attach, dinoImage } from '../../core/images.js';
 import type { Featured } from './showcase.js';
 import type { LegacyTier } from './ranks.js';
+import { FACILITIES } from '../../data/facilities.js';
+import { nextLotSlot } from '../../data/progression.js';
 import { ATTENDANCE_MAX } from '../../data/attendance.js';
 import { seasonNumberOf } from '../../core/world.js';
 
@@ -188,8 +190,13 @@ export function lotsPayload(
           .setLabel(`${b.name} — ${b.cost.toLocaleString('en-US')} cash`))),
     ));
   } else if (!opts.visit) {
+    const missing = Object.values(FACILITIES).find(f => !lots.some(lot => lot.kind === f.kind));
+    const next = nextLotSlot(user.ratingHighWater);
+    let guidance = 'Every lot slot is unlocked.';
+    if (next) guidance = 'No room for another lot — raise your park rating for more slots.';
+    else if (lots.length === slots && missing) guidance = `Use \`/build kind:${missing.kind}\` to preview replacing an empty paddock with a missing facility.`;
     embed.addFields({
-      name: 'Building', value: 'No room for another lot — raise your park rating for more slots.',
+      name: 'Building', value: guidance,
       inline: false,
     });
   }
