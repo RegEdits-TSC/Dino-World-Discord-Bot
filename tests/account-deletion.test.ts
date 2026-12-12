@@ -22,6 +22,20 @@ const command = () => fakeCommand({ name: 'account', sub: 'delete', user: actor,
 const empty = { dinoIds: [], eggIds: [], cash: 0, foods: {} };
 
 describe('private account deletion', () => {
+  it('erases the owner’s batch history and preserves another park’s numeric food receipt', () => {
+    const ctx = makeCtx();
+    try {
+      for (const user of ['5', 'another']) {
+        getOrCreateUser(ctx, user, user);
+        ctx.economy.chargeFeedBatch(user, { stored: 0, housed: 1, foods: { ferns: 5 } }, ctx.now());
+      }
+      const before = ctx.db.select().from(schema.txLog).where(eq(schema.txLog.userId, 'another')).all();
+      const token = beginDeletion(ctx, '5')!;
+      resolveDeletion(ctx, '5', token, true);
+      expect(ctx.db.select().from(schema.txLog).where(eq(schema.txLog.userId, '5')).all()).toEqual([]);
+      expect(ctx.db.select().from(schema.txLog).where(eq(schema.txLog.userId, 'another')).all()).toEqual(before);
+    } finally { ctx.db.$client.close(); }
+  });
   it('opens privately with gameplay disabled, binds the second step to its actor and never rolls quests', async () => {
     const ctx = makeCtx();
     const hooks = { preDispatch: vi.fn(), postDispatch: vi.fn() };

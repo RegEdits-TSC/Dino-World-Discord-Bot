@@ -112,7 +112,8 @@ describe('hub:feedall — the one proxy', () => {
     const dino = seedHungryDino();
     const b = fakeButton({ customId: 'hub:feedall:u1', user: 'u1' });
     await routeInteraction(ctx, testRegistry, b.asInteraction());
-    expect(b.replyKinds, 'hub:feedall replied instead of updating the clicked message').toEqual(['update']);
+    expect(b.deferOpts).toEqual([{ kind: 'update' }]);
+    expect(b.replyKinds, 'hub:feedall must edit the acknowledged message').toEqual(['editReply']);
     const payload = b.replies[0] as { content?: string; embeds?: Array<{ data: { title?: string } }> };
     expect(payload.content).toMatch(/Fed 1 dino/);
     // '🧭 What now?' is the hub's own fixed title (src/modules/hub/embeds.ts); the Animals

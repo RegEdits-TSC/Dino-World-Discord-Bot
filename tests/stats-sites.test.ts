@@ -63,9 +63,10 @@ describe('feedDino stat tracking', () => {
 
 describe('feedAll stat tracking', () => {
   it('counts dinos_fed +2 for two hungry dinos', () => {
-    addDino({ hunger: 50 });
-    addDino({ hunger: 50 });
-    ctx.setNow(48 * H);
+    const lotId = ctx.db.insert(schema.lots).values({ userId: 'u1', type: 'paddock', kind: 'herbivore_paddock', name: 'Pen' }).returning().get().id;
+    addDino({ lotId, hunger: 50 });
+    addDino({ lotId, hunger: 50 });
+    ctx.setNow(H);
     feedAll(ctx, 'u1');
     expect(readStat(ctx, 'u1', 'dinos_fed')).toBe(2);
   });

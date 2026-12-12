@@ -1,13 +1,16 @@
 import { describe, it, expect, beforeEach } from 'vitest';
 import type { EmbedBuilder } from 'discord.js';
 import { MessageFlags } from 'discord.js';
-import { makeCtx, fakeCommand, replyText } from './harness.js';
+import { makeCtx, fakeCommand, fakeButton, replyText } from './harness.js';
 import { getOrCreateUser, buildLot } from '../src/modules/park/service.js';
 import { decorateLot } from '../src/modules/park/dinos.js';
-import { feedDino, feedAll, rescueDino, feedCostFor, CareError } from '../src/modules/care/service.js';
+import { feedDino, feedAll, previewStoredMeals, rescueDino, feedCostFor, CareError } from '../src/modules/care/service.js';
 import { careModule } from '../src/modules/care/index.js';
 import { schema } from '../src/core/db/index.js';
 import { eq, and } from 'drizzle-orm';
+import { FEED_BATCH_REASON, readFeedBatch } from '../src/core/economy.js';
+import { adminReverse, movementOf, movedNothing } from '../src/modules/admin/service.js';
+import { ledgerPayload } from '../src/modules/admin/ledger.js';
 import { VERY_HUNGRY_MS } from '../src/core/autocomplete.js';
 
 const H = 3_600_000;
@@ -99,10 +102,14 @@ describe('feedDino', () => {
 });
 
 describe('feedAll', () => {
+  let lotId: number;
+  beforeEach(() => {
+    lotId = ctx.db.insert(schema.lots).values({ userId: 'u1', type: 'paddock', kind: 'herbivore_paddock', name: 'Pen' }).returning().get().id;
+  });
   it('feeds hungriest-first and skips escaped dinos', () => {
-    const hungry = addDino({ hunger: 50 });
-    const escaped = addDino({ hunger: 100, lastFedAt: 0, escapedAt: 1 });
-    ctx.setNow(48 * H);
+    const hungry = addDino({ lotId, hunger: 50 });
+    const escaped = addDino({ lotId, hunger: 100, lastFedAt: 0, escapedAt: 1 });
+    ctx.setNow(H);
     const { fed } = feedAll(ctx, 'u1');
     expect(fed).toContain(hungry.id);
     expect(fed).not.toContain(escaped.id);
@@ -111,9 +118,9 @@ describe('feedAll', () => {
   it('feeds as many as affordable, reports the rest skipped', () => {
     ctx.db.delete(schema.foodInventory).where(eq(schema.foodInventory.userId, 'u1')).run();
     ctx.db.insert(schema.foodInventory).values({ userId: 'u1', foodId: 'ferns', qty: 7 }).run();  // two commons need 5 each
-    const a = addDino({ hunger: 50 });
-    const b = addDino({ hunger: 50 });
-    ctx.setNow(48 * H);
+    const a = addDino({ lotId, hunger: 50 });
+    const b = addDino({ lotId, hunger: 50 });
+    ctx.setNow(H);
     const { fed, skipped } = feedAll(ctx, 'u1');
     expect(fed).toHaveLength(1);
     expect(skipped).toHaveLength(1);
@@ -121,9 +128,9 @@ describe('feedAll', () => {
   });
   it('feedAll picks per-dino diets and reports spend per item', () => {
     ctx.economy.apply('u1', { foods: { fish: 100 } }, 'seed', 0);
-    const herb = addDino({ hunger: 50 });
-    const carn = ctx.db.insert(schema.dinos).values({ userId: 'u1', speciesId: 'dilophosaurus', hunger: 50, lastFedAt: 0, hatchedAt: 0 }).returning().get();
-    ctx.setNow(48 * H);
+    const herb = addDino({ lotId, hunger: 50 });
+    const carn = ctx.db.insert(schema.dinos).values({ userId: 'u1', lotId, speciesId: 'dilophosaurus', hunger: 50, lastFedAt: 0, hatchedAt: 0 }).returning().get();
+    ctx.setNow(H);
     const { fed, spent } = feedAll(ctx, 'u1');
     expect(fed).toEqual(expect.arrayContaining([herb.id, carn.id]));
     expect(spent.ferns).toBe(5);                               // common herbivore
@@ -192,9 +199,206 @@ type CarePayload = { embeds: EmbedBuilder[]; files?: Array<{ name: string | null
 const careReply = (i: { replies: unknown[] }) => i.replies[0] as CarePayload;
 
 describe('care module', () => {
+  it('quotes stored meals privately, rejects another player and a changed pantry, then charges the confirmed plan once', async () => {
+    const lot = ctx.db.insert(schema.lots).values({ userId: 'u1', type: 'paddock', kind: 'herbivore_paddock', name: 'Pen' }).returning().get();
+    const resident = addDino({ lotId: lot.id, hunger: 60 });
+    const stored = addDino({ hunger: 20 });
+    const quote = async () => {
+      const i = fakeCommand({ name: 'feed', sub: 'all', user: 'u1', options: { include_stored: true } });
+      await careModule.commands[0].execute(ctx, i.asChatInput());
+      const reply = i.replies[0] as { flags: number; content: string; components: { toJSON(): { components: { custom_id: string }[] } }[] };
+      expect(i.deferOpts).toContainEqual({ flags: MessageFlags.Ephemeral });
+      expect(reply.content).toContain('Extra for stored: 5 Ferns. Total: 10 Ferns');
+      return reply.components[0].toJSON().components[0].custom_id;
+    };
+    const click = async (key: string, user: string) => {
+      const b = fakeButton({ customId: key, user });
+      await careModule.components[0].execute(ctx, b.asInteraction() as never);
+      if (replyText(b.replies[0]).includes('plan has changed')) expect(b.replyKinds).toEqual(['followUp']);
+      return replyText(b.replies[0]);
+    };
+    const snapshot = food();
+    const first = await quote();
+    expect(food()).toBe(snapshot);
+    expect(await click(first, 'other')).toContain('another player');
+    expect(food()).toBe(snapshot);
+    const extra = addDino({ lotId: lot.id, speciesId: 'compsognathus', hunger: 100 });
+    ctx.db.delete(schema.foodInventory).where(eq(schema.foodInventory.foodId, 'fish')).run();
+    ctx.setNow(1); // Just became hungry, but there is no fish; only the displayed skipped count changes.
+    expect(await click(first, 'u1')).toContain('plan has changed');
+    ctx.db.delete(schema.dinos).where(eq(schema.dinos.id, extra.id)).run();
+    ctx.db.update(schema.foodInventory).set({ qty: 5 }).where(eq(schema.foodInventory.foodId, 'ferns')).run();
+    expect(await click(first, 'u1')).toContain('plan has changed');
+    expect(food()).toBe(5);
+    expect(dinoRow(resident.id).hunger).toBe(60);
+    expect(dinoRow(stored.id).hunger).toBe(20);
+    ctx.economy.apply('u1', { foods: { ferns: 5 } }, 'fixture', ctx.now());
+    const key = await quote();
+    expect(await click(key, 'u1')).toContain('Fed 2 dinosaurs');
+    expect(await click(key, 'u1')).toContain('plan has changed');
+    expect(food()).toBe(0);
+    expect(dinoRow(stored.id).hunger).toBe(100);
+    expect(dinoRow(resident.id).hunger).toBe(100);
+  });
+  it('keeps a handled error private after a public bulk acknowledgement', async () => {
+    ctx.economy.getFoodInventory = () => { throw new CareError('private fixture detail'); };
+    const i = fakeCommand({ name: 'feed', sub: 'all', user: 'u1' });
+    await careModule.commands[0].execute(ctx, i.asChatInput());
+    expect(replyText(i.replies[0])).not.toContain('private fixture detail');
+    expect(i.replies[1]).toMatchObject({ flags: MessageFlags.Ephemeral, content: 'private fixture detail' });
+  });
+
+  it('explains how to restock when a stored-meal preview cannot feed anyone', async () => {
+    addDino({ hunger: 40, nickname: 'Fern' });
+    ctx.db.delete(schema.foodInventory).run();
+    const i = fakeCommand({ name: 'feed', sub: 'all', user: 'u1', options: { include_stored: true } });
+    await careModule.commands[0].execute(ctx, i.asChatInput());
+    expect(i.replies[0]).toMatchObject({ components: [] });
+    expect(replyText(i.replies[0])).toContain('/shop food');
+    expect(replyText(i.replies[0])).toContain('Fern');
+  });
+
+  it('a confirmation cannot feed a resident twice when food remains and hunger resumes', () => {
+    const lot = ctx.db.insert(schema.lots).values({ userId: 'u1', type: 'paddock', kind: 'herbivore_paddock', name: 'Pen' }).returning().get();
+    const resident = addDino({ lotId: lot.id, hunger: 40, lastFedAt: ctx.now() });
+    const quote = previewStoredMeals(ctx, 'u1');
+    feedAll(ctx, 'u1', quote.key);
+    const after = food();
+    const lastFed = dinoRow(resident.id).lastFedAt;
+    ctx.setNow(ctx.now() + 60_000);
+    expect(previewStoredMeals(ctx, 'u1').fed).toBe(1);
+    expect(() => feedAll(ctx, 'u1', quote.key)).toThrow('plan has changed');
+    expect(food()).toBe(after);
+    expect(dinoRow(resident.id).lastFedAt).toBe(lastFed);
+  });
+
+  it('stores a single mixed-diet receipt, protects listed stock and grants care progress for each meal', () => {
+    const lot = ctx.db.insert(schema.lots).values({ userId: 'u1', type: 'paddock', kind: 'herbivore_paddock', name: 'Pen' }).returning().get();
+    addDino({ lotId: lot.id, hunger: 30 });
+    addDino({ speciesId: 'compsognathus', hunger: 40 });
+    ctx.economy.apply('u1', { foods: { fish: 7 } }, 'fixture', ctx.now());
+    ctx.db.update(schema.foodInventory).set({ listedQty: 17 }).where(eq(schema.foodInventory.foodId, 'fish')).run();
+    const before = ctx.db.select().from(schema.txLog).all().length;
+    const plan = previewStoredMeals(ctx, 'u1');
+    expect(feedAll(ctx, 'u1', plan.key).fed.length).toBe(2);
+    const rows = ctx.db.select().from(schema.txLog).all();
+    expect(rows).toHaveLength(before + 1);
+    const receipt = rows.at(-1)!;
+    expect(receipt.reason).toBe(FEED_BATCH_REASON);
+    expect(readFeedBatch(receipt)).toEqual({ housed: 1, stored: 1, foods: { ferns: 5, fish: 5 } });
+    expect(movedNothing(receipt)).toBe(false);
+    expect(movementOf(receipt)).toContain('1 housed, 1 stored');
+    expect(ctx.db.select().from(schema.foodInventory).where(eq(schema.foodInventory.foodId, 'fish')).get())
+      .toMatchObject({ qty: 12, listedQty: 12 });
+    expect(ctx.db.select().from(schema.userStats).where(eq(schema.userStats.stat, 'dinos_fed')).get()?.value).toBe(2);
+    expect(feedAll(ctx, 'u1').fed).toEqual([]);
+    expect(ctx.db.select().from(schema.txLog).all().length).toBe(rows.length);
+  });
+
+  it('refunds the whole receipt once, keeps both dinosaurs fed and records the operator note', () => {
+    addDino({ hunger: 30 });
+    addDino({ speciesId: 'compsognathus', hunger: 40 });
+    const pantry = () => ctx.economy.getFoodInventory('u1');
+    const before = pantry();
+    feedAll(ctx, 'u1', previewStoredMeals(ctx, 'u1').key);
+    const receipt = ctx.db.select().from(schema.txLog).all().at(-1)!;
+    const fed = ctx.db.select().from(schema.dinos).all();
+    const stats = ctx.db.select().from(schema.userStats).all();
+    // A rolled-back binary tries to write a plain zero-value reversal.
+    expect(() => ctx.db.insert(schema.txLog).values({
+      userId: 'u1', reason: 'reverse', reversesId: receipt.id, createdAt: ctx.now(),
+    }).run()).toThrow('whole-batch refund');
+    expect(() => adminReverse(ctx, 'other', receipt.id)).toThrow('different player');
+    const refund = adminReverse(ctx, 'u1', receipt.id, 'support request');
+    expect(refund.moved).toContain('+5 Ferns');
+    expect(refund.balance).toContain('Ferns');
+    expect(refund.moved).toContain('+5 Fish');
+    expect(refund.balance).toContain('Fish');
+    expect(refund.sideEffect).toBe('the dinosaurs stay fed');
+    expect(pantry()).toEqual(before);
+    expect(ctx.db.select().from(schema.dinos).all()).toEqual(fed);
+    expect(ctx.db.select().from(schema.userStats).all()).toEqual(stats);
+    const [applied] = ctx.db.select().from(schema.txLog).where(eq(schema.txLog.reversesId, receipt.id)).all();
+    expect(applied?.note).toBe('support request');
+    expect(ledgerPayload(ctx, 'u1', 1).embeds[0]?.toJSON().description).toContain(refund.moved);
+    expect(() => adminReverse(ctx, 'u1', receipt.id)).toThrow('already reversed');
+    expect(() => adminReverse(ctx, 'u1', applied!.id)).toThrow('terminal');
+    expect(pantry()).toEqual(before);
+  });
+
+  it('rolls back every refunded food if the ledger write fails and allows a retry', () => {
+    const id = ctx.economy.chargeFeedBatch('u1', { housed: 1, stored: 1, foods: { ferns: 5, fish: 5 } }, ctx.now());
+    const afterCharge = ctx.economy.getFoodInventory('u1');
+    ctx.db.$client.exec(`CREATE TRIGGER fail_refund BEFORE INSERT ON tx_log
+      WHEN NEW.reverses_id IS NOT NULL BEGIN SELECT RAISE(ABORT,'refund fixture'); END`);
+    expect(() => adminReverse(ctx, 'u1', id, 'fixture')).toThrow('refund fixture');
+    expect(ctx.economy.getFoodInventory('u1')).toEqual(afterCharge);
+    expect(ctx.notifications).toEqual([]);
+    expect(ctx.db.select().from(schema.txLog).where(eq(schema.txLog.reversesId, id)).all()).toEqual([]);
+    ctx.db.$client.exec('DROP TRIGGER fail_refund');
+    expect(adminReverse(ctx, 'u1', id).moved).toContain('+5 Ferns');
+  });
+
+  it('refuses a corrupt or pre-reset batch receipt without moving food', () => {
+    const id = ctx.economy.chargeFeedBatch('u1', { housed: 1, stored: 0, foods: { ferns: 5 } }, ctx.now());
+    const stock = food();
+    const malformed = { stored: 0, housed: 1, foods: { ferns: 5 }, unrecognized: 'fixture' };
+    ctx.db.update(schema.txLog).set({ feedBatch: JSON.stringify(malformed) }).where(eq(schema.txLog.id, id)).run();
+    expect(() => adminReverse(ctx, 'u1', id)).toThrow('Invalid Feed All receipt');
+    ctx.db.update(schema.txLog).set({ feedBatch: '{}' }).where(eq(schema.txLog.id, id)).run();
+    expect(() => adminReverse(ctx, 'u1', id)).toThrow('Invalid Feed All receipt');
+    ctx.db.insert(schema.txLog).values({ userId: 'u1', reason: 'admin:reset', createdAt: ctx.now() }).run();
+    expect(() => adminReverse(ctx, 'u1', id)).toThrow('predates');
+    expect(food()).toBe(stock);
+    expect(ctx.db.select().from(schema.txLog).where(eq(schema.txLog.reversesId, id)).all()).toEqual([]);
+  });
+
+  it('rolls back a batch receipt, pantry, clocks and progress if a dinosaur update fails', () => {
+    const d = addDino({ hunger: 40 });
+    const snapshot = () => ({
+      pantry: ctx.db.select().from(schema.foodInventory).all(), ledger: ctx.db.select().from(schema.txLog).all(),
+      stats: ctx.db.select().from(schema.userStats).all(), park: ctx.db.select().from(schema.users).get(), dino: dinoRow(d.id),
+    });
+    const before = snapshot();
+    const plan = previewStoredMeals(ctx, 'u1');
+    ctx.db.$client.exec("CREATE TRIGGER reject_feed BEFORE UPDATE OF hunger ON dinos BEGIN SELECT RAISE(ABORT,'feed fixture'); END");
+    expect(() => feedAll(ctx, 'u1', plan.key)).toThrow('feed fixture');
+    expect(snapshot()).toEqual(before);
+  });
+
+  it('undoes an earlier 500-dinosaur update when a later chunk cannot be fed', () => {
+    ctx.economy.apply('u1', { foods: { ferns: 3000 } }, 'fixture', ctx.now());
+    const ids = ctx.db.transaction(() => Array.from({ length: 501 }, () => addDino({ hunger: 40 }).id));
+    const quote = previewStoredMeals(ctx, 'u1');
+    const balance = food();
+    const ledgerBefore = ctx.db.select().from(schema.txLog).all().length;
+    ctx.db.$client.exec(`CREATE TRIGGER reject_last BEFORE UPDATE OF hunger ON dinos
+      WHEN OLD.id = ${ids[500]} AND (SELECT hunger FROM dinos WHERE id = ${ids[0]}) = 100
+      BEGIN SELECT RAISE(ABORT, 'later chunk'); END`);
+    expect(() => feedAll(ctx, 'u1', quote.key)).toThrow('later chunk');
+    expect(ctx.db.select().from(schema.dinos).where(eq(schema.dinos.hunger, 40)).all()).toHaveLength(501);
+    expect(ctx.db.select().from(schema.txLog).all()).toHaveLength(ledgerBefore);
+    expect(food()).toBe(balance);
+    expect(ctx.db.select().from(schema.userStats).where(eq(schema.userStats.stat, 'dinos_fed')).all()).toEqual([]);
+  });
+
+  it('reserves the last meal for a housed dinosaur before a hungrier stored dinosaur', () => {
+    const lot = ctx.db.insert(schema.lots).values({ userId: 'u1', type: 'paddock', kind: 'herbivore_paddock', name: 'Pen' }).returning().get();
+    const resident = addDino({ lotId: lot.id, hunger: 80 });
+    const stored = addDino({ hunger: 10 });
+    ctx.db.update(schema.foodInventory).set({ qty: 5 }).where(eq(schema.foodInventory.foodId, 'ferns')).run();
+    const plan = previewStoredMeals(ctx, 'u1');
+    expect(plan).toMatchObject({ total: { ferns: 5 }, extra: {}, skipped: 1 });
+    const result = feedAll(ctx, 'u1', plan.key);
+    expect(result.fed).toEqual([resident.id]);
+    expect(result.skipped.map(d => d.id)).toEqual([stored.id]);
+    expect(dinoRow(stored.id).hunger).toBe(10);
+  });
+
   it('/feed all feeds hungry dinos via the command, replying with a Care embed', async () => {
-    const d = addDino({ hunger: 50 });
-    ctx.setNow(48 * 3_600_000);
+    const lot = ctx.db.insert(schema.lots).values({ userId: 'u1', type: 'paddock', kind: 'herbivore_paddock', name: 'Pen' }).returning().get();
+    const d = addDino({ lotId: lot.id, hunger: 50 });
+    ctx.setNow(H);
     const i = fakeCommand({ name: 'feed', sub: 'all', user: 'u1' });
     await careModule.commands[0].execute(ctx, i.asChatInput());
     expect(i.replies).toHaveLength(1);
