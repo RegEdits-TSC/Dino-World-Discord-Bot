@@ -5,7 +5,7 @@ import { eq } from 'drizzle-orm';
 import { routeInteraction } from '../src/core/router.js';
 import { ModuleRegistry } from '../src/core/modules.js';
 import type { CommandDef, ComponentDef } from '../src/core/modules.js';
-import { makeCtx, fakeCommand, fakeButton, fakeAutocomplete, replyText } from './harness.js';
+import { makeCtx as makeTestCtx, fakeCommand, fakeButton, fakeAutocomplete, replyText } from './harness.js';
 import { schema } from '../src/core/db/index.js';
 import { dayKeyUTC } from '../src/core/clock.js';
 import { track } from '../src/core/stats.js';
@@ -13,6 +13,12 @@ import { getOrCreateUser } from '../src/modules/park/service.js';
 import { rollDailyQuests, questProgress } from '../src/modules/daily/service.js';
 import { rollSeason, seasonBadges } from '../src/modules/daily/season.js';
 import { dailyRouterHooks } from '../src/modules/daily/hooks.js';
+
+function makeCtx(options?: Parameters<typeof makeTestCtx>[0]) {
+  const ctx = makeTestCtx(options);
+  Object.assign(ctx.config.modules, { expeditions: true, hatchery: true });
+  return ctx;
+}
 
 function sc(name: string) {
   return new SlashCommandBuilder().setName(name).setDescription('x');
@@ -45,6 +51,7 @@ function findHatchSeedUser(): string {
     probe.db.insert(schema.users).values({ discordId: uid, lastCollectAt: 0, createdAt: 0 }).run();
     rollDailyQuests(probe, uid);
     const rows = probe.db.select().from(schema.dailyQuests).where(eq(schema.dailyQuests.userId, uid)).all();
+    probe.db.$client.close();
     if (rows.some((r) => r.questId === 'hatch_1' || r.questId === 'hatch_3')) return uid;
   }
   throw new Error('no seed found with an eggs_hatched quest in range');
