@@ -4,7 +4,7 @@ import { MessageFlags } from 'discord.js';
 import { makeCtx, fakeCommand, fakeButton, replyText } from './harness.js';
 import { getOrCreateUser, buildLot } from '../src/modules/park/service.js';
 import { decorateLot } from '../src/modules/park/dinos.js';
-import { feedDino, feedAll, rescueDino, feedCostFor, CareError } from '../src/modules/care/service.js';
+import { feedDino, feedAll, previewStoredMeals, rescueDino, feedCostFor, CareError } from '../src/modules/care/service.js';
 import { careModule } from '../src/modules/care/index.js';
 import { schema } from '../src/core/db/index.js';
 import { eq, and } from 'drizzle-orm';
@@ -204,7 +204,7 @@ describe('care module', () => {
       const i = fakeCommand({ name: 'feed', sub: 'all', user: 'u1', options: { include_stored: true } });
       await careModule.commands[0].execute(ctx, i.asChatInput());
       const reply = i.replies[0] as { flags: number; content: string; components: { toJSON(): { components: { custom_id: string }[] } }[] };
-      expect(reply.flags).toBe(MessageFlags.Ephemeral);
+      expect(i.deferOpts).toContainEqual({ flags: MessageFlags.Ephemeral });
       expect(reply.content).toContain('Extra for stored: 5 Ferns. Total: 10 Ferns');
       return reply.components[0].toJSON().components[0].custom_id;
     };
@@ -237,6 +237,19 @@ describe('care module', () => {
     expect(dinoRow(stored.id).hunger).toBe(100);
     expect(dinoRow(resident.id).hunger).toBe(100);
   });
+  it('reserves the last meal for a housed dinosaur before a hungrier stored dinosaur', () => {
+    const lot = ctx.db.insert(schema.lots).values({ userId: 'u1', type: 'paddock', kind: 'herbivore_paddock', name: 'Pen' }).returning().get();
+    const resident = addDino({ lotId: lot.id, hunger: 80 });
+    const stored = addDino({ hunger: 10 });
+    ctx.db.update(schema.foodInventory).set({ qty: 5 }).where(eq(schema.foodInventory.foodId, 'ferns')).run();
+    const plan = previewStoredMeals(ctx, 'u1');
+    expect(plan).toMatchObject({ total: { ferns: 5 }, extra: {}, skipped: 1 });
+    const result = feedAll(ctx, 'u1', plan.key);
+    expect(result.fed).toEqual([resident.id]);
+    expect(result.skipped.map(d => d.id)).toEqual([stored.id]);
+    expect(dinoRow(stored.id).hunger).toBe(10);
+  });
+
   it('/feed all feeds hungry dinos via the command, replying with a Care embed', async () => {
     const lot = ctx.db.insert(schema.lots).values({ userId: 'u1', type: 'paddock', kind: 'herbivore_paddock', name: 'Pen' }).returning().get();
     const d = addDino({ lotId: lot.id, hunger: 50 });
