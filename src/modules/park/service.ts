@@ -60,12 +60,12 @@ export function getOrCreateUser(ctx: Ctx, userId: string, displayName: string): 
   });
 }
 
-export function currentHubRequest(ctx: Ctx, userId: string, issuedAt: number, opening: boolean, afterDispatch = false): boolean {
+export function currentHubRequest(ctx: Ctx, userId: string, issuedAt: number, opening: boolean): boolean {
   if (!Number.isSafeInteger(issuedAt)) return false;
   const park = ctx.db.select({ openedAt: schema.users.hubOpenedAt }).from(schema.users)
     .where(eq(schema.users.discordId, userId)).get();
   if (park?.openedAt != null) {
-    return issuedAt > park.openedAt || (afterDispatch && opening && issuedAt === park.openedAt);
+    return issuedAt > park.openedAt;
   }
   if (!opening && !park) return false;
   const clock = ctx.db.select().from(schema.foodOrderClock).where(eq(schema.foodOrderClock.id, 1)).get();
