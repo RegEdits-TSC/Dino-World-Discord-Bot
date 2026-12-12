@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { eq } from 'drizzle-orm';
 import { MessageFlags } from 'discord.js';
 import { fakeButton, fakeCommand, makeCtx, testRegistry } from './harness.js';
+import { dayKeyUTC } from '../src/core/clock.js';
 import { routeInteraction } from '../src/core/router.js';
 import { createDb, schema } from '../src/core/db/index.js';
 import { mkdtempSync, rmSync } from 'node:fs';
@@ -104,6 +105,33 @@ describe('keeper badge', () => {
     expect(currentRow(c, 'p')?.keeperDays).toBe(1);
     collect(c); hatch(c);
     expect(currentRow(c, 'p')?.keeperDays).toBe(1);
+  });
+
+  it('draws the opening board from the still-owned egg before a first hatch after midnight', async () => {
+    const c = park();
+    c.setNow(START + DAY - 1);
+    const egg = c.db.insert(schema.eggs).values({ userId: 'p', source: 'expedition', speciesId: 'triceratops',
+      rarity: 'common', obtainedAt: START, incubationStartedAt: START, hatchesAt: START + DAY }).returning().get();
+    const prepared = dailyRouterHooks.preDispatch!(c, 'p')!;
+    c.setNow(START + DAY);
+    let observed = false;
+    const click = fakeButton({ user: 'p', customId: `hatch:crack:${egg.id}` });
+    await routeInteraction({ ...prepared, preparePlayerProgress(at, id) {
+      if (!observed) {
+        expect(at.db.select().from(schema.eggs).where(eq(schema.eggs.id, egg.id)).get()?.userId).toBe('p');
+        expect(at.db.select().from(schema.dinos).all()).toHaveLength(0);
+      }
+      prepared.preparePlayerProgress?.(at, id);
+      const board = at.db.select().from(schema.dailyQuests).where(eq(schema.dailyQuests.userId, id)).all();
+      expect(board.length).toBeGreaterThan(0);
+      expect(board.every(row => row.dayKey === dayKeyUTC(at.now()))).toBe(true);
+      observed = true;
+    } }, testRegistry, click.asInteraction());
+    expect(observed).toBe(true);
+    expect(readStat(c, 'p', 'eggs_hatched')).toBe(1);
+    expect(currentRow(c, 'p')).toMatchObject({ keeperDay: Math.floor(c.now() / DAY), keeperActions: 2, keeperDays: 0 });
+    expect(c.db.select().from(schema.dinos).all()).toHaveLength(1);
+    expect(c.db.select().from(schema.eggs).all()).toHaveLength(0);
   });
 
   it('rolls a keeper mark back with a failed gameplay write and ignores disabled activities', () => {
