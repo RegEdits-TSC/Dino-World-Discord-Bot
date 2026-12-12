@@ -163,6 +163,62 @@ describe('park service', () => {
     expect(after.cash).toBe(20_500);                   // unchanged from before the attempt
     expect(ctx.db.select().from(schema.lots).all()).toHaveLength(0);
   });
+  it.each(['build', 'upgrade'] as const)('rolls back the entire %s when the park rating write fails', action => {
+    getOrCreateUser(ctx, 'u1', 'Reg');
+    ctx.economy.apply('u1', { cash: 50_000 }, 'test:seed', 0);
+    const kind = 'herbivore_paddock';
+    const prior = action === 'upgrade' ? buildLot(ctx, 'u1', kind) : undefined;
+    const purchase = () => prior
+      ? upgradeLot(ctx, 'u1', prior.id, prior.level)
+      : buildLot(ctx, 'u1', kind);
+    const state = () => ({
+      user: ctx.db.select().from(schema.users).get()!,
+      lots: ctx.db.select().from(schema.lots).all(),
+      ledger: ctx.db.select().from(schema.txLog).all(),
+      stats: ctx.db.select().from(schema.userStats).all(),
+    });
+    const before = state();
+    ctx.db.$client.exec(`CREATE TRIGGER fail_rating BEFORE UPDATE OF park_rating ON users
+      BEGIN SELECT RAISE(ABORT, 'synthetic rating write failure'); END`);
+    let cause: unknown;
+    try { purchase(); } catch (e) { cause = (e as Error).cause ?? e; }
+    expect(cause).toMatchObject({ message: 'synthetic rating write failure' });
+    expect(state()).toEqual(before);
+
+    ctx.db.$client.exec('DROP TRIGGER fail_rating');
+    const lot = purchase();
+    const after = state();
+    const cost = prior ? upgradeCostFor(kind, prior.level) : PADDOCKS[kind].buildCost;
+    expect(lot.level).toBe((prior?.level ?? 0) + 1);
+    expect(after.lots).toEqual([lot]);
+    expect(after.user.cash).toBe(before.user.cash - cost);
+    expect(after.user.parkRating).toBeGreaterThan(before.user.parkRating);
+    expect(after.user.ratingHighWater).toBe(after.user.parkRating);
+    expect(after.ledger).toHaveLength(before.ledger.length + 1);
+    expect(after.ledger.at(-1)).toMatchObject({ cashDelta: -cost });
+    expect(after.stats).toContainEqual(expect.objectContaining({
+      userId: 'u1', stat: prior ? 'lots_upgraded' : 'lots_built', value: 1,
+    }));
+  });
+
+  it('updates the attendance record when construction increases visitors', () => {
+    getOrCreateUser(ctx, 'u1', 'Reg');
+    ctx.economy.apply('u1', { cash: 100_000 }, 'test:seed', 0);
+    const paddock = buildLot(ctx, 'u1', 'herbivore_paddock');
+    ctx.db.insert(schema.dinos).values({
+      userId: 'u1', lotId: paddock.id, speciesId: 'triceratops', hunger: 100, lastFedAt: 0, hatchedAt: 0,
+    }).run();
+    const attendanceRecord = () => ctx.db.select().from(schema.users).get()!.attendanceHighWater;
+    expect(attendanceRecord()).toBe(0);
+    const center = buildLot(ctx, 'u1', 'visitor_center');
+    const afterBuild = attendanceRecord();
+    expect(afterBuild).toBeGreaterThan(0);
+    expect(afterBuild).toBe(attendanceOf(ctx, 'u1').attendance);
+    upgradeLot(ctx, 'u1', center.id, center.level);
+    expect(attendanceRecord()).toBeGreaterThan(afterBuild);
+    expect(attendanceRecord()).toBe(attendanceOf(ctx, 'u1').attendance);
+  });
+
 });
 
 describe('park module commands', () => {
