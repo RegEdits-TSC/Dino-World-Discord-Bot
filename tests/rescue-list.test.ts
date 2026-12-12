@@ -116,6 +116,7 @@ describe('private rescue list', () => {
     expect(escapedRoster(ctx, 'u')).toHaveLength(21);
     await click(newer, 'confirm');
     expect(wallet()).toBe(20);
+    expect(escapedRoster(ctx, 'u').map(d => d.id)).toEqual([1, ...Array.from({ length: 18 }, (_, i) => i + 4)]);
   });
 
   it('reports cancellation privately if the original message cannot be updated', async () => {
