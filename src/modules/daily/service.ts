@@ -164,35 +164,35 @@ export interface ClaimResult {
 // simply invisible here, forfeited by design, and this function must not roll a new
 // board or touch the streak/user row in that case.
 export function claimQuests(ctx: Ctx, userId: string): ClaimResult {
-  const now = ctx.now();
-  const dayKey = dayKeyUTC(now);
-  const claimable = questProgress(ctx, userId)
-    .filter((v) => v.row.dayKey === dayKey && v.row.claimedAt === null && v.complete);
-  const user = ctx.db.select().from(schema.users).where(eq(schema.users.discordId, userId)).get()!;
-  if (!claimable.length)
-    return { claimed: [], rewards: { cash: 0, shards: 0, foods: {} }, chest: null, streak: user.questStreak, ticked: false };
+  return ctx.db.transaction(() => {
+    const now = ctx.now();
+    const dayKey = dayKeyUTC(now);
+    const claimable = questProgress({ ...ctx, now: () => now }, userId)
+      .filter((v) => v.row.dayKey === dayKey && v.row.claimedAt === null && v.complete);
+    const user = ctx.db.select().from(schema.users).where(eq(schema.users.discordId, userId)).get()!;
+    if (!claimable.length)
+      return { claimed: [], rewards: { cash: 0, shards: 0, foods: {} }, chest: null, streak: user.questStreak, ticked: false };
 
-  const rewards = { cash: 0, shards: 0, foods: {} as Partial<Record<FoodId, number>> };
-  for (const v of claimable) {
-    rewards.cash += v.def.rewards.cash;
-    rewards.shards += v.def.rewards.shards ?? 0;
-    if (v.def.rewards.food) {
-      const { foodId, qty } = v.def.rewards.food;
-      rewards.foods[foodId] = (rewards.foods[foodId] ?? 0) + qty;
+    const rewards = { cash: 0, shards: 0, foods: {} as Partial<Record<FoodId, number>> };
+    for (const v of claimable) {
+      rewards.cash += v.def.rewards.cash;
+      rewards.shards += v.def.rewards.shards ?? 0;
+      if (v.def.rewards.food) {
+        const { foodId, qty } = v.def.rewards.food;
+        rewards.foods[foodId] = (rewards.foods[foodId] ?? 0) + qty;
+      }
     }
-  }
 
-  // dayKey comparison, never an elapsed-ms window: two claims on adjacent calendar days
-  // more than 24h apart (e.g. day1 09:00 -> day2 10:00) must still tick as consecutive.
-  const lastKey = user.lastQuestClaimAt > 0 ? dayKeyUTC(user.lastQuestClaimAt) : null;
-  const ticked = lastKey !== dayKey;
-  const streak = !ticked ? user.questStreak
-    : lastKey === dayKeyUTC(now - DAY_MS) || protectedYesterday(ctx, userId, now) ? user.questStreak + 1 : 1;
-  // Chests pay on new personal bests only — this single comparison is what makes
-  // deliberately breaking a streak strictly worse than keeping it.
-  const chestDef = ticked && streak > user.questStreakBest ? chestFor(streak) : null;
+    // dayKey comparison, never an elapsed-ms window: two claims on adjacent calendar days
+    // more than 24h apart (e.g. day1 09:00 -> day2 10:00) must still tick as consecutive.
+    const lastKey = user.lastQuestClaimAt > 0 ? dayKeyUTC(user.lastQuestClaimAt) : null;
+    const ticked = lastKey !== dayKey;
+    const streak = !ticked ? user.questStreak
+      : lastKey === dayKeyUTC(now - DAY_MS) || protectedYesterday(ctx, userId, now) ? user.questStreak + 1 : 1;
+    // Chests pay on new personal bests only — this single comparison is what makes
+    // deliberately breaking a streak strictly worse than keeping it.
+    const chestDef = ticked && streak > user.questStreakBest ? chestFor(streak) : null;
 
-  ctx.db.transaction(() => {
     ctx.economy.apply(userId, rewards, 'quest:daily', now);
     for (const v of claimable) {
       ctx.db.update(schema.dailyQuests).set({ claimedAt: now })
@@ -211,8 +211,8 @@ export function claimQuests(ctx: Ctx, userId: string): ClaimResult {
       questStreakBest: Math.max(user.questStreakBest, streak),
       lastQuestClaimAt: now,
     }).where(eq(schema.users.discordId, userId)).run();
-  });
-  return { claimed: claimable, rewards, chest: chestDef ? { ...chestDef, streak } : null, streak, ticked };
+    return { claimed: claimable, rewards, chest: chestDef ? { ...chestDef, streak } : null, streak, ticked };
+  }, { behavior: 'immediate' });
 }
 
 export interface TrackView {

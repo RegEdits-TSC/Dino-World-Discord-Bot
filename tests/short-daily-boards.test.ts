@@ -1,15 +1,18 @@
 import { describe, expect, it } from 'vitest';
 import { eq } from 'drizzle-orm';
-import { DAY_MS } from '../src/core/clock.js';
-import { schema } from '../src/core/db/index.js';
+import { DAY_MS, escapeAt } from '../src/core/clock.js';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { join } from 'node:path';
+import { tmpdir } from 'node:os';
+import { createDb, schema } from '../src/core/db/index.js';
 import { track } from '../src/core/stats.js';
 import { collectIncome } from '../src/modules/park/income.js';
 import { ENERGY_REGEN_MS } from '../src/data/battle/constants.js';
-import { feedCostFor } from '../src/modules/care/service.js';
+import { feedAll, feedCostFor } from '../src/modules/care/service.js';
 import { dailyQuestPool } from '../src/modules/daily/quest-pool.js';
 import { dailyModule } from '../src/modules/daily/index.js';
 import { rollDailyQuests, questProgress, claimQuests } from '../src/modules/daily/service.js';
-import { getOrCreateUser } from '../src/modules/park/service.js';
+import { getOrCreateUser, toClockDinos } from '../src/modules/park/service.js';
 import { fakeCommand, makeCtx } from './harness.js';
 
 const daily = dailyModule.commands.find(c => c.data.name === 'daily')!;
@@ -89,6 +92,22 @@ describe('short daily boards', () => {
       ctx.db.update(schema.users).set({ energy: 0, energyUpdatedAt: 2 * DAY_MS - ENERGY_REGEN_MS }).run();
       expect(candidates(ctx)).not.toContain('win_1');
       ctx.db.update(schema.users).set({ energyUpdatedAt: 2 * DAY_MS - ENERGY_REGEN_MS - 1 }).run();
+      expect(candidates(ctx)).toContain('win_1');
+    } finally { ctx.db.$client.close(); }
+  });
+
+  it('requires battle energy while an unescaped squad member is available', () => {
+    const ctx = park();
+    try {
+      housed(ctx);
+      ctx.config.modules.battles = true;
+      ctx.db.update(schema.dinos).set({ hunger: 1 }).run();
+      const deadline = escapeAt(toClockDinos(ctx, owner).clockDinos[0])!;
+      ctx.setNow(deadline - 1);
+      ctx.db.insert(schema.battleProgress).values({ userId: owner, stageId: 'coastal_dig_1' }).run();
+      ctx.db.update(schema.users).set({ energy: 0, energyUpdatedAt: deadline - ENERGY_REGEN_MS }).run();
+      expect(candidates(ctx)).not.toContain('win_1');
+      ctx.db.update(schema.users).set({ energyUpdatedAt: deadline - ENERGY_REGEN_MS - 1 }).run();
       expect(candidates(ctx)).toContain('win_1');
     } finally { ctx.db.$client.close(); }
   });
@@ -192,6 +211,46 @@ describe('short daily boards', () => {
       expect(paid.streak).toBe(secondOpen ? 7 : 1);
       expect(paid.chest?.streak ?? null).toBe(secondOpen ? 7 : null);
       expect(claimQuests(ctx, owner).claimed).toEqual([]);
+    } finally { ctx.db.$client.close(); }
+  });
+
+  it('locks before reading a milestone claim across separate database connections', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'dino-quest-claim-'));
+    const path = join(dir, 'game.db');
+    const first = makeCtx({ db: createDb(path), nowMs: 2 * DAY_MS });
+    const second = makeCtx({ db: createDb(path), nowMs: first.now() });
+    try {
+      second.db.$client.pragma('busy_timeout = 0');
+      const before = getOrCreateUser(first, owner, owner);
+      first.db.update(schema.users).set({ lastQuestClaimAt: DAY_MS, questStreak: 6, questStreakBest: 6 }).run();
+      first.db.insert(schema.dailyQuests).values({ userId: owner, dayKey: '1970-01-03', slot: 0,
+        questId: 'feed_3', baseline: 0, target: 3 }).run();
+      track(first, owner, 'dinos_fed', 3);
+      const claim = claimQuests({ ...first, now: () => {
+        expect(() => claimQuests(second, owner)).toThrow(/database is locked/i);
+        return first.now();
+      } }, owner);
+      expect(claim.chest?.streak).toBe(7);
+      expect(claimQuests(second, owner).claimed).toEqual([]);
+      expect(first.db.select().from(schema.users).get()?.cash).toBe(before.cash + claim.rewards.cash + claim.chest!.cash);
+      expect(first.db.select().from(schema.users).get()?.questStreak).toBe(7);
+    } finally {
+      second.db.$client.close();
+      first.db.$client.close();
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('accepts a future housed bulk feed when the full roster becomes hungry', () => {
+    const ctx = park();
+    try {
+      ctx.config.modules.park = true;
+      for (let i = 0; i < 3; i++) housed(ctx);
+      ctx.db.update(schema.dinos).set({ hunger: 100 }).run();
+      ctx.economy.apply(owner, { foods: { ferns: 30 } }, 'fixture', ctx.now());
+      expect(candidates(ctx)).toContain('feed_3');
+      ctx.setNow(ctx.now() + 60_000);
+      expect(feedAll(ctx, owner).fed).toHaveLength(3);
     } finally { ctx.db.$client.close(); }
   });
 
