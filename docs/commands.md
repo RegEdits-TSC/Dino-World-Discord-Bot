@@ -62,9 +62,9 @@ Run `/account delete` for a private review. Choose **Permanently delete my accou
 
 | Command | What it does | Notes |
 | --- | --- | --- |
-| `/expedition start` | Send a dig crew out to a site | Autocomplete: site. Also offered as a **🧭 Dig again** button on the `/expedition claim` reply, which quotes today's fee and asks you to confirm before it charges |
+| `/expedition start` | Send a dig crew out to a site | Autocomplete: site. Also offered as a **🧭 Dig again** button on the `/expedition claim` reply, which quotes the fee and departure rewards before charging |
 | `/expedition status` | Check how long your active expedition has left | |
-| `/expedition claim` | Collect the rewards from a returned expedition | Reply names any live cash/egg-odds world event effect, and carries an **🥚 Incubate** button for the egg you just found plus a **🧭 Dig again** button for the same site. Dig again quotes today's fee and asks you to confirm before it charges |
+| `/expedition claim` | Collect the rewards from a returned expedition | Reply shows the cash multiplier and egg rarity shift used for that trip, and carries an **🥚 Incubate** button for the egg you just found plus a **🧭 Dig again** button for the same site. Dig again quotes today's fee and asks you to confirm before it charges |
 
 ## ⚔️ Battles
 

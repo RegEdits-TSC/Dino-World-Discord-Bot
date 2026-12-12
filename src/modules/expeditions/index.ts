@@ -3,7 +3,8 @@ import type { AttachmentBuilder } from 'discord.js';
 import { eq } from 'drizzle-orm';
 import type { ModuleManifest } from '../../core/modules.js';
 import { getOrCreateUser } from '../park/service.js';
-import { startExpedition, claimExpedition, activeExpedition, expeditionFeeFor, ExpeditionError } from './service.js';
+import type { ExpeditionRewardTerms } from '../../core/db/schema.js';
+import { rewardQuote, startExpedition, claimExpedition, activeExpedition, expeditionFeeFor, ExpeditionError } from './service.js';
 import { EXPEDITION_SITES } from '../../data/sites.js';
 import { InsufficientFundsError, shortfallLine } from '../../core/economy.js';
 import { schema } from '../../core/db/index.js';
@@ -23,36 +24,13 @@ function siteMarker(siteId: string): string {
   return t ? `${t} ` : '';
 }
 
-// /expedition start's header key list, exported so
-// tests/world-module.test.ts's per-key anyModRelevant tests exercise this
-// exact array. Deliberately excludes expeditionCash/expeditionOddsShift:
-// those two are sampled fresh at CLAIM time (see claimExpedition's "Loot is
-// priced at CLAIM time" comment in ./service.ts), not locked in here — every
-// site but coastal_dig runs 1-24h, so advertising a payout condition at
-// dispatch that a later UTC-midnight crossing can silently no longer match
-// would be actively misleading. Only expeditionMs/expeditionFee are genuinely
-// locked in by startExpedition before this line runs.
-export const EXPEDITION_START_HEADER_KEYS = ['expeditionMs', 'expeditionFee'] as const;
+export const EXPEDITION_START_HEADER_KEYS = ['expeditionMs', 'expeditionFee', 'expeditionCash', 'expeditionOddsShift'] as const;
 
-// /expedition claim's header key list — the mirror image of the exclusion
-// above. This ONE is allowed to name expeditionCash/expeditionOddsShift
-// precisely because this line renders AFTER claimExpedition (see the claim
-// branch below) has already sampled eventMods moments earlier in this same
-// synchronous call. claimExpedition takes no `now` parameter and calls
-// ctx.now() itself, so the header's own ctx.now() read below is a SEPARATE
-// call, not the same sample threaded through — unlike /expedition start,
-// /shop view, /battle chapters, and /park view, which each compute `now`
-// once and pass it into both the business logic and eventHeaderLine. That's
-// fine here only because nothing awaits between the two reads, so both land
-// in the same UTC day and the header can't disagree with the loot beside
-// it. Do not introduce an await between claimExpedition and the header
-// line below — that is the only way the two could straddle a midnight.
-// /expedition status is the screen that must NOT get this header — a dig
-// that has not returned yet is forward-looking, and a header there would
-// repeat exactly the bug that was just fixed on /expedition start
-// (advertising a payout condition that a later UTC-midnight crossing could
-// still invalidate before claim).
-export const EXPEDITION_CLAIM_HEADER_KEYS = ['expeditionCash', 'expeditionOddsShift'] as const;
+function rewardSummary(terms: ExpeditionRewardTerms): string {
+  const rarity = terms.expeditionOddsShift === 0 ? 'standard egg odds'
+    : terms.expeditionOddsShift < 0 ? 'eggs one rarity step lower' : 'eggs one rarity step higher';
+  return `${terms.expeditionCash}× cash · ${rarity}`;
+}
 
 function sitePayload(siteId: string, description: string) {
   const embed = new EmbedBuilder().setColor(0xe8590c)
@@ -100,15 +78,18 @@ export const expeditionsModule: ModuleManifest = {
         // quote the site's unmodified cost/duration straight off SiteDef —
         // wrong during, say, an Amber Storm's doubled fee.
         const mods = eventMods(ctx.now());
+        const rewards = mods.expeditionCash === 1 && mods.expeditionOddsShift === 0 ? '' : ` · ${rewardSummary(mods)}`;
         await respondRanked(i, Object.values(EXPEDITION_SITES)
           .filter((s) => matches(q, s.id, s.name))
           .map((s) => {
             const unlocked = siteUnlocked(s.unlockRating, hw);
+            const fee = expeditionFeeFor(s.cost, mods.expeditionFee);
+            const duration = Math.round(s.durationMs * mods.expeditionMs);
             return {
-              value: s.id, valid: unlocked,
+              value: unlocked ? `${s.id}:${fee}:${duration}:${rewardQuote(mods)}` : s.id, valid: unlocked,
               label: unlocked
                 // 'en-US' pinned: labels are asserted verbatim in tests.
-                ? `🧭 ${s.name} — ${expeditionFeeFor(s.cost, mods.expeditionFee).toLocaleString('en-US')} cash, ${fmtDuration(Math.round(s.durationMs * mods.expeditionMs))}`
+                ? `🧭 ${s.name} — ${fee.toLocaleString('en-US')} cash, ${fmtDuration(duration)}${rewards}`
                 : `🧭 ${s.name} — LOCKED, needs ★${(s.unlockRating / 100).toFixed(1)}`,
             };
           }));
@@ -118,22 +99,23 @@ export const expeditionsModule: ModuleManifest = {
         const sub = i.options.getSubcommand();
         try {
           if (sub === 'start') {
-            const exp = startExpedition(ctx, i.user.id, i.options.getString('site', true), i.guildId);
-            // See EXPEDITION_START_HEADER_KEYS above for why the payout keys
-            // (expeditionCash/expeditionOddsShift) are excluded.
-            const header = eventHeaderLine(ctx.now(), EXPEDITION_START_HEADER_KEYS);
+            const [site, ...terms] = i.options.getString('site', true).split(':');
+            if (terms.length && terms.length !== 3) throw new ExpeditionError('Choose a dig site again to see the current terms.');
+            const quote = terms.length ? { fee: Number(terms[0]), duration: Number(terms[1]), rewards: terms[2] } : undefined;
+            const exp = startExpedition(ctx, i.user.id, site, i.guildId, quote);
+            const header = eventHeaderLine(exp.departedAt, EXPEDITION_START_HEADER_KEYS);
             await i.reply(sitePayload(exp.siteId, `${header}\n\nCrew dispatched — back <t:${Math.floor(exp.returnsAt / 1000)}:R>.`));
           } else if (sub === 'status') {
             const exp = activeExpedition(ctx, i.user.id);
             if (!exp) { await i.reply({ content: 'No active expedition. Start one with /expedition start.', flags: MessageFlags.Ephemeral }); return; }
-            await i.reply(sitePayload(exp.siteId, exp.returnsAt <= ctx.now()
-              ? '✅ Back! Use /expedition claim.'
-              : `⏳ Digging — back <t:${Math.floor(exp.returnsAt / 1000)}:R>.`));
+            const progress = exp.returnsAt <= ctx.now() ? '✅ Back! Use /expedition claim.'
+              : `⏳ Digging — back <t:${Math.floor(exp.returnsAt / 1000)}:R>.`;
+            const terms = exp.rewardTerms ? `Departure rewards · ${rewardSummary(exp.rewardTerms)}`
+              : 'This earlier trip uses the world event when you collect.';
+            await i.reply(sitePayload(exp.siteId, `${progress}\n${terms}`));
           } else {
-            const { loot, site, egg } = claimExpedition(ctx, i.user.id);
-            // See EXPEDITION_CLAIM_HEADER_KEYS above for why this header is
-            // safe here and must never move to /expedition status.
-            const header = eventHeaderLine(ctx.now(), EXPEDITION_CLAIM_HEADER_KEYS);
+            const { loot, site, egg, rewardTerms, legacy } = claimExpedition(ctx, i.user.id);
+            const header = `${legacy ? 'Collection' : 'Departure'} rewards · ${rewardSummary(rewardTerms)}`;
             const embed = new EmbedBuilder().setColor(0xe8590c).setTitle(`🧭 ${siteMarker(site.id)}${site.name} — returned!`)
               .setDescription(`${header}\n\nFound a **${rarityEmoji(loot.eggRarity)}${loot.eggRarity}** egg (#${egg.id})!\nIncubate it with \`/incubate egg:${egg.id}\`.`)
               .addFields(
@@ -185,7 +167,11 @@ export const expeditionsModule: ModuleManifest = {
         // exactly here. The ordering is pinned by tests/alert-buttons.test.ts's 'exp defers
         // before the owner check on an unknown action, even with a mismatched uid'. Any
         // future exp action needs its own arm below or it lands here silently.
-        if (action !== 'claim' && action !== 'again' && action !== 'againyes' && action !== 'firstyes') {
+        if (action === 'againyes' || action === 'firstyes') {
+          await i.reply({ content: 'This preview expired. Open a new expedition preview to see the departure rewards.', flags: MessageFlags.Ephemeral });
+          return;
+        }
+        if (action !== 'claim' && action !== 'again' && action !== 'send' && action !== 'firstsend') {
           await i.deferUpdate();
           return;
         }
@@ -201,7 +187,7 @@ export const expeditionsModule: ModuleManifest = {
             return;
           }
           try {
-            const { loot, site, egg } = claimExpedition(ctx, i.user.id, expeditionId);
+            const { loot, site, egg, rewardTerms, legacy } = claimExpedition(ctx, i.user.id, expeditionId);
             // ONE named local, PUSHED into, never assigned: spec §3 puts two controls on this
             // message and an assignment would silently delete whichever one it did not name.
             const rows: ActionRowBuilder<ButtonBuilder>[] = [];
@@ -212,7 +198,7 @@ export const expeditionsModule: ModuleManifest = {
             // a durable public message — a click nothing answers at all.
             if (ctx.config.modules.hatchery) rows.push(incubateRow(i.user.id, egg.id));
             await i.update({
-              content: `🧭 **${site.name}** claimed — a **${loot.eggRarity}** egg, **${loot.cash}** cash, and **${loot.food.qty}× ${FOODS[loot.food.foodId].name}**.`,
+              content: `🧭 **${site.name}** claimed — a **${loot.eggRarity}** egg, **${loot.cash}** cash, and **${loot.food.qty}× ${FOODS[loot.food.foodId].name}**.\n${legacy ? 'Collection' : 'Departure'} rewards · ${rewardSummary(rewardTerms)}`,
               embeds: [], components: rows, attachments: [],
             });
           } catch (e) {
@@ -240,16 +226,13 @@ export const expeditionsModule: ModuleManifest = {
             await i.reply({ content: 'Open your park before previewing your first dig.', flags: MessageFlags.Ephemeral });
             return;
           }
-          const confirmId = firstDig ? `exp:firstyes:${uid}:${siteId}:${price}:${duration}:${key}`
-            : `exp:againyes:${uid}:${siteId}:${price}`;
+          const confirmId = firstDig ? `exp:firstsend:${uid}:${siteId}:${price}:${rewardQuote(mods)}:${duration}:${key}`
+            : `exp:send:${uid}:${siteId}:${price}:${rewardQuote(mods)}`;
           const row = new ActionRowBuilder<ButtonBuilder>().addComponents(
             new ButtonBuilder().setCustomId(confirmId)
               .setLabel(`Dig — ${price.toLocaleString('en-US')} cash`).setStyle(ButtonStyle.Success));
           await i.reply({
-            // EXPEDITION_START_HEADER_KEYS, not the claim keys: this card is about to LOCK IN
-            // a duration and a fee, which is exactly what those two keys cover, and it is what
-            // tells a player why an Amber Storm doubled the number in front of them.
-            content: `${eventHeaderLine(now, EXPEDITION_START_HEADER_KEYS)}${firstDig ? `\nTrip time: ${fmtDuration(duration)}.` : ''}\n\nSend a crew to **${site.name}** for **${price.toLocaleString('en-US')}** cash?`,
+            content: `${eventHeaderLine(now, EXPEDITION_START_HEADER_KEYS)}\nDeparture rewards: ${rewardSummary(mods)}.${firstDig ? `\nTrip time: ${fmtDuration(duration)}.` : ''}\n\nSend a crew to **${site.name}** for **${price.toLocaleString('en-US')}** cash?`,
             components: [row],
             flags: MessageFlags.Ephemeral,
           });
@@ -258,9 +241,10 @@ export const expeditionsModule: ModuleManifest = {
         const quoted = Number(parts[4]);
         if (!Number.isInteger(quoted)) { await i.deferUpdate(); return; }
         try {
-          if (action === 'againyes' && parts.length !== 5) throw new ExpeditionError('Open a new expedition preview to check the terms.');
-          const firstDig = action === 'firstyes' ? { duration: Number(parts[5]), parkKey: parts[6] ?? '' } : undefined;
-          const exp = startExpedition(ctx, i.user.id, siteId, i.guildId, quoted, firstDig);
+          if (parts.length !== (action === 'firstsend' ? 8 : 6)) throw new ExpeditionError('Open a new expedition preview to check the terms.');
+          const quote = { fee: quoted, rewards: parts[5], ...(action === 'firstsend'
+            ? { duration: Number(parts[6]), firstParkKey: parts[7] } : {}) };
+          const exp = startExpedition(ctx, i.user.id, siteId, i.guildId, quote);
           await i.update({
             content: `🧭 Crew dispatched to **${site.name}** — back <t:${Math.floor(exp.returnsAt / 1000)}:R>.`,
             embeds: [], components: [], attachments: [],

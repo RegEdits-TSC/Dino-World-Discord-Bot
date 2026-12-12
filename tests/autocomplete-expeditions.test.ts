@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { makeCtx, fakeAutocomplete } from './harness.js';
+import { makeCtx, fakeAutocomplete, fakeCommand } from './harness.js';
 import { expeditionsModule } from '../src/modules/expeditions/index.js';
 import { getOrCreateUser } from '../src/modules/park/service.js';
 import { schema } from '../src/core/db/index.js';
@@ -15,7 +15,7 @@ describe('/expedition start site autocomplete', () => {
     const i = fakeAutocomplete({ name: 'expedition', sub: 'start', user: 'u1', focused: { name: 'site', value: '' } });
     await cmd().autocomplete!(ctx, i.asAutocomplete());
     const rows = i.replies[0] as Array<{ name: string; value: string }>;
-    expect(rows.map((r) => r.value)).toEqual(['coastal_dig', 'amber_ridge', 'frozen_cliffs', 'volcano_core',
+    expect(rows.map((r) => r.value.split(':')[0])).toEqual(['coastal_dig', 'amber_ridge', 'frozen_cliffs', 'volcano_core',
       'abyssal_trench', 'containment_site', 'founders_park']);
     expect(rows[0].name).toBe('🧭 Coastal Dig — 200 cash, 15m');
     expect(rows[1].name).toBe('🧭 Amber Ridge — 1,000 cash, 1h');
@@ -24,6 +24,27 @@ describe('/expedition start site autocomplete', () => {
     expect(rows[4].name).toBe('🧭 Abyssal Trench — LOCKED, needs ★8.8');
     expect(rows[5].name).toBe('🧭 Containment Site — LOCKED, needs ★9.5');
     expect(rows[6].name).toBe('🧭 Founder\'s Park — LOCKED, needs ★10.0');
+  });
+
+  it('honours the selected reward terms or asks for a fresh choice before charging', async () => {
+    const day = 86_400_000;
+    const ctx = makeCtx({ nowMs: 14 * day });
+    const ac = fakeAutocomplete({ name: 'expedition', sub: 'start', user: 'u1', focused: { name: 'site', value: 'coastal' } });
+    await cmd().autocomplete!(ctx, ac.asAutocomplete());
+    const [choice] = ac.replies[0] as Array<{ name: string; value: string }>;
+    expect(choice.name).toContain('1.5× cash · eggs one rarity step lower');
+    const start = async () => {
+      const i = fakeCommand({ name: 'expedition', sub: 'start', user: 'u1', options: { site: choice.value } });
+      await cmd().execute(ctx, i.asChatInput());
+      return i.replies[0];
+    };
+    ctx.setNow(13 * day);
+    expect(await start()).toMatchObject({ content: expect.stringContaining('cash bonus or egg odds changed') });
+    expect(ctx.db.select().from(schema.users).get()?.cash).toBe(500);
+    expect(ctx.db.select().from(schema.expeditions).all()).toEqual([]);
+    ctx.setNow(14 * day);
+    await start();
+    expect(ctx.db.select().from(schema.expeditions).get()?.rewardTerms).toEqual({ expeditionCash: 1.5, expeditionOddsShift: -1 });
   });
 
   it('missing user row = high-water 0, no row created', async () => {

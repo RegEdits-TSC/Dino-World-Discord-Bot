@@ -267,6 +267,13 @@
       "when": 1797044543614,
       "tag": "0037_food_order_park_boundary",
       "breakpoints": true
+    },
+    {
+      "idx": 38,
+      "version": "6",
+      "when": 1797067161660,
+      "tag": "0038_expedition_departure_rewards",
+      "breakpoints": true
     }
   ]
 }
