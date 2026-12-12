@@ -13,11 +13,11 @@ import { worldBroadcastHandler, armWorldBroadcast, WORLD_TIMER } from '../src/mo
 const DAY = 86_400_000;
 
 function fakeSender() {
-  const channel: Array<{ channelId: string; payload: unknown }> = [];
+  const channel: Array<{ channelId: string; payload: unknown; guildId: string }> = [];
   const dm: Array<{ userId: string; payload: unknown }> = [];
   return {
     channel, dm,
-    channelSend: async (channelId: string, payload: unknown) => { channel.push({ channelId, payload }); },
+    channelSend: async (channelId: string, payload: unknown, guildId: string) => { channel.push({ channelId, payload, guildId }); },
     dmSend: async (userId: string, payload: unknown) => { dm.push({ userId, payload }); },
   };
 }
@@ -32,7 +32,7 @@ describe('the world broadcast', () => {
     ]).run();
     const s = fakeSender();
     await worldBroadcastHandler(s, ctx)({ id: 1, kind: WORLD_TIMER, userId: '0', refId: 0, originGuildId: null, firesAt: 5 * DAY, handledAt: null });
-    expect(s.channel.map((c) => c.channelId)).toEqual(['c1']);
+    expect(s.channel).toEqual([{ channelId: 'c1', guildId: 'g-in', payload: expect.any(Object) }]);
   });
 
   it('reserves each server once across two connections, delayed acknowledgement and restart', async () => {
@@ -83,8 +83,8 @@ describe('the world broadcast', () => {
       guildId: id, notifyChannelId: id, worldBroadcast: true,
     }))).run();
     const s = fakeSender();
-    const sender = { ...s, channelSend: async (id: string, payload: unknown) => {
-      await s.channelSend(id, payload);
+    const sender = { ...s, channelSend: async (id: string, payload: unknown, guild: string) => {
+      await s.channelSend(id, payload, guild);
       ctx.db.update(schema.guildSettings).set({ worldBroadcast: false })
         .where(eq(schema.guildSettings.guildId, id === 'g1' ? 'g2' : 'g1')).run();
     } };
@@ -175,9 +175,9 @@ describe('the world broadcast', () => {
       { guildId: 'g2', notifyChannelId: 'ok',  worldBroadcast: true },
     ]).run();
     const s = fakeSender();
-    const throwing = { ...s, channelSend: async (id: string, p: unknown) => {
+    const throwing = { ...s, channelSend: async (id: string, p: unknown, guildId: string) => {
       if (id === 'bad') throw new Error('channel gone');
-      return s.channelSend(id, p);
+      return s.channelSend(id, p, guildId);
     } };
     await expect(worldBroadcastHandler(throwing, ctx)({ id: 1, kind: WORLD_TIMER, userId: '0', refId: 0, originGuildId: null, firesAt: 5 * DAY, handledAt: null })).resolves.toBeUndefined();
     expect(s.channel.map((c) => c.channelId)).toEqual(['ok']);
