@@ -29,13 +29,14 @@ it('0035 preserves earned shopping points, claims and badges and counts only cur
       INSERT INTO season_progress(user_id,season_index,baselines,badge_at_ms,created_at_ms)
         VALUES ('u',0,'{"shop_purchases":5,"trades_completed":1}',42,0),('reset',0,'{}',NULL,0),('prior',0,'{}',NULL,0),('partial',0,'{}',NULL,0),('zero',0,'{"shop_purchases":1}',NULL,0),('mythic',0,'{}',NULL,0);
       INSERT INTO season_claims(user_id,season_index,rung,claimed_at_ms) VALUES ('u',0,0,41);
+      WITH RECURSIVE prior(n) AS (VALUES(1) UNION ALL SELECT n+1 FROM prior WHERE n < 11)
+      INSERT INTO tx_log(user_id,reason,created_at_ms,cash_delta) SELECT 'u','shop-food:ferns:1',100,-10 FROM prior;
       INSERT INTO tx_log(user_id,reason,created_at_ms,cash_delta,shards_delta) VALUES
         ('partial','shop-food:ferns:1',86399000,-10,0),('partial','shop-food:ferns:1',86400000,-10,0),
         ('unopened','shop-egg:common',86400000,-50,0),('zero','shop-egg:common',86400000,-50,0),
         ('u','shop-egg:common',86400000,-50,0),('reset','shop-food:ferns:1',86400000,-10,0),
         ('reset','admin:reset',86400000,0,0),('prior','shop-food:ferns:1',86399999,-10,0),
         ('prior','shop-egg:common',86400000,0,0),('mythic','mythic:indoraptor',86400000,0,-500);`);
-    for (let i = 0; i < 11; i++) db.prepare("INSERT INTO tx_log(user_id,reason,created_at_ms,cash_delta) VALUES ('u','shop-food:ferns:1',100,-10)").run();
     execFile(db, '0035_daily_shop_season_credit.sql');
     expect(db.prepare("SELECT value FROM user_stats WHERE stat='shop_season_credits' AND user_id='u'").pluck().get()).toBe(12);
     expect(db.prepare("SELECT baselines,badge_at_ms FROM season_progress WHERE user_id='u'").raw().get())
@@ -54,12 +55,32 @@ it('0036 grandfathers the collection score and only marks a previously credited 
     db.exec(`INSERT INTO users(discord_id,last_collect_at_ms,created_at_ms) VALUES ('paid',0,0),('reset',0,0),('zero',0,0),('unopened',0,0);
       INSERT INTO user_stats(user_id,stat,value) VALUES ('paid','income_collections',12),('reset','income_collections',1),('zero','income_collections',1),('unopened','income_collections',1);
       INSERT INTO season_progress(user_id,season_index,baselines,created_at_ms) VALUES ('paid',0,'{"income_collections":5}',0),('reset',0,'{}',0),('zero',0,'{"income_collections":1}',0);
+      WITH RECURSIVE prior(n) AS (VALUES(1) UNION ALL SELECT n+1 FROM prior WHERE n < 11)
+      INSERT INTO tx_log(user_id,reason,created_at_ms,cash_delta) SELECT 'paid','collect',100,10 FROM prior;
       INSERT INTO tx_log(user_id,reason,created_at_ms,cash_delta) VALUES ('paid','collect',86400000,100),('reset','collect',86400000,100),('reset','admin:reset',86300000,0),('reset','collect',86310000,100),('zero','collect',86400000,50),('unopened','collect',86400000,50);`);
     execFile(db, '0036_daily_collection_season_credit.sql');
     expect(db.prepare("SELECT value FROM user_stats WHERE user_id='paid' AND stat='collection_season_credits'").pluck().get()).toBe(12);
     expect(db.prepare("SELECT json_extract(baselines,'$.collection_season_credits') FROM season_progress WHERE user_id='paid'").pluck().get()).toBe(5);
     expect(db.prepare("SELECT discord_id,last_collection_credit_day FROM users ORDER BY discord_id").raw().all())
       .toEqual([['paid',1],['reset',null],['unopened',null],['zero',null]]);
+  } finally { db.close(); }
+});
+
+it('ignores pre-baseline receipts when the clock rewinds after a later credited day', () => {
+  const db = new Database(':memory:');
+  try {
+    for (const file of sqlFiles.filter(f => f < '0035')) execFile(db, file);
+    db.function('unixepoch', () => 86401n);
+    db.exec(`INSERT INTO users(discord_id,last_collect_at_ms,created_at_ms) VALUES ('rewind',0,0);
+      INSERT INTO user_stats(user_id,stat,value) VALUES ('rewind','shop_purchases',2),('rewind','income_collections',2);
+      INSERT INTO season_progress(user_id,season_index,baselines,created_at_ms)
+        VALUES ('rewind',0,'{"shop_purchases":1,"income_collections":1}',86400000);
+      INSERT INTO tx_log(user_id,reason,created_at_ms,cash_delta) VALUES
+        ('rewind','shop-egg:common',86400000,-10),('rewind','collect',86400000,10),
+        ('rewind','shop-egg:common',172800000,-10),('rewind','collect',172800000,10);`);
+    execFile(db, '0035_daily_shop_season_credit.sql');
+    execFile(db, '0036_daily_collection_season_credit.sql');
+    expect(db.prepare('SELECT last_shop_credit_day,last_collection_credit_day FROM users').raw().get()).toEqual([null,null]);
   } finally { db.close(); }
 });
 
