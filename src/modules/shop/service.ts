@@ -157,23 +157,31 @@ export function lastFoodReceipt(ctx: Ctx, userId: string) {
 }
 
 type FoodPurchase = { food: FoodDef; total: number; receiptId: number; replay: false };
+interface FoodOrder { id: string; createdAt: number }
 type ReplayedFoodPurchase = { food: null; total: number; receiptId: number; replay: true };
 
 export function buyFood(ctx: Ctx, userId: string, foodId: string, units: number): FoodPurchase;
-export function buyFood(ctx: Ctx, userId: string, foodId: string, units: number, interactionId: string): FoodPurchase | ReplayedFoodPurchase;
-export function buyFood(ctx: Ctx, userId: string, foodId: string, units: number, interactionId?: string): FoodPurchase | ReplayedFoodPurchase {
+export function buyFood(ctx: Ctx, userId: string, foodId: string, units: number, order: FoodOrder): FoodPurchase | ReplayedFoodPurchase;
+export function buyFood(ctx: Ctx, userId: string, foodId: string, units: number, order?: FoodOrder): FoodPurchase | ReplayedFoodPurchase {
   if (!Number.isSafeInteger(units) || units <= 0) throw new ShopError('Amount must be positive.');
   const log = schema.txLog;
   return ctx.db.transaction(() => {
     // The same slash invocation keeps its ID across deliveries. A deliberate
     // second invocation gets a new one even if the food and quantity match.
-    const key = interactionId === undefined ? null : `food:${interactionId}`;
+    const key = order ? `food:${order.id}` : null;
     if (key !== null) {
       const prior = ctx.db.select().from(log).where(eq(log.purchaseMessageId, key)).get();
       if (prior) {
         if (prior.userId !== userId || prior.reason !== `shop-food:${foodId}:${units}`) throw new ShopError('This food order ID is already in use.');
         return { food: null, total: -prior.cashDelta, receiptId: prior.id, replay: true as const };
       }
+    }
+    const park = ctx.db.select({ opened: schema.users.createdAt, boundary: schema.users.foodOrdersAfter })
+      .from(schema.users).where(eq(schema.users.discordId, userId)).get();
+    if (!park) throw new ShopError('Open your park with `/hub`, then place a new food order.');
+    // Same-millisecond requests have no reliable order across Discord workers.
+    if (order && (!Number.isSafeInteger(order.createdAt) || order.createdAt <= (park.boundary ?? park.opened))) {
+      throw new ShopError('That order is too old for this park. Place a new order with `/shop food`.');
     }
     if (!Object.hasOwn(FOODS, foodId)) throw new ShopError('Unknown food.');
     const food = FOODS[foodId as FoodId];

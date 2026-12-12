@@ -19,6 +19,18 @@ function execFile(db: InstanceType<typeof Database>, file: string): void {
   }
 }
 
+it('0037 preserves existing parks and uses the latest reset by ledger ID', () => {
+  const db = new Database(':memory:');
+  try {
+    for (const file of sqlFiles.filter(f => f < '0037')) execFile(db, file);
+    db.exec(`INSERT INTO users(discord_id,last_collect_at_ms,created_at_ms) VALUES ('original',4,4),('reset',5,5);
+      INSERT INTO tx_log(user_id,reason,created_at_ms) VALUES ('reset','admin:reset',23),('reset','admin:reset',21);`);
+    execFile(db, '0037_food_order_park_boundary.sql');
+    expect(db.prepare('SELECT discord_id, coalesce(food_orders_after_ms, created_at_ms), cash FROM users ORDER BY discord_id').raw().all())
+      .toEqual([['original',4,500],['reset',21,500]]);
+  } finally { db.close(); }
+});
+
 it('0035 preserves earned shopping points, claims and badges and counts only current-park paid orders today', () => {
   const db = new Database(':memory:');
   try {

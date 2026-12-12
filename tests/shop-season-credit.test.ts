@@ -12,7 +12,9 @@ beforeEach(() => {
   ctx = makeCtx({ nowMs: DAY - 1 });
   ctx.config.modules.daily = true;
   for (const id of ['bulk', 'split']) {
+    ctx.setNow(DAY - 2);
     getOrCreateUser(ctx, id, id);
+    ctx.setNow(DAY - 1);
     ctx.economy.apply(id, { cash: 3500 }, 'fixture', ctx.now());
   }
 });
@@ -43,7 +45,7 @@ it('shares credit across food and eggs, skips receipt retries and opens at UTC m
 });
 
 it('keeps a repeated food interaction from spending the following day’s point', () => {
-  buyFood(ctx, 'bulk', 'ferns', 1, 'order');
+  buyFood(ctx, 'bulk', 'ferns', 1, { id: 'order', createdAt: DAY - 1 });
   const balances = () => ({
     wallets: ctx.db.select().from(schema.users).all(),
     food: ctx.db.select().from(schema.foodInventory).all(),
@@ -52,9 +54,9 @@ it('keeps a repeated food interaction from spending the following day’s point'
   });
   const before = balances();
   ctx.setNow(DAY);
-  expect(buyFood(ctx, 'bulk', 'ferns', 1, 'order').replay).toBe(true);
+  expect(buyFood(ctx, 'bulk', 'ferns', 1, { id: 'order', createdAt: DAY - 1 }).replay).toBe(true);
   expect(balances()).toEqual(before);
-  buyFood(ctx, 'bulk', 'ferns', 1, 'new-order');
+  buyFood(ctx, 'bulk', 'ferns', 1, { id: 'new-order', createdAt: DAY });
   expect(seasonPoints(ctx, 'bulk')).toBe(2);
 });
 

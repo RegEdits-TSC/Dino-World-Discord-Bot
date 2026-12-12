@@ -6,6 +6,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { createDb, schema } from '../src/core/db/index.js';
 import { routeInteraction } from '../src/core/router.js';
 import { readStat } from '../src/core/stats.js';
+import { beginDeletion, resolveDeletion } from '../src/modules/account/service.js';
 import { adminReset } from '../src/modules/admin/service.js';
 import { getOrCreateUser } from '../src/modules/park/service.js';
 import { buyFood, lastFoodReceipt } from '../src/modules/shop/service.js';
@@ -55,8 +56,48 @@ describe('one-step food orders', () => {
     }
   });
 
+  it('requires an existing park and rejects old Discord orders after deletion and reopening', async () => {
+    const ctx = makeCtx({ nowMs: 100 });
+    ctx.config.modules.daily = true;
+    const send = async (name: string, id: string, at: number) => {
+      const cmd = fakeCommand({ name, sub: name === 'shop' ? 'food' : undefined, user: 'buyer',
+        interactionId: id, createdTimestamp: at, options: name === 'shop' ? { item: 'ferns', units: 2 } : {} });
+      await routeInteraction(ctx, testRegistry, cmd.asInteraction());
+      return cmd.replies[0];
+    };
+    try {
+      const openFirst = { flags: MessageFlags.Ephemeral, content: expect.stringContaining('/hub') };
+      expect(await send('shop', 'unused', 99)).toMatchObject(openFirst);
+      expect(ctx.db.select().from(schema.users).all()).toHaveLength(0);
+      await send('hub', 'open', 100);
+      await send('shop', 'paid', 101);
+      expect(readStat(ctx, 'buyer', 'shop_purchases')).toBe(1);
+      expect(resolveDeletion(ctx, 'buyer', beginDeletion(ctx, 'buyer')!, true)).toBe('deleted');
+      expect(await send('shop', 'paid', 101)).toMatchObject(openFirst);
+      expect(ctx.db.select().from(schema.users).all()).toHaveLength(0);
+      expect(ctx.db.select().from(schema.txLog).all()).toHaveLength(0);
+
+      // The host clock is behind Discord when the player opens their replacement park.
+      ctx.setNow(50);
+      await send('hub', 'reopen', 200);
+      for (const [id, time] of [['paid',101], ['unused',99], ['tie',200]] as const) {
+        expect(await send('shop', id, time)).toMatchObject({ flags: MessageFlags.Ephemeral, content: expect.stringContaining('too old') });
+      }
+      expect(ctx.db.select().from(schema.users).get()?.cash).toBe(500);
+      expect(ctx.economy.getFoodInventory('buyer').ferns).toBe(10);
+      expect(ctx.db.select().from(schema.txLog).all()).toHaveLength(0);
+      expect(readStat(ctx, 'buyer', 'shop_season_credits')).toBe(0);
+      await send('shop', 'new', 201);
+      await send('shop', 'new', 201);
+      expect(ctx.db.select().from(schema.users).get()?.cash).toBe(480);
+      expect(ctx.economy.getFoodInventory('buyer').ferns).toBe(12);
+      expect(readStat(ctx, 'buyer', 'shop_season_credits')).toBe(1);
+    } finally { ctx.db.$client.close(); }
+  });
+
   it('uses a private follow-up if Discord already acknowledged the first reply', async () => {
     const ctx = makeCtx();
+    getOrCreateUser(ctx, 'buyer', 'Buyer');
     const cmd = order('123');
     const interaction = cmd.asChatInput();
     vi.spyOn(interaction, 'reply').mockRejectedValueOnce(new Error('acknowledgement lost'))
@@ -73,6 +114,7 @@ describe('one-step food orders', () => {
 
   it('directs a failed private lookup back to the receipt without suggesting a new purchase', async () => {
     const ctx = makeCtx();
+    getOrCreateUser(ctx, 'buyer', 'Buyer');
     await routeInteraction(ctx, testRegistry, order('100').asInteraction());
     const lookup = fakeCommand({ name: 'shop', sub: 'receipt', user: 'buyer' });
     vi.spyOn(lookup.asChatInput(), 'reply').mockRejectedValueOnce(new Error('private payload'));
@@ -105,16 +147,16 @@ describe('one-step food orders', () => {
     getOrCreateUser(ctx, 'buyer', 'Buyer');
     const legacy = buyFood(ctx, 'buyer', 'fish', 1);
     expect(lastFoodReceipt(ctx, 'buyer')).toMatchObject({ id: legacy.receiptId, name: 'Fish', total: 12 });
-    const { receiptId } = buyFood(ctx, 'buyer', 'ferns', 2, '100');
+    const { receiptId } = buyFood(ctx, 'buyer', 'ferns', 2, { id: '100', createdAt: 1 });
     ctx.economy.reverse(receiptId, 10);
-    expect(buyFood(ctx, 'buyer', 'ferns', 2, '100')).toMatchObject({ receiptId, replay: true });
-    expect(() => buyFood(ctx, 'buyer', 'fish', 2, '100')).toThrow('already in use');
-    expect(() => buyFood(ctx, 'buyer', 'ferns', 1, '100')).toThrow('already in use');
-    expect(() => buyFood(ctx, 'new', 'ferns', 2, '100')).toThrow('already in use');
+    expect(buyFood(ctx, 'buyer', 'ferns', 2, { id: '100', createdAt: 1 })).toMatchObject({ receiptId, replay: true });
+    expect(() => buyFood(ctx, 'buyer', 'fish', 2, { id: '100', createdAt: 1 })).toThrow('already in use');
+    expect(() => buyFood(ctx, 'buyer', 'ferns', 1, { id: '100', createdAt: 1 })).toThrow('already in use');
+    expect(() => buyFood(ctx, 'new', 'ferns', 2, { id: '100', createdAt: 1 })).toThrow('already in use');
     expect(lastFoodReceipt(ctx, 'new')).toBeNull();
     adminReset(ctx, 'buyer');
     expect(lastFoodReceipt(ctx, 'buyer')).toBeNull();
-    expect(buyFood(ctx, 'buyer', 'ferns', 2, '100').replay).toBe(true);
+    expect(buyFood(ctx, 'buyer', 'ferns', 2, { id: '100', createdAt: 1 }).replay).toBe(true);
     expect(ctx.db.select().from(schema.users).get()?.cash).toBe(500);
     expect(lastFoodReceipt(ctx, 'buyer')).toBeNull();
     const replay = order('100');

@@ -46,6 +46,7 @@ export async function routeInteraction(
   // other kinds needs its own predicate, its own registry namespace, and its own pair of
   // guards, not an assumption that this branch already covers it.
   if (!isCommand && !isButton && !isSelect) return;
+  ctx = { ...ctx, interactionCreatedAt: interaction.createdTimestamp };
   const accountAction = isCommand ? interaction.commandName === 'account' : interaction.customId.startsWith('account:');
   const isClockTool = (isCommand && interaction.commandName === 'admin' && interaction.options.getSubcommand(false) === 'fast-forward')
     || (isButton && interaction.customId.startsWith('admin:time:'));

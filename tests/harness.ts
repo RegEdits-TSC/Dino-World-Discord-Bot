@@ -114,7 +114,7 @@ export interface FakeInteraction {
 
 let nextCommandId = 0;
 export function fakeCommand(opts: {
-  name: string; sub?: string; user: string; guild?: string; interactionId?: string;
+  name: string; sub?: string; user: string; guild?: string; interactionId?: string; createdTimestamp?: number;
   options?: Record<string, string | number | boolean | { id: string; bot?: boolean }>;
 }): FakeInteraction {
   const replies: unknown[] = [];
@@ -128,8 +128,10 @@ export function fakeCommand(opts: {
       }
     }
   }
+  const sequence = ++nextCommandId;
   const raw = {
-    id: opts.interactionId ?? `fixture-command-${++nextCommandId}`,
+    id: opts.interactionId ?? `fixture-command-${sequence}`,
+    createdTimestamp: opts.createdTimestamp ?? Date.UTC(2026, 11, 1) + sequence,
     commandName: opts.name,
     user: { id: opts.user, displayName: opts.user },
     guildId: opts.guild ?? null,

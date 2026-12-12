@@ -47,13 +47,13 @@ describe('shop', () => {
     });
     const before = state();
     ctx.db.$client.exec("CREATE TRIGGER fail_food_progress BEFORE INSERT ON user_stats WHEN NEW.stat = 'shop_purchases' BEGIN SELECT RAISE(ABORT, 'fixture'); END;");
-    expect(() => buyFood(ctx, 'u1', 'ferns', 2, 'retry-order')).toThrow(/fixture/);
+    expect(() => buyFood(ctx, 'u1', 'ferns', 2, { id: 'retry-order', createdAt: 1 })).toThrow(/fixture/);
     expect(state()).toEqual(before);
 
     ctx.db.$client.exec('DROP TRIGGER fail_food_progress');
     const boughtAt = DAY - 1;
     vi.spyOn(ctx, 'now').mockReturnValueOnce(boughtAt).mockReturnValue(DAY);
-    const { total } = buyFood(ctx, 'u1', 'ferns', 2, 'retry-order');
+    const { total } = buyFood(ctx, 'u1', 'ferns', 2, { id: 'retry-order', createdAt: 1 });
     expect(total).toBe(2 * foodPriceAt(FOODS.ferns, boughtAt));
     const after = state();
     expect(after.cash).toBe(before.cash - total);

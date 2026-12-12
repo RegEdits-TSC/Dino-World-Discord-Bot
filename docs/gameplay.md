@@ -517,6 +517,8 @@ dino that hasn't escaped, and if you can't afford the fee, nothing changes.
 
 ## 8. Food
 
+Open your park with `/hub` before placing your first `/shop food` order. If you delete your park and open a new one, place a fresh order.
+
 Food is six named items — three price tiers for each diet — bought with cash
 from `/shop food` and kept in your pantry, not a single number:
 
