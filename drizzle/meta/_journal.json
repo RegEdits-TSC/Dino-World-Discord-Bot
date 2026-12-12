@@ -281,6 +281,13 @@
       "when": 1797078464032,
       "tag": "0039_resident_lot_index",
       "breakpoints": true
+    },
+    {
+      "idx": 40,
+      "version": "6",
+      "when": 1797096053040,
+      "tag": "0040_feed_batch_receipts",
+      "breakpoints": true
     }
   ]
 }
