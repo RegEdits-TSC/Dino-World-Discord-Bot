@@ -76,13 +76,13 @@ export function dailyEarningCapacity(ctx: Ctx, userId: string): number {
   return hourly * capHours(lots);
 }
 
-export function rollDailyQuests(ctx: Ctx, userId: string): void {
+export function rollDailyQuests(ctx: Ctx, userId: string): boolean {
   const user = ctx.db.select().from(schema.users).where(eq(schema.users.discordId, userId)).get();
-  if (!user) return;
+  if (!user) return false;
   const dayKey = dayKeyUTC(ctx.now());
   const existing = ctx.db.select().from(schema.dailyQuests)
     .where(and(eq(schema.dailyQuests.userId, userId), eq(schema.dailyQuests.dayKey, dayKey))).get();
-  if (existing) return;
+  if (existing) return true;
   const rng = mulberry32(hashSeed(`${userId}:${dayKey}`));
   const board = pickBoard(QUESTS.filter((q) => eligible(ctx, userId, q)), rng);
   ctx.db.transaction(() => {
@@ -97,6 +97,7 @@ export function rollDailyQuests(ctx: Ctx, userId: string): void {
         .onConflictDoNothing().run();
     });
   });
+  return true;
 }
 
 export interface QuestView {

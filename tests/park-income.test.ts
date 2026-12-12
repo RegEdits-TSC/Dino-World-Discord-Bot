@@ -26,6 +26,19 @@ function park(housed = true) {
 }
 
 describe('earned park cash', () => {
+  it('uses the collection instant for both progress counters when the clock crosses a season boundary', () => {
+    const { ctx } = park();
+    const boundary = 30 * 24 * HOUR;
+    ctx.setNow(boundary - 1);
+    const timestamps: number[] = [];
+    ctx.preparePlayerProgress = operation => {
+      timestamps.push(operation.now());
+      ctx.setNow(boundary);
+    };
+    expect(collectIncome(ctx, player).amount).toBeGreaterThan(0);
+    expect(timestamps).toEqual([boundary - 1, boundary - 1]);
+  });
+
   it('keeps the capped $330 after unassign and pays it just once on Collect', () => {
     const { ctx, user, dino } = park();
     ctx.setNow(8 * HOUR);
