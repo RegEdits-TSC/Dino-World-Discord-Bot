@@ -1515,7 +1515,7 @@ doing, each worth points only up to its own ceiling:
 | Sales | Selling a dino — 3 points each | 100 |
 | Splicing | Splicing a trait — 15 points each | 90 |
 | Commerce | A completed trade (15 points) or your first food or egg purchase of the UTC day (1 point) | 60 |
-| Park collections | Pressing Collect on your park, any amount — 1 point each | 60 |
+| Park collections | First park collection that pays cash each UTC day — 1 point | 60 |
 
 That's 1,335 points available against an 800-point capstone, so you can clear
 the whole track without maxing a single source — and no one source can carry
@@ -1576,16 +1576,14 @@ head start doesn't grow as later seasons pass, and it isn't paid again.
 
 ### Pacing
 
-Playing a normal mix across the nine sources clears the 800-point capstone
-around day 21 of the 30-day season, with real slack left over. Skip the Gene
-Lab entirely — no breeding, no splicing — and you can still clear it, just
-later, around day 28: two days of margin before the season ends, the
-tightest path in the ladder. Even occasional play isn't shut out: ten days
-of ordinary play reaches roughly 418 points, comfortably mid-ladder.
+In the season balance model, a player who collects daily and plays the
+modeled mix of activities reaches 408 points in ten days and the 800-point
+capstone on day 22 of 30. With the same schedule and no Gene Lab, the
+capstone takes 29 days. Both projections assume zero Commerce points.
 
 Dino care, Sales, Splicing, Commerce, and Park collections together cap
 at 430 points. Shopping on all 30 days earns 30 of the 60 possible Commerce
-points. Completed trades can fill the rest.
+points. Completed trades can fill the rest. Collecting every day of a new season earns 30 collection points. Extra collections still pay cash and count toward collection quests.
 
 ## 19. The world
 

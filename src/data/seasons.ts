@@ -56,7 +56,7 @@ export const SEASON_SOURCES: readonly SeasonSource[] = [
     { stat: 'shop_season_credits', points: 1, per: 1 },
   ], cap: 60 },
   // A participation floor, not a challenge: collecting requires only amount > 0.
-  { id: 'collections', name: 'Park collections', stats: [{ stat: 'income_collections', points: 1, per: 1 }], cap: 60 },
+  { id: 'collections', name: 'Park collections', stats: [{ stat: 'collection_season_credits', points: 1, per: 1 }], cap: 60 },
 ];
 
 export interface SeasonRung {

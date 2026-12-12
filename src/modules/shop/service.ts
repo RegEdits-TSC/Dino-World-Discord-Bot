@@ -7,7 +7,7 @@ import { mulberry32, shuffle } from '../../core/rolls.js';
 import { shopCeiling } from '../park/rating.js';
 import { SHOP_EGG_PRICES, LEGENDARY_DAY_CHANCE, DEAL_EGG_DISCOUNT, DEAL_FOOD_DISCOUNT } from '../../data/shop.js';
 import { FOODS, type FoodDef, type FoodId } from '../../data/foods.js';
-import { recordShopPurchase } from './credit.js';
+import { recordDailyAction } from '../daily/action-credit.js';
 import { eventMods } from '../../core/world.js';
 
 export class ShopError extends Error {}
@@ -148,7 +148,7 @@ export function buyFood(ctx: Ctx, userId: string, foodId: string, units: number)
     const now = ctx.now();
     const total = units * foodPriceAt(food, now);
     ctx.economy.apply(userId, { cash: -total, foods: { [food.id]: units } }, `shop-food:${food.id}:${units}`, now);
-    recordShopPurchase(ctx, userId, now);
+    recordDailyAction(ctx, userId, 'shop_purchases', now);
     return { food, total };
   }, { behavior: 'immediate' });
 }
