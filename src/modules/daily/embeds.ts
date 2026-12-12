@@ -38,7 +38,7 @@ function trackLine(v: TrackView): string {
   return `${glyphs} ${bar(v.value, nextThreshold)} ${v.value}/${nextThreshold}`.trim();
 }
 
-export function hubPayload(ctx: Ctx, userId: string): Payload {
+export function hubPayload(ctx: Ctx, userId: string, protectedStreak = false): Payload {
   const user = ctx.db.select().from(schema.users).where(eq(schema.users.discordId, userId)).get()!;
   const lines = questProgress(ctx, userId).map((v) => (v.complete || v.row.claimedAt !== null)
     ? `✅ ${v.def.description}`
@@ -46,16 +46,18 @@ export function hubPayload(ctx: Ctx, userId: string): Payload {
   const nextChest = nextChestAt(user.questStreak, user.questStreakBest);
   const embed = new EmbedBuilder().setColor(0xf1c40f)
     .setTitle('📅 Daily Quests')
-    .setDescription(lines.length ? lines.join('\n') : 'New quests at UTC midnight.')
+    .setDescription(lines.length ? lines.join('\n') : protectedStreak
+      ? 'No quests today. Your streak is protected. Check back at UTC midnight.'
+      : 'No quests today. Check back at UTC midnight.')
     .addFields({
       name: `${emojiTag('dw_streak')} Streak: ${user.questStreak} day${user.questStreak === 1 ? '' : 's'}`,
       value: `Next chest at day ${nextChest}.`,
     });
   const payload: Payload = {
     embeds: [embed],
-    components: [new ActionRowBuilder<ButtonBuilder>().addComponents(
+    components: lines.length ? [new ActionRowBuilder<ButtonBuilder>().addComponents(
       new ButtonBuilder().setCustomId(`daily:claim:${userId}`).setLabel('Claim').setStyle(ButtonStyle.Success),
-    )],
+    )] : [],
   };
   // userId seeds the banner too: a banner has no object to key on, so it keys on who is
   // looking and each player gets one stable Daily Quests card. claimPayload below takes

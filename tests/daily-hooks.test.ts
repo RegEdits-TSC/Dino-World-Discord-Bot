@@ -41,9 +41,11 @@ function findHatchSeedUser(): string {
   for (let n = 0; n < 300; n++) {
     const uid = `seed-${n}`;
     const probe = makeCtx();
+    Object.assign(probe.config.modules, { expeditions: true, hatchery: true });
     probe.db.insert(schema.users).values({ discordId: uid, lastCollectAt: 0, createdAt: 0 }).run();
     rollDailyQuests(probe, uid);
     const rows = probe.db.select().from(schema.dailyQuests).where(eq(schema.dailyQuests.userId, uid)).all();
+    probe.db.$client.close();
     if (rows.some((r) => r.questId === 'hatch_1' || r.questId === 'hatch_3')) return uid;
   }
   throw new Error('no seed found with an eggs_hatched quest in range');
@@ -92,6 +94,7 @@ const hubSyntheticCmd: CommandDef = {
 describe('dailyRouterHooks', () => {
   it('pre-dispatch roll counts the days first action toward its own quest', async () => {
     const ctx = makeCtx();
+    Object.assign(ctx.config.modules, { expeditions: true, hatchery: true });
     ctx.db.insert(schema.users).values({ discordId: HATCH_SEED_USER, lastCollectAt: 0, createdAt: 0 }).run();
     const registry = regWith([playCmd]);
     await routeInteraction(ctx, registry, fakeCommand({ name: 'play', user: HATCH_SEED_USER }).asInteraction(), dailyRouterHooks);
@@ -108,6 +111,7 @@ describe('dailyRouterHooks', () => {
 
   it('post-dispatch roll covers a brand-new user; their first action does not count toward its own quest', async () => {
     const ctx = makeCtx();
+    Object.assign(ctx.config.modules, { expeditions: true, hatchery: true });
     // Deliberately no users row yet — the pre-dispatch roll must no-op.
     const registry = regWith([newUserCmd]);
     await routeInteraction(ctx, registry, fakeCommand({ name: 'newuser', user: HATCH_SEED_USER }).asInteraction(), dailyRouterHooks);

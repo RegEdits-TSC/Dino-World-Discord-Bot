@@ -1,4 +1,4 @@
-import { and, eq, isNotNull, ne } from 'drizzle-orm';
+import { and, eq, gt, lt, ne, or } from 'drizzle-orm';
 import { schema } from '../../core/db/index.js';
 import type { Ctx } from '../../core/context.js';
 import { dayKeyUTC, DAY_MS } from '../../core/clock.js';
@@ -6,38 +6,12 @@ import { readStat, readStats, type StatId } from '../../core/stats.js';
 import { QUESTS, CHURN_STATS, chestFor, type QuestDef, type ChestDef } from '../../data/quests.js';
 import { ACHIEVEMENTS, TIER_REWARDS, type AchievementTrack } from '../../data/achievements.js';
 import { mulberry32, hashSeed, shuffle } from '../../core/rolls.js';
-import { facilityLevel, capHours } from '../park/service.js';
+import { capHours } from '../park/service.js';
 import { RARITY } from '../../data/rarity.js';
-import { hasSpareDinosaurs } from '../shop/sale-eligibility.js';
+import { dailyQuestPool } from './quest-pool.js';
 import { getSpecies } from '../../data/species/index.js';
 import { modProduct } from '../../data/traits.js';
-import { TRADE_MIN_RATING } from '../../data/trade.js';
 import type { FoodId } from '../../data/foods.js';
-
-// Each arm reads exactly one thing, per spec §4. 'income' matches the spec verbatim —
-// any dino with lotId set, escaped or not: the escaped exclusion is a
-// dailyEarningCapacity concern (actual earning), not an eligibility one (system in play).
-function eligible(ctx: Ctx, user: Pick<typeof schema.users.$inferSelect, 'discordId' | 'parkRating'>, q: QuestDef): boolean {
-  const userId = user.discordId;
-  switch (q.requirement) {
-    case 'none':
-      return true;
-    case 'spare-dinosaurs':
-      return ctx.config.modules.shop === true && typeof q.target === 'number' && hasSpareDinosaurs(ctx, userId, q.target);
-    case 'income':
-      return ctx.db.select().from(schema.dinos)
-        .where(and(eq(schema.dinos.userId, userId), isNotNull(schema.dinos.lotId))).get() !== undefined;
-    case 'battles':
-      return ctx.db.select().from(schema.battleProgress)
-        .where(eq(schema.battleProgress.userId, userId)).get() !== undefined;
-    case 'trading':
-      return ctx.config.modules.trading === true && user.parkRating >= TRADE_MIN_RATING;
-    case 'genelab': {
-      const lots = ctx.db.select().from(schema.lots).where(eq(schema.lots.userId, userId)).all();
-      return facilityLevel(lots, 'gene_lab') > 0;
-    }
-  }
-}
 
 function pickBoard(pool: QuestDef[], rng: () => number): QuestDef[] {
   const byStat = new Map<StatId, QuestDef[]>();
@@ -54,7 +28,22 @@ function pickBoard(pool: QuestDef[], rng: () => number): QuestDef[] {
     if (CHURN_STATS.includes(stat)) churn++;
     if (def.rewards.food) food++;
   }
-  return board;
+  if (board.length === 3 || board.length === byStat.size) return board;
+  // A food-paying expedition can crowd out an incubation even when another
+  // expedition reward would fit. Keep full seeded draws; repair only short ones.
+  const choices = shuffle(pool, rng);
+  let best = board;
+  function extend(picked: QuestDef[], start: number): void {
+    if (picked.length > best.length) best = picked;
+    for (let i = start; i < choices.length && best.length < 3; i++) {
+      const def = choices[i];
+      if (picked.some(q => q.stat === def.stat || (q.rewards.food && def.rewards.food)
+        || (CHURN_STATS.includes(q.stat) && CHURN_STATS.includes(def.stat)))) continue;
+      extend([...picked, def], i + 1);
+    }
+  }
+  extend([], 0);
+  return best;
 }
 
 // A rough SIZING INPUT, not a live estimate or a ceiling: unlike accruedIncome
@@ -78,18 +67,55 @@ export function dailyEarningCapacity(ctx: Ctx, userId: string): number {
   return hourly * capHours(lots);
 }
 
-export function rollDailyQuests(ctx: Ctx, userId: string): void {
-  const user = ctx.db.select().from(schema.users).where(eq(schema.users.discordId, userId)).get();
-  if (!user) return;
-  const dayKey = dayKeyUTC(ctx.now());
-  const existing = ctx.db.select().from(schema.dailyQuests)
-    .where(and(eq(schema.dailyQuests.userId, userId), eq(schema.dailyQuests.dayKey, dayKey))).get();
-  if (existing) return;
-  const rng = mulberry32(hashSeed(`${userId}:${dayKey}`));
-  const board = pickBoard(QUESTS.filter((q) => eligible(ctx, user, q)), rng);
-  ctx.db.transaction(() => {
-    ctx.db.delete(schema.dailyQuests).where(and(
-      eq(schema.dailyQuests.userId, userId), ne(schema.dailyQuests.dayKey, dayKey))).run();
+const EMPTY_BOARD = '__empty_board';
+const PROTECTED_BOARD = '__protected_empty_board';
+
+function protectedYesterday(ctx: Ctx, userId: string, now: number): boolean {
+  return Boolean(ctx.db.select({ id: schema.dailyQuests.id }).from(schema.dailyQuests).where(and(
+    eq(schema.dailyQuests.userId, userId), eq(schema.dailyQuests.dayKey, dayKeyUTC(now - DAY_MS)),
+    eq(schema.dailyQuests.questId, PROTECTED_BOARD))).get());
+}
+
+// Only an intentional /daily open can bridge an empty day. A passive roll, including
+// one on a trading partner's behalf, cannot extend a streak.
+export function protectEmptyBoard(ctx: Ctx, userId: string): boolean {
+  const now = ctx.now();
+  return ctx.db.transaction(() => {
+    const today = and(eq(schema.dailyQuests.userId, userId), eq(schema.dailyQuests.dayKey, dayKeyUTC(now)),
+      eq(schema.dailyQuests.slot, -1));
+    const marker = ctx.db.select().from(schema.dailyQuests).where(today).get();
+    if (!marker) return false;
+    if (marker.questId === PROTECTED_BOARD) return true;
+    const user = ctx.db.select().from(schema.users).where(eq(schema.users.discordId, userId)).get();
+    if (marker.questId !== EMPTY_BOARD || !user || user.questStreak < 1) return false;
+    const priorClaim = dayKeyUTC(user.lastQuestClaimAt) === dayKeyUTC(now - DAY_MS);
+    if (!priorClaim && !protectedYesterday(ctx, userId, now)) return false;
+    ctx.db.update(schema.dailyQuests).set({ questId: PROTECTED_BOARD }).where(today).run();
+    return true;
+  }, { behavior: 'immediate' });
+}
+
+export function rollDailyQuests(ctx: Ctx, userId: string): boolean {
+  const now = ctx.now();
+  const dayKey = dayKeyUTC(now);
+  const today = and(eq(schema.dailyQuests.userId, userId), eq(schema.dailyQuests.dayKey, dayKey));
+  const alreadyDrawn = () => ctx.db.select({ slot: schema.dailyQuests.slot }).from(schema.dailyQuests).where(today).get();
+  if (alreadyDrawn()) return true;
+  return ctx.db.transaction(() => {
+    if (alreadyDrawn()) return true;
+    // A delayed pre-dispatch hook can carry a timestamp from before midnight.
+    if (ctx.db.select({ id: schema.dailyQuests.id }).from(schema.dailyQuests).where(and(
+      eq(schema.dailyQuests.userId, userId), gt(schema.dailyQuests.dayKey, dayKey))).get()) return false;
+    const user = ctx.db.select().from(schema.users).where(eq(schema.users.discordId, userId)).get();
+    if (!user) return false;
+    const rng = mulberry32(hashSeed(`${userId}:${dayKey}`));
+    const board = pickBoard(dailyQuestPool({ ...ctx, now: () => now }, user), rng);
+    ctx.db.delete(schema.dailyQuests).where(and(eq(schema.dailyQuests.userId, userId), lt(schema.dailyQuests.dayKey, dayKey),
+      or(ne(schema.dailyQuests.dayKey, dayKeyUTC(now - DAY_MS)), ne(schema.dailyQuests.questId, PROTECTED_BOARD)))).run();
+    if (!board.length) {
+      // Reserve even a zero-task draw. These non-quest IDs have no definition or payout.
+      ctx.db.insert(schema.dailyQuests).values({ userId, dayKey, slot: -1, questId: EMPTY_BOARD, baseline: 0, target: 0 }).run();
+    }
     board.forEach((def, slot) => {
       const target = def.target === 'half-day-income'
         ? Math.max(500, Math.min(50_000, Math.round(dailyEarningCapacity(ctx, userId) / 2)))
@@ -98,7 +124,8 @@ export function rollDailyQuests(ctx: Ctx, userId: string): void {
         .values({ userId, dayKey, slot, questId: def.id, baseline: readStat(ctx, userId, def.stat), target })
         .onConflictDoNothing().run();
     });
-  });
+    return true;
+  }, { behavior: 'immediate' });
 }
 
 export interface QuestView {
@@ -160,7 +187,7 @@ export function claimQuests(ctx: Ctx, userId: string): ClaimResult {
   const lastKey = user.lastQuestClaimAt > 0 ? dayKeyUTC(user.lastQuestClaimAt) : null;
   const ticked = lastKey !== dayKey;
   const streak = !ticked ? user.questStreak
-    : lastKey === dayKeyUTC(now - DAY_MS) ? user.questStreak + 1 : 1;
+    : lastKey === dayKeyUTC(now - DAY_MS) || protectedYesterday(ctx, userId, now) ? user.questStreak + 1 : 1;
   // Chests pay on new personal bests only — this single comparison is what makes
   // deliberately breaking a streak strictly worse than keeping it.
   const chestDef = ticked && streak > user.questStreakBest ? chestFor(streak) : null;

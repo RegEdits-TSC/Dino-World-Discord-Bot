@@ -97,7 +97,7 @@ export const HELP_TOPICS: Record<string, HelpTopic> = {
     `\`/splice dino:<id> slot:<1|2>\` — spend ${SPLICE_SHARD_COST} shards to re-roll one trait slot. The replacement is random and can be worse than what you had.`,
   ].join('\n') },
   daily: { title: 'Daily quests', art: { kind: 'banners', name: 'daily' }, body: [
-    '`/daily` — see today\'s 3 quests, your streak, and claim any that are complete.',
+    '`/daily` — see today\'s available quests and claim completed ones. Open an empty board to protect your streak.',
     'Quests reset every day at UTC midnight; anything left unclaimed is forfeited, not carried over.',
     'Claiming on consecutive days builds a streak — milestones at 3, 7, 14 days, then every 30 days after, pay a bonus chest of cash, shards, or an egg.',
     'Breaking your streak resets it to 1. Chests only ever pay once, the first time a streak passes a new personal-best milestone.',

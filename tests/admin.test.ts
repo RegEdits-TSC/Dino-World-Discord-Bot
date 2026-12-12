@@ -723,11 +723,12 @@ describe('adminFastForward + daily loop', () => {
     // with it and read as "never claimed" instead of "claimed yesterday".
     const ctx = makeCtx({ nowMs: DAY_MS + 3_600_000 });
     getOrCreateUser(ctx, 'p', 'P');
+    Object.assign(ctx.config.modules, { expeditions: true, hatchery: true });
     rollDailyQuests(ctx, 'p');
     const dayKey = dayKeyUTC(ctx.now());
     const rows = ctx.db.select().from(schema.dailyQuests)
       .where(and(eq(schema.dailyQuests.userId, 'p'), eq(schema.dailyQuests.dayKey, dayKey))).all();
-    expect(rows).toHaveLength(3);   // fresh account only rolls 'none'-requirement quests
+    expect(rows).toHaveLength(3);   // this fixture can dig and hatch
 
     const [first, second] = rows;
     const firstDef = QUESTS.find((q) => q.id === first.questId)!;
