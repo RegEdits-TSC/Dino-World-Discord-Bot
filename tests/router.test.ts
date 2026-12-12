@@ -13,7 +13,7 @@ import { eq } from 'drizzle-orm';
 import { track } from '../src/core/stats.js';
 import { dayKeyUTC } from '../src/core/clock.js';
 import { SEASON_DAYS } from '../src/core/world.js';
-import { getOrCreateUser } from '../src/modules/park/service.js';
+import { getOrCreateUser, openParkFromHub } from '../src/modules/park/service.js';
 import { dailyRouterHooks } from '../src/modules/daily/hooks.js';
 import { rollSeason, seasonView } from '../src/modules/daily/season.js';
 import { rollDailyQuests } from '../src/modules/daily/service.js';
@@ -87,6 +87,7 @@ describe('routeInteraction', () => {
   it('gives accurate recovery guidance when the shop commits and Discord loses the receipt', async () => {
     const ctx = makeCtx();
     const user = getOrCreateUser(ctx, 'u1', 'u1');
+    openParkFromHub(ctx, 'u1', 'u1', 0);
     const before = ctx.economy.getFoodInventory('u1').ferns ?? 0;
     const i = fakeCommand({ name: 'shop', sub: 'food', user: 'u1', options: { item: 'ferns', units: 1 } });
     vi.spyOn(i.asChatInput(), 'reply').mockRejectedValueOnce(new Error('synthetic delivery failure'));
