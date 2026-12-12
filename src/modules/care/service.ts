@@ -148,8 +148,9 @@ export function previewStoredMeals(ctx: Ctx, userId: string) {
     fed: plan.meals.length, stored: plan.meals.filter(m => m.stored).length, skipped: plan.skipped.length };
 }
 
-export function feedAll(ctx: Ctx, userId: string, storedQuote?: string) {
-  return withIncomeChange(ctx, [userId], now => {
+export function feedAll(context: Ctx, userId: string, storedQuote?: string) {
+  return withIncomeChange(context, [userId], now => {
+    const ctx = { ...context, now: () => now };
     const plan = planBulkFeed(ctx, userId, storedQuote !== undefined, now);
     if (storedQuote !== undefined && storedQuote !== mealKey(ctx, userId, plan)) {
       throw new CareError('This meal plan has changed. Run /feed all with include_stored again for current costs. No food spent.');

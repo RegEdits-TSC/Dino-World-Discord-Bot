@@ -88,16 +88,17 @@ export const careModule: ModuleManifest = {
         .addSubcommand((s) => s.setName('all').setDescription('Feed hungry housed dinos first')
           .addBooleanOption(o => o.setName('include_stored').setDescription('Preview the extra food for hungry stored dinos before spending'))),
       async execute(ctx, i) {
+        const includeStored = i.options.getSubcommand() === 'all' && i.options.getBoolean('include_stored');
+        if (includeStored) await i.deferReply({ flags: MessageFlags.Ephemeral });
         getOrCreateUser(ctx, i.user.id, i.user.displayName);
         settleEscapes(ctx, i.user.id);
         try {
           if (i.options.getSubcommand() === 'all') {
-            if (i.options.getBoolean('include_stored')) {
+            if (includeStored) {
               const quote = previewStoredMeals(ctx, i.user.id);
               const button = new ButtonBuilder().setCustomId(`care:bulk:${i.user.id}:${quote.key}`)
                 .setLabel('Confirm meals').setStyle(ButtonStyle.Primary);
-              await i.reply({ flags: MessageFlags.Ephemeral,
-                content: `Meals for ${quote.fed - quote.stored} housed and ${quote.stored} stored dinosaurs. `
+              await i.editReply({ content: `Meals for ${quote.fed - quote.stored} housed and ${quote.stored} stored dinosaurs. `
                   + `Extra for stored: ${foodAmounts(quote.extra)}. Total: ${foodAmounts(quote.total)}. `
                   + `${quote.skipped} hungry dinosaurs lack a meal.`,
                 components: quote.fed ? [new ActionRowBuilder<ButtonBuilder>().addComponents(button)] : [] });
@@ -214,7 +215,9 @@ export const careModule: ModuleManifest = {
           await i.deferUpdate();
           try {
             const result = feedAll(ctx, uid, dinoIdRaw);
-            await i.editReply({ content: `Fed ${result.fed.length} dinosaurs. Food spent: ${foodAmounts(result.spent)}.`, components: [] });
+            const receipt = `Fed ${result.fed.length} dinosaurs. Food spent: ${foodAmounts(result.spent)}.`;
+            const skipped = feedSkipReport(ctx, uid, result.skipped);
+            await i.editReply({ content: skipped ? `${receipt}\n\n${skipped}` : receipt, components: [] });
           } catch (err) {
             if (!(err instanceof CareError)) throw err;
             await i.followUp({ content: err.message, flags: MessageFlags.Ephemeral });
