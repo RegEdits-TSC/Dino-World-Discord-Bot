@@ -163,7 +163,7 @@ describe('keeper badge', () => {
     } finally { b.db.$client.close(); a.db.$client.close(); rmSync(dir, { recursive: true, force: true }); }
   });
 
-  it('protects old dates and refuses both award routes after a newer season opens', () => {
+  it('protects old dates and refuses both award routes after a newer season opens', async () => {
     const c = park();
     c.setNow(START + 28 * DAY);
     grant799(c); collect(c, 0);
@@ -178,6 +178,9 @@ describe('keeper badge', () => {
     c.setNow(START + 29 * DAY); collect(c); hatch(c);
     expect(seasonPoints(c, 'p')).toBeGreaterThanOrEqual(800);
     expect(stampSeasonBadge(c, 'p')).toBe(false);
+    const cmd = fakeCommand({ name: 'season', user: 'p' });
+    await routeInteraction(c, testRegistry, cmd.asInteraction());
+    expect(JSON.stringify(cmd.replies[0])).toContain('clock is behind');
     expect(currentRow(c, 'p')).toMatchObject({ keeperDays: 17, badgeAt: null });
     c.setNow(START + 30 * DAY);
     expect(seasonPoints(c, 'p')).toBe(before);
@@ -202,6 +205,8 @@ describe('keeper badge', () => {
     hatch(c);
     expect(panel()).toContain('Today’s keeper day is complete');
     c.setNow(c.now() + DAY);
+    expect(panel()).toContain('Too few activities');
+    c.config.modules.park = true;
     expect(panel()).toContain('Complete two different');
     expect(currentRow(c, 'p')?.keeperDays).toBe(1);
   });
@@ -231,6 +236,11 @@ describe('keeper badge', () => {
     expect(currentRow(c, 'p')).toBeUndefined();
     rollSeason(c, 'p');
     expect(await click('p')).toContain('expired');
+    track(c, 'p', 'expeditions_claimed', 20);
+    const stale = fakeButton({ customId: id.replace('season:keeper:', 'season:claim:'), user: 'p' });
+    await routeInteraction(c, testRegistry, stale.asInteraction());
+    expect(JSON.stringify(stale.replies[0])).toContain('expired');
+    expect(c.db.select().from(schema.seasonClaims).all()).toHaveLength(0);
     const token = beginDeletion(c, 'p')!;
     resolveDeletion(c, 'p', token, true);
     expect(currentRow(c, 'p')).toBeUndefined();

@@ -15,23 +15,23 @@ beforeEach(() => { ctx = makeCtx(); ctx.setNow(S1); getOrCreateUser(ctx, 'p', 'P
 describe('seasonPayload', () => {
   it('titles the season by its display number, not its storage index', () => {
     rollSeason(ctx, 'p');
-    const json = seasonPayload(seasonView(ctx, 'p')!, 'p').embeds[0].toJSON();
+    const json = seasonPayload(seasonView(ctx, 'p')!, 'p', 'fixture').embeds[0].toJSON();
     expect(json.title).toContain('Season 1');
     expect(json.title).not.toContain('690');
   });
 
   it('carries the season index in the claim button\'s customId', () => {
     rollSeason(ctx, 'p');
-    const row = seasonPayload(seasonView(ctx, 'p')!, 'p').components![0].toJSON() as {
+    const row = seasonPayload(seasonView(ctx, 'p')!, 'p', 'fixture').components![0].toJSON() as {
       components: Array<{ custom_id: string }>;
     };
-    expect(row.components[0].custom_id).toBe('season:claim:p:690');
+    expect(row.components[0].custom_id).toBe('season:claim:p:690:fixture');
   });
 
   it('shows the per-source breakdown and the days remaining', () => {
     rollSeason(ctx, 'p');
     track(ctx, 'p', 'expeditions_claimed', 3);
-    const json = seasonPayload(seasonView(ctx, 'p')!, 'p').embeds[0].toJSON();
+    const json = seasonPayload(seasonView(ctx, 'p')!, 'p', 'fixture').embeds[0].toJSON();
     const text = JSON.stringify(json);
     expect(text).toContain('Expeditions');
     // The rungs field always renders "**225** — 8,000 cash, 15 shards" (rung 3's reward),
@@ -45,7 +45,7 @@ describe('seasonPayload', () => {
   // already uses, so the two hubs were indistinguishable at a glance.
   it('attaches its own season banner, not the daily hub borrow', () => {
     rollSeason(ctx, 'p');
-    const payload = seasonPayload(seasonView(ctx, 'p')!, 'p');
+    const payload = seasonPayload(seasonView(ctx, 'p')!, 'p', 'fixture');
     expect(payload.files!.map((f) => f.name)).toEqual(['season.webp']);
     expect(payload.embeds[0].toJSON().image?.url).toBe('attachment://season.webp');
   });

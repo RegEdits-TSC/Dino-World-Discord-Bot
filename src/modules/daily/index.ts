@@ -36,10 +36,13 @@ export const dailyModule: ModuleManifest = {
       data: new SlashCommandBuilder().setName('season').setDescription('Your season track, rewards, and badge'),
       async execute(ctx, i) {
         getOrCreateUser(ctx, i.user.id, i.user.displayName);
+        if (hasNewerSeason(ctx, i.user.id, seasonIndexFor(ctx.now()))) {
+          await i.reply({ content: 'The park clock is behind your latest season. Your rewards are saved. Check again when the clock catches up.', flags: MessageFlags.Ephemeral });
+          return;
+        }
         rollSeason(ctx, i.user.id);
         const view = seasonView(ctx, i.user.id)!;
-        const key = keeperAvailable(ctx, view.index) ? parkControlKey(ctx, i.user.id) : undefined;
-        await i.reply(seasonPayload(view, i.user.id, key));
+        await i.reply(seasonPayload(view, i.user.id, parkControlKey(ctx, i.user.id)!, keeperAvailable(ctx, view.index)));
       },
     },
   ],
@@ -93,7 +96,7 @@ export const dailyModule: ModuleManifest = {
         if (action !== 'claim' && action !== 'keeper') { await i.deferUpdate(); return; }
         if (i.user.id !== uid) { await i.reply({ content: 'Not your season track.', flags: MessageFlags.Ephemeral }); return; }
         const offered = Number(indexStr);
-        if (action === 'keeper' && offered !== seasonIndexFor(ctx.now())) {
+        if (offered !== seasonIndexFor(ctx.now())) {
           await i.reply({ content: 'That season has ended — run **/season** for the current one.', flags: MessageFlags.Ephemeral });
           return;
         }
@@ -105,7 +108,11 @@ export const dailyModule: ModuleManifest = {
             flags: MessageFlags.Ephemeral });
           return;
         }
-        const result = claimSeason(ctx, i.user.id, offered);
+        if (!park || parkControlKey(ctx, uid) !== park) {
+          await i.reply({ content: 'This season card expired. Open /season for your current park.', flags: MessageFlags.Ephemeral });
+          return;
+        }
+        const result = claimSeason(ctx, i.user.id, offered, park);
         if (!result) {
           await i.reply({ content: 'That season has ended — run **/season** for the current one.', flags: MessageFlags.Ephemeral });
           return;

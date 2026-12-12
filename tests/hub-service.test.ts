@@ -1,3 +1,4 @@
+import { parkControlKey } from '../src/modules/park/control-key.js';
 import { describe, it, expect, beforeEach } from 'vitest';
 import { eq } from 'drizzle-orm';
 import { makeCtx } from './harness.js';
@@ -407,7 +408,7 @@ describe('hubView — the CLAIM section', () => {
     expect(view.index, 'fixture sanity: must not sit on the vacuous season 0').not.toBe(0);
     const row = hubView(ctx, 'u1').find((s) => s.id === 'season-claimable');
     expect(row, 'no season-claimable row').toBeTruthy();
-    expect(row!.control!.customId).toBe(`season:claim:u1:${view.index}`);
+    expect(row!.control!.customId).toBe(`season:claim:u1:${view.index}:${parkControlKey(ctx, 'u1')}`);
     expect(row!.lossAtMs, 'the season row is the one deadline in this section').not.toBeNull();
   });
 

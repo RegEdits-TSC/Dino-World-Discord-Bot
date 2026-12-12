@@ -604,7 +604,7 @@ describe('router component guard — every live component surface still routes',
       ['/dex list pager', componentsOf([dexPageRow('u1', {}, 2, 5)])],
       ['/battle chapters', componentsOf(chaptersPayload('u1', 0, chapters).components)],
       ['/hatch eggs pager', componentsOf(eggListPayload(eggRows, ctx.now(), 'u1').components)],
-      ['/season hub', componentsOf(seasonPayload(seasonView(ctx, 'u1')!, 'u1').components)],
+      ['/season hub', componentsOf(seasonPayload(seasonView(ctx, 'u1')!, 'u1', 'fixture').components)],
       ['/guests view', componentsOf(guestsPayload(ctx, 'u1').components)],
       ['/daily hub', componentsOf(hubPayload(ctx, 'u1').components)],
       ['park alert DM', componentsOf(alertPayload(

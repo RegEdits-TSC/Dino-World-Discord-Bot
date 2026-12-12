@@ -3,6 +3,7 @@ import { eq } from 'drizzle-orm';
 import { makeCtx, fakeCommand, fakeButton, replyText, testRegistry } from './harness.js';
 import { schema } from '../src/core/db/index.js';
 import { getOrCreateUser } from '../src/modules/park/service.js';
+import { parkControlKey } from '../src/modules/park/control-key.js';
 import { track } from '../src/core/stats.js';
 import { rollSeason } from '../src/modules/daily/season.js';
 import { SEASON_DAYS } from '../src/core/world.js';
@@ -62,14 +63,14 @@ describe('season:claim', () => {
     track(ctx, 'p', 'expeditions_claimed', 10);   // 50 = rung 1
     const before = ctx.db.select().from(schema.users)
       .where(eq(schema.users.discordId, 'p')).get()!.cash;
-    await click('season:claim:p:690', 'p');
+    await click(`season:claim:p:690:${parkControlKey(ctx, 'p')}`, 'p');
     expect(ctx.db.select().from(schema.users)
       .where(eq(schema.users.discordId, 'p')).get()!.cash).toBe(before + 3_000);
   });
 
   it('says so when nothing is claimable', async () => {
     rollSeason(ctx, 'p');
-    const i = await click('season:claim:p:690', 'p');
+    const i = await click(`season:claim:p:690:${parkControlKey(ctx, 'p')}`, 'p');
     expect(replyText(i.replies[0])).toContain('Nothing to claim');
   });
 

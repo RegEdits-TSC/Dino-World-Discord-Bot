@@ -7,7 +7,7 @@ import type { SeasonView, SeasonClaimResult } from './season.js';
 
 const SEASON_NAMES: Record<string, string> = { wet: 'Wet Season', dry: 'Dry Season', cold: 'Cold Front' };
 
-export function seasonPayload(view: SeasonView, userId: string, keeperPark?: string): Payload {
+export function seasonPayload(view: SeasonView, userId: string, park: string, showKeeper = false): Payload {
   const sources = view.breakdown
     .filter((b) => b.points > 0)
     .map(({ source, points }) => {
@@ -39,10 +39,10 @@ export function seasonPayload(view: SeasonView, userId: string, keeperPark?: str
       { name: 'Rewards', value: rungs },
     );
   const controls = new ActionRowBuilder<ButtonBuilder>().addComponents(
-    new ButtonBuilder().setCustomId(`season:claim:${userId}:${view.index}`).setLabel('Claim').setStyle(ButtonStyle.Success),
+    new ButtonBuilder().setCustomId(`season:claim:${userId}:${view.index}:${park}`).setLabel('Claim').setStyle(ButtonStyle.Success),
   );
-  if (keeperPark) controls.addComponents(new ButtonBuilder()
-    .setCustomId(`season:keeper:${userId}:${view.index}:${keeperPark}`)
+  if (showKeeper) controls.addComponents(new ButtonBuilder()
+    .setCustomId(`season:keeper:${userId}:${view.index}:${park}`)
     .setLabel('Keeper progress').setStyle(ButtonStyle.Secondary));
   const payload: Payload = { embeds: [embed], components: [controls] };
   attach(embed, payload, 'image', assetImage('banners', 'season'));

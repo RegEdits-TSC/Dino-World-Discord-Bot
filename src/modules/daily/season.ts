@@ -8,6 +8,7 @@ import {
   type SeasonSource, type SeasonRung,
 } from '../../data/seasons.js';
 import { hasNewerSeason, keeperAvailable, KEEPER_DAYS, markKeeperActivity, type KeeperActivity } from './keeper.js';
+import { parkControlKey } from '../park/control-key.js';
 import { dexProgress } from '../dex/service.js';
 import type { FoodId } from '../../data/foods.js';
 
@@ -163,13 +164,14 @@ export interface SeasonClaimResult {
  * precisely so it survives this forfeiture.
  */
 export function claimSeason(ctx: Ctx, userId: string): SeasonClaimResult;
-export function claimSeason(ctx: Ctx, userId: string, offered: number): SeasonClaimResult | null;
-export function claimSeason(context: Ctx, userId: string, offered?: number): SeasonClaimResult | null {
+export function claimSeason(ctx: Ctx, userId: string, offered: number, park?: string): SeasonClaimResult | null;
+export function claimSeason(context: Ctx, userId: string, offered?: number, park?: string): SeasonClaimResult | null {
   return context.db.transaction(() => {
     const now = context.now();
     const ctx = { ...context, now: () => now };
     const index = seasonIndexFor(now);
     if (offered !== undefined && offered !== index) return null;
+    if (park !== undefined && parkControlKey(ctx, userId) !== park) return null;
     if (hasNewerSeason(ctx, userId, index)) return offered === undefined ? { claimed: [], rewards: { cash: 0, shards: 0, foods: {} }, eggs: [] } : null;
     if (offered !== undefined) rollSeason(ctx, userId);
     const view = seasonView(ctx, userId);
