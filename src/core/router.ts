@@ -46,7 +46,6 @@ export async function routeInteraction(
   // other kinds needs its own predicate, its own registry namespace, and its own pair of
   // guards, not an assumption that this branch already covers it.
   if (!isCommand && !isButton && !isSelect) return;
-  ctx = { ...ctx, interactionCreatedAt: interaction.createdTimestamp };
   const accountAction = isCommand ? interaction.commandName === 'account' : interaction.customId.startsWith('account:');
   const isClockTool = (isCommand && interaction.commandName === 'admin' && interaction.options.getSubcommand(false) === 'fast-forward')
     || (isButton && interaction.customId.startsWith('admin:time:'));
@@ -54,7 +53,10 @@ export async function routeInteraction(
   const privateOperation = accountAction ? 'account.delete' : isClockTool ? 'admin.fast-forward' : undefined;
   const logOperation = rescueAction ? 'care.rescue' : privateOperation;
   try {
-    if (!privateOperation) {
+    const cmd = isCommand ? registry.findCommand(interaction.commandName) : undefined;
+    const canUpdatePlayer = () => !isCommand || (cmd?.canUpdatePlayer?.(ctx, interaction) ?? true);
+    const updatePlayer = !privateOperation && canUpdatePlayer();
+    if (updatePlayer) {
       ctx.db.update(schema.users).set({ displayName: interaction.user.displayName })
         .where(eq(schema.users.discordId, interaction.user.id)).run();
       try {
@@ -64,7 +66,6 @@ export async function routeInteraction(
       }
     }
     if (isCommand) {
-      const cmd = registry.findCommand((interaction as ChatInputCommandInteraction).commandName);
       if (cmd) await cmd.execute(ctx, interaction as ChatInputCommandInteraction);
     } else if (isSelect) {
       const sel = registry.findSelect((interaction as StringSelectMenuInteraction).customId);
@@ -155,7 +156,7 @@ export async function routeInteraction(
         await comp.execute(ctx, b);
       }
     }
-    if (privateOperation) return;
+    if (!updatePlayer || !canUpdatePlayer()) return;
     try {
       const source = isCommand
         ? { command: (interaction as ChatInputCommandInteraction).commandName }

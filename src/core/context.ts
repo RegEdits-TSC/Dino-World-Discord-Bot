@@ -5,8 +5,6 @@ import type { Scheduler } from './scheduler.js';
 
 export interface Ctx {
   db: Db; economy: EconomyService; config: Config; scheduler: Scheduler;
-  // Discord's issue time for this interaction, used to order commands across park lifetimes.
-  interactionCreatedAt?: number;
   now(): number;        // epoch ms — injected so tests control time
   rng(): number;        // [0,1) — injected so tests are deterministic
   // Awaitable pause for cinematic frame pacing — real setTimeout in src/index.ts,

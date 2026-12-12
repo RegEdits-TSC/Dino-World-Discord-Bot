@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { parkControlKey } from './control-key.js';
-import { eq, and } from 'drizzle-orm';
+import { eq, and, isNull, sql } from 'drizzle-orm';
 import { schema } from '../../core/db/index.js';
 import type { Ctx } from '../../core/context.js';
 import { escapeAt, ESCAPE_WARN_MS, type ClockDino } from '../../core/clock.js';
@@ -49,7 +49,6 @@ export function getOrCreateUser(ctx: Ctx, userId: string, displayName: string): 
   return ctx.db.transaction(() => {
     ctx.db.delete(schema.accountDeletionRequests).where(eq(schema.accountDeletionRequests.userId, userId)).run();
     const u = ctx.db.insert(schema.users).values({
-      foodOrdersAfter: Math.max(ctx.now(), ctx.interactionCreatedAt ?? 0),
       discordId: userId, parkInstance: randomUUID(), starterPaddock: 'awaiting_hatch', displayName, lastCollectAt: ctx.now(), createdAt: ctx.now(),
     }).returning().get();
     for (const [foodId, qty] of Object.entries(STARTER_FOOD)) {
@@ -57,6 +56,19 @@ export function getOrCreateUser(ctx: Ctx, userId: string, displayName: string): 
     }
     return u;
   });
+}
+
+/** Only an explicit Hub opening enables new food orders for a new or reset park. */
+export function openParkFromHub(ctx: Ctx, userId: string, displayName: string, issuedAt: number): void {
+  if (!Number.isSafeInteger(issuedAt)) throw new Error('Missing Hub interaction timestamp');
+  ctx.db.transaction(() => {
+    const park = getOrCreateUser(ctx, userId, displayName);
+    if (park.foodOrdersAfter !== null) return;
+    // A food command may already have been delivered before this Hub invocation.
+    ctx.db.update(schema.users).set({
+      foodOrdersAfter: sql`max(${issuedAt}, coalesce((SELECT latest_at_ms FROM food_order_clock WHERE id = 1), 0))`,
+    }).where(and(eq(schema.users.discordId, userId), isNull(schema.users.foodOrdersAfter))).run();
+  }, { behavior: 'immediate' });
 }
 
 // Returns 0 without a Gene Lab, unlike capHours/incubatorSlots: there is no free

@@ -113,6 +113,9 @@ export interface FakeInteraction {
 }
 
 let nextCommandId = 0;
+export function newFoodOrder(ctx: Ctx) {
+  return { id: `fixture-order-${++nextCommandId}`, createdAt: ctx.now() + 1 };
+}
 export function fakeCommand(opts: {
   name: string; sub?: string; user: string; guild?: string; interactionId?: string; createdTimestamp?: number;
   options?: Record<string, string | number | boolean | { id: string; bot?: boolean }>;

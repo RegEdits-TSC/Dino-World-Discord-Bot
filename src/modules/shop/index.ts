@@ -3,7 +3,7 @@ import { eq } from 'drizzle-orm';
 import type { ModuleManifest } from '../../core/modules.js';
 import type { Rarity } from '../../data/types.js';
 import { getOrCreateUser } from '../park/service.js';
-import { dailyEggOffers, buyEgg, buyFood, lastFoodReceipt, eggPriceAt, foodPriceAt, todaysDeal, roundCharge, notInRotation, ShopError } from './service.js';
+import { dailyEggOffers, buyEgg, buyFood, foodOrderRejection, lastFoodReceipt, eggPriceAt, foodPriceAt, todaysDeal, roundCharge, notInRotation, ShopError } from './service.js';
 import { deliverEggReceipt, deliverReceipt } from './receipt.js';
 import { EggReceiptError, UsedEggConfirmation } from './purchase.js';
 import { eventMods } from '../../core/world.js';
@@ -57,6 +57,9 @@ export const shopModule: ModuleManifest = {
         .addSubcommand((s) => s.setName('food').setDescription('Buy food')
           .addStringOption((o) => o.setName('item').setDescription('Food — type to search').setRequired(true).setAutocomplete(true))
           .addIntegerOption((o) => o.setName('units').setDescription('How many').setRequired(true).setMinValue(1))),
+      canUpdatePlayer(ctx, i) {
+        return i.options.getSubcommand() !== 'food' || !foodOrderRejection(ctx, i.user.id, i.createdTimestamp);
+      },
       async execute(ctx, i) {
         const sub = i.options.getSubcommand();
         if (sub === 'receipt') {

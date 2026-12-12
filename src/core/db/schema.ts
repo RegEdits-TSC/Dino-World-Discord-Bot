@@ -3,6 +3,12 @@ import { sql } from 'drizzle-orm';
 import type { HabitatClock, HungerInterval } from '../clock.js';
 import { DUEL_START_RATING } from '../../data/battle/constants.js';
 
+// One aggregate clock. It stores no user, guild, interaction ID or order details.
+export const foodOrderClock = sqliteTable('food_order_clock', {
+  id: integer('id').primaryKey(),
+  latestAt: integer('latest_at_ms').notNull(),
+});
+
 export const users = sqliteTable('users', {
   discordId: text('discord_id').primaryKey(),
   // Old parks use the empty key until deleted. Each newly opened park gets a new identity for Discord controls.
