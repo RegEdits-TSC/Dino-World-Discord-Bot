@@ -61,6 +61,14 @@ describe('one-step food orders', () => {
     const ctx = makeCtx();
     openParkFromHub(ctx, 'buyer', 'Buyer', 0);
     const action = order('key-failure');
+    const command = action.asChatInput();
+    const deliver = command.reply.bind(command);
+    let release!: () => void;
+    const pending = new Promise<void>(resolve => { release = resolve; });
+    vi.spyOn(command, 'reply').mockImplementationOnce(async payload => {
+      await pending;
+      return deliver(payload);
+    });
     const hooks = { postDispatch: vi.fn() };
     const original = parkControls.parkControlKey;
     let reads = 0;
@@ -69,12 +77,19 @@ describe('one-step food orders', () => {
       return original(...args);
     });
     try {
-      await routeInteraction(ctx, testRegistry, action.asInteraction(), hooks);
+      let finished = false;
+      const routed = routeInteraction(ctx, testRegistry, action.asInteraction(), hooks).then(() => { finished = true; });
+      await new Promise<void>(resolve => setImmediate(resolve));
+      expect(finished).toBe(false);
+      release();
+      await routed;
       expect(lookup).toHaveBeenCalledTimes(failureAt);
       expect(hooks.postDispatch).not.toHaveBeenCalled();
       expect(action.replies).toHaveLength(1);
+      expect(action.replies[0]).toMatchObject({ embeds: [{ data: { description: expect.stringContaining('Paid 20 cash') } }] });
       expect(lastFoodReceipt(ctx, 'buyer')).toMatchObject({ total: 20 });
     } finally {
+      release();
       lookup.mockRestore();
       ctx.db.$client.close();
     }
