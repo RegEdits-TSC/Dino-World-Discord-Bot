@@ -118,6 +118,7 @@ describe('keeper badge', () => {
     const click = fakeButton({ user: 'p', customId: `hatch:crack:${egg.id}` });
     await routeInteraction({ ...prepared, preparePlayerProgress(at, id) {
       if (!observed) {
+        expect(at.now()).toBe(START + DAY);
         expect(at.db.select().from(schema.eggs).where(eq(schema.eggs.id, egg.id)).get()?.userId).toBe('p');
         expect(at.db.select().from(schema.dinos).all()).toHaveLength(0);
       }
@@ -128,6 +129,9 @@ describe('keeper badge', () => {
       observed = true;
     } }, testRegistry, click.asInteraction());
     expect(observed).toBe(true);
+    const board = c.db.select().from(schema.dailyQuests).where(eq(schema.dailyQuests.userId, 'p')).all();
+    expect(board.length).toBeGreaterThan(0);
+    expect(board.every(row => row.dayKey === dayKeyUTC(START + DAY))).toBe(true);
     expect(readStat(c, 'p', 'eggs_hatched')).toBe(1);
     expect(currentRow(c, 'p')).toMatchObject({ keeperDay: Math.floor(c.now() / DAY), keeperActions: 2, keeperDays: 0 });
     expect(c.db.select().from(schema.dinos).all()).toHaveLength(1);

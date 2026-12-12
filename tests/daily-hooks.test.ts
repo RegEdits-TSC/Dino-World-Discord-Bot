@@ -205,6 +205,7 @@ describe('dailyRouterHooks', () => {
 
   it('draws the next UTC board before recording a first battle', () => {
     const ctx = makeCtx({ nowMs: 86_400_000 - 1 });
+    Object.assign(ctx.config.modules, { battles: true, expeditions: false, hatchery: false });
     getOrCreateUser(ctx, 'p', 'P');
     const prepared = dailyRouterHooks.preDispatch!(ctx, 'p')!;
     const dino = ctx.db.insert(schema.dinos).values({ userId: 'p', speciesId: 'tyrannosaurus', hatchedAt: 0,
@@ -228,8 +229,40 @@ describe('dailyRouterHooks', () => {
     expect(first).toBe(false);
     const board = ctx.db.select().from(schema.dailyQuests).all();
     expect(board.length).toBeGreaterThan(0);
-    expect(board.every(row => row.dayKey === dayKeyUTC(ctx.now()))).toBe(true);
+    expect(board.map(row => row.questId)).toEqual(['__empty_board']);
+    expect(board[0].dayKey).toBe(dayKeyUTC(86_400_000));
     expect(ctx.db.select().from(schema.battleProgress).all()).toHaveLength(1);
+  });
+
+  it('credits the first fight of the new day for a park that already unlocked battle quests', () => {
+    const boundary = 86_400_000;
+    const ctx = makeCtx({ nowMs: boundary - 1 });
+    Object.assign(ctx.config.modules, { battles: true, expeditions: false, hatchery: false });
+    getOrCreateUser(ctx, 'p', 'P');
+    const dino = ctx.db.insert(schema.dinos).values({ userId: 'p', speciesId: 'tyrannosaurus', hatchedAt: 0,
+      lastFedAt: ctx.now(), hunger: 100, battleXp: 999999 }).returning().get();
+    runFight(ctx, 'p', 'coastal_dig_1', [dino.id]);
+    const prepared = dailyRouterHooks.preDispatch!(ctx, 'p')!;
+    ctx.setNow(boundary);
+    runFight(prepared, 'p', 'coastal_dig_1', [dino.id]);
+    const fight = questProgress(ctx, 'p').find(q => q.def.stat === 'battles_fought');
+    expect(fight).toMatchObject({ row: { dayKey: dayKeyUTC(boundary), baseline: 1 }, progress: 1 });
+  });
+
+  it('credits the first sale of a new day when the sale itself removes quest eligibility', () => {
+    const boundary = 86_400_000;
+    const ctx = makeCtx({ nowMs: boundary - 1 });
+    Object.assign(ctx.config.modules, { shop: true, expeditions: false, hatchery: false });
+    getOrCreateUser(ctx, 'p', 'P');
+    const copies = ctx.db.insert(schema.dinos).values(Array.from({ length: 3 }, () => ({
+      userId: 'p', speciesId: 'triceratops', hatchedAt: 0, lastFedAt: 0,
+    }))).returning().all();
+    const prepared = dailyRouterHooks.preDispatch!(ctx, 'p')!;
+    ctx.setNow(boundary);
+    sellDino(prepared, 'p', copies[0].id);
+    const sale = questProgress(ctx, 'p').find(q => q.def.id === 'sell_2');
+    expect(sale).toMatchObject({ row: { dayKey: dayKeyUTC(boundary), baseline: 0 }, progress: 1 });
+    expect(ctx.db.select().from(schema.dinos).all()).toHaveLength(2);
   });
 
   it('dates the purchase and its progress to the same instant across season rollover', () => {
