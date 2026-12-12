@@ -238,7 +238,11 @@ describe('keeper badge', () => {
     expect(await click('p')).toContain('expired');
     track(c, 'p', 'expeditions_claimed', 20);
     const stale = fakeButton({ customId: id.replace('season:keeper:', 'season:claim:'), user: 'p' });
-    await routeInteraction(c, testRegistry, stale.asInteraction());
+    c.db.update(schema.users).set({ displayName: 'Replacement' }).where(eq(schema.users.discordId, 'p')).run();
+    const beforeStale = currentRow(c, 'p');
+    await routeInteraction(c, testRegistry, stale.asInteraction(), dailyRouterHooks);
+    expect(currentRow(c, 'p')).toEqual(beforeStale);
+    expect(c.db.select().from(schema.users).where(eq(schema.users.discordId, 'p')).get()?.displayName).toBe('Replacement');
     expect(JSON.stringify(stale.replies[0])).toContain('expired');
     expect(c.db.select().from(schema.seasonClaims).all()).toHaveLength(0);
     const token = beginDeletion(c, 'p')!;

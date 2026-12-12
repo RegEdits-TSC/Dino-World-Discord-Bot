@@ -87,7 +87,12 @@ export const dailyModule: ModuleManifest = {
     },
     {
       prefix: 'season',
-      canUpdatePlayer: (_ctx, i) => !i.customId.startsWith('season:keeper:'),
+      canUpdatePlayer: (ctx, i) => {
+        const [, action, user, index, park] = i.customId.split(':');
+        const season = seasonIndexFor(ctx.now());
+        return action === 'claim' && user === i.user.id && Number(index) === season
+          && !!park && park === parkControlKey(ctx, user) && !hasNewerSeason(ctx, user, season);
+      },
       async execute(ctx, i) {
         // Same owner-lock discipline as 'daily' and 'ach', plus a season check: the
         // customId carries the season it was minted for, and a card left open across a
@@ -114,7 +119,7 @@ export const dailyModule: ModuleManifest = {
         }
         const result = claimSeason(ctx, i.user.id, offered, park);
         if (!result) {
-          await i.reply({ content: 'That season has ended — run **/season** for the current one.', flags: MessageFlags.Ephemeral });
+          await i.reply({ content: 'This reward card is no longer current. Open /season to check your park’s season status.', flags: MessageFlags.Ephemeral });
           return;
         }
         if (!result.claimed.length) {
