@@ -39,6 +39,10 @@ describe('daily sale quest eligibility', () => {
     ctx.db.insert(schema.trades).values({ fromUser: 'u', toUser: 'peer',
       offer: { ...empty, dinoIds: [a] }, request: empty, createdAt: 0 }).run();
     expect(eligible()).toBe(true); // b and c can be sold while a stays
+    ctx.db.update(schema.trades).set({ offer: { ...empty, dinoIds: [a,b] } }).run();
+    expect(eligible()).toBe(false);
+    ctx.db.update(schema.trades).set({ offer: { ...empty, dinoIds: [a] } }).run();
+    expect(eligible()).toBe(true);
     ctx.db.insert(schema.breedings).values({ userId: 'u', parentA: b, parentB: c, rarity: 'common', startedAt: 0, readyAt: 1 }).run();
     expect(eligible()).toBe(false);
     ctx.db.update(schema.breedings).set({ claimedAt: 1 }).run();
