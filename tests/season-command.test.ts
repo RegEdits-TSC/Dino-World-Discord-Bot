@@ -49,6 +49,12 @@ describe('season:claim', () => {
     expect(ctx.db.select().from(schema.seasonClaims).all()).toHaveLength(0);
   });
 
+  it('explains a card from a later season after a clock correction', async () => {
+    const i = await click('season:claim:p:691', 'p');
+    expect(replyText(i.replies[0])).toContain('clock is earlier');
+    expect(ctx.db.select().from(schema.seasonProgress).all()).toHaveLength(0);
+  });
+
   it('refuses a non-integer season segment', async () => {
     rollSeason(ctx, 'p');
     for (const bad of ['abc', '689.5', '']) {

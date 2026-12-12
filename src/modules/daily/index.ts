@@ -101,8 +101,12 @@ export const dailyModule: ModuleManifest = {
         if (action !== 'claim' && action !== 'keeper') { await i.deferUpdate(); return; }
         if (i.user.id !== uid) { await i.reply({ content: 'Not your season track.', flags: MessageFlags.Ephemeral }); return; }
         const offered = Number(indexStr);
-        if (offered !== seasonIndexFor(ctx.now())) {
-          await i.reply({ content: 'That season has ended — run **/season** for the current one.', flags: MessageFlags.Ephemeral });
+        const currentSeason = seasonIndexFor(ctx.now());
+        if (offered !== currentSeason) {
+          const content = offered > currentSeason
+            ? 'The park clock is earlier than this card. Open /season to check its status.'
+            : 'That season has ended — run **/season** for the current one.';
+          await i.reply({ content, flags: MessageFlags.Ephemeral });
           return;
         }
         if (action === 'keeper') {
