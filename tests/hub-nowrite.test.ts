@@ -266,6 +266,7 @@ describe('the hub no-write gate, with today\'s claim rows already seeded', () =>
     // The real writers, in the order the real commands call them: both snapshot baselines
     // off current stats, so every track below has to come after them or it lands in the
     // baseline instead of in the progress.
+    Object.assign(ctx.config.modules, { expeditions: true, hatchery: true });
     rollDailyQuests(ctx, 'u1');
     rollSeason(ctx, 'u1');
 

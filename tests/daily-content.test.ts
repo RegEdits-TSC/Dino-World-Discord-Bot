@@ -31,9 +31,9 @@ describe('daily content gate', () => {
     expect(QUESTS.find((q) => q.id === 'sell_2')!.rewards.shards).toBeUndefined();
     expect(QUESTS.filter((q) => q.rewards.food)).toHaveLength(2);
   });
-  it("roller can always fill 3 slots: >= 3 distinct 'none' stats that are non-churn with a non-food def", () => {
+  it("the full catalog offers at least three non-churn stats with a non-food reward", () => {
     const safe = new Set(QUESTS
-      .filter((q) => q.requirement === 'none' && !CHURN_STATS.includes(q.stat) && !q.rewards.food)
+      .filter((q) => !CHURN_STATS.includes(q.stat) && !q.rewards.food)
       .map((q) => q.stat));
     expect(safe.size).toBeGreaterThanOrEqual(3);
   });

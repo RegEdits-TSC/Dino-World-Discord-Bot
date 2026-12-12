@@ -10,7 +10,7 @@ tables behind them (`src/data/quests.ts`, `src/data/achievements.ts`), their sui
 
 - `track(ctx, userId, stat, delta)` is the one lifetime-counter substrate, and every call site sits INSIDE the action's own transaction: a rolled-back action must never count. §track-inside-the-measured-write
 - Quest progress is DERIVED, never stored — a `daily_quests` row freezes `baseline` and `target`, and `questProgress` computes `clamp(current - baseline, 0, target)` at read time. §quest-progress-derived
-- `pickBoard` enforces three hard rules on the day's 3 quests: no two slots share a stat, at most one churn-stat quest, at most one food-paying quest. §pickboard-three-hard-rules
+- `pickBoard` enforces three hard rules on up to three daily quests: no two slots share a stat, at most one churn-stat quest, at most one food-paying quest. §pickboard-three-hard-rules
 - The board is a deterministic `hashSeed`/`mulberry32` draw over `` `${userId}:${dayKey}` ``, never `ctx.rng()`, so concurrent first-interactions land on the same board and the unique `(userId, dayKey, slot)` constraint backstops the race. §quest-roll-deterministic
 - Streak chests pay on PERSONAL BESTS only, against the monotonic `questStreakBest`, so breaking and re-climbing a streak deliberately re-pays nothing. §streak-chests-personal-best-only
 - The quest-complete hint is one combined `followUp` from `postDispatch` with exactly four exemptions — the last of them because `followUp` on an unreplied interaction throws. §quest-hint-exemptions
@@ -40,7 +40,7 @@ progress. The principle, and the other features built the same way, are at
 ## pickboard-three-hard-rules
 
 The roller (`pickBoard`) enforces three hard rules when it draws the day's
-3 quests from `QUESTS` (`src/data/quests.ts`): (a) no two slots share a stat; (b) at
+available quests from `QUESTS` (`src/data/quests.ts`): (a) no two slots share a stat; (b) at
 most one churn-stat quest (`CHURN_STATS`: `eggs_incubated`, `dinos_sold`) per board;
 (c) at most one food-paying quest per board.
 
@@ -50,7 +50,7 @@ The roll itself is deterministic — the
 shared `hashSeed` (`src/core/rolls.ts`) turns `` `${userId}:${dayKey}` `` into a seed for
 `mulberry32` (same file), never `ctx.rng()` — so concurrent
 first-interactions land on the same board and the unique `(userId, dayKey, slot)`
-constraint backstops the race with `INSERT OR IGNORE`. `hashSeed` has a second caller
+constraint backstops the writer transaction. Slot -1 records a zero-task draw so a later unlock cannot reroll it. Only an intentional `/daily` opening can mark an empty day as protected. Retain yesterday’s protected marker through today’s claim or explicit opening. These markers have no quest definition, reward or hint. `hashSeed` has a second caller
 and changing it silently rerolls every board in flight:
 `§hashseed-must-never-change` in `docs/conventions/art-resolver.md`.
 

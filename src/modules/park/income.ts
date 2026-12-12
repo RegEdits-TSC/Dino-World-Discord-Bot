@@ -31,6 +31,31 @@ export function collectibleIncome(park: IncomePark, now: number): number {
   return wholeCash(unsettledCash(park, now));
 }
 
+// Project a feasible collection schedule on the current roster. Collecting at each
+// cap preserves the window and its fractional carry. An earlier $1 payout can
+// split a future payment into two, but cash already banked now is indivisible.
+export function incomeOpportunities(park: IncomePark, now: number, until: number) {
+  const initial = wholeCash(unsettledCash(park, now));
+  let total = 0;
+  let payments = 0;
+  let at = now;
+  for (;;) {
+    const amount = unsettledCash(park, at);
+    const paid = wholeCash(amount);
+    if (paid > 0) {
+      payments++;
+      total += paid;
+      const start = settlementTime(park, at);
+      park = { ...park, user: { lastCollectAt: at, incomeWindowStart: start,
+        incomeSettledAt: start, pendingParkCash: Math.max(0, amount - paid) } };
+    }
+    const next = Math.min(until, incomeCapAt(park.user, park.lots));
+    if (next <= at) break;
+    at = next;
+  }
+  return { total, twice: payments >= 2 || (initial === 0 && total >= 2) };
+}
+
 export function pendingIncome(ctx: Ctx, userId: string): number {
   return collectibleIncome(toClockDinos(ctx, userId), ctx.now());
 }

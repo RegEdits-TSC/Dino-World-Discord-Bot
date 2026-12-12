@@ -535,6 +535,7 @@ describe('router component guard — every live component surface still routes',
     const ctx = makeCtx();
     ctx.setNow(SEASON_1);
     const user = getOrCreateUser(ctx, 'u1', 'u1');
+    Object.assign(ctx.config.modules, { expeditions: true, hatchery: true });
     rollDailyQuests(ctx, 'u1');
     rollSeason(ctx, 'u1');
     // Past the first attendance milestone (200), so /guests mints its claim button.
