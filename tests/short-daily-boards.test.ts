@@ -85,6 +85,7 @@ describe('short daily boards', () => {
       expect(collectIncome(ctx, owner).amount).toBeGreaterThan(0);
       ctx.db.insert(schema.battleProgress).values({ userId: owner, stageId: 'coastal_dig_1' }).run();
       ctx.setNow(2 * DAY_MS - 10);
+      housed(ctx); // A live squad member when the final regeneration tick is evaluated.
       ctx.db.update(schema.users).set({ energy: 0, energyUpdatedAt: 2 * DAY_MS - ENERGY_REGEN_MS }).run();
       expect(candidates(ctx)).not.toContain('win_1');
       ctx.db.update(schema.users).set({ energyUpdatedAt: 2 * DAY_MS - ENERGY_REGEN_MS - 1 }).run();

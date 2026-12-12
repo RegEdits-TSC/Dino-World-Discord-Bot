@@ -13,8 +13,8 @@ import { rollDailyQuests, questProgress } from '../src/modules/daily/service.js'
 import { seasonBadges } from '../src/modules/daily/season.js';
 import { dailyRouterHooks } from '../src/modules/daily/hooks.js';
 
-function makeCtx() {
-  const ctx = makeTestCtx();
+function makeCtx(options?: Parameters<typeof makeTestCtx>[0]) {
+  const ctx = makeTestCtx(options);
   Object.assign(ctx.config.modules, { expeditions: true, hatchery: true });
   return ctx;
 }
