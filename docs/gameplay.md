@@ -1514,7 +1514,7 @@ doing, each worth points only up to its own ceiling:
 | Dino care | Feeding a dino — 1 point per 3 feeds | 120 |
 | Sales | Selling a dino — 3 points each | 100 |
 | Splicing | Splicing a trait — 15 points each | 90 |
-| Commerce | A completed trade (15 points) or a shop purchase (1 point) | 60 |
+| Commerce | A completed trade (15 points) or your first food or egg purchase of the UTC day (1 point) | 60 |
 | Park collections | Pressing Collect on your park, any amount — 1 point each | 60 |
 
 That's 1,335 points available against an 800-point capstone, so you can clear
@@ -1583,11 +1583,9 @@ later, around day 28: two days of margin before the season ends, the
 tightest path in the ladder. Even occasional play isn't shut out: ten days
 of ordinary play reaches roughly 418 points, comfortably mid-ladder.
 
-The five sources with no cooldown or facility gate at all — Dino care,
-Sales, Splicing, Commerce, and Park collections — cap out at 430 points
-combined, deliberately just over half the capstone: even a player who spent
-their very first day maxing every one of those still can't bank more than
-about 54% of the season in one sitting.
+Dino care, Sales, Splicing, Commerce, and Park collections together cap
+at 430 points. Shopping on all 30 days earns 30 of the 60 possible Commerce
+points. Completed trades can fill the rest.
 
 ## 19. The world
 

@@ -53,11 +53,7 @@ function prepareCareMessage(ctx: Ctx, userId: string) {
     const income = cap && !alreadySent(ctx, userId, 'income_cap', 0, '', cap.capAt, now)
       ? cap : null;
 
-    // Known, accepted gap: this sits behind the `lots.length === 0` guard above, so a
-    // player with season points but no park at all is never nudged here, even though
-    // reaching an unlocked rung with zero lots is reachable in principle (60 shop
-    // purchases alone clears rung 1) and they can still see it on /season. Not worth
-    // restructuring the sweep to reach a player who never built a park.
+    // The sweep skips parks with zero lots. Their season rewards are visible on /season.
     const seasonEnd = seasonEndAlertFor(seasonView(ctx, userId), now);
     // firedForMs is the season's END instant, not `now` — so however many sweeps run
     // inside the window, exactly one DM goes out per season.

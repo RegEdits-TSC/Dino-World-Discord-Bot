@@ -256,7 +256,7 @@ export function adminReset(ctx: Ctx, targetId: string): void {
     // re-hit by the account's next hatch and silently feature a dino nobody chose.
     ctx.db.update(schema.users).set({
       cash: 500, shards: 0, parkRating: 0, ratingHighWater: 0, parkName: 'New Park',
-      shardsWindowStart: 0, shardsWindowEarned: 0, lastCollectAt: ctx.now(),
+      shardsWindowStart: 0, shardsWindowEarned: 0, lastCollectAt: ctx.now(), lastShopCreditDay: null,
       pendingParkCash: 0, incomeSettledAt: null, incomeWindowStart: null, legacyIncomeUntil: null,
       energy: ENERGY_CAP, energyUpdatedAt: ctx.now(),
       questStreak: 0, questStreakBest: 0, lastQuestClaimAt: 0, landmarkTier: 0,

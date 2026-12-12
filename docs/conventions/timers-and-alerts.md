@@ -137,6 +137,4 @@ roughly every 2 hours for the last 3 days of a season instead of once.
 
 It inherits the
 sweep's existing `lots.length === 0` guard, so a player with season points but zero
-lots is never nudged — reachable in principle (60 shop purchases alone clears rung 1)
-but accepted rather than special-cased, since that player still sees the rung on
-`/season` itself.
+lots can see an unlocked rung on `/season` and receives no sweep reminder.

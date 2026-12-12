@@ -1,7 +1,7 @@
 import { eq } from 'drizzle-orm';
 import type { Ctx } from '../../core/context.js';
 import { schema } from '../../core/db/index.js';
-import { track } from '../../core/stats.js';
+import { recordShopPurchase } from './credit.js';
 import type { Rarity } from '../../data/types.js';
 
 export interface EggConfirmation { messageId: string; price: number }
@@ -42,7 +42,7 @@ export function purchaseEgg(ctx: Ctx, userId: string, confirmation: EggConfirmat
       tx.update(schema.txLog).set({ purchaseMessageId: confirmation.messageId, purchasedEggId: egg.id })
         .where(eq(schema.txLog.id, order.chargeId)).run();
     }
-    track(ctx, userId, 'shop_purchases', 1);
+    recordShopPurchase(ctx, userId, now);
     return egg;
   }, { behavior: 'immediate' });
 }
