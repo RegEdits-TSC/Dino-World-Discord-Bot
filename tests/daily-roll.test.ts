@@ -132,15 +132,46 @@ describe('rollDailyQuests: eligibility', () => {
     expect(found).not.toBeNull();
   });
 
-  it('ratingHighWater at the trade minimum unlocks the trading-requirement def', () => {
-    const found = findRoll(
-      (ctx, userId) => {
-        ctx.db.update(schema.users).set({ ratingHighWater: TRADE_MIN_RATING })
-          .where(eq(schema.users.discordId, userId)).run();
-      },
-      (row) => row.questId === 'trade_1',
-    );
+  it('offers trade quests only with trading enabled and a current four-star rating', () => {
+    function tradeBoards(rating: number, trading: boolean): number {
+      const ctx = makeCtx({ nowMs: 0 });
+      ctx.config.modules.trading = trading;
+      ctx.config.modules.shop = true;
+      let count = 0;
+      try {
+        for (let i = 0; i < 100; i++) {
+          const id = `park-${i}`;
+          getOrCreateUser(ctx, id, id);
+          ctx.db.update(schema.users).set({ parkRating: rating, ratingHighWater: TRADE_MIN_RATING })
+            .where(eq(schema.users.discordId, id)).run();
+          rollDailyQuests(ctx, id);
+          const rows = rowsFor(ctx, id);
+          expect(rows).toHaveLength(3);
+          if (rows.some(row => row.questId === 'trade_1')) count++;
+        }
+        return count;
+      } finally { ctx.db.$client.close(); }
+    }
+    expect(tradeBoards(TRADE_MIN_RATING, true)).toBeGreaterThan(0);
+    expect(tradeBoards(TRADE_MIN_RATING - 1, true)).toBe(0);
+    expect(tradeBoards(TRADE_MIN_RATING, false)).toBe(0);
+  });
+
+  it('keeps the issued board and earned trade progress after a rating drop', () => {
+    const found = findRoll((ctx, id) => {
+      ctx.config.modules.trading = true;
+      ctx.db.update(schema.users).set({ parkRating: TRADE_MIN_RATING, ratingHighWater: TRADE_MIN_RATING })
+        .where(eq(schema.users.discordId, id)).run();
+    }, row => row.questId === 'trade_1');
     expect(found).not.toBeNull();
+    const { ctx, userId, rows, row } = found!;
+    try {
+      track(ctx, userId, 'trades_completed', 1);
+      ctx.db.update(schema.users).set({ parkRating: 350 }).where(eq(schema.users.discordId, userId)).run();
+      rollDailyQuests(ctx, userId);
+      expect(rowsFor(ctx, userId)).toEqual(rows);
+      expect(questProgress(ctx, userId).find(q => q.row.id === row.id)?.complete).toBe(true);
+    } finally { ctx.db.$client.close(); }
   });
 
   it('a built Gene Lab unlocks genelab-requirement defs', () => {

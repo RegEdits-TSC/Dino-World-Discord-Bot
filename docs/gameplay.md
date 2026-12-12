@@ -1391,7 +1391,7 @@ open `/daily` to look at it.
 | Fight 5 battles | 5 | 500 cash + 5 shards | you've fought at least one battle before |
 | Win a battle | 1 | 400 cash + 4 shards | you've fought at least one battle before |
 | Win 3 battles | 3 | 800 cash + 8 shards | you've fought at least one battle before |
-| Complete a trade | 1 | 500 cash + 5 shards | best-ever rating at or above 4.0★ (the trading minimum) |
+| Complete a trade | 1 | 500 cash + 5 shards | trading enabled and current park rating at least 4.0★ when the daily board is drawn |
 | Start a breeding | 1 | 400 cash + 4 shards | Gene Lab built |
 | Claim a breeding | 1 | 500 cash + 5 shards | Gene Lab built |
 | Splice a trait | 1 | 600 cash + 6 shards | Gene Lab built |

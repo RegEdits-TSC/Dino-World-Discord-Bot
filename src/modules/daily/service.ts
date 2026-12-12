@@ -17,7 +17,8 @@ import type { FoodId } from '../../data/foods.js';
 // Each arm reads exactly one thing, per spec §4. 'income' matches the spec verbatim —
 // any dino with lotId set, escaped or not: the escaped exclusion is a
 // dailyEarningCapacity concern (actual earning), not an eligibility one (system in play).
-function eligible(ctx: Ctx, userId: string, q: QuestDef): boolean {
+function eligible(ctx: Ctx, user: Pick<typeof schema.users.$inferSelect, 'discordId' | 'parkRating'>, q: QuestDef): boolean {
+  const userId = user.discordId;
   switch (q.requirement) {
     case 'none':
       return true;
@@ -29,10 +30,8 @@ function eligible(ctx: Ctx, userId: string, q: QuestDef): boolean {
     case 'battles':
       return ctx.db.select().from(schema.battleProgress)
         .where(eq(schema.battleProgress.userId, userId)).get() !== undefined;
-    case 'trading': {
-      const user = ctx.db.select().from(schema.users).where(eq(schema.users.discordId, userId)).get();
-      return (user?.ratingHighWater ?? 0) >= TRADE_MIN_RATING;
-    }
+    case 'trading':
+      return ctx.config.modules.trading === true && user.parkRating >= TRADE_MIN_RATING;
     case 'genelab': {
       const lots = ctx.db.select().from(schema.lots).where(eq(schema.lots.userId, userId)).all();
       return facilityLevel(lots, 'gene_lab') > 0;
@@ -87,7 +86,7 @@ export function rollDailyQuests(ctx: Ctx, userId: string): void {
     .where(and(eq(schema.dailyQuests.userId, userId), eq(schema.dailyQuests.dayKey, dayKey))).get();
   if (existing) return;
   const rng = mulberry32(hashSeed(`${userId}:${dayKey}`));
-  const board = pickBoard(QUESTS.filter((q) => eligible(ctx, userId, q)), rng);
+  const board = pickBoard(QUESTS.filter((q) => eligible(ctx, user, q)), rng);
   ctx.db.transaction(() => {
     ctx.db.delete(schema.dailyQuests).where(and(
       eq(schema.dailyQuests.userId, userId), ne(schema.dailyQuests.dayKey, dayKey))).run();
