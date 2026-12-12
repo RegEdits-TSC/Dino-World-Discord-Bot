@@ -94,11 +94,14 @@ export function feedDino(ctx: Ctx, userId: string, dinoId: number, foodId?: stri
       }
       food = picked;
     }
-    const wasHungry = currentHunger(dino, now) < 100;
+    const fullness = currentHunger(dino, now);
+    if (fullness >= food.fillTo) {
+      throw new CareError(`Your ${species.name} is already at least ${food.fillTo}% full. No ${food.name} spent.`);
+    }
     ctx.economy.apply(userId, { foods: { [food.id]: -cost } }, `feed:${species.id}`, ctx.now());
     ctx.db.update(schema.dinos).set({ hunger: food.fillTo, lastFedAt: now, storedHungerAgeMs: 0, hungerHistory: [], habitatClock: null })
       .where(eq(schema.dinos.id, dinoId)).run();
-    if (wasHungry) track(ctx, userId, 'dinos_fed', 1);   // re-feeding a full dino is not care
+    if (fullness < 100) track(ctx, userId, 'dinos_fed', 1);   // re-feeding a full dino is not care
     recomputeRating(ctx, userId);
     return { species, food, cost };
   });

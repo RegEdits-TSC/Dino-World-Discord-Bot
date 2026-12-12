@@ -205,13 +205,8 @@ export const careModule: ModuleManifest = {
         // player's own /rescue reply, so the row exists. settleEscapes matches what /feed one
         // does, and it only ever stamps an escape — it never clears one.
         settleEscapes(ctx, i.user.id);
-        // feedAll skips a dino already at 100 (its `.filter((c) => !c.escaped && c.hunger < 100)`
-        // in src/modules/care/service.ts); feedDino does NOT — its `wasHungry` gates only the
-        // dinos_fed stat, never the spend — so without this the second of two clicks landing
-        // before the repaint buys a second full meal for a dino that is already full. THIS is
-        // what makes "the same as Feed all" a true statement, and it is the reason this button
-        // ships with no confirm. Do not remove it, and do not "fix" a double charge later by
-        // adding a confirm to this button alone.
+        // The rescue shortcut uses the same 100% threshold as Feed all. An explicit
+        // premium meal in /feed one can still improve fullness above that threshold.
         const dino = ctx.db.select().from(schema.dinos)
           .where(and(eq(schema.dinos.id, dinoId), eq(schema.dinos.userId, i.user.id))).get();
         if (dino && dino.escapedAt === null
