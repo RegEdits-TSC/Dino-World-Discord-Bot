@@ -55,7 +55,12 @@ export async function routeInteraction(
   const logOperation = rescueAction ? 'care.rescue' : privateOperation;
   try {
     const cmd = isCommand ? registry.findCommand(interaction.commandName) : undefined;
-    const canUpdatePlayer = () => !isCommand || (cmd?.canUpdatePlayer?.(ctx, interaction) ?? true);
+    const comp = isButton ? registry.findComponent(interaction.customId) : undefined;
+    const canUpdatePlayer = () => {
+      if (isCommand) return cmd?.canUpdatePlayer?.(ctx, interaction) ?? true;
+      if (isButton) return comp?.canUpdatePlayer?.(ctx, interaction) ?? true;
+      return true;
+    };
     const updatePlayer = !privateOperation && canUpdatePlayer();
     if (updatePlayer) {
       ctx.db.update(schema.users).set({ displayName: interaction.user.displayName })
@@ -116,7 +121,6 @@ export async function routeInteraction(
         await sel.execute(ctx, s);
       }
     } else {
-      const comp = registry.findComponent((interaction as ButtonInteraction).customId);
       if (comp) {
         operation = comp.prefix;
         const b = interaction as ButtonInteraction;

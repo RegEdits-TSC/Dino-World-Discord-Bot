@@ -1,6 +1,6 @@
 import { SlashCommandBuilder, MessageFlags } from 'discord.js';
 import type { ModuleManifest } from '../../core/modules.js';
-import { getOrCreateUser, openParkFromHub } from '../park/service.js';
+import { currentHubRequest, openParkFromHub } from '../park/service.js';
 import { settleEscapes } from '../park/escapes.js';
 import { feedAll, feedSkipReport } from '../care/service.js';
 import { hubView } from './service.js';
@@ -14,6 +14,7 @@ export const hubModule: ModuleManifest = {
     {
       data: new SlashCommandBuilder().setName('hub')
         .setDescription('What to do now — what is ready, what needs you, what you can claim'),
+      canUpdatePlayer: (ctx, i) => currentHubRequest(ctx, i.user.id, i.createdTimestamp, true),
       async execute(ctx, i) {
         // Open the park before settling escapes, which requires an existing user row.
         if (!openParkFromHub(ctx, i.user.id, i.user.displayName, i.createdTimestamp)) {
@@ -31,6 +32,10 @@ export const hubModule: ModuleManifest = {
   components: [
     {
       prefix: 'hub',
+      canUpdatePlayer(ctx, i) {
+        const [, action, owner] = i.customId.split(':');
+        return owner === i.user.id && currentHubRequest(ctx, owner, i.createdTimestamp, action === 'open');
+      },
       async execute(ctx, i) {
         const [, action, uid] = i.customId.split(':');
         // Unknown actions are acknowledged before anything else touches the DB.
@@ -44,7 +49,10 @@ export const hubModule: ModuleManifest = {
             await i.reply({ content: EXPIRED_OPEN, flags: MessageFlags.Ephemeral });
             return;
           }
-        } else getOrCreateUser(ctx, i.user.id, i.user.displayName);
+        } else if (!currentHubRequest(ctx, uid, i.createdTimestamp, false)) {
+          await i.reply({ content: EXPIRED_OPEN, flags: MessageFlags.Ephemeral });
+          return;
+        }
         settleEscapes(ctx, i.user.id);
         if (action === 'feedall') {
           const { fed, skipped } = feedAll(ctx, i.user.id);
