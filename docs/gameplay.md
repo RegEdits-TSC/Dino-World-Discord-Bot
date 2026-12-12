@@ -549,7 +549,9 @@ units a single feed consumes depends on the dino's rarity:
 | Mythic | 160 |
 
 Leave the food option blank on `/feed one` and the game automatically picks
-the cheapest food of the right diet that you own enough of. `/feed all`
+the cheapest food of the right diet that you own enough of. A meal only spends food
+when it increases current fullness. For example, Ferns leave Royal Greens coverage
+intact while a dinosaur is still at or above 100% fullness. `/feed all`
 feeds every dino whose current (already-decayed) hunger is under 100,
 skips escaped dinos, and works through the hungriest dinos first — if it
 runs out of matching food partway through, it keeps going for the rest and
