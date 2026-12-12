@@ -165,26 +165,22 @@ export function seasonScores(ctx: Ctx, userIds?: string[]): Map<string, number> 
  * touches it. Accepted: this board is a standing, and only the high-water attendanceOf
  * feeds — the column milestone payouts gate on, with no path back down — had to be exact.
  *
- * All three reads are memberIds-scoped through the same three-branch shape as
+ * All three reads use the same global, server and empty-member scopes as
  * collectionScores; a user with no row in any of the three tables is simply absent from
  * the output map and scores 0 via scored()'s `?? 0`, same as every other builder here.
  */
 export function attendanceScores(ctx: Ctx, userIds?: string[]): Map<string, number> {
-  const dinoRows = userIds === undefined
-    ? ctx.db.select().from(schema.dinos).all()
-    : userIds.length
-      ? ctx.db.select().from(schema.dinos).where(inArray(schema.dinos.userId, userIds)).all()
-      : [];
-  const lotRows = userIds === undefined
-    ? ctx.db.select().from(schema.lots).all()
-    : userIds.length
-      ? ctx.db.select().from(schema.lots).where(inArray(schema.lots.userId, userIds)).all()
-      : [];
-  const attractionRows = userIds === undefined
-    ? ctx.db.select().from(schema.attractions).all()
-    : userIds.length
-      ? ctx.db.select().from(schema.attractions).where(inArray(schema.attractions.userId, userIds)).all()
-      : [];
+  if (userIds?.length === 0) return new Map();
+  const { dinos, lots, attractions } = schema;
+  const dinoRows = ctx.db.select({
+    userId: dinos.userId, speciesId: dinos.speciesId, lotId: dinos.lotId, escapedAt: dinos.escapedAt,
+  }).from(dinos).where(userIds && inArray(dinos.userId, userIds)).all();
+  const lotRows = ctx.db.select({
+    id: lots.id, userId: lots.userId, type: lots.type, kind: lots.kind, level: lots.level,
+  }).from(lots).where(userIds && inArray(lots.userId, userIds)).all();
+  const attractionRows = ctx.db.select({
+    userId: attractions.userId, kind: attractions.kind, level: attractions.level,
+  }).from(attractions).where(userIds && inArray(attractions.userId, userIds)).all();
 
   const lotById = new Map(lotRows.map((l) => [l.id, l]));
   const lotsByUser = new Map<string, typeof lotRows>();
@@ -237,22 +233,20 @@ function scored(
   // Candidate set: server scope = players who joined this guild's board; global = all users.
   // memberIds stays undefined for a global board, which is what tells the score builders
   // below to read a whole table rather than an inArray-scoped slice.
-  let users: Array<typeof schema.users.$inferSelect>;
   let memberIds: string[] | undefined;
   if (scope === 'server') {
-    if (!guildId) { users = []; memberIds = []; }
-    else {
-      memberIds = ctx.db.select().from(schema.leaderboardMembers)
-        .where(eq(schema.leaderboardMembers.guildId, guildId)).all()
+    const members = schema.leaderboardMembers;
+    memberIds = guildId
+      ? ctx.db.select({ userId: members.userId, discordJoinedAt: members.discordJoinedAt })
+        .from(members).where(eq(members.guildId, guildId)).all()
         .filter(member => verifiedJoins?.get(member.userId) === member.discordJoinedAt)
-        .map(member => member.userId);
-      users = memberIds.length
-        ? ctx.db.select().from(schema.users).where(inArray(schema.users.discordId, memberIds)).all()
-        : [];
-    }
-  } else {
-    users = ctx.db.select().from(schema.users).all();
+        .map(member => member.userId)
+      : [];
   }
+  const u = schema.users;
+  const users = memberIds?.length === 0 ? [] : ctx.db.select({
+    discordId: u.discordId, displayName: u.displayName, cash: u.cash, parkRating: u.parkRating, duelRating: u.duelRating,
+  }).from(u).where(memberIds && inArray(u.discordId, memberIds)).all();
   // One read per source table, never one per candidate — see the builders above. This
   // replaces the old `collectionScore(ctx, u.discordId)` call inside the map, which cost
   // a query per player and was the documented v1-scale limitation here.
