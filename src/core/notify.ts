@@ -106,7 +106,7 @@ export function expeditionReturnHandler(sender: Sender, ctx: Ctx) {
   return async (t: { userId: string; refId: number; originGuildId: string | null }) => {
     try {
       const exp = ctx.db.select().from(schema.expeditions).where(eq(schema.expeditions.id, t.refId)).get();
-      if (!exp || exp.claimedAt) return;
+      if (!exp || exp.userId !== t.userId || exp.claimedAt !== null) return;
       const site = EXPEDITION_SITES[exp.siteId];
       const embed = new EmbedBuilder().setColor(0xe8590c)
         .setTitle(`🧭 ${site.name} — your expedition has returned!`)
@@ -116,7 +116,7 @@ export function expeditionReturnHandler(sender: Sender, ctx: Ctx) {
       // /expedition's own screens use, so the notification and the command agree on the face.
       attach(embed, payload, 'image', assetImage('sites', `${exp.siteId}-banner`, t.userId));
       payload.components = [new ActionRowBuilder<ButtonBuilder>().addComponents(
-        new ButtonBuilder().setCustomId(`exp:claim:${t.userId}`)
+        new ButtonBuilder().setCustomId(`exp:claim:${t.userId}:${exp.id}`)
           .setLabel('🧭 Claim').setStyle(ButtonStyle.Primary))];
       await deliverNotification(sender, ctx, t.userId, t.originGuildId, payload);
     } catch (e) { logger.warn({ err: e }, 'notify handler failed'); }
