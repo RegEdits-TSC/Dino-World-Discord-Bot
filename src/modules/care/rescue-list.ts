@@ -92,7 +92,13 @@ export async function handleRescueList(ctx: Ctx, i: ButtonInteraction | StringSe
     next.page--;
   } else if (action === 'cancel') {
     forgetRescueList(owner);
-    await i.update({ content: 'Rescue cancelled.', components: [] });
+    try {
+      await i.update({ content: 'Rescue cancelled.', components: [] });
+    } catch {
+      const receipt = { content: 'Rescue cancelled. Open /rescue to start a new list.', flags: MessageFlags.Ephemeral } as const;
+      if (i.deferred || i.replied) await i.followUp(receipt);
+      else await i.reply(receipt);
+    }
     return;
   } else if (action === 'confirm' && list.selected.size && i.isButton()) {
     await i.deferUpdate();
