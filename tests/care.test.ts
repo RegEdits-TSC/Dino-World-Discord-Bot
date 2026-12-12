@@ -342,6 +342,9 @@ describe('care module', () => {
   it('refuses a corrupt or pre-reset batch receipt without moving food', () => {
     const id = ctx.economy.chargeFeedBatch('u1', { housed: 1, stored: 0, foods: { ferns: 5 } }, ctx.now());
     const stock = food();
+    const malformed = { stored: 0, housed: 1, foods: { ferns: 5 }, unrecognized: 'fixture' };
+    ctx.db.update(schema.txLog).set({ feedBatch: JSON.stringify(malformed) }).where(eq(schema.txLog.id, id)).run();
+    expect(() => adminReverse(ctx, 'u1', id)).toThrow('Invalid Feed All receipt');
     ctx.db.update(schema.txLog).set({ feedBatch: '{}' }).where(eq(schema.txLog.id, id)).run();
     expect(() => adminReverse(ctx, 'u1', id)).toThrow('Invalid Feed All receipt');
     ctx.db.insert(schema.txLog).values({ userId: 'u1', reason: 'admin:reset', createdAt: ctx.now() }).run();

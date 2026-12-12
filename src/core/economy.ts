@@ -47,7 +47,7 @@ export interface FeedBatch {
 }
 
 function batchEntries(batch: FeedBatch): [FoodId, number][] {
-  if (!batch || !Number.isSafeInteger(batch.housed) || batch.housed < 0
+  if (!batch || Object.keys(batch).length !== 3 || !Number.isSafeInteger(batch.housed) || batch.housed < 0
     || !Number.isSafeInteger(batch.stored) || batch.stored < 0 || batch.housed + batch.stored < 1
     || !batch.foods || typeof batch.foods !== 'object' || Array.isArray(batch.foods)) {
     throw new ReversalError('Invalid Feed All receipt.');
