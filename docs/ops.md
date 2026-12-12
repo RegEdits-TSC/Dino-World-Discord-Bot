@@ -622,7 +622,7 @@ To re-check all of this, run the assertion script in the final task of
 
 ## Keeper season cutover
 
-Migration 0041 records the first keeper season in the database. Absolute season 694 (displayed Season 5) starts on January 2, 2027 at 00:00 UTC. A migration at or after that boundary schedules the next full 30-day season. Read the pinned index with `SELECT first_season FROM keeper_release WHERE id = 1`. A restart or a player’s first login does not move it.
+Migration 0041 records the first keeper season in the database. Absolute season 694 (displayed Season 5) starts on January 2, 2027 at 00:00 UTC. A migration at or after that boundary schedules the next full 30-day season. If a park has already opened a later season, activation waits until after that season as well. Read the pinned index with `SELECT first_season FROM keeper_release WHERE id = 1`. A restart or a player’s first login does not move it.
 
 Deploy the complete action writers and migration together before the pinned boundary. If deployment slips after an operator applied the migration separately, postpone to an unopened season before enabling play. Preserve previous stamps, claims and ordinary points. After keeper recording starts, use a compatible build for recovery. An older writer cannot reconstruct the UTC dates and distinct activities it missed. A populated restore should retain the cutover row and progress from the same snapshot. Only the owner authorizes a live rollout.
 

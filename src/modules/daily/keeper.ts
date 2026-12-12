@@ -44,7 +44,10 @@ export function keeperDetails(ctx: Ctx, row: SeasonRow): string {
   const today = row.keeperDay === dayIndex(ctx.now()) ? row.keeperActions : 0;
   const lines = Object.values(activities).filter(a => ctx.config.modules[a.module] || (today & a.bit) !== 0)
     .map(a => `${(today & a.bit) !== 0 ? 'Done' : 'Available'} — ${a.label}`);
+  const marked = Object.values(activities).filter(a => (today & a.bit) !== 0).length;
+  const status = marked >= 2 ? 'Today’s keeper day is complete.'
+    : marked === 1 ? 'One more different activity earns today’s credit.' : 'Complete two different activities today.';
   return [`**Season badge · ${row.keeperDays}/${KEEPER_DAYS} keeper days**`,
-    'Complete two different activities in a UTC day. Missed days keep your progress.',
+    status, 'The checklist resets at midnight UTC. Missed days keep your progress.',
     ...lines, 'You can also earn this badge at 800 season points. Rewards use ordinary points.'].join('\n');
 }

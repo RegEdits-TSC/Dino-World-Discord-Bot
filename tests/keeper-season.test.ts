@@ -7,7 +7,7 @@ import { createDb, schema } from '../src/core/db/index.js';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { track } from '../src/core/stats.js';
+import { readStat, track } from '../src/core/stats.js';
 import { getOrCreateUser } from '../src/modules/park/service.js';
 import { collectIncome } from '../src/modules/park/income.js';
 import { feedDino, feedAll, previewStoredMeals } from '../src/modules/care/service.js';
@@ -18,6 +18,7 @@ import { adminReset } from '../src/modules/admin/service.js';
 import { beginDeletion, resolveDeletion } from '../src/modules/account/service.js';
 import { dailyRouterHooks } from '../src/modules/daily/hooks.js';
 import { claimSeason, currentRow, rollSeason, seasonPoints, stampSeasonBadge } from '../src/modules/daily/season.js';
+import { keeperDetails } from '../src/modules/daily/keeper.js';
 import { seasonScores } from '../src/modules/leaderboards/service.js';
 
 const DAY = 86_400_000;
@@ -171,10 +172,33 @@ describe('keeper badge', () => {
     c.setNow(c.now() - DAY); hatch(c); // The ordinary hatching source is already capped.
     expect(currentRow(c, 'p')?.keeperDays).toBe(17);
     c.setNow(START + 30 * DAY); rollSeason(c, 'p'); collect(c);
+    const before = seasonPoints(c, 'p');
+    const lifetime = readStat(c, 'p', 'eggs_hatched');
     c.setNow(START + 29 * DAY); collect(c); hatch(c);
     expect(seasonPoints(c, 'p')).toBeGreaterThanOrEqual(800);
     expect(stampSeasonBadge(c, 'p')).toBe(false);
     expect(currentRow(c, 'p')).toMatchObject({ keeperDays: 17, badgeAt: null });
+    c.setNow(START + 30 * DAY);
+    expect(seasonPoints(c, 'p')).toBe(before);
+    expect(readStat(c, 'p', 'eggs_hatched')).toBe(lifetime + 1);
+  });
+
+  it('shows the remaining activities and counts a trip in the season it is claimed', () => {
+    const c = park(701);
+    c.setNow(START + 30 * DAY - 1);
+    const trip = startExpedition(c, 'p', 'coastal_dig', null);
+    expect(currentRow(c, 'p')?.keeperActions).toBe(0);
+    c.setNow(trip.returnsAt);
+    rollSeason(c, 'p');
+    const panel = () => keeperDetails(c, currentRow(c, 'p')!);
+    expect(panel()).toContain('Complete two different');
+    claimExpedition(c, 'p', trip.id);
+    expect(panel()).toContain('One more different');
+    hatch(c);
+    expect(panel()).toContain('Today’s keeper day is complete');
+    c.setNow(c.now() + DAY);
+    expect(panel()).toContain('Complete two different');
+    expect(currentRow(c, 'p')?.keeperDays).toBe(1);
   });
 
   it('keeps details private, read-only and bound to the owner, original park and season', async () => {
