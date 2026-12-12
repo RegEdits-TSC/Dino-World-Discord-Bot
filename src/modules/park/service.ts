@@ -14,6 +14,8 @@ import { withIncomeChange } from './income.js';
 export { capHours, facilityBonusPct, facilityLevel, levelValue, toClockDinos, type User, type Lot } from './clock-state.js';
 export { collectIncome, pendingIncome } from './income.js';
 import { track } from '../../core/stats.js';
+import { rollDailyQuests } from '../daily/service.js';
+import { rollSeason } from '../daily/season.js';
 
 export const BASE_LOT_SLOTS = 3;
 // A paddock has no FACILITIES entry and PaddockDef (src/data/types.ts) carries no maxLevel
@@ -58,20 +60,31 @@ export function getOrCreateUser(ctx: Ctx, userId: string, displayName: string): 
   });
 }
 
+export function currentHubRequest(ctx: Ctx, userId: string, issuedAt: number, opening: boolean): boolean {
+  if (!Number.isSafeInteger(issuedAt)) return false;
+  const park = ctx.db.select({ boundary: schema.users.foodOrdersAfter }).from(schema.users)
+    .where(eq(schema.users.discordId, userId)).get();
+  if (park?.boundary != null) return issuedAt > park.boundary;
+  if (!opening && !park) return false;
+  const clock = ctx.db.select().from(schema.foodOrderClock).where(eq(schema.foodOrderClock.id, 1)).get();
+  return clock?.lastLifecycleAt == null || issuedAt > clock.lastLifecycleAt;
+}
+
 /** Only an explicit Hub opening enables new food orders for a new or reset park. */
 export function openParkFromHub(ctx: Ctx, userId: string, displayName: string, issuedAt: number): boolean {
-  if (!Number.isSafeInteger(issuedAt)) return false;
   return ctx.db.transaction(() => {
-    const existing = ctx.db.select({ boundary: schema.users.foodOrdersAfter }).from(schema.users)
-      .where(eq(schema.users.discordId, userId)).get();
-    if (existing?.boundary != null) return true;
+    if (!currentHubRequest(ctx, userId, issuedAt, true)) return false;
+    const park = getOrCreateUser(ctx, userId, displayName);
+    if (park.foodOrdersAfter !== null) return true;
     const clock = ctx.db.select().from(schema.foodOrderClock).where(eq(schema.foodOrderClock.id, 1)).get();
-    if (clock?.lastLifecycleAt != null && issuedAt <= clock.lastLifecycleAt) return false;
-    getOrCreateUser(ctx, userId, displayName);
     // A food command may already have been delivered before this Hub invocation.
     ctx.db.update(schema.users).set({
       foodOrdersAfter: Math.max(issuedAt, clock?.latestAt ?? 0),
     }).where(and(eq(schema.users.discordId, userId), isNull(schema.users.foodOrdersAfter))).run();
+    if (ctx.config.modules.daily) {
+      rollDailyQuests(ctx, userId);
+      rollSeason(ctx, userId);
+    }
     return true;
   }, { behavior: 'immediate' });
 }

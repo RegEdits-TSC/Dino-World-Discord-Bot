@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { MessageFlags } from 'discord.js';
 import { describe, expect, it, vi } from 'vitest';
-import { createDb, schema } from '../src/core/db/index.js';
+import { createDb, migrateDb, schema } from '../src/core/db/index.js';
 import { routeInteraction } from '../src/core/router.js';
 import { readStat } from '../src/core/stats.js';
 import { beginDeletion, resolveDeletion } from '../src/modules/account/service.js';
@@ -92,6 +92,7 @@ describe('one-step food orders', () => {
       await send('hub', 'reopen', 200, 'New name');
       hooks.preDispatch.mockClear();
       hooks.postDispatch.mockClear();
+      expect(await send('hub', 'delayed-hub', 102, 'Old name')).toMatchObject({ content: expect.stringContaining('expired') });
       for (const [id, time] of [['paid',101], ['unused',99], ['tie',200], ['raced',205]] as const) {
         expect(await send('shop', id, time, 'Old name')).toMatchObject({ flags: MessageFlags.Ephemeral, content: expect.stringContaining('too old') });
       }
@@ -108,12 +109,39 @@ describe('one-step food orders', () => {
       expect(ctx.economy.getFoodInventory('buyer').ferns).toBe(12);
       expect(readStat(ctx, 'buyer', 'shop_season_credits')).toBe(1);
       adminReset(ctx, 'buyer', 300);
-      expect(await send('hub', 'before-reset', 250)).toMatchObject({ content: expect.stringContaining('expired') });
+      hooks.preDispatch.mockClear();
+      hooks.postDispatch.mockClear();
+      expect(await send('hub', 'before-reset', 250, 'Deleted name')).toMatchObject({ content: expect.stringContaining('expired') });
       expect(await send('shop', 'before-reset-order', 260)).toMatchObject(openFirst);
+      expect(ctx.db.select().from(schema.users).get()?.displayName).toBe('Buyer');
+      expect(hooks.preDispatch).not.toHaveBeenCalled();
+      expect(hooks.postDispatch).not.toHaveBeenCalled();
       await send('hub', 'after-reset', 301);
       await send('shop', 'after-reset-order', 302);
       expect(ctx.db.select().from(schema.users).get()?.cash).toBe(480);
     } finally { ctx.db.$client.close(); }
+  });
+
+  it('protects an empty migrated database from pre-cutover Hub and food requests', async () => {
+    const db = createDb(':memory:');
+    db.$client.function('unixepoch', (_precision: string) => 1);
+    migrateDb(db);
+    const ctx = makeCtx({ db, nowMs: 1_000 });
+    const run = async (name: string, createdTimestamp: number) => {
+      const cmd = fakeCommand({ name, sub: name === 'shop' ? 'food' : undefined, user: 'erased',
+        createdTimestamp, options: name === 'shop' ? { item: 'ferns', units: 1 } : {} });
+      await routeInteraction(ctx, testRegistry, cmd.asInteraction());
+      return cmd.replies[0];
+    };
+    try {
+      expect(await run('hub', 900)).toMatchObject({ content: expect.stringContaining('expired') });
+      expect(await run('shop', 950)).toMatchObject({ content: expect.stringContaining('/hub') });
+      expect(db.select().from(schema.users).all()).toEqual([]);
+      expect(db.select().from(schema.txLog).all()).toEqual([]);
+      await run('hub', 1_001);
+      await run('shop', 1_002);
+      expect(db.select().from(schema.users).get()?.cash).toBe(490);
+    } finally { db.$client.close(); }
   });
 
   it('uses a private follow-up if Discord already acknowledged the first reply', async () => {

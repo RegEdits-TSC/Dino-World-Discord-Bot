@@ -14,6 +14,7 @@ export interface CommandDef {
 export interface ComponentDef {
   prefix: string;
   execute(ctx: Ctx, i: ButtonInteraction): Promise<void>;
+  canUpdatePlayer?(ctx: Ctx, i: ButtonInteraction): boolean;
 }
 /**
  * A string select menu handler. Deliberately a SEPARATE type from ComponentDef rather than
