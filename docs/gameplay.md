@@ -1375,18 +1375,18 @@ The first daily draw gives your park up to three quests from its available activ
 
 | Quest | Target | Reward | Needs |
 | --- | --- | --- | --- |
-| Feed 3 dinos | 3 | 400 cash + 4 shards | a non-escaped dinosaur and an available feeding control |
-| Feed 8 dinos | 8 | 700 cash + 7 shards | a non-escaped dinosaur and an available feeding control |
-| Collect park income twice | 2 | 400 cash + 4 shards | park enabled and a non-escaped dino assigned to a lot |
-| Collect half a day's worth of income | rolled from your park's current earning rate | 600 cash + 6 shards | park enabled and a non-escaped dino assigned to a lot |
+| Feed 3 dinos | 3 | 400 cash + 4 shards | a feeding control and enough food on hand or affordable for the required meals before reset |
+| Feed 8 dinos | 8 | 700 cash + 7 shards | a feeding control and enough food on hand or affordable for the required meals before reset |
+| Collect park income twice | 2 | 400 cash + 4 shards | park enabled and enough collectible income before reset for the target |
+| Collect half a day's worth of income | rolled from your park's current earning rate | 600 cash + 6 shards | park enabled and enough collectible income before reset for the target |
 | Hatch an egg | 1 | 300 cash + 3 shards | hatchery enabled and eggs held or obtainable |
 | Hatch 3 eggs | 3 | 700 cash + 7 shards | hatchery enabled and eggs held or obtainable |
 | Incubate 2 eggs | 2 | 400 cash + 3 Ferns | hatchery enabled and eggs held or obtainable |
 | Claim an expedition reward | 1 | 350 cash + 3 Fish | expeditions enabled and a dig underway or affordable |
 | Claim 2 expedition rewards | 2 | 650 cash + 7 shards | expeditions enabled and a dig underway or affordable |
-| Fight 5 battles | 5 | 500 cash + 5 shards | battles enabled, a previous battle and a non-escaped dinosaur |
-| Win a battle | 1 | 400 cash + 4 shards | battles enabled, a previous battle and a non-escaped dinosaur |
-| Win 3 battles | 3 | 800 cash + 8 shards | battles enabled, a previous battle and a non-escaped dinosaur |
+| Fight 5 battles | 5 | 500 cash + 5 shards | battles enabled, a previous battle, an available dinosaur and enough energy for the attempts before reset |
+| Win a battle | 1 | 400 cash + 4 shards | battles enabled, a previous battle, an available dinosaur and enough energy for the attempts before reset |
+| Win 3 battles | 3 | 800 cash + 8 shards | battles enabled, a previous battle, an available dinosaur and enough energy for the attempts before reset |
 | Complete a trade | 1 | 500 cash + 5 shards | trading enabled and current park rating at least 4.0★ when the daily board is drawn |
 | Start a breeding | 1 | 400 cash + 4 shards | Gene Lab and compatible housed parents |
 | Claim a breeding | 1 | 500 cash + 5 shards | an active breeding or a Gene Lab with compatible housed parents |

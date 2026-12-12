@@ -3,6 +3,8 @@ import { eq } from 'drizzle-orm';
 import { DAY_MS } from '../src/core/clock.js';
 import { schema } from '../src/core/db/index.js';
 import { track } from '../src/core/stats.js';
+import { feedCostFor } from '../src/modules/care/service.js';
+import { dailyQuestPool } from '../src/modules/daily/quest-pool.js';
 import { dailyModule } from '../src/modules/daily/index.js';
 import { rollDailyQuests, questProgress, claimQuests } from '../src/modules/daily/service.js';
 import { getOrCreateUser } from '../src/modules/park/service.js';
@@ -25,6 +27,48 @@ function heldEgg(ctx: ReturnType<typeof park>) {
   ctx.db.insert(schema.eggs).values({ userId: owner, rarity: 'common', source: 'shop', obtainedAt: 0 }).run();
 }
 describe('short daily boards', () => {
+  function housed(ctx: ReturnType<typeof park>) {
+    const lot = ctx.db.insert(schema.lots).values({ userId: owner, type: 'paddock', kind: 'herbivore_paddock', name: 'Pen' }).returning().get();
+    ctx.db.insert(schema.dinos).values({ userId: owner, lotId: lot.id, speciesId: 'triceratops',
+      hunger: 50, lastFedAt: ctx.now(), hatchedAt: 0 }).run();
+  }
+  function candidates(ctx: ReturnType<typeof park>) {
+    return dailyQuestPool(ctx, ctx.db.select().from(schema.users).get()!, 500).map(q => q.id);
+  }
+
+  it('budgets each meal from the shared pantry and excludes an overdue escape', () => {
+    const ctx = park();
+    try {
+      ctx.config.modules.care = true;
+      housed(ctx);
+      const cost = feedCostFor('common', [], ctx.now());
+      ctx.db.delete(schema.foodInventory).run();
+      ctx.economy.apply(owner, { foods: { ferns: cost } }, 'fixture', ctx.now());
+      expect(candidates(ctx)).toEqual([]);
+      ctx.economy.apply(owner, { foods: { ferns: 2 * cost } }, 'fixture', ctx.now());
+      expect(candidates(ctx)).toEqual(['feed_3']);
+      ctx.economy.apply(owner, { foods: { ferns: 5 * cost } }, 'fixture', ctx.now());
+      expect(candidates(ctx)).toEqual(['feed_3', 'feed_8']);
+      ctx.setNow(20 * DAY_MS);
+      expect(candidates(ctx)).toEqual([]);
+    } finally { ctx.db.$client.close(); }
+  });
+
+  it('distinguishes one banked payout from two collections and checks battle energy before reset', () => {
+    const ctx = park();
+    try {
+      ctx.setNow(2 * DAY_MS - 1);
+      housed(ctx);
+      Object.assign(ctx.config.modules, { battles: true, park: true });
+      ctx.db.update(schema.users).set({ energy: 0, energyUpdatedAt: ctx.now(), lastCollectAt: ctx.now() }).run();
+      ctx.db.insert(schema.battleProgress).values({ userId: owner, stageId: 'coastal_dig_1' }).run();
+      expect(candidates(ctx)).toEqual([]);
+      ctx.db.update(schema.users).set({ pendingParkCash: 500, energy: 1 }).run();
+      expect(candidates(ctx)).toEqual(['collect_cash', 'win_1']);
+      ctx.db.update(schema.users).set({ energy: 5 }).run();
+      expect(candidates(ctx)).toEqual(['collect_cash', 'fight_5', 'win_1', 'win_3']);
+    } finally { ctx.db.$client.close(); }
+  });
   it('keeps zero, one and two issued tasks fixed across later unlocks, then draws again the next day', async () => {
     const ctx = park();
     try {
