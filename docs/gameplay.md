@@ -815,6 +815,12 @@ four-egg day. While your ceiling is still Uncommon, there are only 2
 rarities to draw from, so the shop shows 2. Trying to buy a rarity that
 isn't in today's rotation is refused.
 
+**Looking for a Legendary egg?** At 7.0★, all eligible parks share the same
+Legendary shop days. Several weeks can pass between offers. At 8.0★,
+Volcano Core gives you another way to find one. Choose it in `/expedition start`
+to see the current fee and trip time. A return can bring back a Legendary egg
+even on days the shop has none.
+
 **Below a 4.0★ best-ever rating, that pool holds only 2 or 3 rarities —
 so the draw takes the whole pool every time, and the set of rarities on
 sale never actually changes day to day for those players.** Only once
