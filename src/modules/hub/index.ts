@@ -14,7 +14,7 @@ export const hubModule: ModuleManifest = {
     {
       data: new SlashCommandBuilder().setName('hub')
         .setDescription('What to do now — what is ready, what needs you, what you can claim'),
-      canUpdatePlayer: (ctx, i) => currentHubRequest(ctx, i.user.id, i.createdTimestamp, true),
+      canUpdatePlayer: (ctx, i, after) => currentHubRequest(ctx, i.user.id, i.createdTimestamp, true, after),
       async execute(ctx, i) {
         // Open the park before settling escapes, which requires an existing user row.
         if (!openParkFromHub(ctx, i.user.id, i.user.displayName, i.createdTimestamp)) {
@@ -32,9 +32,10 @@ export const hubModule: ModuleManifest = {
   components: [
     {
       prefix: 'hub',
-      canUpdatePlayer(ctx, i) {
+      canUpdatePlayer(ctx, i, after) {
         const [, action, owner] = i.customId.split(':');
-        return owner === i.user.id && currentHubRequest(ctx, owner, i.createdTimestamp, action === 'open');
+        return owner === i.user.id && ['open', 'refresh', 'feedall'].includes(action)
+          && currentHubRequest(ctx, owner, i.createdTimestamp, action === 'open', after);
       },
       async execute(ctx, i) {
         const [, action, uid] = i.customId.split(':');

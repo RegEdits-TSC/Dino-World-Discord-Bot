@@ -90,6 +90,7 @@ describe('one-step food orders', () => {
       // The food request arrives first although Discord issued the Hub request earlier.
       expect(await send('shop', 'raced', 205)).toMatchObject(openFirst);
       await send('hub', 'reopen', 200, 'New name');
+      expect(await send('hub', 'current-hub', 203, 'New name')).toMatchObject({ embeds: expect.any(Array) });
       hooks.preDispatch.mockClear();
       hooks.postDispatch.mockClear();
       expect(await send('hub', 'delayed-hub', 102, 'Old name')).toMatchObject({ content: expect.stringContaining('expired') });

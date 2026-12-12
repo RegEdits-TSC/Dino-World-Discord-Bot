@@ -256,7 +256,7 @@ export function adminReset(ctx: Ctx, targetId: string, issuedAt = ctx.now()): vo
     // null, but SQLite reuses row ids after a delete, so a stale id surviving a reset can be
     // re-hit by the account's next hatch and silently feature a dino nobody chose.
     ctx.db.update(schema.users).set({
-      foodOrdersAfter: null,
+      foodOrdersAfter: null, hubOpenedAt: null,
       cash: 500, shards: 0, parkRating: 0, ratingHighWater: 0, parkName: 'New Park',
       shardsWindowStart: 0, shardsWindowEarned: 0, lastCollectAt: ctx.now(), lastShopCreditDay: null, lastCollectionCreditDay: null,
       pendingParkCash: 0, incomeSettledAt: null, incomeWindowStart: null, legacyIncomeUntil: null,

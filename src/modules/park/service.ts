@@ -60,11 +60,13 @@ export function getOrCreateUser(ctx: Ctx, userId: string, displayName: string): 
   });
 }
 
-export function currentHubRequest(ctx: Ctx, userId: string, issuedAt: number, opening: boolean): boolean {
+export function currentHubRequest(ctx: Ctx, userId: string, issuedAt: number, opening: boolean, afterDispatch = false): boolean {
   if (!Number.isSafeInteger(issuedAt)) return false;
-  const park = ctx.db.select({ boundary: schema.users.foodOrdersAfter }).from(schema.users)
+  const park = ctx.db.select({ openedAt: schema.users.hubOpenedAt }).from(schema.users)
     .where(eq(schema.users.discordId, userId)).get();
-  if (park?.boundary != null) return issuedAt > park.boundary;
+  if (park?.openedAt != null) {
+    return issuedAt > park.openedAt || (afterDispatch && opening && issuedAt === park.openedAt);
+  }
   if (!opening && !park) return false;
   const clock = ctx.db.select().from(schema.foodOrderClock).where(eq(schema.foodOrderClock.id, 1)).get();
   return clock?.lastLifecycleAt == null || issuedAt > clock.lastLifecycleAt;
@@ -79,7 +81,7 @@ export function openParkFromHub(ctx: Ctx, userId: string, displayName: string, i
     const clock = ctx.db.select().from(schema.foodOrderClock).where(eq(schema.foodOrderClock.id, 1)).get();
     // A food command may already have been delivered before this Hub invocation.
     ctx.db.update(schema.users).set({
-      foodOrdersAfter: Math.max(issuedAt, clock?.latestAt ?? 0),
+      hubOpenedAt: issuedAt, foodOrdersAfter: Math.max(issuedAt, clock?.latestAt ?? 0),
     }).where(and(eq(schema.users.discordId, userId), isNull(schema.users.foodOrdersAfter))).run();
     if (ctx.config.modules.daily) {
       rollDailyQuests(ctx, userId);

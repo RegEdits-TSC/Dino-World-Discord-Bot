@@ -55,12 +55,14 @@ export async function routeInteraction(
   try {
     const cmd = isCommand ? registry.findCommand(interaction.commandName) : undefined;
     const comp = isButton ? registry.findComponent(interaction.customId) : undefined;
-    const canUpdatePlayer = () => {
-      if (isCommand) return cmd?.canUpdatePlayer?.(ctx, interaction) ?? true;
-      if (isButton) return comp?.canUpdatePlayer?.(ctx, interaction) ?? true;
+    const canUpdatePlayer = (afterDispatch: boolean) => {
+      if (isCommand) return cmd?.canUpdatePlayer?.(ctx, interaction, afterDispatch) ?? true;
+      if (isButton && comp?.canUpdatePlayer) {
+        return clickedIdIsOnMessage(interaction) && comp.canUpdatePlayer(ctx, interaction, afterDispatch);
+      }
       return true;
     };
-    const updatePlayer = !privateOperation && canUpdatePlayer();
+    const updatePlayer = !privateOperation && canUpdatePlayer(false);
     if (updatePlayer) {
       ctx.db.update(schema.users).set({ displayName: interaction.user.displayName })
         .where(eq(schema.users.discordId, interaction.user.id)).run();
@@ -160,7 +162,7 @@ export async function routeInteraction(
         await comp.execute(ctx, b);
       }
     }
-    if (!updatePlayer || !canUpdatePlayer()) return;
+    if (!updatePlayer || !canUpdatePlayer(true)) return;
     try {
       const source = isCommand
         ? { command: (interaction as ChatInputCommandInteraction).commandName }
