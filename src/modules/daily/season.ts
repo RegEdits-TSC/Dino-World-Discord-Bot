@@ -1,4 +1,4 @@
-import { and, eq, isNotNull } from 'drizzle-orm';
+import { and, eq, gt, isNotNull } from 'drizzle-orm';
 import { schema } from '../../core/db/index.js';
 import type { Ctx } from '../../core/context.js';
 import { seasonIndexFor, seasonFor, seasonDay, seasonNumberOf, SEASON_DAYS, type Season } from '../../core/world.js';
@@ -154,47 +154,55 @@ export interface SeasonClaimResult {
  * Pays every unlocked-unclaimed rung of the CURRENT season in one transaction with a
  * single summed apply — the claimAchievements shape, so 'season:rungs' produces exactly
  * one tx_log row for the cash/shard pair however many rungs it covers. An empty claim
- * returns before the transaction: no apply, no rows, no tx_log entry.
+ * creates no rewards or ledger entries. Acquire the writer before reading eligibility.
  *
  * Scoped to the current season only. A rung unlocked last season and never claimed is
  * forfeited by design, exactly as claimQuests forfeits an unclaimed board after midnight.
  * The BADGE is not claimed here — it is stamped on crossing, by stampSeasonBadge below,
  * precisely so it survives this forfeiture.
  */
-export function claimSeason(ctx: Ctx, userId: string): SeasonClaimResult {
-  const empty: SeasonClaimResult = { claimed: [], rewards: { cash: 0, shards: 0, foods: {} }, eggs: [] };
-  const view = seasonView(ctx, userId);
-  if (!view) return empty;
-  const claimable = view.rungs.filter((r) => r.unlocked && !r.claimed);
-  if (!claimable.length) return empty;
+export function claimSeason(ctx: Ctx, userId: string): SeasonClaimResult;
+export function claimSeason(ctx: Ctx, userId: string, offered: number): SeasonClaimResult | null;
+export function claimSeason(context: Ctx, userId: string, offered?: number): SeasonClaimResult | null {
+  return context.db.transaction(() => {
+    const now = context.now();
+    const ctx = { ...context, now: () => now };
+    const index = seasonIndexFor(now);
+    if (offered !== undefined && offered !== index) return null;
+    const progress = schema.seasonProgress;
+    const newer = ctx.db.select({ index: progress.seasonIndex }).from(progress)
+      .where(and(eq(progress.userId, userId), gt(progress.seasonIndex, index))).limit(1).get();
+    if (newer) return offered === undefined ? { claimed: [], rewards: { cash: 0, shards: 0, foods: {} }, eggs: [] } : null;
+    if (offered !== undefined) rollSeason(ctx, userId);
+    const view = seasonView(ctx, userId);
+    const claimable = view?.rungs.filter(r => r.unlocked && !r.claimed) ?? [];
+    if (!view || !claimable.length) return { claimed: [], rewards: { cash: 0, shards: 0, foods: {} }, eggs: [] };
 
-  const now = ctx.now();
-  const rewards = { cash: 0, shards: 0, foods: {} as Partial<Record<FoodId, number>> };
-  const eggs: Array<'rare' | 'epic'> = [];
-  for (const r of claimable) {
-    rewards.cash += r.rung.rewards.cash ?? 0;
-    rewards.shards += r.rung.rewards.shards ?? 0;
-    if (r.rung.rewards.food) {
-      const { foodId, qty } = r.rung.rewards.food;
-      rewards.foods[foodId] = (rewards.foods[foodId] ?? 0) + qty;
+    const rewards = { cash: 0, shards: 0, foods: {} as Partial<Record<FoodId, number>> };
+    const eggs: Array<'rare' | 'epic'> = [];
+    for (const r of claimable) {
+      rewards.cash += r.rung.rewards.cash ?? 0;
+      rewards.shards += r.rung.rewards.shards ?? 0;
+      if (r.rung.rewards.food) {
+        const { foodId, qty } = r.rung.rewards.food;
+        rewards.foods[foodId] = (rewards.foods[foodId] ?? 0) + qty;
+      }
+      if (r.rung.rewards.eggRarity) eggs.push(r.rung.rewards.eggRarity);
     }
-    if (r.rung.rewards.eggRarity) eggs.push(r.rung.rewards.eggRarity);
-  }
 
-  ctx.db.transaction(() => {
-    ctx.economy.apply(userId, rewards, 'season:rungs', now);
     for (const r of claimable) {
       ctx.db.insert(schema.seasonClaims)
         .values({ userId, seasonIndex: view.index, rung: r.idx, claimedAt: now })
-        .onConflictDoNothing().run();
+        .run();
     }
+    ctx.economy.apply(userId, rewards, 'season:rungs', now);
     for (const rarity of eggs) {
       ctx.db.insert(schema.eggs).values({
         userId, rarity, speciesId: null, source: 'quest', obtainedAt: now,
       }).run();
     }
-  });
-  return { claimed: claimable, rewards, eggs };
+    return { claimed: claimable, rewards, eggs };
+  }, { behavior: 'immediate' });
 }
 
 /**
