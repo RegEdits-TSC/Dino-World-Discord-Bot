@@ -1,0 +1,1 @@
+CREATE INDEX `dinos_lot` ON `dinos` (`lot_id`);

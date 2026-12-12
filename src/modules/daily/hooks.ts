@@ -1,3 +1,4 @@
+import { parkControlKey } from '../park/control-key.js';
 import { MessageFlags } from 'discord.js';
 import type { Ctx } from '../../core/context.js';
 import { dayKeyUTC } from '../../core/clock.js';
@@ -86,14 +87,20 @@ export const dailyRouterHooks: RouterHooks = {
     const lines: string[] = [];
     if (crossed.length) lines.push('🎯 Quest complete — **/daily** to claim!');
     if (rungReady) lines.push('🎖️ Season reward ready — **/season** to claim!');
+    const instance = () => parkControlKey(ctx, i.user.id);
+    const origin = instance();
+    if (origin === undefined) return;
     await i.followUp({ content: lines.join('\n'), flags: MessageFlags.Ephemeral });
     // Stamped ONLY after the followUp above succeeds: an errored send must leave
     // the hint owed for the next command, never silently consumed. Same discipline as
     // the quest notifiedAt loop right below.
-    if (rungReady) stampSeasonHint(ctx, i.user.id, view!.index, topReady);
-    for (const v of crossed) {
-      ctx.db.update(schema.dailyQuests).set({ notifiedAt: ctx.now() })
-        .where(eq(schema.dailyQuests.id, v.row.id)).run();
-    }
+    ctx.db.transaction(() => {
+      if (instance() !== origin) return;
+      if (rungReady) stampSeasonHint(ctx, i.user.id, view!.index, topReady);
+      for (const v of crossed) {
+        ctx.db.update(schema.dailyQuests).set({ notifiedAt: ctx.now() })
+          .where(eq(schema.dailyQuests.id, v.row.id)).run();
+      }
+    }, { behavior: 'immediate' });
   },
 };

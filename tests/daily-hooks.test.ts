@@ -1,21 +1,28 @@
-import { describe, it, expect } from 'vitest';
+import { adminReset } from '../src/modules/admin/service.js';
+import { describe, it, expect, vi } from 'vitest';
 import { SlashCommandBuilder } from 'discord.js';
 import { eq } from 'drizzle-orm';
 import { routeInteraction } from '../src/core/router.js';
 import { ModuleRegistry } from '../src/core/modules.js';
 import type { CommandDef, ComponentDef } from '../src/core/modules.js';
-import { makeCtx, fakeCommand, fakeButton, fakeAutocomplete, replyText, testRegistry } from './harness.js';
+import { makeCtx as makeTestCtx, newFoodOrder, fakeCommand, fakeButton, fakeAutocomplete, replyText, testRegistry } from './harness.js';
 import { schema } from '../src/core/db/index.js';
 import { dayKeyUTC } from '../src/core/clock.js';
 import { runFight } from '../src/modules/battles/service.js';
-import { sellDino } from '../src/modules/shop/shards.js';
 import { incubateEgg } from '../src/modules/hatchery/service.js';
+import { sellDino } from '../src/modules/shop/shards.js';
 import { buyFood } from '../src/modules/shop/service.js';
 import { track } from '../src/core/stats.js';
-import { getOrCreateUser } from '../src/modules/park/service.js';
+import { getOrCreateUser, openParkFromHub } from '../src/modules/park/service.js';
 import { rollDailyQuests, questProgress } from '../src/modules/daily/service.js';
-import { seasonBadges, seasonPoints } from '../src/modules/daily/season.js';
+import { rollSeason, seasonBadges, seasonPoints } from '../src/modules/daily/season.js';
 import { dailyRouterHooks } from '../src/modules/daily/hooks.js';
+
+function makeCtx(options?: Parameters<typeof makeTestCtx>[0]) {
+  const ctx = makeTestCtx(options);
+  Object.assign(ctx.config.modules, { expeditions: true, hatchery: true });
+  return ctx;
+}
 
 function sc(name: string) {
   return new SlashCommandBuilder().setName(name).setDescription('x');
@@ -48,6 +55,7 @@ function findHatchSeedUser(): string {
     probe.db.insert(schema.users).values({ discordId: uid, lastCollectAt: 0, createdAt: 0 }).run();
     rollDailyQuests(probe, uid);
     const rows = probe.db.select().from(schema.dailyQuests).where(eq(schema.dailyQuests.userId, uid)).all();
+    probe.db.$client.close();
     if (rows.some((r) => r.questId === 'hatch_1' || r.questId === 'hatch_3')) return uid;
   }
   throw new Error('no seed found with an eggs_hatched quest in range');
@@ -137,7 +145,9 @@ describe('dailyRouterHooks', () => {
     expect(ctx.db.select().from(schema.dailyQuests).all()).toHaveLength(0);
     expect(ctx.db.select().from(schema.seasonProgress).all()).toHaveLength(0);
 
-    for (const [user, points] of [['new', 1], ['new', 2], ['other', 1]] as const) {
+    await routeInteraction(ctx, testRegistry, fakeCommand({ name: 'hub', user: 'new' }).asInteraction(), dailyRouterHooks);
+    await routeInteraction(ctx, testRegistry, fakeCommand({ name: 'hub', user: 'other' }).asInteraction(), dailyRouterHooks);
+    for (const [user, points] of [['new', 1], ['new', 1], ['other', 1]] as const) {
       const cmd = fakeCommand({ name: 'shop', sub: 'food', user, options: { item: 'ferns', units: 2 } });
       await routeInteraction(ctx, testRegistry, cmd.asInteraction(), dailyRouterHooks);
       expect(seasonPoints(ctx, user)).toBe(points);
@@ -157,12 +167,13 @@ describe('dailyRouterHooks', () => {
   it('establishes the new period before a delayed first progress write', async () => {
     const boundary = 30 * 86_400_000;
     const ctx = makeCtx({ nowMs: boundary - 1 });
+    ctx.config.modules.daily = true;
     const delayed: CommandDef = {
       data: sc('delayed'),
       async execute(c, i) {
-        getOrCreateUser(c, i.user.id, i.user.displayName);
+        openParkFromHub(c, i.user.id, i.user.displayName, boundary - 1);
         ctx.setNow(boundary);
-        track(c, i.user.id, 'shop_purchases', 1);
+        buyFood(c, i.user.id, 'ferns', 1, newFoodOrder(c));
         await i.reply('ok');
       },
     };
@@ -224,18 +235,22 @@ describe('dailyRouterHooks', () => {
   it('dates the purchase and its progress to the same instant across season rollover', () => {
     const boundary = 30 * 86_400_000;
     const ctx = makeCtx({ nowMs: boundary - 1 });
-    getOrCreateUser(ctx, 'buyer', 'Buyer');
+    ctx.config.modules.daily = true;
+    openParkFromHub(ctx, 'buyer', 'Buyer', ctx.now());
     const operation = dailyRouterHooks.preDispatch!(ctx, 'buyer')!;
     const apply = ctx.economy.apply.bind(ctx.economy);
     ctx.economy.apply = (...args) => { ctx.setNow(boundary); return apply(...args); };
-    buyFood(operation, 'buyer', 'ferns', 2);
+    buyFood(operation, 'buyer', 'ferns', 2, newFoodOrder(operation));
     expect(seasonPoints({ ...ctx, now: () => boundary - 1 }, 'buyer')).toBe(1);
     expect(ctx.db.select().from(schema.seasonProgress).all().map(r => r.seasonIndex)).toEqual([0]);
   });
 
   it('protects the first order in a pre-existing park if its season write fails', async () => {
     const ctx = makeCtx();
+    ctx.config.modules.daily = true;
+    openParkFromHub(ctx, 'buyer', 'Buyer', ctx.now());
     const user = getOrCreateUser(ctx, 'buyer', 'Buyer');
+    ctx.setNow(30 * 86_400_000); // The opened park has no baseline for this new season yet.
     const run = () => routeInteraction(ctx, testRegistry, fakeCommand({ name: 'shop', sub: 'food', user: 'buyer',
       options: { item: 'ferns', units: 2 } }).asInteraction(), dailyRouterHooks);
     ctx.db.$client.exec("CREATE TRIGGER fail_season BEFORE INSERT ON season_progress BEGIN SELECT RAISE(ABORT, 'fixture'); END");
@@ -281,6 +296,24 @@ describe('dailyRouterHooks', () => {
     const i2 = fakeCommand({ name: 'play', user: uid });
     await routeInteraction(ctx, registry, i2.asInteraction(), dailyRouterHooks);
     expect(i2.replies).toHaveLength(1); // no second followUp
+  });
+
+  it('keeps the replacement season hint available when a reset happens during followUp', async () => {
+    const ctx = makeCtx();
+    const uid = 'season-hint-reset';
+    getOrCreateUser(ctx, uid, uid);
+    rollSeason(ctx, uid);
+    track(ctx, uid, 'expeditions_claimed', 50);
+    const action = fakeCommand({ name: 'play', user: uid });
+    const deliver = action.asChatInput().followUp.bind(action.asChatInput());
+    const follow = vi.spyOn(action.asChatInput(), 'followUp').mockImplementationOnce(async (payload) => {
+      adminReset(ctx, uid);
+      rollSeason(ctx, uid);
+      return deliver(payload);
+    });
+    await routeInteraction(ctx, regWith([playCmd]), action.asInteraction(), dailyRouterHooks);
+    expect(follow).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ content: expect.stringContaining('/season') }));
+    expect(ctx.db.select().from(schema.seasonProgress).get()?.hintedRung).toBe(-1);
   });
 
   it('one action crossing two quests produces exactly one followUp and stamps both rows', async () => {
