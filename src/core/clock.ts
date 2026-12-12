@@ -31,6 +31,10 @@ export function hungerAt(hungerAtFed: number, lastFedAt: number, at: number, dra
   return Math.max(0, hungerAtFed - drained);
 }
 
+export function currentHunger(d: { hunger: number; lastFedAt: number; traits: string[] }, now: number): number {
+  return hungerAt(d.hunger, d.lastFedAt, now, drainMsFor(d.traits));
+}
+
 export const DAY_MS = 86_400_000;
 
 /** UTC calendar-day key ('YYYY-MM-DD') for an epoch-ms instant. 00:00:00.000 belongs to the new day. */

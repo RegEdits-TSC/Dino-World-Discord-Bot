@@ -187,6 +187,7 @@ describe('acceptTrade', () => {
   it.each([false, true])('credits both sides across UTC and season rollover when sender checked in first: %s', checkedIn => {
     ctx.config.modules.daily = true;
     const boundary = SEASON_DAYS * DAY_MS;
+    ctx.config.modules.trading = true;
     const players = ['park1', 'park2'] as const; // Both seeded day-30 boards offer trade_1.
     ctx.setNow(boundary - 1);
     for (const id of players) {
