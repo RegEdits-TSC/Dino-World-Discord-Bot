@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { eq } from 'drizzle-orm';
+import { eq, inArray } from 'drizzle-orm';
 import type { Ctx } from '../../core/context.js';
 import { schema } from '../../core/db/index.js';
 import { FACILITIES } from '../../data/facilities.js';
@@ -17,10 +17,11 @@ export function replacementOptions(ctx: Ctx, owner: string, kind: string) {
   const lots = ctx.db.select().from(schema.lots).where(eq(schema.lots.userId, owner)).all();
   if (lots.length !== lotSlots(user.best) || lots.some(lot => lot.kind === kind)) return;
   // Escaped dinosaurs keep their housing reference until rescue or reassignment.
+  const paddocks = lots.filter(lot => lot.type === 'paddock' && Object.hasOwn(PADDOCKS, lot.kind));
   const residents = ctx.db.selectDistinct({ lot: schema.dinos.lotId }).from(schema.dinos)
-    .where(eq(schema.dinos.userId, owner)).all();
+    .where(inArray(schema.dinos.lotId, paddocks.map(lot => lot.id))).all();
   const occupied = new Set(residents.map(row => row.lot));
-  const empty = lots.filter(lot => lot.type === 'paddock' && Object.hasOwn(PADDOCKS, lot.kind) && !occupied.has(lot.id));
+  const empty = paddocks.filter(lot => !occupied.has(lot.id));
   return { facility: FACILITIES[kind], lots, empty };
 }
 

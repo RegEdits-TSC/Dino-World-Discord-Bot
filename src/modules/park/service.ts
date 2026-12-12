@@ -125,7 +125,7 @@ export function buildLot(ctx: Ctx, userId: string, kind: string, options: BuildO
     if (facility && lots.some((l) => l.kind === kind)) throw new DuplicateFacilityError(facility.name);
     const user = ctx.db.select().from(schema.users).where(eq(schema.users.discordId, userId)).get();
     if (!user) throw new BuildQuoteError('This park is no longer available.');
-    const free = user.starterPaddock === kind;
+    const free = Boolean(paddock) && user.starterPaddock === kind;
     const cost = free ? 0 : (paddock ?? facility!).buildCost;
     const quote = options.quote;
     if (quote && lots.length !== quote.count) {
