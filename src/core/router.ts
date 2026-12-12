@@ -78,7 +78,13 @@ export async function routeInteraction(
     const bindPost = updatePlayer && hooks?.postDispatch && (cmd?.canUpdatePlayer || comp?.canUpdatePlayer);
     let postPark: string | undefined;
     const waitForReply = (response: Promise<void>) => {
-      if (bindPost) postPark = parkControlKey(ctx, interaction.user.id);
+      if (bindPost) {
+        try {
+          postPark = parkControlKey(ctx, interaction.user.id);
+        } catch {
+          logger.warn({ stage: 'postDispatch' }, 'could not identify park for postDispatch');
+        }
+      }
       return response;
     };
     if (isCommand) {
@@ -171,8 +177,9 @@ export async function routeInteraction(
         await waitForReply(comp.execute(ctx, b));
       }
     }
-    if (!updatePlayer || (bindPost && postPark !== parkControlKey(ctx, interaction.user.id))) return;
+    if (!updatePlayer) return;
     try {
+      if (bindPost && (!postPark || postPark !== parkControlKey(ctx, interaction.user.id))) return;
       const source = isCommand
         ? { command: (interaction as ChatInputCommandInteraction).commandName }
         : { prefix: (interaction as ButtonInteraction | StringSelectMenuInteraction).customId.split(':')[0] };
