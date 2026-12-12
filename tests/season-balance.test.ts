@@ -13,7 +13,7 @@ const MODERATE_PER_DAY: Partial<Record<StatId, number>> = {
   dinos_fed: 10,
   dinos_sold: 1,
   splices_done: 0.5,
-  income_collections: 2,
+  collection_season_credits: 1,
 };
 
 function pointsAfter(days: number, exclude: string[] = []): number {
@@ -41,7 +41,7 @@ describe('season balance', () => {
   // Domain widened to 0..40, past the 30-day season, on purpose: a search capped at
   // exactly the pass/fail boundary (0..30) can only ever report "undefined" on a
   // regression, never how far past day 30 the real answer moved. This is the tightest
-  // margin in the whole ladder (2 days), which is exactly why it's worth a search that
+  // margin in the whole ladder (1 day), which is exactly why it's worth a search that
   // stays informative when it fails.
   it('a lab-less moderate profile still clears inside 30 days', () => {
     const day = [...Array(41).keys()].find((d) => pointsAfter(d, ['genelab', 'splicing']) >= SEASON_CAPSTONE);
@@ -49,14 +49,12 @@ describe('season balance', () => {
     expect(day!).toBeLessThanOrEqual(30);
   });
 
-  // THE GUARD ON THE UNGATED SOURCES. Five sources have no real-time gate at all, so a
-  // determined player can bank all of them on day one. That total must stay below the
-  // fifth rung — if any of those five caps is ever raised, this is what breaks first.
+  // Four sources can fill their caps in principle. Paid collections add one daily point.
   it('the day-1 bankable pool stays below the fifth rung', () => {
-    const UNGATED = ['care', 'sales', 'splicing', 'commerce', 'collections'];
+    const UNGATED = ['care', 'sales', 'splicing', 'commerce'];
     const pool = SEASON_SOURCES.filter((s) => UNGATED.includes(s.id))
-      .reduce((sum, s) => sum + s.cap, 0);
-    expect(pool).toBe(430);
+      .reduce((sum, s) => sum + s.cap, 1);
+    expect(pool).toBe(371);
     expect(pool).toBeLessThan(SEASON_RUNGS[4].points);
     expect(pool / SEASON_CAPSTONE).toBeLessThan(0.55);
   });

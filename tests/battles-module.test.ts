@@ -1,3 +1,4 @@
+import { beginDeletion, resolveDeletion } from '../src/modules/account/service.js';
 import { describe, it, expect, vi } from 'vitest';
 import { MessageFlags, type ButtonInteraction } from 'discord.js';
 import { eq, and } from 'drizzle-orm';
@@ -114,7 +115,7 @@ describe('battle buttons', () => {
     const owner = fakeButton({ customId: skipId, user: 'u1' });
     await battleButtons.execute(ctx, owner.asInteraction() as unknown as ButtonInteraction);
     expect(owner.replies).toHaveLength(1);           // i.update(final)
-    expect(firstButtonId(owner.replies[0])).toMatch(/^battle:again:u1:coastal_dig_1$/);
+    expect(firstButtonId(owner.replies[0])).toMatch(/^battle:again:u1:coastal_dig_1:[0-9a-f]{24}$/);
 
     release();
     await playing;
@@ -229,7 +230,7 @@ describe('battle buttons', () => {
     expect(order).toEqual(['frame-1', 'frame-2', 'skip-f4']);   // F4 last, always
     expect(fake.replies).toHaveLength(2);    // the loop sent no F3/F4 after the skip
     expect(skip.replies).toHaveLength(1);
-    expect(firstButtonId(skip.replies[0])).toMatch(/^battle:again:u1:coastal_dig_1$/);
+    expect(firstButtonId(skip.replies[0])).toMatch(/^battle:again:u1:coastal_dig_1:[0-9a-f]{24}$/);
   });
   it('again: re-runs the full fight on the same message via deferUpdate', async () => {
     const ctx = makeCtx();
@@ -237,11 +238,30 @@ describe('battle buttons', () => {
     const fake = fakeCommand({ name: 'battle', sub: 'fight', user: 'u1',
       options: { stage: 'coastal_dig_1', dino1: dino } });
     await battleCmd.execute(ctx, fake.asChatInput());
-    const again = fakeButton({ customId: 'battle:again:u1:coastal_dig_1', user: 'u1' });
+    const again = fakeButton({ customId: firstButtonId(fake.replies[3]), user: 'u1' });
     await battleButtons.execute(ctx, again.asInteraction() as unknown as ButtonInteraction);
     expect(again.deferOpts).toHaveLength(1);         // deferUpdate, not a fresh reply
     expect(again.replies).toHaveLength(4);           // full 4-frame replay
   });
+  it('an earlier park’s rematch card cannot spend energy after the returning player fights the same stage', async () => {
+    const ctx = makeCtx();
+    const fight = async () => {
+      const dino = seedFighter(ctx);
+      const f = fakeCommand({ name: 'battle', sub: 'fight', user: 'u1', options: { stage: 'coastal_dig_1', dino1: dino } });
+      await battleCmd.execute(ctx, f.asChatInput());
+      return firstButtonId(f.replies[3]);
+    };
+    const old = await fight();
+    resolveDeletion(ctx, 'u1', beginDeletion(ctx, 'u1')!, true);
+    expect(await fight()).not.toBe(old);
+    const energy = () => ctx.db.select().from(schema.users).where(eq(schema.users.discordId, 'u1')).get()!.energy;
+    const before = energy();
+    const click = fakeButton({ customId: old, user: 'u1' });
+    await battleButtons.execute(ctx, click.asInteraction() as ButtonInteraction);
+    expect(replyText(click.replies[0])).toMatch(/expired/);
+    expect(energy()).toBe(before);
+  });
+
   it('again: respects the energy gate with an ephemeral rejection', async () => {
     const ctx = makeCtx({ nowMs: 1_000_000 });
     const dino = seedFighter(ctx);
@@ -250,7 +270,7 @@ describe('battle buttons', () => {
     await battleCmd.execute(ctx, fake.asChatInput());
     ctx.db.update(schema.users).set({ energy: 0, energyUpdatedAt: ctx.now() })
       .where(eq(schema.users.discordId, 'u1')).run();
-    const again = fakeButton({ customId: 'battle:again:u1:coastal_dig_1', user: 'u1' });
+    const again = fakeButton({ customId: firstButtonId(fake.replies[3]), user: 'u1' });
     await battleButtons.execute(ctx, again.asInteraction() as unknown as ButtonInteraction);
     expect(again.deferOpts).toHaveLength(0);
     expect(again.replies).toHaveLength(1);

@@ -95,7 +95,7 @@ function egg(over: Record<string, unknown> = {}) {
 function dino(over: Record<string, unknown> = {}) {
   return {
     id: 7, userId: 'u1', lotId: 3, speciesId: 'velociraptor', nickname: null,
-    hunger: 100, lastFedAt: 0, escapedAt: null, viaTrade: false, traits: [], hatchedAt: 0,
+    hunger: 100, storedHungerAgeMs: 0, lastFedAt: 0, escapedAt: null, viaTrade: false, traits: [], hatchedAt: 0,
     ...over,
   } as never;
 }
@@ -122,16 +122,16 @@ describe('eggLabel', () => {
 
 describe('dinoLabel', () => {
   const species = getSpecies('velociraptor');
-  it('shows fed-ago and lot for a healthy dino', () => {
-    expect(dinoLabel(dino(), species, 20 * H)).toBe('🦖 #7 Velociraptor — fed 20h ago (lot 3)');
+  it('shows current hunger and lot for a healthy dino', () => {
+    expect(dinoLabel(dino(), species, 20 * H)).toBe('🦖 #7 Velociraptor — hunger 58% (lot 3)');
   });
-  it('shows fed just now under an hour, unassigned without a lot', () => {
+  it('shows paused hunger for an unassigned dino', () => {
     expect(dinoLabel(dino({ lotId: null }), species, 30 * 60_000))
-      .toBe('🦖 #7 Velociraptor — fed just now (unassigned)');
+      .toBe('🦖 #7 Velociraptor — unassigned · hunger paused at 100%');
   });
   it('flips to VERY HUNGRY at the 36h threshold', () => {
     expect(dinoLabel(dino(), species, VERY_HUNGRY_MS)).toBe('🦖 #7 Velociraptor — VERY HUNGRY (lot 3)');
-    expect(dinoLabel(dino(), species, VERY_HUNGRY_MS - 1)).toBe('🦖 #7 Velociraptor — fed 35h ago (lot 3)');
+    expect(dinoLabel(dino(), species, VERY_HUNGRY_MS - 1)).toBe('🦖 #7 Velociraptor — hunger 25% (lot 3)');
   });
   it('ESCAPED overrides everything', () => {
     expect(dinoLabel(dino({ escapedAt: 5 }), species, 100 * H))

@@ -9,6 +9,10 @@ looking an id up by hand.
 New here? The [gameplay guide](gameplay.md) explains the systems these commands
 drive, and `/help` walks you through your first ten minutes in Discord.
 
+## Account privacy
+
+Run `/account delete` for a private review. Choose **Permanently delete my account** within five minutes to erase your active game data across all servers. **Keep my park** cancels. Opening a second request replaces the first. Other players keep their own assets, balances and duel results. Your identity and shared trade terms are removed from those game records. You may start a fresh park later.
+
 ## 🏞️ Park and building
 
 | Command | What it does | Notes |
@@ -16,10 +20,11 @@ drive, and `/help` walks you through your first ten minutes in Discord.
 | `/park view` | Your park dashboard, across four tabs — Park, Animals, Lots, Prestige | Tab buttons switch the same message in place (nothing new gets posted); the tab you're on shows as a disabled button. The Park tab opens by default and renders a map of your lots, falling back to a text-only embed if the map can't render. The Lots tab offers **Build…**/**Upgrade…** dropdowns, priced per option, behind a confirm — see `/build`/`/upgrade` below. Add `user:` to visit another player's park: the same four tabs, read-only (no Collect, Feed all, Build/Upgrade, or other action buttons), with a **Next park ▶** button that survives tab switches to keep walking the ranked list |
 | `/park rename` | Rename your park | Up to 60 characters |
 | `/park alerts` | Turn proactive park alerts on or off | DM-only warnings before a dino escapes and when your park's income hits its cap. On by default; also turned off by the 🔕 Mute button on an alert itself |
+| `/park claim-paddock` | Claim the matching paddock saved at your first hatch | Free. Requires an open lot. Repeat claims cannot spend cash. |
 | `/park landmark` | Your park's prestige monument — the six-rung cash-sink ladder | Shows the built and next rungs with a Build button. Purely cosmetic. Also reachable from the Prestige tab of `/park view` |
 | `/park motto` | The line visitors see on the Park tab of your park card | Up to 80 characters. Leave the option blank to clear it |
 | `/park feature` | Feature one of your dinos on the Animals tab of your park card | Autocomplete: dino. Shows its name and art to anyone visiting. Leave the option blank to clear it. An escaped dino is still a valid choice |
-| `/build` | Build on an empty lot | Also offered as a **Build…** dropdown on the Lots tab of `/park view`, behind a confirm — pick a menu option and it doesn't charge until you confirm. Either way, building a paddock carries a **🦕 Assign a dino** button that opens a private dropdown of your free dinos that eat the right food |
+| `/build` | Build on an empty lot, or replace an empty paddock when all ten lots are full | Choose a missing facility to preview a replacement. Only the final confirmation spends cash and removes the paddock. When you have a free slot, the Lots tab of `/park view` also offers a **Build…** dropdown with a confirmation. At the cap, start replacement with `/build`. Either way, building a paddock carries a **🦕 Assign a dino** button that opens a private dropdown of your free dinos that eat the right food |
 | `/upgrade` | Upgrade a lot to the next level | Autocomplete: lot, and the suggestion quotes the price. Costs are also quoted in the insufficient-funds reply. Also offered as an **Upgrade…** dropdown on the Lots tab of `/park view`, behind a confirm |
 | `/decorate` | Add decor to a paddock | Autocomplete: lot, item |
 | `/dino list` | List every dino you own, with nickname and trait line | Paginated, 10 per page |
@@ -42,7 +47,7 @@ drive, and `/help` walks you through your first ten minutes in Discord.
 | --- | --- | --- |
 | `/feed one` | Feed a single dino | Autocomplete: dino, food. Food must match the dino's diet |
 | `/feed all` | Feed every hungry dino, hungriest first | |
-| `/rescue` | Recapture a dino that escaped | Autocomplete: dino. The reply carries a **🍖 Feed it** button — a recaptured dino comes back hungry. Feeding spends food rather than cash, so that button takes effect on the first click, the same as **Feed all** on `/park view` |
+| `/rescue` | Choose escaped dinosaurs privately, review their total fee and confirm once | With the optional `dino` argument, immediately rescue that one dinosaur. Its reply carries a **🍖 Feed it** button — a recaptured dino comes back hungry. Feeding spends food rather than cash, so that button takes effect on the first click, the same as **Feed all** on `/park view` |
 
 ## 🧬 Gene Lab
 
@@ -57,9 +62,9 @@ drive, and `/help` walks you through your first ten minutes in Discord.
 
 | Command | What it does | Notes |
 | --- | --- | --- |
-| `/expedition start` | Send a dig crew out to a site | Autocomplete: site. Also offered as a **🧭 Dig again** button on the `/expedition claim` reply, which quotes today's fee and asks you to confirm before it charges |
+| `/expedition start` | Send a dig crew out to a site | Autocomplete: site. Also offered as a **🧭 Dig again** button on the `/expedition claim` reply, which quotes the fee and departure rewards before charging |
 | `/expedition status` | Check how long your active expedition has left | |
-| `/expedition claim` | Collect the rewards from a returned expedition | Reply names any live cash/egg-odds world event effect, and carries an **🥚 Incubate** button for the egg you just found plus a **🧭 Dig again** button for the same site. Dig again quotes today's fee and asks you to confirm before it charges |
+| `/expedition claim` | Collect the rewards from a returned expedition | Reply shows the cash multiplier and egg rarity shift used for that trip, and carries an **🥚 Incubate** button for the egg you just found plus a **🧭 Dig again** button for the same site. Dig again quotes today's fee and asks you to confirm before it charges |
 
 ## ⚔️ Battles
 
@@ -74,7 +79,8 @@ drive, and `/help` walks you through your first ten minutes in Discord.
 | --- | --- | --- |
 | `/shop view` | Today's eggs, food, decor, and the Daily Deal | The egg set is stable below a 4.0★ best-ever rating — the Daily Deal is what actually changes day to day |
 | `/shop egg` | Buy an egg | Autocomplete: rarity. Only rarities currently on offer. The reply carries an **🥚 Incubate** button for the egg you just bought and a **🥚 Buy another** button that quotes today's price and asks you to confirm before it charges |
-| `/shop food` | Buy food by item and quantity | Autocomplete: item |
+| `/shop food` | Buy food by item and quantity in one step | Open your park with `/hub` first. If the Hub is off, new and reset parks must wait for the bot operator to enable it. Each new command places an order |
+| `/shop receipt` | Privately check your latest food purchase | Shows item, quantity, original charge and purchase time |
 | `/sell` | Sell a dino for cash and shards | Autocomplete: dino |
 
 ## 🤝 Trading
@@ -92,7 +98,7 @@ drive, and `/help` walks you through your first ten minutes in Discord.
 
 | Command | What it does | Notes |
 | --- | --- | --- |
-| `/daily` | Your daily quest board, streak, and Claim button | Rolls a fresh board the first time you do anything each day (UTC); unclaimed quests expire at reset |
+| `/daily` | Your daily quest board, streak, and Claim button | Offers up to three quests on a fixed daily board. Open an empty board to protect an active streak. Unclaimed quests expire at UTC midnight |
 | `/achievements` | Your lifetime achievement tracks, with a Claim all button | Paginated, 10 per page |
 
 ## 🎖️ Season track
@@ -145,9 +151,9 @@ drive, and `/help` walks you through your first ten minutes in Discord.
 | --- | --- | --- |
 | `/settings channel` | Set where the bot posts hatch, expedition, breeding, trade, and world-bulletin notifications | **Requires the Manage Server permission**. Doesn't cover the three proactive park alerts (escape warning, income cap, season ending) — those are always a DM, toggled per-player with `/park alerts` |
 | `/settings world-news` | Turn the daily world bulletin on or off for this server | **Requires the Manage Server permission**. Posts to the channel set by `/settings channel` — needs one configured to actually post |
-| `/admin give` | Grant resources to a player | Autocomplete: dino-species. **Bot owner only** |
+| `/admin give` | Grant resources after the player opens their own park | Autocomplete: dino-species. **Bot owner only** |
 | `/admin inspect` | Dump a player's raw state | **Bot owner only** |
 | `/admin ledger` | Read a player's transaction ledger | Rows that moved nothing — every feed writes one alongside its food row — are hidden by default and the footer says how many; `show-all: true` lists them. Hiding is display only: `/admin reverse` still takes a hidden row's id. **Bot owner only** |
 | `/admin reverse` | Reverse one ledger transaction | Names the player as a confirmation, and moves money only — whatever the charge bought stays. Refuses a charge from before a reset, and reversing a credit takes the cash back. **Bot owner only** |
 | `/admin reset` | Reset a player to a fresh start | **Bot owner only** |
-| `/admin fast-forward` | Advance a player's clock, for testing | **Bot owner only** |
+| `/admin fast-forward` | After the player opens their own park, privately preview their pending trades and duel history, then confirm to advance the park clock. A preview expires after five minutes or when replaced. | **Bot owner only** |
