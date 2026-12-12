@@ -327,6 +327,8 @@ hatch the same species twice in a row.
 A newly hatched dino arrives unassigned to any paddock, and it earns nothing
 until you place it in one. Hunger pauses while a dinosaur is unassigned, including after a trade.
 Housing it resumes hunger at the same level. Moving it also preserves time already spent at low hunger.
+A hunger-rate trait gained in storage starts affecting hunger when the dinosaur is housed.
+Time already spent approaching escape still counts. A meal starts a fresh care clock.
 You can still spend food to feed a hungry dinosaur in storage.
 
 ## 6. The roster

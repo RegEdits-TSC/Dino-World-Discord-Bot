@@ -8,6 +8,9 @@ import { assignDino, listDinos, unassignDino } from '../src/modules/park/dinos.j
 import { getOrCreateUser } from '../src/modules/park/service.js';
 import { pendingIncome } from '../src/modules/park/income.js';
 import { feedAll, feedDino } from '../src/modules/care/service.js';
+import { dinoLabel } from '../src/core/autocomplete.js';
+import { getSpecies } from '../src/data/species/index.js';
+import { TRAITS } from '../src/data/traits.js';
 import { spliceDino } from '../src/modules/genelab/service.js';
 import { adminFastForward } from '../src/modules/admin/service.js';
 
@@ -77,6 +80,30 @@ describe('stored dinosaur clocks', () => {
     assignDino(ctx, 'u', id, lot.id);
     expect(currentHunger(row(), ctx.now())).toBeCloseTo(hunger, 10);
     expect(currentHunger(row(), ctx.now() + H)).toBeCloseTo(hunger - 100 / 48);
+  });
+
+  it('keeps one hour of grace and the care warning after a stored Hardy splice', () => {
+    const { ctx, id, lot, row } = setup(100);
+    ctx.setNow(39 * H);
+    const d = listDinos(ctx, 'u')[0];
+    expect(d.escapeAt! - ctx.now()).toBeCloseTo(H);
+    unassignDino(ctx, 'u', id);
+    const roll = (Object.keys(TRAITS).indexOf('hardy') + 0.5) / Object.keys(TRAITS).length;
+    ctx.economy.apply('u', { shards: 100 }, 'seed', ctx.now());
+    expect(spliceDino({ ...ctx, rng: () => roll }, 'u', id, 0).after).toEqual(['hardy']);
+    ctx.setNow(30 * DAY_MS);
+    assignDino(ctx, 'u', id, lot.id);
+    expect(currentHunger(row(), ctx.now())).toBe(18.75);
+    expect(dinoLabel(row(), getSpecies('triceratops'), ctx.now())).toContain('VERY HUNGRY');
+    expect(listDinos(ctx, 'u')[0].escapeAt! - ctx.now()).toBeCloseTo(H);
+    ctx.setNow(ctx.now() + H / 2);
+    expect(currentHunger(row(), ctx.now())).toBeCloseTo(18.75 - 50 / 64);
+    unassignDino(ctx, 'u', id);
+    ctx.setNow(ctx.now() + DAY_MS);
+    assignDino(ctx, 'u', id, lot.id);
+    expect(listDinos(ctx, 'u')[0].escapeAt! - ctx.now()).toBeCloseTo(H / 2);
+    feedDino(ctx, 'u', id);
+    expect(row().hungerHistory).toEqual([]);
   });
 
   it('preserves an escape that fell due before unassignment', () => {

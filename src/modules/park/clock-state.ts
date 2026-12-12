@@ -56,7 +56,7 @@ export function clockDino(d: typeof schema.dinos.$inferSelect, lot?: Lot | null)
     paddock: paddock ? PADDOCKS[paddock.kind] : null,
     decor: paddock?.decor ?? [],
     hungerAtFed: d.hunger, lastFedAt: d.lastFedAt, escapedAt: d.escapedAt,
-    traits: d.traits,
+    traits: d.traits, hungerHistory: d.hungerHistory,
   };
 }
 

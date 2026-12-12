@@ -232,6 +232,13 @@
       "when": 1797034061810,
       "tag": "0032_paused_hunger",
       "breakpoints": true
+    },
+    {
+      "idx": 33,
+      "version": "6",
+      "when": 1797036666266,
+      "tag": "0033_housed_hunger_intervals",
+      "breakpoints": true
     }
   ]
 }

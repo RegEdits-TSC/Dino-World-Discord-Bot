@@ -10,9 +10,13 @@ export const ESCAPE_COMFORT = 0.25;
 /** Show "escapes soon" warnings when the escape instant is within this window. */
 export const ESCAPE_WARN_MS = 12 * 3_600_000;
 
+/** Drain intervals already completed since the last meal, measured in housed milliseconds. */
+export interface HungerInterval { endAgeMs: number; drainMs: number }
+
 export interface ClockDino {
   species: Species; paddock: PaddockDef | null; decor: string[];
   hungerAtFed: number; lastFedAt: number; escapedAt: number | null;
+  hungerHistory?: HungerInterval[];
   traits: string[];
 }
 
@@ -38,8 +42,31 @@ export function hungerAgeMs(d: HungerClock, now: number): number {
   return d.lotId === null ? d.storedHungerAgeMs : Math.max(0, now - d.lastFedAt);
 }
 
-export function currentHunger(d: HungerClock & { hunger: number; traits: string[] }, now: number): number {
-  return hungerAt(d.hunger, 0, hungerAgeMs(d, now), drainMsFor(d.traits));
+function hungerAtAge(fill: number, age: number, drainMs: number, history?: HungerInterval[]): number {
+  let start = 0;
+  for (const interval of history ?? []) {
+    if (age <= interval.endAgeMs) return hungerAt(fill, start, age, interval.drainMs);
+    fill = hungerAt(fill, start, interval.endAgeMs, interval.drainMs);
+    start = interval.endAgeMs;
+  }
+  return hungerAt(fill, start, age, drainMs);
+}
+
+/** First crossing in housed time. A later splice cannot move a crossing that already happened. */
+function ageAtHunger(d: ClockDino, threshold: number): number {
+  let remaining = Math.max(0, d.hungerAtFed - threshold);
+  let start = 0;
+  for (const interval of d.hungerHistory ?? []) {
+    const used = 100 * (interval.endAgeMs - start) / interval.drainMs;
+    if (remaining <= used) return start + remaining / 100 * interval.drainMs;
+    remaining -= used;
+    start = interval.endAgeMs;
+  }
+  return start + remaining / 100 * drainMsFor(d.traits);
+}
+
+export function currentHunger(d: HungerClock & { hunger: number; traits: string[]; hungerHistory?: HungerInterval[] }, now: number): number {
+  return hungerAtAge(d.hunger, hungerAgeMs(d, now), drainMsFor(d.traits), d.hungerHistory);
 }
 
 export const DAY_MS = 86_400_000;
@@ -75,7 +102,7 @@ export function paddockFit(species: Species, paddock: PaddockDef, decor: string[
 
 function comfortWith(d: ClockDino, at: number, fit: number): number {
   // Overfilled dinos (fillTo up to 150) sit at full comfort until hunger drains back under 100.
-  return (Math.min(100, hungerAt(d.hungerAtFed, d.lastFedAt, at, drainMsFor(d.traits))) / 100) * fit;
+  return (Math.min(100, hungerAtAge(d.hungerAtFed, at - d.lastFedAt, drainMsFor(d.traits), d.hungerHistory)) / 100) * fit;
 }
 
 export function comfortAt(d: ClockDino, at: number): number {
@@ -108,9 +135,7 @@ function comfortCrossing(d: ClockDino): number | null {
   if (!d.paddock) return null;
   const fit = paddockFit(d.species, d.paddock, d.decor);
   const hungerThreshold = (ESCAPE_COMFORT / fit) * 100;   // hunger% where comfort == threshold
-  if (hungerThreshold >= d.hungerAtFed) return d.lastFedAt; // already at/below threshold when fed
-  const msUntil = ((d.hungerAtFed - hungerThreshold) / 100) * drainMsFor(d.traits);
-  return d.lastFedAt + msUntil;
+  return d.lastFedAt + ageAtHunger(d, hungerThreshold);
 }
 
 /** Raw escape instant (crossing + grace), independent of any observation time. */
@@ -140,13 +165,10 @@ export function incomeBetween(dinos: ClockDino[], facilityBonusPct: number, from
   for (const d of dinos) {
     if (!d.paddock) continue;                                // unassigned earns nothing
     if (d.escapedAt !== null && d.escapedAt <= from) continue; // already escaped before window
-    // Every time-from-hunger derivation below uses this dino's own rate, not the global
-    // constant: a missed one silently over-/under-pays a trait-bearing dino.
-    const drainMs = drainMsFor(d.traits);
     let dinoEnd = end;
     const esc = escapeAt(d);
     if (esc !== null) dinoEnd = Math.min(dinoEnd, Math.max(from, esc));
-    const hungerZero = d.lastFedAt + (d.hungerAtFed / 100) * drainMs;
+    const hungerZero = d.lastFedAt + ageAtHunger(d, 0);
     dinoEnd = Math.min(dinoEnd, Math.max(from, hungerZero));
     if (dinoEnd <= from) continue;
     // Comfort is piecewise linear with a knee where hunger crosses 100
@@ -156,12 +178,13 @@ export function incomeBetween(dinos: ClockDino[], facilityBonusPct: number, from
     // kinds become breakpoints in one sorted list.
     const seg = (a: number, b: number) =>
       ((comfortAt(d, a) + comfortAt(d, b)) / 2) * ((b - a) / 3_600_000);
-    const knee = d.lastFedAt + Math.max(0, (d.hungerAtFed - 100) / 100) * drainMs;
+    const knee = d.lastFedAt + ageAtHunger(d, 100);
     // Midnights are enumerated over the PER-DINO window: using the shared `end`
     // would attribute income to a segment this dino never earned in.
     const breaks = [
       from,
       ...(knee > from && knee < dinoEnd ? [knee] : []),   // strict, as before
+      ...(d.hungerHistory ?? []).map(s => d.lastFedAt + s.endAgeMs).filter(t => t > from && t < dinoEnd),
       ...utcMidnightsBetween(from, dinoEnd),
       dinoEnd,
     ].sort((x, y) => x - y);
