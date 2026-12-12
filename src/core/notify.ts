@@ -8,9 +8,11 @@ import { EXPEDITION_SITES } from '../data/sites.js';
 import { assetImage, attach } from './images.js';
 
 // What a passive notification can carry. A bare string stays legal, so
-// Ctx.notify's `message: string` and every one of its call sites are unaffected.
+// existing text-only callers use the same delivery path as richer messages.
 export type NotifyPayload = string | {
   content?: string;
+  nonce?: string;
+  enforceNonce?: boolean;
   embeds?: EmbedBuilder[];
   files?: AttachmentBuilder[];
   components?: ActionRowBuilder<ButtonBuilder>[];
