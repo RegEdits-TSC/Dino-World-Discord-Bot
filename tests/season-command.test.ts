@@ -5,6 +5,8 @@ import { schema } from '../src/core/db/index.js';
 import { getOrCreateUser } from '../src/modules/park/service.js';
 import { parkControlKey } from '../src/modules/park/control-key.js';
 import { track } from '../src/core/stats.js';
+import { routeInteraction } from '../src/core/router.js';
+import { dailyRouterHooks } from '../src/modules/daily/hooks.js';
 import { rollSeason } from '../src/modules/daily/season.js';
 import { SEASON_DAYS } from '../src/core/world.js';
 
@@ -50,7 +52,9 @@ describe('season:claim', () => {
   });
 
   it('explains a card from a later season after a clock correction', async () => {
-    const i = await click('season:claim:p:691', 'p');
+    const i = fakeButton({ customId: `season:claim:p:691:${parkControlKey(ctx, 'p')}`, user: 'p' });
+    await routeInteraction(ctx, testRegistry, i.asInteraction(), dailyRouterHooks);
+    expect(ctx.db.select().from(schema.users).where(eq(schema.users.discordId, 'p')).get()?.displayName).toBe('P');
     expect(replyText(i.replies[0])).toContain('clock is earlier');
     expect(ctx.db.select().from(schema.seasonProgress).all()).toHaveLength(0);
   });
