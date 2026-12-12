@@ -214,7 +214,7 @@ describe('Dig again — the confirm card', () => {
     // is the world-event header, whose emoji resolves through EMOJI_FALLBACK and is not what
     // this case is about.
     const lines = replyText(b.replies[0]).split('\n');
-    expect(lines[lines.length - 1]).toBe('Send a crew back to **Coastal Dig** for **400** cash?');
+    expect(lines[lines.length - 1]).toBe('Send a crew to **Coastal Dig** for **400** cash?');
   });
 
   it('a bystander gets nothing back but a refusal', async () => {
@@ -286,7 +286,7 @@ describe('Dig again — the confirm click', () => {
     await routeInteraction(ctx, testRegistry, click.asInteraction());
 
     expect(replyText(click.replies[0])).toBe(
-      'Coastal Dig costs 400 cash now, not 200 — open the Dig again card for the current price.');
+      'Coastal Dig costs 400 cash now, not 200 — reopen the expedition preview for the current price.');
     expect((click.replies[0] as { flags?: number }).flags).toBe(MessageFlags.Ephemeral);
     expect(cashOf(ctx, 'u1')).toBe(before);
     expect(digRows(ctx)).toHaveLength(beforeRows);
