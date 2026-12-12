@@ -31,14 +31,14 @@ const addDino = (over: Record<string, unknown> = {}) =>
 
 describe('feedDino stat tracking', () => {
   it('counts dinos_fed once for a hungry dino', () => {
-    const d = addDino({ hunger: 100, lastFedAt: 0 });
-    ctx.setNow(24 * H);                      // hunger has drained below 100 by now
+    const d = addDino({ hunger: 50 });
+    ctx.setNow(24 * H);
     feedDino(ctx, 'u1', d.id);
     expect(readStat(ctx, 'u1', 'dinos_fed')).toBe(1);
   });
 
   it('does not count re-feeding an already-full dino (anti-farm)', () => {
-    const d = addDino({ hunger: 100, lastFedAt: 0 });
+    const d = addDino({ hunger: 50 });
     ctx.setNow(24 * H);
     feedDino(ctx, 'u1', d.id);
     expect(readStat(ctx, 'u1', 'dinos_fed')).toBe(1);
@@ -53,7 +53,7 @@ describe('feedDino stat tracking', () => {
   // rollback. Rollback itself is proven at the substrate level by "a rolled-back
   // transaction leaves no trace" in tests/stats.test.ts.
   it('counts nothing when the feed is rejected before its transaction (no matching food)', () => {
-    const d = addDino({ hunger: 100, lastFedAt: 0 });
+    const d = addDino({ hunger: 50 });
     ctx.setNow(24 * H);
     ctx.db.delete(schema.foodInventory).run();
     expect(() => feedDino(ctx, 'u1', d.id)).toThrow(CareError);
@@ -63,8 +63,8 @@ describe('feedDino stat tracking', () => {
 
 describe('feedAll stat tracking', () => {
   it('counts dinos_fed +2 for two hungry dinos', () => {
-    addDino({ hunger: 100, lastFedAt: 0 });
-    addDino({ hunger: 100, lastFedAt: 0 });
+    addDino({ hunger: 50 });
+    addDino({ hunger: 50 });
     ctx.setNow(48 * H);
     feedAll(ctx, 'u1');
     expect(readStat(ctx, 'u1', 'dinos_fed')).toBe(2);

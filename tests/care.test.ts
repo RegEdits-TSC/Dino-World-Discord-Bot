@@ -20,7 +20,7 @@ const dinoRow = (id: number) => ctx.db.select().from(schema.dinos).where(eq(sche
 
 describe('feedDino', () => {
   it('refills hunger to 100, charges feed cost, stamps lastFedAt', () => {
-    const d = addDino({ hunger: 100, lastFedAt: 0 });
+    const d = addDino({ hunger: 50 });
     ctx.setNow(24 * H);
     const before = food();
     const res = feedDino(ctx, 'u1', d.id);               // triceratops = common, feedCost 5
@@ -90,7 +90,7 @@ describe('feedDino', () => {
 
 describe('feedAll', () => {
   it('feeds hungriest-first and skips escaped dinos', () => {
-    const hungry = addDino({ hunger: 100, lastFedAt: 0 });
+    const hungry = addDino({ hunger: 50 });
     const escaped = addDino({ hunger: 100, lastFedAt: 0, escapedAt: 1 });
     ctx.setNow(48 * H);
     const { fed } = feedAll(ctx, 'u1');
@@ -101,8 +101,8 @@ describe('feedAll', () => {
   it('feeds as many as affordable, reports the rest skipped', () => {
     ctx.db.delete(schema.foodInventory).where(eq(schema.foodInventory.userId, 'u1')).run();
     ctx.db.insert(schema.foodInventory).values({ userId: 'u1', foodId: 'ferns', qty: 7 }).run();  // two commons need 5 each
-    const a = addDino({ hunger: 100, lastFedAt: 0 });
-    const b = addDino({ hunger: 100, lastFedAt: 0 });
+    const a = addDino({ hunger: 50 });
+    const b = addDino({ hunger: 50 });
     ctx.setNow(48 * H);
     const { fed, skipped } = feedAll(ctx, 'u1');
     expect(fed).toHaveLength(1);
@@ -111,8 +111,8 @@ describe('feedAll', () => {
   });
   it('feedAll picks per-dino diets and reports spend per item', () => {
     ctx.economy.apply('u1', { foods: { fish: 100 } }, 'seed', 0);
-    const herb = addDino({ hunger: 100, lastFedAt: 0 });
-    const carn = ctx.db.insert(schema.dinos).values({ userId: 'u1', speciesId: 'dilophosaurus', hunger: 100, lastFedAt: 0, hatchedAt: 0 }).returning().get();
+    const herb = addDino({ hunger: 50 });
+    const carn = ctx.db.insert(schema.dinos).values({ userId: 'u1', speciesId: 'dilophosaurus', hunger: 50, lastFedAt: 0, hatchedAt: 0 }).returning().get();
     ctx.setNow(48 * H);
     const { fed, spent } = feedAll(ctx, 'u1');
     expect(fed).toEqual(expect.arrayContaining([herb.id, carn.id]));
@@ -183,7 +183,7 @@ const careReply = (i: { replies: unknown[] }) => i.replies[0] as CarePayload;
 
 describe('care module', () => {
   it('/feed all feeds hungry dinos via the command, replying with a Care embed', async () => {
-    const d = addDino({ hunger: 100, lastFedAt: 0 });
+    const d = addDino({ hunger: 50 });
     ctx.setNow(48 * 3_600_000);
     const i = fakeCommand({ name: 'feed', sub: 'all', user: 'u1' });
     await careModule.commands[0].execute(ctx, i.asChatInput());
@@ -219,8 +219,8 @@ describe('care module', () => {
   });
 
   it('care banner is care_neglect.webp when a dino has gone unfed past VERY_HUNGRY_MS', async () => {
-    const neglected = addDino({ hunger: 100, lastFedAt: 0 });  // never fed — stays behind
-    const fedNow = addDino({ hunger: 100, lastFedAt: 0 });     // this one gets fed by the command below
+    const neglected = addDino({ storedHungerAgeMs: 40 * H });
+    const fedNow = addDino({ hunger: 50 });     // this one gets fed by the command below
     ctx.setNow(VERY_HUNGRY_MS + 4 * H);
     const i = fakeCommand({ name: 'feed', sub: 'one', user: 'u1', options: { dino: fedNow.id } });
     await careModule.commands[0].execute(ctx, i.asChatInput());
@@ -232,8 +232,8 @@ describe('care module', () => {
   });
 
   it('care banner stays a care face when the long-unfed dino has escaped', async () => {
-    const escaped = addDino({ hunger: 100, lastFedAt: 0, escapedAt: 1 }); // never fed, but escaped — must not count as neglected
-    const fedNow = addDino({ hunger: 100, lastFedAt: 0 });                // this one gets fed by the command below
+    const escaped = addDino({ storedHungerAgeMs: 40 * H, escapedAt: 1 }); // hungry, but escaped — must not count as neglected
+    const fedNow = addDino({ hunger: 50 });                // this one gets fed by the command below
     ctx.setNow(VERY_HUNGRY_MS + 4 * H);
     const i = fakeCommand({ name: 'feed', sub: 'one', user: 'u1', options: { dino: fedNow.id } });
     await careModule.commands[0].execute(ctx, i.asChatInput());

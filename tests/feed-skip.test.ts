@@ -19,7 +19,7 @@ const give = (foodId: string, qty: number) =>
   ctx.db.insert(schema.foodInventory).values({ userId: 'u1', foodId, qty }).run();
 const addDino = (over: Record<string, unknown> = {}) =>
   ctx.db.insert(schema.dinos)
-    .values({ userId: 'u1', speciesId: 'triceratops', hunger: 100, lastFedAt: 0, hatchedAt: 0, ...over })
+    .values({ userId: 'u1', speciesId: 'triceratops', hunger: 50, lastFedAt: 0, hatchedAt: 0, ...over })
     .returning().get();
 const alertComp = () => parkModule.components.find((c) => c.prefix === 'alert')!;
 const feedCmd = () => careModule.commands.find((c) => c.data.name === 'feed')!;

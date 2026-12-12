@@ -225,6 +225,13 @@
       "when": 1797030504565,
       "tag": "0031_first_hatch_paddock",
       "breakpoints": true
+    },
+    {
+      "idx": 32,
+      "version": "6",
+      "when": 1797034061810,
+      "tag": "0032_paused_hunger",
+      "breakpoints": true
     }
   ]
 }

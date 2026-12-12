@@ -38,9 +38,12 @@ describe('first-hatch paddock', () => {
       const payload = JSON.stringify(click.replies[0]);
       const assign = payload.match(/park:assign[^"]+/)?.[0];
       expect(assign).toBeDefined();
+      ctx.setNow(ctx.now() + 7 * 86_400_000);
       const move = fakeButton({ customId: assign!, user: 'player' });
       await routeInteraction(ctx, testRegistry, move.asInteraction());
-      expect(ctx.db.select().from(schema.dinos).get()?.lotId).toBe(lot.id);
+      expect(ctx.db.select().from(schema.dinos).get()).toMatchObject({
+        lotId: lot.id, lastFedAt: ctx.now(), hunger: 100, escapedAt: null,
+      });
       expect(() => hatchEgg(ctx, 'player', id)).toThrow(/own that egg/);
       hatchEgg(ctx, 'player', egg(ctx, species));
       expect(ctx.db.select().from(schema.lots).all()).toHaveLength(1);

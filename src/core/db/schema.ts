@@ -124,6 +124,7 @@ export const dinos = sqliteTable('dinos', {
   nickname: text('nickname'),
   hunger: integer('hunger').notNull().default(100),
   lastFedAt: integer('last_fed_at_ms').notNull(),
+  storedHungerAgeMs: integer('stored_hunger_age_ms').notNull().default(0),
   escapedAt: integer('escaped_at_ms'),
   viaTrade: integer('via_trade', { mode: 'boolean' }).notNull().default(false),
   battleXp: integer('battle_xp').notNull().default(0),

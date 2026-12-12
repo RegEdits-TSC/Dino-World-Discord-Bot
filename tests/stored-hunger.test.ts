@@ -1,0 +1,79 @@
+import { describe, expect, it } from 'vitest';
+import { eq } from 'drizzle-orm';
+import { makeCtx } from './harness.js';
+import { currentHunger, DAY_MS } from '../src/core/clock.js';
+import { schema } from '../src/core/db/index.js';
+import { readStat } from '../src/core/stats.js';
+import { assignDino, listDinos, unassignDino } from '../src/modules/park/dinos.js';
+import { getOrCreateUser } from '../src/modules/park/service.js';
+import { pendingIncome } from '../src/modules/park/income.js';
+import { feedAll, feedDino } from '../src/modules/care/service.js';
+import { adminFastForward } from '../src/modules/admin/service.js';
+
+const H = 3_600_000;
+function setup(hunger: number, traits: string[] = []) {
+  const ctx = makeCtx({ nowMs: 0 });
+  getOrCreateUser(ctx, 'u', 'Park');
+  const lot = ctx.db.insert(schema.lots).values({ userId: 'u', type: 'paddock',
+    kind: 'herbivore_paddock', name: 'Paddock' }).returning().get();
+  const { id } = ctx.db.insert(schema.dinos).values({ userId: 'u', speciesId: 'triceratops',
+    hunger, traits, lastFedAt: 0, hatchedAt: 0, lotId: lot.id }).returning().get();
+  const row = () => ctx.db.select().from(schema.dinos).where(eq(schema.dinos.id, id)).get()!;
+  return { ctx, id, lot, row };
+}
+
+describe('stored dinosaur clocks', () => {
+  it.each([2, 7, 30])('preserves hunger and remaining escape grace over %i days in storage', days => {
+    const { ctx, id, lot, row } = setup(100);
+    const before = 35 * H + 123;
+    ctx.setNow(before);
+    const hunger = currentHunger(row(), before);
+    const escape = listDinos(ctx, 'u')[0].escapeAt!;
+    unassignDino(ctx, 'u', id);
+    const cash = pendingIncome(ctx, 'u');
+    const after = before + days * DAY_MS;
+    ctx.setNow(after);
+    unassignDino(ctx, 'u', id); // retry an already completed move
+    expect(currentHunger(row(), after)).toBe(hunger);
+    expect(listDinos(ctx, 'u')[0].escapeAt).toBeNull();
+    expect(pendingIncome(ctx, 'u')).toBe(cash);
+    for (let i = 0; i < 5; i++) {
+      assignDino(ctx, 'u', id, lot.id);
+      expect(currentHunger(row(), after)).toBe(hunger);
+      expect(listDinos(ctx, 'u')[0].escapeAt! - after).toBe(escape - before);
+      unassignDino(ctx, 'u', id);
+    }
+    assignDino(ctx, 'u', id, lot.id);
+    ctx.setNow(after + H);
+    assignDino(ctx, 'u', id, lot.id);
+    expect(currentHunger(row(), ctx.now())).toBeCloseTo(hunger - 100 / 48);
+    expect(readStat(ctx, 'u', 'dinos_fed')).toBe(0);
+  });
+
+  it('pauses premium overfill and trait-adjusted drain across administrative clock advances', () => {
+    const { ctx, id, lot, row } = setup(150, ['hardy']);
+    ctx.setNow(8 * H);
+    unassignDino(ctx, 'u', id);
+    const hunger = currentHunger(row(), ctx.now());
+    expect(hunger).toBeGreaterThan(100);
+    adminFastForward(ctx, 'u', 48);
+    expect(currentHunger(row(), ctx.now())).toBe(hunger);
+    expect(feedAll(ctx, 'u').fed).toEqual([]);
+    assignDino(ctx, 'u', id, lot.id);
+    expect(currentHunger(row(), ctx.now())).toBe(hunger);
+  });
+
+  it('feeding a hungry stored dino spends food once through feed-all and freezes the new level', () => {
+    const { ctx, id, row } = setup(55);
+    unassignDino(ctx, 'u', id);
+    const food = () => ctx.economy.getFoodInventory('u').ferns!;
+    const before = food();
+    expect(feedAll(ctx, 'u').fed).toEqual([id]);
+    ctx.setNow(30 * DAY_MS);
+    expect(feedAll(ctx, 'u').fed).toEqual([]);
+    expect(currentHunger(row(), ctx.now())).toBe(100);
+    expect(food()).toBe(before - 5);
+    feedDino(ctx, 'u', id); // an explicitly requested second meal earns no care credit
+    expect(readStat(ctx, 'u', 'dinos_fed')).toBe(1);
+  });
+});
