@@ -14,6 +14,7 @@ import { PADDOCKS } from '../../data/paddocks.js';
 import { RECAPTURE_FEE_HOURS } from '../../data/care.js';
 import { modProduct } from '../../data/traits.js';
 import { track } from '../../core/stats.js';
+import { trackSeasonAction } from '../daily/season.js';
 import { eventMods } from '../../core/world.js';
 import { InsufficientFundsError } from '../../core/economy.js';
 import { parkControlKey } from '../park/control-key.js';
@@ -105,7 +106,7 @@ export function feedDino(context: Ctx, userId: string, dinoId: number, foodId?: 
     ctx.economy.apply(userId, { foods: { [food.id]: -cost } }, `feed:${species.id}`, ctx.now());
     ctx.db.update(schema.dinos).set({ hunger: food.fillTo, lastFedAt: now, storedHungerAgeMs: 0, hungerHistory: [], habitatClock: null })
       .where(eq(schema.dinos.id, dinoId)).run();
-    if (fullness < 100) track(ctx, userId, 'dinos_fed', 1);   // re-feeding a full dino is not care
+    if (fullness < 100) trackSeasonAction(ctx, userId, 'dinos_fed', 1, dino.lotId !== null ? 'feed' : undefined);   // re-feeding a full dino is not care
     recomputeRating(ctx, userId);
     return { species, food, cost };
   });
@@ -160,7 +161,7 @@ export function feedAll(context: Ctx, userId: string, storedQuote?: string) {
     }
     if (plan.meals.length) {
       const stored = plan.meals.filter(meal => meal.stored).length;
-      track(ctx, userId, 'dinos_fed', plan.meals.length);
+      trackSeasonAction(ctx, userId, 'dinos_fed', plan.meals.length, stored < plan.meals.length ? 'feed' : undefined);
       ctx.economy.chargeFeedBatch(userId, { housed: plan.meals.length - stored, stored, foods: plan.spent }, now);
       const byFullness = new Map<number, number[]>();
       for (const meal of plan.meals) {

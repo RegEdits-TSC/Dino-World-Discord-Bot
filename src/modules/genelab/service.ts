@@ -16,6 +16,7 @@ import {
   BREED_MIN_HUNGER, SPLICE_SHARD_COST, breedableRarity, upgradeRarity,
 } from '../../data/breeding.js';
 import { track } from '../../core/stats.js';
+import { trackSeasonAction } from '../daily/season.js';
 
 export class BreedError extends Error {}
 export type Breeding = typeof schema.breedings.$inferSelect;
@@ -222,7 +223,7 @@ export function claimBreeding(ctx: Ctx, userId: string, breedingId: number): { e
     ctx.db.update(schema.breedings)
       .set({ claimedAt: now, traits, speciesId: egg.speciesId })
       .where(eq(schema.breedings.id, breedingId)).run();
-    track({ ...ctx, now: () => now }, userId, 'breedings_claimed', 1);
+    trackSeasonAction({ ...ctx, now: () => now }, userId, 'breedings_claimed', 1);
     return { egg, upgraded: reallyUpgraded };
   });
 }
@@ -233,8 +234,9 @@ export function claimBreeding(ctx: Ctx, userId: string, breedingId: number): { e
  * replaces the chosen slot, drawing from any domain the surviving trait is not
  * using — the one-trait-per-domain rule holds without this function checking it.
  */
-export function spliceDino(ctx: Ctx, userId: string, dinoId: number, slot: number): { before: string[]; after: string[] } {
-  return withIncomeChange(ctx, [userId], () => {
+export function spliceDino(context: Ctx, userId: string, dinoId: number, slot: number): { before: string[]; after: string[] } {
+  return withIncomeChange(context, [userId], now => {
+    const ctx = { ...context, now: () => now };
     const d = ownedDino(ctx, userId, dinoId);
     if (locksFor(ctx, userId).dinos.has(dinoId))
       throw new BreedError('That dino is busy — it is locked in a trade or breeding.');
@@ -264,7 +266,7 @@ export function spliceDino(ctx: Ctx, userId: string, dinoId: number, slot: numbe
       else history.push({ endAgeMs: age, drainMs: previousRate });
     }
     ctx.db.update(schema.dinos).set({ traits: after, hungerHistory: history }).where(eq(schema.dinos.id, dinoId)).run();
-    track(ctx, userId, 'splices_done', 1);
+    trackSeasonAction(ctx, userId, 'splices_done', 1);
     return { before, after };
   });
 }

@@ -4,7 +4,9 @@ import { getOrCreateUser } from '../park/service.js';
 import { settleEscapes } from '../park/escapes.js';
 import { rollDailyQuests, protectEmptyBoard, claimQuests, claimAchievements } from './service.js';
 import { hubPayload, claimPayload, achievementsPayload, claimAllPayload } from './embeds.js';
-import { rollSeason, seasonView, claimSeason } from './season.js';
+import { currentRow, rollSeason, seasonView, claimSeason } from './season.js';
+import { hasNewerSeason, keeperAvailable, keeperDetails } from './keeper.js';
+import { parkControlKey } from '../park/control-key.js';
 import { seasonPayload, seasonClaimPayload } from './season-embeds.js';
 import { seasonIndexFor } from '../../core/world.js';
 
@@ -35,7 +37,9 @@ export const dailyModule: ModuleManifest = {
       async execute(ctx, i) {
         getOrCreateUser(ctx, i.user.id, i.user.displayName);
         rollSeason(ctx, i.user.id);
-        await i.reply(seasonPayload(seasonView(ctx, i.user.id)!, i.user.id));
+        const view = seasonView(ctx, i.user.id)!;
+        const key = keeperAvailable(ctx, view.index) ? parkControlKey(ctx, i.user.id) : undefined;
+        await i.reply(seasonPayload(view, i.user.id, key));
       },
     },
   ],
@@ -80,16 +84,25 @@ export const dailyModule: ModuleManifest = {
     },
     {
       prefix: 'season',
+      canUpdatePlayer: (_ctx, i) => !i.customId.startsWith('season:keeper:'),
       async execute(ctx, i) {
         // Same owner-lock discipline as 'daily' and 'ach', plus a season check: the
         // customId carries the season it was minted for, and a card left open across a
         // rollover must not pay this season's rungs against last season's ladder.
-        const [, action, uid, indexStr] = i.customId.split(':');
-        if (action !== 'claim') { await i.deferUpdate(); return; }
+        const [, action, uid, indexStr, park] = i.customId.split(':');
+        if (action !== 'claim' && action !== 'keeper') { await i.deferUpdate(); return; }
         if (i.user.id !== uid) { await i.reply({ content: 'Not your season track.', flags: MessageFlags.Ephemeral }); return; }
         const offered = Number(indexStr);
         if (!Number.isInteger(offered) || offered !== seasonIndexFor(ctx.now())) {
           await i.reply({ content: 'That season has ended — run **/season** for the current one.', flags: MessageFlags.Ephemeral });
+          return;
+        }
+        if (action === 'keeper') {
+          const row = currentRow(ctx, uid);
+          const valid = park && parkControlKey(ctx, uid) === park && keeperAvailable(ctx, offered)
+            && row?.seasonIndex === offered && !hasNewerSeason(ctx, uid, offered);
+          await i.reply({ content: valid && row ? keeperDetails(ctx, row) : 'This keeper card expired. Open /season again.',
+            flags: MessageFlags.Ephemeral });
           return;
         }
         rollSeason(ctx, i.user.id);

@@ -13,6 +13,7 @@ import { STAGES, chapterUnlocked, stageUnlocked, rosterFor, type ProgressMap } f
 import { getOrCreateUser } from '../park/service.js';
 import { settleEscapes } from '../park/escapes.js';
 import { track } from '../../core/stats.js';
+import { trackSeasonAction } from '../daily/season.js';
 import { eventMods } from '../../core/world.js';
 
 export class BattleError extends Error {}
@@ -165,7 +166,7 @@ export function runFight(ctx: Ctx, userId: string, stageId: string, dinoIds: num
       }).run();
     }
     const award = { ...ctx, now: () => now };
-    track(award, userId, 'battles_fought', 1);
+    trackSeasonAction(award, userId, 'battles_fought', 1);
     if (won) track(award, userId, 'battles_won', 1);
     if (firstClear) track(award, userId, 'stages_first_cleared', 1);
     squadRows.forEach((d, k) => {
