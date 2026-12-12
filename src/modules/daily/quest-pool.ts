@@ -2,7 +2,7 @@ import { eq } from 'drizzle-orm';
 import type { Ctx } from '../../core/context.js';
 import { schema } from '../../core/db/index.js';
 import { locksFor } from '../../core/locks.js';
-import { DAY_MS, drainMsFor, escapeAt, escapeMoment, ESCAPE_WARN_MS, hungerAt } from '../../core/clock.js';
+import { DAY_MS, currentHunger, drainMsFor, escapeAt, escapeMoment, ESCAPE_WARN_MS } from '../../core/clock.js';
 import { foodsForDiet } from '../../data/foods.js';
 import { settleEnergy } from '../../data/battle/energy.js';
 import { energyCostFor } from '../battles/service.js';
@@ -36,7 +36,7 @@ export function dailyQuestPool(ctx: Ctx, user: User, incomeTarget: number) {
   const housed = dinos.filter(d => d.lotId !== null);
   const pantry = ctx.economy.getFoodInventory(owner);
   // The Hub offers Feed all only on its stocked, at-risk dinosaur signal.
-  const hubFeed = !flags.care && !flags.park && flags.hub && Object.values(pantry).some(n => n > 0)
+  const hubFeed = !flags.care && !flags.park && flags.hub && (flags.shop || Object.values(pantry).some(n => n > 0))
     && park.clockDinos.some(d => {
       const at = escapeAt(d);
       return d.escapedAt === null && at !== null && at > now && at - now <= ESCAPE_WARN_MS;
@@ -46,33 +46,43 @@ export function dailyQuestPool(ctx: Ctx, user: User, incomeTarget: number) {
     const candidates = dinos.map(d => {
       const species = getSpecies(d.speciesId);
       const drain = drainMsFor(d.traits);
-      // Stored animals can use a meal at their recorded fullness. Do not assume
-      // a player will house them to make them hungry again.
-      const ready = d.lotId === null ? (d.hunger < 100 ? now : Infinity)
-        : Math.max(now, Math.floor(d.lastFedAt + (d.hunger - 100) * drain / 100) + 1);
-      return { ready, drain, housed: d.lotId !== null, cost: feedCostFor(species.rarity, d.traits, now),
-        foods: foodsForDiet(species.diet) };
-    }).sort((a, b) => a.cost - b.cost);
-    const stock = { ...pantry };
-    let budget = flags.shop && !hubFeed ? user.cash : 0;
-    // Count affordable, stat-earning meals. Consume virtual stock and money
-    // once, and wait until each animal becomes hungry after premium food.
-    while (meals < 8) {
-      let served = false;
-      for (const d of candidates) {
-        if (d.ready >= reset || (hubFeed && d.ready !== now)) continue;
-        const food = d.foods.find(f => Math.max(0, d.cost - (stock[f.id] ?? 0)) * foodPriceAt(f, now) <= budget);
-        if (!food) continue;
-        const held = stock[food.id] ?? 0;
-        budget -= Math.max(0, d.cost - held) * foodPriceAt(food, now);
-        stock[food.id] = Math.max(0, held - d.cost);
-        d.ready = d.housed && !hubFeed ? d.ready + Math.floor((food.fillTo - 100) * d.drain / 100) + 1 : Infinity;
-        meals++;
-        served = true;
-        break;
+      const fullness = currentHunger(d, now);
+      const ready = fullness < 100 ? now : Math.floor(now + (fullness - 100) * drain / 100) + 1;
+      // The care clock determines whether a fresh meal will drain while stored.
+      const afterMeal = { ...d, hunger: 100, lastFedAt: now, storedHungerAgeMs: 0, hungerHistory: [] };
+      return { ready: currentHunger(d, reset - 1) < 100 ? ready : Infinity, drain, fullness,
+        repeats: currentHunger(afterMeal, now + 1) < 100, housed: d.lotId !== null,
+        cost: feedCostFor(species.rarity, d.traits, now), foods: foodsForDiet(species.diet) };
+    }).filter(d => flags.care || d.housed)
+      .sort((a, b) => flags.care ? a.cost - b.cost : a.fullness - b.fullness);
+    function planMeals(preferStock: boolean) {
+      const roster = candidates.map(d => ({ ...d }));
+      let meals = 0;
+      const stock = { ...pantry };
+      let budget = flags.shop ? user.cash : 0;
+      // Count affordable, stat-earning meals. Consume virtual stock and money
+      // once, and wait until each animal becomes hungry after premium food.
+      while (meals < 8) {
+        let served = false;
+        for (const d of roster) {
+          if (d.ready >= reset || (!flags.care && d.ready !== now)) continue;
+          const stocked = preferStock ? d.foods.find(f => (stock[f.id] ?? 0) >= d.cost) : undefined;
+          const food = stocked ?? d.foods.find(f => Math.max(0, d.cost - (stock[f.id] ?? 0)) * foodPriceAt(f, now) <= budget);
+          if (!food) continue;
+          const held = stock[food.id] ?? 0;
+          budget -= Math.max(0, d.cost - held) * foodPriceAt(food, now);
+          stock[food.id] = Math.max(0, held - d.cost);
+          d.ready = d.repeats && flags.care ? d.ready + Math.floor((food.fillTo - 100) * d.drain / 100) + 1 : Infinity;
+          meals++;
+          served = true;
+          break;
+        }
+        if (!served) break;
       }
-      if (!served) break;
+      return meals;
     }
+    meals = planMeals(true);
+    if (meals < 8 && flags.shop && user.cash > 0) meals = Math.max(meals, planMeals(false));
   }
   const mods = eventMods(now);
   const trip = flags.expeditions && activeExpedition(ctx, owner);
@@ -130,7 +140,7 @@ export function dailyQuestPool(ctx: Ctx, user: User, incomeTarget: number) {
     for (const d of housed) {
       const { rarity, diet } = getSpecies(d.speciesId);
       if (locks!.dinos.has(d.id) || !breedableRarity(rarity) || user.cash < BREED_FEE[rarity]) continue;
-      if ((cooldowns.get(d.id) ?? 0) > now || hungerAt(d.hunger, d.lastFedAt, now, drainMsFor(d.traits)) < BREED_MIN_HUNGER) continue;
+      if ((cooldowns.get(d.id) ?? 0) > now || currentHunger(d, now) < BREED_MIN_HUNGER) continue;
       const group = `${diet}:${rarity}`;
       const duration = BREED_MS[rarity] * modProduct(d.traits, 'breedTime') * mods.breedMs;
       const prior = groups.get(group);
