@@ -4,6 +4,7 @@ import { eq } from 'drizzle-orm';
 import { makeCtx, fakeButton, fakeCommand, testRegistry } from './harness.js';
 import { routeInteraction } from '../src/core/router.js';
 import { getOrCreateUser, toClockDinos } from '../src/modules/park/service.js';
+import { adminReset } from '../src/modules/admin/service.js';
 import { schema } from '../src/core/db/index.js';
 import { hungerAt, drainMsFor, escapeAt, ESCAPE_WARN_MS } from '../src/core/clock.js';
 
@@ -98,6 +99,23 @@ describe('the hub component', () => {
     expect(ctx.db.select().from(schema.users).get()?.displayName).toBe('U1');
     expect(hooks.preDispatch).not.toHaveBeenCalled();
     expect(hooks.postDispatch).not.toHaveBeenCalled();
+  });
+
+  it('runs the opening post hook only for the park that produced the reply', async () => {
+    const hooks = { postDispatch: vi.fn() };
+    const first = fakeCommand({ name: 'hub', user: 'u1', createdTimestamp: 100 });
+    await routeInteraction(ctx, testRegistry, first.asInteraction(), hooks);
+    expect(hooks.postDispatch).toHaveBeenCalledTimes(1);
+
+    const later = fakeCommand({ name: 'hub', user: 'u1', createdTimestamp: 203 });
+    let finish!: () => void;
+    const pending = new Promise<void>(resolve => { finish = resolve; });
+    vi.spyOn(later.asChatInput(), 'reply').mockImplementation(async () => { await pending; return {} as never; });
+    const routed = routeInteraction(ctx, testRegistry, later.asInteraction(), hooks);
+    adminReset(ctx, 'u1', 200);
+    finish();
+    await routed;
+    expect(hooks.postDispatch).toHaveBeenCalledTimes(1);
   });
 
   it('hub:refresh UPDATES in place, shedding the previous render', async () => {

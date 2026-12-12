@@ -7,14 +7,14 @@ export interface CommandDef {
   data: SlashCommandBuilder | SlashCommandSubcommandsOnlyBuilder | SlashCommandOptionsOnlyBuilder;
   execute(ctx: Ctx, i: ChatInputCommandInteraction): Promise<void>;
   // False lets a stale command reply without changing the player's name or progress.
-  canUpdatePlayer?(ctx: Ctx, i: ChatInputCommandInteraction, afterDispatch: boolean): boolean;
+  canUpdatePlayer?(ctx: Ctx, i: ChatInputCommandInteraction): boolean;
   // Providers only respond(); they never reply, defer, or create user rows.
   autocomplete?(ctx: Ctx, i: AutocompleteInteraction): Promise<void>;
 }
 export interface ComponentDef {
   prefix: string;
   execute(ctx: Ctx, i: ButtonInteraction): Promise<void>;
-  canUpdatePlayer?(ctx: Ctx, i: ButtonInteraction, afterDispatch: boolean): boolean;
+  canUpdatePlayer?(ctx: Ctx, i: ButtonInteraction): boolean;
 }
 /**
  * A string select menu handler. Deliberately a SEPARATE type from ComponentDef rather than
