@@ -1,7 +1,7 @@
 import { describe, it, expect, beforeEach } from 'vitest';
 import { MessageFlags } from 'discord.js';
 import { eq } from 'drizzle-orm';
-import { makeCtx, fakeButton, testRegistry } from './harness.js';
+import { makeCtx, fakeButton, fakeCommand, testRegistry } from './harness.js';
 import { routeInteraction } from '../src/core/router.js';
 import { getOrCreateUser, toClockDinos } from '../src/modules/park/service.js';
 import { schema } from '../src/core/db/index.js';
@@ -76,6 +76,17 @@ describe('the hub component', () => {
     // parallel `replyKinds` array (all four ack methods push into the same `replies`).
     expect(b.replyKinds, 'hub:open updated the message it was clicked on').toEqual(['reply']);
     expect((b.replies[0] as { flags?: number }).flags).toBe(MessageFlags.Ephemeral);
+  });
+
+  it('enables first food purchases through the owner’s Open Hub button', async () => {
+    ctx.config.modules.hub = true;
+    await routeInteraction(ctx, testRegistry, fakeCommand({ name: 'park', sub: 'view', user: 'u1' }).asInteraction());
+    expect(ctx.db.select().from(schema.users).get()?.foodOrdersAfter).toBeNull();
+    const open = fakeButton({ customId: 'hub:open:u1', user: 'u1' });
+    await routeInteraction(ctx, testRegistry, open.asInteraction());
+    const order = fakeCommand({ name: 'shop', sub: 'food', user: 'u1', options: { item: 'ferns', units: 1 } });
+    await routeInteraction(ctx, testRegistry, order.asInteraction());
+    expect(ctx.db.select().from(schema.users).get()?.cash).toBeLessThan(500);
   });
 
   it('hub:refresh UPDATES in place, shedding the previous render', async () => {
