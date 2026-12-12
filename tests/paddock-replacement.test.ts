@@ -37,6 +37,7 @@ async function confirmCard(kind = 'gene_lab') {
   const values = control.options.map((o: { value: string }) => o.value);
   const picker = fakeSelect({ customId: control.custom_id, user: uid, values: ['10'], options: values });
   await routeInteraction(ctx, testRegistry, picker.asInteraction());
+  expect(picker.replyKinds).toEqual(['reply']);
   const card = JSON.parse(JSON.stringify(picker.replies[0]));
   return { button: card.components[0].components[0].custom_id as string, content: card.content as string, values };
 }
@@ -78,6 +79,42 @@ describe('full-park facility replacement', () => {
     expect(late.replyKinds).toEqual(['reply']);
     expect(late.replies[0]).toMatchObject({ flags: MessageFlags.Ephemeral, content: expect.stringContaining('no longer available') });
     expect(cash()).toBe(30_000);
+  });
+
+  it('keeps a paid receipt separate from a second preview that finishes sending later', async () => {
+    const { button, values } = await confirmCard();
+    const picker = fakeSelect({ customId: 'replace:owner:gene_lab', user: uid, values: ['10'], options: values });
+    const interaction = picker.asInteraction();
+    if (!interaction.isStringSelectMenu()) throw new Error('expected a select');
+    const send = interaction.reply.bind(interaction);
+    let started!: () => void;
+    let resume!: () => void;
+    const initial = new Promise<void>(resolve => { started = resolve; });
+    const release = new Promise<void>(resolve => { resume = resolve; });
+    vi.spyOn(interaction, 'reply').mockImplementationOnce(async payload => {
+      started();
+      await release;
+      return send(payload);
+    });
+    const preview = routeInteraction(ctx, testRegistry, interaction);
+    await initial;
+    try {
+      const paid = await click(button);
+      expect(paid.replyKinds).toEqual(['update']);
+      expect(replyText(paid.replies[0])).toContain('Replaced paddock #10');
+    } finally {
+      resume();
+      await preview;
+    }
+    expect(picker.replyKinds).toEqual(['reply']);
+    expect(picker.replies[0]).toMatchObject({ flags: MessageFlags.Ephemeral });
+    expect(ctx.db.select().from(schema.txLog).all()).toHaveLength(1);
+  });
+
+  it('shows distinct retired decorations by their stored IDs', async () => {
+    ctx.db.update(schema.lots).set({ decor: ['old_fern', 'old_fern', 'red_fern'] }).where(eq(schema.lots.id, 10)).run();
+    const { content } = await confirmCard();
+    expect(content).toContain('2× Retired (`old_fern`), 1× Retired (`red_fern`)');
   });
 
   it('looks up every linked resident using the lot index', () => {

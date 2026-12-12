@@ -113,7 +113,7 @@ if your current rating later drops. There is no way to buy a slot with cash.
 | 9 | 8.8★ |
 | 10 | 9.5★ |
 
-Once all ten slots are unlocked and filled, use `/build` with a facility your park is missing. Pick an empty paddock to preview the replacement. The final button shows the normal facility price, the paddock and its level, and every decoration you would give up. Confirming spends the quoted cash and replaces that paddock with a level 1 facility. Paddock upgrades and decorations have no refund. Move or unassign every resident first, including an escaped dinosaur that still occupies the paddock.
+Once all ten slots are unlocked and filled, use `/build` with a facility your park is missing. Pick an empty paddock to preview the replacement. The confirmation message shows the normal facility price, the paddock and its level, and every decoration you would give up. Confirming spends the quoted cash and replaces that paddock with a level 1 facility. Paddock upgrades and decorations have no refund. Move or unassign every resident first, including an escaped dinosaur that still occupies the paddock.
 
 ### Lot types
 
