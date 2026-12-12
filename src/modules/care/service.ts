@@ -1,3 +1,5 @@
+import { createHash } from 'node:crypto';
+import { parkControlKey } from '../park/control-key.js';
 import { and, eq } from 'drizzle-orm';
 import { schema } from '../../core/db/index.js';
 import type { Ctx } from '../../core/context.js';
@@ -5,7 +7,7 @@ import type { Species, Diet, Rarity } from '../../data/types.js';
 import { FOODS, foodsForDiet, type FoodDef, type FoodId } from '../../data/foods.js';
 import { RARITY } from '../../data/rarity.js';
 import { getSpecies } from '../../data/species/index.js';
-import { currentHunger, paddockFit } from '../../core/clock.js';
+import { currentHunger, escapeMoment, paddockFit } from '../../core/clock.js';
 import { toClockDinos } from '../park/service.js';
 import { withIncomeChange } from '../park/income.js';
 import { recomputeRating } from '../park/rating.js';
@@ -107,33 +109,61 @@ export function feedDino(ctx: Ctx, userId: string, dinoId: number, foodId?: stri
   });
 }
 
-export function feedAll(ctx: Ctx, userId: string):
-    { fed: number[]; skipped: FeedSkip[]; spent: Partial<Record<FoodId, number>> } {
-  return withIncomeChange(ctx, [userId], now => {
-    const { clockDinos, dinos } = toClockDinos(ctx, userId);
-    const candidates = dinos
-      .map((d, i) => ({
-        id: d.id, species: clockDinos[i].species, traits: d.traits,
-        name: d.nickname ?? clockDinos[i].species.name,
-        hunger: currentHunger(d, now), escaped: d.escapedAt !== null,
-      }))
-      .filter((c) => !c.escaped && c.hunger < 100)
-      .sort((a, b) => a.hunger - b.hunger);                // hungriest first
-    const fed: number[] = []; const skipped: FeedSkip[] = [];
-    const spent: Partial<Record<FoodId, number>> = {};
-    for (const c of candidates) {
-      const cost = feedCostFor(c.species.rarity, c.traits, ctx.now());
-      const food = pickFood(ctx, userId, c.species.diet, cost);
-      if (!food) { skipped.push({ id: c.id, name: c.name, diet: c.species.diet, cost }); continue; }
-      ctx.economy.apply(userId, { foods: { [food.id]: -cost } }, `feed:${c.species.id}`, ctx.now());
-      ctx.db.update(schema.dinos).set({ hunger: food.fillTo, lastFedAt: now, storedHungerAgeMs: 0, hungerHistory: [], habitatClock: null })
-        .where(eq(schema.dinos.id, c.id)).run();
-      track(ctx, userId, 'dinos_fed', 1);
-      fed.push(c.id);
-      spent[food.id] = (spent[food.id] ?? 0) + cost;
+function planBulkFeed(ctx: Ctx, userId: string, includeStored: boolean, now: number) {
+  const { clockDinos, dinos } = toClockDinos(ctx, userId);
+  const inventory = { ...ctx.economy.getFoodInventory(userId) };
+  const meals: { id: number; stored: boolean; speciesId: string; food: FoodDef; cost: number; lastFedAt: number; priorFill: number }[] = [];
+  const skipped: FeedSkip[] = [];
+  const spent: Partial<Record<FoodId, number>> = {};
+  const extra: Partial<Record<FoodId, number>> = {};
+  const candidates = dinos.flatMap((d, i) => {
+    if ((!includeStored && d.lotId === null) || escapeMoment(clockDinos[i], now) !== null) return [];
+    const hunger = currentHunger(d, now);
+    return hunger < 100 ? [{ d, species: clockDinos[i].species, hunger }] : [];
+  }).sort((a, b) => Number(a.d.lotId === null) - Number(b.d.lotId === null) || a.hunger - b.hunger || a.d.id - b.d.id);
+  for (const { d, species } of candidates) {
+    const cost = feedCostFor(species.rarity, d.traits, now);
+    const food = foodsForDiet(species.diet).find(f => (inventory[f.id] ?? 0) >= cost);
+    if (!food) {
+      skipped.push({ id: d.id, name: d.nickname ?? species.name, diet: species.diet, cost });
+      continue;
     }
-    if (fed.length) recomputeRating(ctx, userId);
-    return { fed, skipped, spent };
+    const stored = d.lotId === null;
+    meals.push({ id: d.id, stored, speciesId: species.id, food, cost, lastFedAt: d.lastFedAt, priorFill: d.hunger });
+    inventory[food.id] = (inventory[food.id] ?? 0) - cost;
+    spent[food.id] = (spent[food.id] ?? 0) + cost;
+    if (stored) extra[food.id] = (extra[food.id] ?? 0) + cost;
+  }
+  return { meals, spent, extra, skipped };
+}
+
+function mealKey(ctx: Ctx, userId: string, plan: ReturnType<typeof planBulkFeed>) {
+  const terms = [...plan.meals].sort((a, b) => a.id - b.id).map(m => [m.id, m.stored, m.food.id, m.cost, m.lastFedAt, m.priorFill]);
+  return createHash('sha256').update(JSON.stringify([parkControlKey(ctx, userId), terms, plan.skipped.length])).digest('base64url').slice(0, 22);
+}
+
+export function previewStoredMeals(ctx: Ctx, userId: string) {
+  const plan = planBulkFeed(ctx, userId, true, ctx.now());
+  return { key: mealKey(ctx, userId, plan), total: plan.spent, extra: plan.extra,
+    fed: plan.meals.length, stored: plan.meals.filter(m => m.stored).length, skipped: plan.skipped.length,
+    shortage: plan.meals.length ? '' : feedSkipReport(ctx, userId, plan.skipped) };
+}
+
+export function feedAll(context: Ctx, userId: string, storedQuote?: string) {
+  return withIncomeChange(context, [userId], now => {
+    const ctx = { ...context, now: () => now };
+    const plan = planBulkFeed(ctx, userId, storedQuote !== undefined, now);
+    if (storedQuote !== undefined && storedQuote !== mealKey(ctx, userId, plan)) {
+      throw new CareError('This meal plan has changed. Run /feed all with include_stored again for current costs. No food spent.');
+    }
+    for (const m of plan.meals) {
+      ctx.economy.apply(userId, { foods: { [m.food.id]: -m.cost } }, `feed:${m.speciesId}`, now);
+      ctx.db.update(schema.dinos).set({ hunger: m.food.fillTo, lastFedAt: now, storedHungerAgeMs: 0, hungerHistory: [], habitatClock: null })
+        .where(eq(schema.dinos.id, m.id)).run();
+      track(ctx, userId, 'dinos_fed', 1);
+    }
+    if (plan.meals.length) recomputeRating(ctx, userId);
+    return { fed: plan.meals.map(m => m.id), skipped: plan.skipped, spent: plan.spent };
   });
 }
 

@@ -37,16 +37,17 @@ export const hubModule: ModuleManifest = {
           await i.reply({ content: 'Not your hub.', flags: MessageFlags.Ephemeral });
           return;
         }
+        if (action === 'feedall') await i.deferUpdate();
         getOrCreateUser(ctx, i.user.id, i.user.displayName);
         settleEscapes(ctx, i.user.id);
         if (action === 'feedall') {
           const { fed, skipped } = feedAll(ctx, i.user.id);
           const report = feedSkipReport(ctx, i.user.id, skipped);
-          const msg = fed.length ? `🍖 Fed ${fed.length} dino(s).` : 'Nothing needed feeding.';
+          const msg = fed.length ? `🍖 Fed ${fed.length} dino(s).` : (skipped.length ? 'No housed meals could be served.' : 'No hungry housed dinosaurs.');
           // hubView is called AFTER the feed so the card reflects it — re-rendering from a
           // view read before the write would show the pre-feed state under a line saying
           // the feed happened.
-          await i.update({
+          await i.editReply({
             content: report ? `${msg}\n\n${report}` : msg,
             ...hubCardPayload(hubView(ctx, i.user.id), i.user.id),
             attachments: [],
