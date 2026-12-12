@@ -58,6 +58,7 @@ describe('season rung hint', () => {
   // The anti-fatigue rule: a quest and a rung completing on one action share ONE followUp.
   it('combines a quest hint and a rung hint into a single followUp', async () => {
     rollSeason(ctx, 'p');
+    Object.assign(ctx.config.modules, { expeditions: true, hatchery: true });
     rollDailyQuests(ctx, 'p');
     // Complete whichever quest the deterministic board rolled, by pushing its stat past
     // baseline + target, and unlock a season rung with the same counter movement.

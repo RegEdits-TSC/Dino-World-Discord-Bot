@@ -1371,35 +1371,31 @@ setup, nothing to opt into.
 
 ### Quests
 
-Every day (the reset is UTC midnight) you get a fresh board of 3 quests. The
-board is rolled the first time you do anything that day and stays the same
-until the next reset — reopening `/daily` never rerolls it. Progress on all
-three starts accruing the moment the board is rolled, even before you first
-open `/daily` to look at it.
+The first daily draw gives your park up to three quests from its available activities. The board stays fixed until UTC midnight, even if you gain a dinosaur or another activity opens later that day. Progress starts at the draw. If you get an empty board, open `/daily` that UTC day to protect a current quest streak. The empty day gives no payout, adds no streak day and cannot earn a chest. Your next paid quest continues the streak if every intervening empty day was protected. An ordinary missed day still breaks the streak.
 
 | Quest | Target | Reward | Needs |
 | --- | --- | --- | --- |
-| Feed 3 dinos | 3 | 400 cash + 4 shards | — |
-| Feed 8 dinos | 8 | 700 cash + 7 shards | — |
-| Collect park income twice | 2 | 400 cash + 4 shards | a dino assigned to a lot |
-| Collect half a day's worth of income | rolled from your park's current earning rate | 600 cash + 6 shards | a dino assigned to a lot |
-| Hatch an egg | 1 | 300 cash + 3 shards | — |
-| Hatch 3 eggs | 3 | 700 cash + 7 shards | — |
-| Incubate 2 eggs | 2 | 400 cash + 3 Ferns | — |
-| Claim an expedition reward | 1 | 350 cash + 3 Fish | — |
-| Claim 2 expedition rewards | 2 | 650 cash + 7 shards | — |
-| Fight 5 battles | 5 | 500 cash + 5 shards | you've fought at least one battle before |
-| Win a battle | 1 | 400 cash + 4 shards | you've fought at least one battle before |
-| Win 3 battles | 3 | 800 cash + 8 shards | you've fought at least one battle before |
+| Feed 3 dinos | 3 | 400 cash + 4 shards | a feeding control and enough food on hand or affordable for the required meals before reset |
+| Feed 8 dinos | 8 | 700 cash + 7 shards | a feeding control and enough food on hand or affordable for the required meals before reset |
+| Collect park income twice | 2 | 400 cash + 4 shards | park enabled and enough collectible income before reset for the target |
+| Collect half a day's worth of income | rolled from your park's current earning rate | 600 cash + 6 shards | park enabled and enough collectible income before reset for the target |
+| Hatch an egg | 1 | 300 cash + 3 shards | hatchery enabled and eggs held or obtainable |
+| Hatch 3 eggs | 3 | 700 cash + 7 shards | hatchery enabled and eggs held or obtainable |
+| Incubate 2 eggs | 2 | 400 cash + 3 Ferns | hatchery enabled and eggs held or obtainable |
+| Claim an expedition reward | 1 | 350 cash + 3 Fish | expeditions enabled and a dig underway or affordable |
+| Claim 2 expedition rewards | 2 | 650 cash + 7 shards | expeditions enabled and a dig underway or affordable |
+| Fight 5 battles | 5 | 500 cash + 5 shards | battles enabled, a previous battle, an available dinosaur and enough energy for the attempts before reset |
+| Win a battle | 1 | 400 cash + 4 shards | battles enabled, a previous battle, an available dinosaur and enough energy for the attempts before reset |
+| Win 3 battles | 3 | 800 cash + 8 shards | battles enabled, a previous battle, an available dinosaur and enough energy for the attempts before reset |
 | Complete a trade | 1 | 500 cash + 5 shards | trading enabled and current park rating at least 4.0★ when the daily board is drawn |
-| Start a breeding | 1 | 400 cash + 4 shards | Gene Lab built |
-| Claim a breeding | 1 | 500 cash + 5 shards | Gene Lab built |
-| Splice a trait | 1 | 600 cash + 6 shards | Gene Lab built |
+| Start a breeding | 1 | 400 cash + 4 shards | Gene Lab and compatible housed parents |
+| Claim a breeding | 1 | 500 cash + 5 shards | an active breeding or a Gene Lab with compatible housed parents |
+| Splice a trait | 1 | 600 cash + 6 shards | Gene Lab, 15 shards and an unlocked, non-escaped dinosaur |
 | Sell 2 dinos | 2 | 500 cash (no shards) | shop enabled and enough sellable spares to keep one of every owned species when the board is rolled |
 
-Each day's three are drawn so no two share the same underlying stat, at most
+The quests are drawn so no two share the same underlying stat, at most
 one of Incubate 2 eggs / Sell 2 dinos appears (never both), and at most one
-food-paying quest appears. A claimed board pays 1,050–2,200 cash and 3–22
+food-paying quest appears. A full three-quest board pays 1,050–2,200 cash and 3–22
 shards depending on the roll, typically around 12–16 shards, and quest
 shards are never subject to `/sell`'s 60-shard daily cap (see Selling dinos,
 above) — they're on top of it.

@@ -1,11 +1,7 @@
 import type { StatId } from '../core/stats.js';
 import type { FoodId } from './foods.js';
 
-// Quests gate on the player having engaged with a system at all — a fresh
-// account with no dinos can't be handed a 'battles' quest and told to fight.
-// 'none' quests are always safe to roll; the others require the matching
-// system to already be in play (see the daily-loop design spec).
-export type QuestRequirement = 'none' | 'income' | 'battles' | 'trading' | 'genelab' | 'spare-dinosaurs';
+export type QuestRequirement = 'feeding' | 'hatchery' | 'expeditions' | 'income' | 'battles' | 'trading' | 'genelab' | 'spare-dinosaurs';
 
 export interface QuestDef {
   id: string;
@@ -25,12 +21,12 @@ export const QUESTS: QuestDef[] = [
   {
     id: 'feed_3', stat: 'dinos_fed', target: 3,
     rewards: { cash: 400, shards: 4 },
-    description: 'Feed 3 dinos.', requirement: 'none',
+    description: 'Feed 3 dinos.', requirement: 'feeding',
   },
   {
     id: 'feed_8', stat: 'dinos_fed', target: 8,
     rewards: { cash: 700, shards: 7 },
-    description: 'Feed 8 dinos.', requirement: 'none',
+    description: 'Feed 8 dinos.', requirement: 'feeding',
   },
   {
     id: 'collect_twice', stat: 'income_collections', target: 2,
@@ -45,27 +41,27 @@ export const QUESTS: QuestDef[] = [
   {
     id: 'hatch_1', stat: 'eggs_hatched', target: 1,
     rewards: { cash: 300, shards: 3 },
-    description: 'Hatch an egg.', requirement: 'none',
+    description: 'Hatch an egg.', requirement: 'hatchery',
   },
   {
     id: 'hatch_3', stat: 'eggs_hatched', target: 3,
     rewards: { cash: 700, shards: 7 },
-    description: 'Hatch 3 eggs.', requirement: 'none',
+    description: 'Hatch 3 eggs.', requirement: 'hatchery',
   },
   {
     id: 'incubate_2', stat: 'eggs_incubated', target: 2,
     rewards: { cash: 400, food: { foodId: 'ferns', qty: 3 } },
-    description: 'Incubate 2 eggs.', requirement: 'none',
+    description: 'Incubate 2 eggs.', requirement: 'hatchery',
   },
   {
     id: 'expedition_1', stat: 'expeditions_claimed', target: 1,
     rewards: { cash: 350, food: { foodId: 'fish', qty: 3 } },
-    description: 'Claim an expedition reward.', requirement: 'none',
+    description: 'Claim an expedition reward.', requirement: 'expeditions',
   },
   {
     id: 'expedition_2', stat: 'expeditions_claimed', target: 2,
     rewards: { cash: 650, shards: 7 },
-    description: 'Claim 2 expedition rewards.', requirement: 'none',
+    description: 'Claim 2 expedition rewards.', requirement: 'expeditions',
   },
   {
     id: 'fight_5', stat: 'battles_fought', target: 5,
