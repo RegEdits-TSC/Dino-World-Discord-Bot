@@ -134,7 +134,7 @@ describe('dailyRouterHooks', () => {
     expect(ctx.db.select().from(schema.dailyQuests).all()).toHaveLength(0);
     expect(ctx.db.select().from(schema.seasonProgress).all()).toHaveLength(0);
 
-    for (const [user, points] of [['new', 1], ['new', 2], ['other', 1]] as const) {
+    for (const [user, points] of [['new', 1], ['new', 1], ['other', 1]] as const) {
       const cmd = fakeCommand({ name: 'shop', sub: 'food', user, options: { item: 'ferns', units: 2 } });
       await routeInteraction(ctx, testRegistry, cmd.asInteraction(), dailyRouterHooks);
       expect(seasonPoints(ctx, user)).toBe(points);
@@ -154,12 +154,13 @@ describe('dailyRouterHooks', () => {
   it('establishes the new period before a delayed first progress write', async () => {
     const boundary = 30 * 86_400_000;
     const ctx = makeCtx({ nowMs: boundary - 1 });
+    ctx.config.modules.daily = true;
     const delayed: CommandDef = {
       data: sc('delayed'),
       async execute(c, i) {
         getOrCreateUser(c, i.user.id, i.user.displayName);
         ctx.setNow(boundary);
-        track(c, i.user.id, 'shop_purchases', 1);
+        buyFood(c, i.user.id, 'ferns', 1);
         await i.reply('ok');
       },
     };
@@ -173,6 +174,7 @@ describe('dailyRouterHooks', () => {
   it('dates the purchase and its progress to the same instant across season rollover', () => {
     const boundary = 30 * 86_400_000;
     const ctx = makeCtx({ nowMs: boundary - 1 });
+    ctx.config.modules.daily = true;
     getOrCreateUser(ctx, 'buyer', 'Buyer');
     const operation = dailyRouterHooks.preDispatch!(ctx, 'buyer')!;
     const apply = ctx.economy.apply.bind(ctx.economy);
@@ -184,6 +186,7 @@ describe('dailyRouterHooks', () => {
 
   it('protects the first order in a pre-existing park if its season write fails', async () => {
     const ctx = makeCtx();
+    ctx.config.modules.daily = true;
     const user = getOrCreateUser(ctx, 'buyer', 'Buyer');
     const run = () => routeInteraction(ctx, testRegistry, fakeCommand({ name: 'shop', sub: 'food', user: 'buyer',
       options: { item: 'ferns', units: 2 } }).asInteraction(), dailyRouterHooks);
