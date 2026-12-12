@@ -107,7 +107,7 @@ export const adminModule: ModuleManifest = {
             }
             const exists = ctx.db.select().from(schema.users).where(eq(schema.users.discordId, target.id)).get();
             if (!exists) { await i.reply({ content: 'That player has no park to reset.', flags: MessageFlags.Ephemeral }); return; }
-            adminReset(ctx, target.id);
+            adminReset(ctx, target.id, i.createdTimestamp);
             await i.reply({ content: `♻️ Reset <@${target.id}> to a fresh start.`, flags: MessageFlags.Ephemeral });
           } else if (sub === 'ledger') {
             const page = i.options.getInteger('page') ?? 1;

@@ -97,14 +97,14 @@ describe('season content gate', () => {
   it('sourcePoints sums a multi-stat source before clamping', () => {
     const commerce = SEASON_SOURCES.find((s) => s.id === 'commerce')!;
     expect(sourcePoints(commerce, { trades_completed: 1 })).toBe(15);
-    expect(sourcePoints(commerce, { shop_purchases: 10 })).toBe(10);
-    expect(sourcePoints(commerce, { trades_completed: 1, shop_purchases: 10 })).toBe(25);
+    expect(sourcePoints(commerce, { shop_season_credits: 10 })).toBe(10);
+    expect(sourcePoints(commerce, { trades_completed: 1, shop_season_credits: 10 })).toBe(25);
     expect(sourcePoints(commerce, { trades_completed: 99 })).toBe(commerce.cap);
     // Each stat's own contribution is under the cap; only their SUM crosses it. This is
     // the case that separates sum-then-clamp from clamping each term inside the loop.
     expect(sourcePoints(commerce, { trades_completed: 3 })).toBe(45);
-    expect(sourcePoints(commerce, { shop_purchases: 30 })).toBe(30);
-    expect(sourcePoints(commerce, { trades_completed: 3, shop_purchases: 30 })).toBe(60);
+    expect(sourcePoints(commerce, { shop_season_credits: 30 })).toBe(30);
+    expect(sourcePoints(commerce, { trades_completed: 3, shop_season_credits: 30 })).toBe(60);
   });
 
   it('treats a negative delta as zero rather than subtracting', () => {

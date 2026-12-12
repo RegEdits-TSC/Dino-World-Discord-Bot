@@ -246,6 +246,27 @@
       "when": 1797036964407,
       "tag": "0034_habitat_escape_grace",
       "breakpoints": true
+    },
+    {
+      "idx": 35,
+      "version": "6",
+      "when": 1797038987089,
+      "tag": "0035_daily_shop_season_credit",
+      "breakpoints": true
+    },
+    {
+      "idx": 36,
+      "version": "6",
+      "when": 1797039311386,
+      "tag": "0036_daily_collection_season_credit",
+      "breakpoints": true
+    },
+    {
+      "idx": 37,
+      "version": "6",
+      "when": 1797044543614,
+      "tag": "0037_food_order_park_boundary",
+      "breakpoints": true
     }
   ]
 }

@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { parkControlKey } from './control-key.js';
-import { eq, and } from 'drizzle-orm';
+import { eq, and, isNull } from 'drizzle-orm';
 import { schema } from '../../core/db/index.js';
 import type { Ctx } from '../../core/context.js';
 import { escapeAt, ESCAPE_WARN_MS, type ClockDino } from '../../core/clock.js';
@@ -14,6 +14,8 @@ import { withIncomeChange } from './income.js';
 export { capHours, facilityBonusPct, facilityLevel, levelValue, toClockDinos, type User, type Lot } from './clock-state.js';
 export { collectIncome, pendingIncome } from './income.js';
 import { track } from '../../core/stats.js';
+import { rollDailyQuests } from '../daily/service.js';
+import { rollSeason } from '../daily/season.js';
 
 export const BASE_LOT_SLOTS = 3;
 // A paddock has no FACILITIES entry and PaddockDef (src/data/types.ts) carries no maxLevel
@@ -56,6 +58,37 @@ export function getOrCreateUser(ctx: Ctx, userId: string, displayName: string): 
     }
     return u;
   });
+}
+
+export function currentHubRequest(ctx: Ctx, userId: string, issuedAt: number, opening: boolean): boolean {
+  if (!Number.isSafeInteger(issuedAt)) return false;
+  const park = ctx.db.select({ openedAt: schema.users.hubOpenedAt }).from(schema.users)
+    .where(eq(schema.users.discordId, userId)).get();
+  if (park?.openedAt != null) {
+    return issuedAt > park.openedAt;
+  }
+  if (!opening && !park) return false;
+  const clock = ctx.db.select().from(schema.foodOrderClock).where(eq(schema.foodOrderClock.id, 1)).get();
+  return clock?.lastLifecycleAt == null || issuedAt > clock.lastLifecycleAt;
+}
+
+/** Only an explicit Hub opening enables new food orders for a new or reset park. */
+export function openParkFromHub(ctx: Ctx, userId: string, displayName: string, issuedAt: number): boolean {
+  return ctx.db.transaction(() => {
+    if (!currentHubRequest(ctx, userId, issuedAt, true)) return false;
+    const park = getOrCreateUser(ctx, userId, displayName);
+    if (park.foodOrdersAfter !== null) return true;
+    const clock = ctx.db.select().from(schema.foodOrderClock).where(eq(schema.foodOrderClock.id, 1)).get();
+    // A food command may already have been delivered before this Hub invocation.
+    ctx.db.update(schema.users).set({
+      hubOpenedAt: issuedAt, foodOrdersAfter: Math.max(issuedAt, clock?.latestAt ?? 0),
+    }).where(and(eq(schema.users.discordId, userId), isNull(schema.users.foodOrdersAfter))).run();
+    if (ctx.config.modules.daily) {
+      rollDailyQuests(ctx, userId);
+      rollSeason(ctx, userId);
+    }
+    return true;
+  }, { behavior: 'immediate' });
 }
 
 // Returns 0 without a Gene Lab, unlike capHours/incubatorSlots: there is no free

@@ -7,7 +7,7 @@ import type { FoodId } from './foods.js';
  *
  * The cap is the whole design: it converts an unbounded grind into early saturation
  * rather than a treadmill, which is what lets a source with no real-time gate
- * (dinos_fed, shop_purchases) sit in the ladder at all.
+ * (dinos_fed) sit in the ladder at all.
  */
 export interface SeasonSource {
   id: string;
@@ -17,7 +17,7 @@ export interface SeasonSource {
 }
 
 /**
- * Nine sources, 1,335 available against an 800 capstone. No source reaches 32% of the
+ * Nine sources with nominal caps totaling 1,335 against an 800 capstone. No source reaches 32% of the
  * capstone, so breadth is forced without any single source being mandatory.
  *
  * Deliberately excluded: stages_first_cleared / lots_built / lots_upgraded (finite
@@ -50,16 +50,13 @@ export const SEASON_SOURCES: readonly SeasonSource[] = [
   // the shard-poor players these 90 points are sized for. At 15 the cap costs 6 splices,
   // 90 shards, under what the track returns.
   { id: 'splicing', name: 'Splicing', stats: [{ stat: 'splices_done', points: 15, per: 1 }], cap: 90 },
-  // Two honest routes to one cap: 4 trades or 60 shop transactions. trades_completed
-  // cannot stand alone (acceptTrade requires a second player and only the recipient may
-  // accept), and dropping it would mean the social loop earns nothing on the track.
-  // shop_purchases increments once per TRANSACTION, never per unit.
+  // Food, cash eggs and shard eggs share the first shopping point of each UTC day.
   { id: 'commerce', name: 'Commerce', stats: [
     { stat: 'trades_completed', points: 15, per: 1 },
-    { stat: 'shop_purchases', points: 1, per: 1 },
+    { stat: 'shop_season_credits', points: 1, per: 1 },
   ], cap: 60 },
   // A participation floor, not a challenge: collecting requires only amount > 0.
-  { id: 'collections', name: 'Park collections', stats: [{ stat: 'income_collections', points: 1, per: 1 }], cap: 60 },
+  { id: 'collections', name: 'Park collections', stats: [{ stat: 'collection_season_credits', points: 1, per: 1 }], cap: 60 },
 ];
 
 export interface SeasonRung {
@@ -72,8 +69,7 @@ export interface SeasonRung {
 }
 
 /**
- * Eight rungs. The moderate profile scores 37.3 points/day, clearing the capstone on day
- * 21.4 with 8.6 days of slack; a 10-day lapsed player reaches 373 and lands on rung 4.
+ * Eight rungs. The 30-day pacing model is exercised in tests/season-balance.test.ts.
  *
  * Totals: 60,000 cash (1.32x a month of daily quests) and 110 shards (24% of the quest
  * shard line). Cash high, shards low, on purpose.

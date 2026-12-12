@@ -1,7 +1,7 @@
-import { describe, it, expect, beforeEach } from 'vitest';
+import { describe, it, expect, beforeEach, vi } from 'vitest';
 import { MessageFlags, type ButtonInteraction } from 'discord.js';
-import { makeCtx, fakeCommand, fakeButton, replyText } from './harness.js';
-import { getOrCreateUser } from '../src/modules/park/service.js';
+import { makeCtx, fakeCommand, fakeButton, replyText, newFoodOrder } from './harness.js';
+import { getOrCreateUser, openParkFromHub } from '../src/modules/park/service.js';
 import { dailyEggOffers, dailyDeal, todaysDeal, buyEgg, buyFood, eggPriceAt, foodPriceAt, roundCharge, ShopError } from '../src/modules/shop/service.js';
 import { shopModule } from '../src/modules/shop/index.js';
 import { createTrade } from '../src/modules/trading/service.js';
@@ -15,7 +15,7 @@ import { eventMods } from '../src/core/world.js';
 
 const DAY = 86_400_000;
 let ctx: ReturnType<typeof makeCtx>;
-beforeEach(() => { ctx = makeCtx(); getOrCreateUser(ctx, 'u1', 'Reg'); ctx.economy.apply('u1', { cash: 200_000 }, 'seed', 0); });
+beforeEach(() => { ctx = makeCtx(); openParkFromHub(ctx, 'u1', 'Reg', 0); ctx.economy.apply('u1', { cash: 200_000 }, 'seed', 0); });
 const bal = () => ctx.db.select().from(schema.users).where(eq(schema.users.discordId, 'u1')).get()!;
 
 describe('shop', () => {
@@ -33,10 +33,39 @@ describe('shop', () => {
   });
   it('buyFood credits typed inventory and charges cash, rejecting unknown items', () => {
     const before = ctx.economy.getFoodInventory('u1').fish ?? 0;   // starter fish
-    buyFood(ctx, 'u1', 'fish', 50);                  // 50 units * 12 = 600 cash
+    buyFood(ctx, 'u1', 'fish', 50, newFoodOrder(ctx));                  // 50 units * 12 = 600 cash
     expect(ctx.economy.getFoodInventory('u1').fish).toBe(before + 50);
     expect(bal().cash).toBe(200_500 - 600);
-    expect(() => buyFood(ctx, 'u1', 'pizza', 1)).toThrow(ShopError);
+    expect(() => buyFood(ctx, 'u1', 'pizza', 1, newFoodOrder(ctx))).toThrow(ShopError);
+  });
+  it('rolls back the food order if purchase progress fails, then allows a fresh purchase', () => {
+    const state = () => ({
+      cash: bal().cash,
+      food: ctx.economy.getFoodInventory('u1'),
+      ledger: ctx.db.select().from(schema.txLog).orderBy(schema.txLog.id).all(),
+      stats: ctx.db.select().from(schema.userStats).all(),
+    });
+    const before = state();
+    ctx.db.$client.exec("CREATE TRIGGER fail_food_progress BEFORE INSERT ON user_stats WHEN NEW.stat = 'shop_purchases' BEGIN SELECT RAISE(ABORT, 'fixture'); END;");
+    expect(() => buyFood(ctx, 'u1', 'ferns', 2, { id: 'retry-order', createdAt: 1 })).toThrow(/fixture/);
+    expect(state()).toEqual(before);
+
+    ctx.db.$client.exec('DROP TRIGGER fail_food_progress');
+    const boughtAt = DAY - 1;
+    vi.spyOn(ctx, 'now').mockReturnValueOnce(boughtAt).mockReturnValue(DAY);
+    const { total } = buyFood(ctx, 'u1', 'ferns', 2, { id: 'retry-order', createdAt: 1 });
+    expect(total).toBe(2 * foodPriceAt(FOODS.ferns, boughtAt));
+    const after = state();
+    expect(after.cash).toBe(before.cash - total);
+    expect(after.food.ferns).toBe((before.food.ferns ?? 0) + 2);
+    const rows = after.ledger.slice(before.ledger.length);
+    const receipt = { userId: 'u1', reason: 'shop-food:ferns:2', createdAt: boughtAt };
+    expect(rows).toHaveLength(2);
+    expect(rows).toEqual(expect.arrayContaining([
+      expect.objectContaining({ ...receipt, cashDelta: -total, foodId: null, foodDelta: 0, purchaseMessageId: 'food:retry-order' }),
+      expect.objectContaining({ ...receipt, cashDelta: 0, foodId: 'ferns', foodDelta: 2 }),
+    ]));
+    expect(after.stats).toContainEqual(expect.objectContaining({ stat: 'shop_purchases', value: 1 }));
   });
   it('buyEgg rejects mythic', () => {
     expect(() => buyEgg(ctx, 'u1', 'mythic')).toThrow(ShopError);
@@ -190,7 +219,7 @@ describe('shop daily rotation', () => {
   it('charges the deal price when buying the discounted food — never display-only', () => {
     const deal = todaysDeal(ctx.now());
     const before = bal().cash;
-    const { total } = buyFood(ctx, 'u1', deal.food, 10);
+    const { total } = buyFood(ctx, 'u1', deal.food, 10, newFoodOrder(ctx));
     const charged = before - bal().cash;
     expect(charged).toBe(total);
     const undiscountedTotal = 10 * FOODS[deal.food].unitCost;
@@ -296,7 +325,7 @@ describe('shop visuals', () => {
 
 describe('shop food and sell error branches', () => {
   it('/shop food execute buys units and replies with an illustrated total', async () => {
-    const ctx = makeCtx(); getOrCreateUser(ctx, 'u1', 'u1');
+    const ctx = makeCtx(); openParkFromHub(ctx, 'u1', 'u1', 0);
     const cmd = shopModule.commands.find((c) => c.data.name === 'shop')!;
     const i = fakeCommand({ name: 'shop', sub: 'food', user: 'u1', options: { item: 'ferns', units: 10 } });
     await cmd.execute(ctx, i.asChatInput());
