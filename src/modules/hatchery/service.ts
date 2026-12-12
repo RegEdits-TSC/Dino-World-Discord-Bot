@@ -12,6 +12,7 @@ import { eventMods } from '../../core/world.js';
 import { recomputeRating } from '../park/rating.js';
 import { buildLot, LotLimitError, facilityLevel, levelValue, type Lot } from '../park/service.js';
 import { track } from '../../core/stats.js';
+import { trackSeasonAction } from '../daily/season.js';
 import { recordSpeciesSeen } from '../../core/species-seen.js';
 
 export class HatcheryError extends Error {}
@@ -48,8 +49,10 @@ export function incubateEgg(ctx: Ctx, userId: string, eggId: number, guildId: st
   }, { behavior: 'immediate' });
 }
 
-export function hatchEgg(ctx: Ctx, userId: string, eggId: number) {
-  return ctx.db.transaction(() => {
+export function hatchEgg(context: Ctx, userId: string, eggId: number) {
+  return context.db.transaction(() => {
+    const now = context.now();
+    const ctx = { ...context, now: () => now };
     const egg = ctx.db.select().from(schema.eggs)
       .where(and(eq(schema.eggs.id, eggId), eq(schema.eggs.userId, userId))).get();
     if (!egg) throw new HatcheryError('You do not own that egg.');
@@ -78,7 +81,7 @@ export function hatchEgg(ctx: Ctx, userId: string, eggId: number) {
       traits,
     }).returning().get();
     ctx.db.delete(schema.eggs).where(eq(schema.eggs.id, eggId)).run();
-    track(ctx, userId, 'eggs_hatched', 1);
+    trackSeasonAction(ctx, userId, 'eggs_hatched', 1, 'hatch');
     // Inside the transaction on purpose: a rolled-back hatch must not credit the dex.
     recordSpeciesSeen(ctx, userId, species.id);
     recomputeRating(ctx, userId);

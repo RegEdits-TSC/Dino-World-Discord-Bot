@@ -7,7 +7,7 @@ import type { SeasonView, SeasonClaimResult } from './season.js';
 
 const SEASON_NAMES: Record<string, string> = { wet: 'Wet Season', dry: 'Dry Season', cold: 'Cold Front' };
 
-export function seasonPayload(view: SeasonView, userId: string): Payload {
+export function seasonPayload(view: SeasonView, userId: string, park: string, showKeeper = false): Payload {
   const sources = view.breakdown
     .filter((b) => b.points > 0)
     .map(({ source, points }) => {
@@ -38,16 +38,13 @@ export function seasonPayload(view: SeasonView, userId: string): Payload {
       { name: 'Where your points came from', value: sources },
       { name: 'Rewards', value: rungs },
     );
-  const payload: Payload = {
-    embeds: [embed],
-    components: [new ActionRowBuilder<ButtonBuilder>().addComponents(
-      // The season index is IN the customId. A /season card left open across a rollover
-      // would otherwise pay this season's rungs against last season's ladder — the
-      // park:landmark:buy stale-button lesson, applied before it can be relearned.
-      new ButtonBuilder().setCustomId(`season:claim:${userId}:${view.index}`)
-        .setLabel('Claim').setStyle(ButtonStyle.Success),
-    )],
-  };
+  const controls = new ActionRowBuilder<ButtonBuilder>().addComponents(
+    new ButtonBuilder().setCustomId(`season:claim:${userId}:${view.index}:${park}`).setLabel('Claim').setStyle(ButtonStyle.Success),
+  );
+  if (showKeeper) controls.addComponents(new ButtonBuilder()
+    .setCustomId(`season:keeper:${userId}:${view.index}:${park}`)
+    .setLabel('Keeper progress').setStyle(ButtonStyle.Secondary));
+  const payload: Payload = { embeds: [embed], components: [controls] };
   attach(embed, payload, 'image', assetImage('banners', 'season'));
   return payload;
 }

@@ -288,6 +288,13 @@
       "when": 1797096053040,
       "tag": "0040_feed_batch_receipts",
       "breakpoints": true
+    },
+    {
+      "idx": 41,
+      "version": "6",
+      "when": 1797107981874,
+      "tag": "0041_keeper_season_badge",
+      "breakpoints": true
     }
   ]
 }

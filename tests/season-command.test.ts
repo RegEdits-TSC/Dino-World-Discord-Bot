@@ -3,7 +3,10 @@ import { eq } from 'drizzle-orm';
 import { makeCtx, fakeCommand, fakeButton, replyText, testRegistry } from './harness.js';
 import { schema } from '../src/core/db/index.js';
 import { getOrCreateUser } from '../src/modules/park/service.js';
+import { parkControlKey } from '../src/modules/park/control-key.js';
 import { track } from '../src/core/stats.js';
+import { routeInteraction } from '../src/core/router.js';
+import { dailyRouterHooks } from '../src/modules/daily/hooks.js';
 import { rollSeason } from '../src/modules/daily/season.js';
 import { SEASON_DAYS } from '../src/core/world.js';
 
@@ -48,6 +51,14 @@ describe('season:claim', () => {
     expect(ctx.db.select().from(schema.seasonClaims).all()).toHaveLength(0);
   });
 
+  it('explains a card from a later season after a clock correction', async () => {
+    const i = fakeButton({ customId: `season:claim:p:691:${parkControlKey(ctx, 'p')}`, user: 'p' });
+    await routeInteraction(ctx, testRegistry, i.asInteraction(), dailyRouterHooks);
+    expect(ctx.db.select().from(schema.users).where(eq(schema.users.discordId, 'p')).get()?.displayName).toBe('P');
+    expect(replyText(i.replies[0])).toContain('clock is earlier');
+    expect(ctx.db.select().from(schema.seasonProgress).all()).toHaveLength(0);
+  });
+
   it('refuses a non-integer season segment', async () => {
     rollSeason(ctx, 'p');
     for (const bad of ['abc', '689.5', '']) {
@@ -62,14 +73,14 @@ describe('season:claim', () => {
     track(ctx, 'p', 'expeditions_claimed', 10);   // 50 = rung 1
     const before = ctx.db.select().from(schema.users)
       .where(eq(schema.users.discordId, 'p')).get()!.cash;
-    await click('season:claim:p:690', 'p');
+    await click(`season:claim:p:690:${parkControlKey(ctx, 'p')}`, 'p');
     expect(ctx.db.select().from(schema.users)
       .where(eq(schema.users.discordId, 'p')).get()!.cash).toBe(before + 3_000);
   });
 
   it('says so when nothing is claimable', async () => {
     rollSeason(ctx, 'p');
-    const i = await click('season:claim:p:690', 'p');
+    const i = await click(`season:claim:p:690:${parkControlKey(ctx, 'p')}`, 'p');
     expect(replyText(i.replies[0])).toContain('Nothing to claim');
   });
 

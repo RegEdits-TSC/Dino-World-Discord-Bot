@@ -4,7 +4,10 @@ import { getOrCreateUser } from '../park/service.js';
 import { settleEscapes } from '../park/escapes.js';
 import { rollDailyQuests, protectEmptyBoard, claimQuests, claimAchievements } from './service.js';
 import { hubPayload, claimPayload, achievementsPayload, claimAllPayload } from './embeds.js';
-import { rollSeason, seasonView, claimSeason } from './season.js';
+import { currentRow, rollSeason, seasonView, claimSeason } from './season.js';
+import { hasNewerSeason, keeperAvailable, keeperDetails } from './keeper.js';
+import { seasonIndexFor } from '../../core/world.js';
+import { parkControlKey } from '../park/control-key.js';
 import { seasonPayload, seasonClaimPayload } from './season-embeds.js';
 
 export const dailyModule: ModuleManifest = {
@@ -33,8 +36,13 @@ export const dailyModule: ModuleManifest = {
       data: new SlashCommandBuilder().setName('season').setDescription('Your season track, rewards, and badge'),
       async execute(ctx, i) {
         getOrCreateUser(ctx, i.user.id, i.user.displayName);
+        if (hasNewerSeason(ctx, i.user.id, seasonIndexFor(ctx.now()))) {
+          await i.reply({ content: 'The park clock is behind your latest season. Your rewards are saved. Check again when the clock catches up.', flags: MessageFlags.Ephemeral });
+          return;
+        }
         rollSeason(ctx, i.user.id);
-        await i.reply(seasonPayload(seasonView(ctx, i.user.id)!, i.user.id));
+        const view = seasonView(ctx, i.user.id)!;
+        await i.reply(seasonPayload(view, i.user.id, parkControlKey(ctx, i.user.id)!, keeperAvailable(ctx, view.index)));
       },
     },
   ],
@@ -79,17 +87,43 @@ export const dailyModule: ModuleManifest = {
     },
     {
       prefix: 'season',
+      canUpdatePlayer: (ctx, i) => {
+        const [, action, user, index, park] = i.customId.split(':');
+        const season = seasonIndexFor(ctx.now());
+        return action === 'claim' && user === i.user.id && Number(index) === season
+          && !!park && park === parkControlKey(ctx, user) && !hasNewerSeason(ctx, user, season);
+      },
       async execute(ctx, i) {
         // Same owner-lock discipline as 'daily' and 'ach', plus a season check: the
         // customId carries the season it was minted for, and a card left open across a
         // rollover must not pay this season's rungs against last season's ladder.
-        const [, action, uid, indexStr] = i.customId.split(':');
-        if (action !== 'claim') { await i.deferUpdate(); return; }
+        const [, action, uid, indexStr, park] = i.customId.split(':');
+        if (action !== 'claim' && action !== 'keeper') { await i.deferUpdate(); return; }
         if (i.user.id !== uid) { await i.reply({ content: 'Not your season track.', flags: MessageFlags.Ephemeral }); return; }
         const offered = Number(indexStr);
-        const result = claimSeason(ctx, i.user.id, offered);
+        const currentSeason = seasonIndexFor(ctx.now());
+        if (offered !== currentSeason) {
+          const content = offered > currentSeason
+            ? 'The park clock is earlier than this card. Open /season to check its status.'
+            : 'That season has ended — run **/season** for the current one.';
+          await i.reply({ content, flags: MessageFlags.Ephemeral });
+          return;
+        }
+        if (action === 'keeper') {
+          const row = currentRow(ctx, uid);
+          const valid = park && parkControlKey(ctx, uid) === park && keeperAvailable(ctx, offered)
+            && row?.seasonIndex === offered && !hasNewerSeason(ctx, uid, offered);
+          await i.reply({ content: valid && row ? keeperDetails(ctx, row) : 'This keeper card expired. Open /season again.',
+            flags: MessageFlags.Ephemeral });
+          return;
+        }
+        if (!park || parkControlKey(ctx, uid) !== park) {
+          await i.reply({ content: 'This season card expired. Open /season for your current park.', flags: MessageFlags.Ephemeral });
+          return;
+        }
+        const result = claimSeason(ctx, i.user.id, offered, park);
         if (!result) {
-          await i.reply({ content: 'That season has ended — run **/season** for the current one.', flags: MessageFlags.Ephemeral });
+          await i.reply({ content: 'This reward card is no longer current. Open /season to check your park’s season status.', flags: MessageFlags.Ephemeral });
           return;
         }
         if (!result.claimed.length) {

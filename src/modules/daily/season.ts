@@ -1,12 +1,14 @@
-import { and, eq, gt, isNotNull } from 'drizzle-orm';
+import { and, eq, gt, isNotNull, isNull, sql } from 'drizzle-orm';
 import { schema } from '../../core/db/index.js';
 import type { Ctx } from '../../core/context.js';
 import { seasonIndexFor, seasonFor, seasonDay, seasonNumberOf, SEASON_DAYS, type Season } from '../../core/world.js';
-import { readStats, STATS, type StatId } from '../../core/stats.js';
+import { readStats, STATS, track, type StatId } from '../../core/stats.js';
 import {
   HEAD_START_CAP, SEASON_SOURCES, SEASON_RUNGS, SEASON_CAPSTONE, pointsFrom,
   type SeasonSource, type SeasonRung,
 } from '../../data/seasons.js';
+import { hasNewerSeason, keeperAvailable, KEEPER_DAYS, markKeeperActivity, type KeeperActivity } from './keeper.js';
+import { parkControlKey } from '../park/control-key.js';
 import { dexProgress } from '../dex/service.js';
 import type { FoodId } from '../../data/foods.js';
 
@@ -162,17 +164,15 @@ export interface SeasonClaimResult {
  * precisely so it survives this forfeiture.
  */
 export function claimSeason(ctx: Ctx, userId: string): SeasonClaimResult;
-export function claimSeason(ctx: Ctx, userId: string, offered: number): SeasonClaimResult | null;
-export function claimSeason(context: Ctx, userId: string, offered?: number): SeasonClaimResult | null {
+export function claimSeason(ctx: Ctx, userId: string, offered: number, park?: string): SeasonClaimResult | null;
+export function claimSeason(context: Ctx, userId: string, offered?: number, park?: string): SeasonClaimResult | null {
   return context.db.transaction(() => {
     const now = context.now();
     const ctx = { ...context, now: () => now };
     const index = seasonIndexFor(now);
     if (offered !== undefined && offered !== index) return null;
-    const progress = schema.seasonProgress;
-    const newer = ctx.db.select({ index: progress.seasonIndex }).from(progress)
-      .where(and(eq(progress.userId, userId), gt(progress.seasonIndex, index))).limit(1).get();
-    if (newer) return offered === undefined ? { claimed: [], rewards: { cash: 0, shards: 0, foods: {} }, eggs: [] } : null;
+    if (park !== undefined && parkControlKey(ctx, userId) !== park) return null;
+    if (hasNewerSeason(ctx, userId, index)) return offered === undefined ? { claimed: [], rewards: { cash: 0, shards: 0, foods: {} }, eggs: [] } : null;
     if (offered !== undefined) rollSeason(ctx, userId);
     const view = seasonView(ctx, userId);
     const claimable = view?.rungs.filter(r => r.unlocked && !r.claimed) ?? [];
@@ -215,16 +215,51 @@ export function claimSeason(context: Ctx, userId: string, offered?: number): Sea
  *
  * Guarded on badgeAt IS NULL so it is idempotent and the stamped instant never moves.
  */
-export function stampSeasonBadge(ctx: Ctx, userId: string): boolean {
-  const row = currentRow(ctx, userId);
-  if (!row || row.badgeAt !== null) return false;
-  if (seasonPoints(ctx, userId) < SEASON_CAPSTONE) return false;
-  ctx.db.update(schema.seasonProgress).set({ badgeAt: ctx.now() })
-    .where(and(
-      eq(schema.seasonProgress.userId, userId),
-      eq(schema.seasonProgress.seasonIndex, row.seasonIndex),
-    )).run();
-  return true;
+export function stampSeasonBadge(context: Ctx, userId: string): boolean {
+  return context.db.transaction(() => {
+    const now = context.now();
+    const ctx = { ...context, now: () => now };
+    const row = currentRow(ctx, userId);
+    if (!row || row.badgeAt !== null || hasNewerSeason(ctx, userId, row.seasonIndex)) return false;
+    const keeper = row.keeperDays >= KEEPER_DAYS && keeperAvailable(ctx, row.seasonIndex);
+    if (!keeper && pointsFrom(row.baselines, readStats(ctx, userId), row.headStart).total < SEASON_CAPSTONE) return false;
+    return ctx.db.update(schema.seasonProgress).set({ badgeAt: now }).where(and(
+      eq(schema.seasonProgress.userId, userId), eq(schema.seasonProgress.seasonIndex, row.seasonIndex),
+      isNull(schema.seasonProgress.badgeAt),
+    )).run().changes === 1;
+  }, { behavior: 'immediate' });
+}
+
+// All callers already hold their gameplay writer transaction. Freeze the baseline before
+// the counter changes and settle the badge at the action time even if Discord replies later.
+export function trackSeasonAction(context: Ctx, userId: string, stat: StatId, delta: number, activity?: KeeperActivity): void {
+  const now = context.now();
+  const ctx = { ...context, now: () => now };
+  const index = seasonIndexFor(now);
+  if (delta <= 0) return;
+  if (hasNewerSeason(ctx, userId, index)) {
+    // Points use lifetime count minus baseline. Keep an older action out of every
+    // later season that already captured that count.
+    const p = schema.seasonProgress;
+    const path = '$.' + stat;
+    ctx.db.update(p).set({
+      baselines: sql`json_set(${p.baselines}, ${path}, coalesce(json_extract(${p.baselines}, ${path}), 0) + ${delta})`,
+    }).where(and(eq(p.userId, userId), gt(p.seasonIndex, index))).run();
+    track(ctx, userId, stat, delta);
+    return;
+  }
+  if (!ctx.config.modules.daily) {
+    track(ctx, userId, stat, delta);
+    return;
+  }
+  const keeper = keeperAvailable(ctx, index);
+  if (keeper) rollSeason(ctx, userId);
+  track(ctx, userId, stat, delta);
+  if (keeper && activity) {
+    const row = currentRow(ctx, userId);
+    if (row) markKeeperActivity(ctx, row, activity);
+  }
+  stampSeasonBadge(ctx, userId);
 }
 
 /** Pure read. Safe for another player's id — see stampSeasonBadge's note. */

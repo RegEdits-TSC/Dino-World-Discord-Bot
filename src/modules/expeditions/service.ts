@@ -6,7 +6,7 @@ import { EXPEDITION_SITES, type SiteDef } from '../../data/sites.js';
 import { siteUnlocked } from '../park/rating.js';
 import { rollRarityFromOdds, rollIntInclusive } from '../../core/rolls.js';
 import { foodsForDiet, type FoodId } from '../../data/foods.js';
-import { track } from '../../core/stats.js';
+import { trackSeasonAction } from '../daily/season.js';
 import { RARITY_LADDER } from '../../data/breeding.js';
 import { parkControlKey } from '../park/control-key.js';
 import type { ExpeditionRewardTerms } from '../../core/db/schema.js';
@@ -162,7 +162,7 @@ export function claimExpedition(ctx: Ctx, userId: string, expectedExpeditionId?:
     }).returning().get();
     ctx.db.update(schema.expeditions).set({ claimedAt: now, loot })
       .where(eq(schema.expeditions.id, exp.id)).run();
-    track(ctx, userId, 'expeditions_claimed', 1);
+    trackSeasonAction({ ...ctx, now: () => now }, userId, 'expeditions_claimed', 1, 'explore');
     return { loot, site, egg, rewardTerms: mods, legacy: exp.rewardTerms === null };
   }, { behavior: 'immediate' });
 }

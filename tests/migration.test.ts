@@ -19,6 +19,25 @@ function execFile(db: InstanceType<typeof Database>, file: string): void {
   }
 }
 
+it.each([[690, 690, 694], [693, 690, 694], [694, 690, 695], [700, 690, 701], [693, 694, 695]])(
+  '0041 applied during season %i with recorded season %i schedules season %i and preserves earned rewards', (installed, recorded, first) => {
+    const db = new Database(':memory:');
+    try {
+      for (const file of sqlFiles.filter(f => f < '0041')) execFile(db, file);
+      db.exec(`INSERT INTO users(discord_id,last_collect_at_ms,created_at_ms) VALUES ('p',1,1);
+        INSERT INTO season_progress(user_id,season_index,created_at_ms,badge_at_ms) VALUES ('p',689,1,5),('p',${recorded},2,NULL);
+        INSERT INTO season_claims(user_id,season_index,rung,claimed_at_ms) VALUES ('p',689,2,4);`);
+      db.function('unixepoch', (_: string) => installed * 2592000 + 12 * 3600);
+      execFile(db, '0041_keeper_season_badge.sql');
+      expect(db.prepare('SELECT first_season FROM keeper_release WHERE id=1').pluck().get()).toBe(first);
+      expect(db.prepare('SELECT badge_at_ms, keeper_days, keeper_day, keeper_actions FROM season_progress ORDER BY season_index').raw().all())
+        .toEqual([[5, 0, null, 0], [null, 0, null, 0]]);
+      expect(db.prepare('SELECT rung, claimed_at_ms FROM season_claims').raw().all()).toEqual([[2, 4]]);
+      expect(db.pragma('foreign_key_check')).toEqual([]);
+    } finally { db.close(); }
+  },
+);
+
 it('0037 admits existing parks at the migration instant regardless of historical clock skew', () => {
   const db = new Database(':memory:');
   try {

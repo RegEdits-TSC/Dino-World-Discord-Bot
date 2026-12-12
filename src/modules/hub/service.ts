@@ -16,6 +16,7 @@ import { incubatingCount, incubatorSlots } from '../hatchery/service.js';
 import { eventMods, seasonIndexFor, SEASON_DAYS } from '../../core/world.js';
 import { TRADE_EXPIRY_MS } from '../../data/trade.js';
 import { questProgress, achievementsView } from '../daily/service.js';
+import { parkControlKey } from '../park/control-key.js';
 import { seasonView } from '../daily/season.js';
 import { claimableMilestones, nextMilestone } from '../guests/service.js';
 import { nextRatingGate } from './gates.js';
@@ -367,7 +368,7 @@ export function hubView(ctx: Ctx, userId: string): HubSignal[] {
         ...(ctx.config.modules.daily
           ? {
             control: {
-              customId: `season:claim:${userId}:${season.index}`,
+              customId: `season:claim:${userId}:${season.index}:${parkControlKey(ctx, userId)}`,
               label: '🎖️ Claim season',
               style: ButtonStyle.Success,
             },
