@@ -191,6 +191,7 @@ describe('dailyRouterHooks', () => {
     ctx.config.modules.daily = true;
     openParkFromHub(ctx, 'buyer', 'Buyer', ctx.now());
     const user = getOrCreateUser(ctx, 'buyer', 'Buyer');
+    ctx.setNow(30 * 86_400_000); // The opened park has no baseline for this new season yet.
     const run = () => routeInteraction(ctx, testRegistry, fakeCommand({ name: 'shop', sub: 'food', user: 'buyer',
       options: { item: 'ferns', units: 2 } }).asInteraction(), dailyRouterHooks);
     ctx.db.$client.exec("CREATE TRIGGER fail_season BEFORE INSERT ON season_progress BEGIN SELECT RAISE(ABORT, 'fixture'); END");
