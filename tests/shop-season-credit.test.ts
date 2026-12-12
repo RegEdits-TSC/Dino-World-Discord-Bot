@@ -70,8 +70,11 @@ it('credits the first successful order once daily progression is enabled', () =>
 });
 
 it('pays equal cash and one separate collection point for one visit or eight on the same UTC day', () => {
-  const start = ctx.now();
-  for (const id of ['bulk','split']) {
+  const start = DAY;
+  ctx.setNow(start);
+  for (const id of ['once','hourly']) {
+    getOrCreateUser(ctx, id, id);
+    ctx.economy.apply(id, { cash: 3500 }, 'fixture', start);
     buyFood(ctx, id, 'ferns', 1);
     const lot = buildLot(ctx, id, 'herbivore_paddock');
     ctx.db.insert(schema.dinos).values({ userId: id, lotId: lot.id, speciesId: 'triceratops',
@@ -82,18 +85,22 @@ it('pays equal cash and one separate collection point for one visit or eight on 
   let installments = 0;
   for (let hour = 1; hour <= 8; hour++) {
     ctx.setNow(start + hour * 3_600_000);
-    installments += collectIncome(ctx, 'split').amount;
+    installments += collectIncome(ctx, 'hourly').amount;
   }
   expect(installments).toBeGreaterThan(0);
-  expect(collectIncome(ctx, 'bulk').amount).toBe(installments);
-  for (const id of ['bulk','split']) {
+  expect(collectIncome(ctx, 'once').amount).toBe(installments);
+  for (const id of ['once','hourly']) {
     expect(readStat(ctx, id, 'collection_season_credits')).toBe(1);
     expect(readStat(ctx, id, 'shop_season_credits')).toBe(1);
+    expect(seasonPoints(ctx, id)).toBe(2);
+    buyFood(ctx, id, 'ferns', 1);
+    expect(collectIncome(ctx, id).amount).toBe(0);
+    expect(seasonPoints(ctx, id)).toBe(2);
   }
-  expect(['bulk','split'].map(id => readStat(ctx, id, 'income_collections'))).toEqual([1,8]);
+  expect(['once','hourly'].map(id => readStat(ctx, id, 'income_collections'))).toEqual([1,8]);
   ctx.setNow(2 * DAY);
-  expect(collectIncome(ctx, 'bulk').amount).toBeGreaterThan(0);
-  expect(readStat(ctx, 'bulk', 'collection_season_credits')).toBe(2);
+  expect(collectIncome(ctx, 'once').amount).toBeGreaterThan(0);
+  expect(readStat(ctx, 'once', 'collection_season_credits')).toBe(2);
 });
 
 it('rolls back the order, daily marker and counters if recording the point fails', () => {
