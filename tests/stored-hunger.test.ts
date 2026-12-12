@@ -149,7 +149,8 @@ describe('stored dinosaur clocks', () => {
     expect(feedAll(ctx, 'u').fed).toEqual([]);
     expect(currentHunger(row(), ctx.now())).toBe(100);
     expect(food()).toBe(before - 5);
-    feedDino(ctx, 'u', id); // an explicitly requested second meal earns no care credit
+    expect(() => feedDino(ctx, 'u', id)).toThrow('No Ferns spent');
+    expect(food()).toBe(before - 5);
     expect(readStat(ctx, 'u', 'dinos_fed')).toBe(1);
   });
 });

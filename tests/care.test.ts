@@ -42,13 +42,23 @@ describe('feedDino', () => {
   });
   it('auto-picks the cheapest owned matching item and overfills with premium', () => {
     ctx.economy.apply('u1', { foods: { royal_greens: 100 } }, 'seed', 0);
-    const d = addDino();
+    const d = addDino({ hunger: 80 });
     // ferns (tier 1) owned from the task-wide seed — auto-pick prefers them over royal_greens
     const auto = feedDino(ctx, 'u1', d.id);
     expect(auto.food.id).toBe('ferns');
     const premium = feedDino(ctx, 'u1', d.id, 'royal_greens');
     expect(premium.food.fillTo).toBe(150);
     expect(dinoRow(d.id).hunger).toBe(150);
+    const before = () => ({
+      dino: dinoRow(d.id), pantry: ctx.economy.getFoodInventory('u1'),
+      transactions: ctx.db.select().from(schema.txLog).all(), stats: ctx.db.select().from(schema.userStats).all(),
+      park: ctx.db.select().from(schema.users).get(),
+    });
+    const snapshot = before();
+    for (const meal of ['ferns', 'royal_greens']) {
+      expect(() => feedDino(ctx, 'u1', d.id, meal)).toThrow('already at least');
+      expect(before()).toEqual(snapshot);
+    }
   });
   it('errors with a shop hint when no matching-diet food is held', () => {
     ctx.db.delete(schema.foodInventory).run();
@@ -254,7 +264,7 @@ describe('care module', () => {
   });
 
   it('/feed one names the food and quotes the shortfall in units, not cash', async () => {
-    const d = addDino();
+    const d = addDino({ hunger: 60 });
     ctx.db.update(schema.foodInventory).set({ qty: 1 })
       .where(and(eq(schema.foodInventory.userId, 'u1'), eq(schema.foodInventory.foodId, 'ferns'))).run();
     const cmd = careModule.commands.find((c) => c.data.name === 'feed')!;
@@ -264,8 +274,7 @@ describe('care module', () => {
     const i = fakeCommand({ name: 'feed', sub: 'one', user: 'u1', options: { dino: d.id, food: 'ferns' } });
     await cmd.execute(ctx, i.asChatInput());
     // feedCostFor('common', [], 0) is 5 — one world-event multiplier (eventMods(0).feedCost),
-    // neutral at 1 on clear_skies. "need", never "costs": food is a count of units. feedDino
-    // has no "not hungry" guard, so a default addDino() at now=0 still charges.
+    // neutral at 1 on clear_skies. The selected meal would increase fullness.
     expect(replyText(i.replies[0]))
       .toBe('Not enough Ferns — need 5, you have 1 (4 short). Buy more with /shop food.');
     expect((i.replies[0] as { flags?: number }).flags).toBe(MessageFlags.Ephemeral);
