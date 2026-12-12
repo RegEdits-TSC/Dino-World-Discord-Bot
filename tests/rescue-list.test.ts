@@ -55,16 +55,16 @@ describe('private rescue list', () => {
     const { ctx, open, pick, click, wallet } = setup(48);
     ctx.db.update(schema.users).set({ cash: 12_000 }).where(eq(schema.users.discordId, 'u')).run();
     const first = await open();
+    // This later escape was never part of the quoted roster.
+    ctx.db.insert(schema.dinos).values({
+      userId: 'u', speciesId: 'triceratops', lastFedAt: 0, hatchedAt: 0, escapedAt: 13,
+    }).run();
     expect(JSON.stringify(first)).toContain('Select all 48');
     const last = await click(await click(first, 'next'), 'next');
     const all = await click(last, 'all');
     expect(all).toMatchObject({ content: expect.stringContaining('**48** · Total: **$11,520**') });
     expect(wallet()).toBe(12_000);
-    expect(escapedRoster(ctx, 'u')).toHaveLength(48);
-    // This later escape was never part of the quoted roster.
-    ctx.db.insert(schema.dinos).values({
-      userId: 'u', speciesId: 'triceratops', lastFedAt: 0, hatchedAt: 0, escapedAt: 13,
-    }).run();
+    expect(escapedRoster(ctx, 'u')).toHaveLength(49);
     const edited = await pick(all, ['41', '42', '43', '44', '45', '46', '47']);
     expect(edited).toMatchObject({ content: expect.stringContaining('**47** · Total: **$11,280**') });
     expect(await click(all, 'confirm')).toMatchObject({ content: expect.stringContaining('latest') });
