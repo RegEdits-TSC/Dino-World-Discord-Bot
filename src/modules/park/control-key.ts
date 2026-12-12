@@ -1,6 +1,14 @@
 import { createHash } from 'node:crypto';
 import type { Ctx } from '../../core/context.js';
 
+// A single anonymous reset/deletion time invalidates older in-flight Hub openings.
+export function recordParkRemoval(ctx: Ctx, issuedAt: number): void {
+  if (!Number.isSafeInteger(issuedAt)) throw new Error('Missing lifecycle interaction timestamp');
+  ctx.db.$client.prepare(`INSERT INTO food_order_clock (id, latest_at_ms, last_lifecycle_at_ms) VALUES (1, 0, ?)
+    ON CONFLICT(id) DO UPDATE SET last_lifecycle_at_ms = excluded.last_lifecycle_at_ms
+    WHERE last_lifecycle_at_ms IS NULL OR last_lifecycle_at_ms < excluded.last_lifecycle_at_ms`).run(issuedAt);
+}
+
 export const RESET_MARKER_REASON = 'admin:reset';
 
 // A compact key for a player's current park and reset period fits alongside the quote in a Discord button.

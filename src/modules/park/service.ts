@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { parkControlKey } from './control-key.js';
-import { eq, and, isNull, sql } from 'drizzle-orm';
+import { eq, and, isNull } from 'drizzle-orm';
 import { schema } from '../../core/db/index.js';
 import type { Ctx } from '../../core/context.js';
 import { escapeAt, ESCAPE_WARN_MS, type ClockDino } from '../../core/clock.js';
@@ -59,15 +59,20 @@ export function getOrCreateUser(ctx: Ctx, userId: string, displayName: string): 
 }
 
 /** Only an explicit Hub opening enables new food orders for a new or reset park. */
-export function openParkFromHub(ctx: Ctx, userId: string, displayName: string, issuedAt: number): void {
-  if (!Number.isSafeInteger(issuedAt)) throw new Error('Missing Hub interaction timestamp');
-  ctx.db.transaction(() => {
-    const park = getOrCreateUser(ctx, userId, displayName);
-    if (park.foodOrdersAfter !== null) return;
+export function openParkFromHub(ctx: Ctx, userId: string, displayName: string, issuedAt: number): boolean {
+  if (!Number.isSafeInteger(issuedAt)) return false;
+  return ctx.db.transaction(() => {
+    const existing = ctx.db.select({ boundary: schema.users.foodOrdersAfter }).from(schema.users)
+      .where(eq(schema.users.discordId, userId)).get();
+    if (existing?.boundary != null) return true;
+    const clock = ctx.db.select().from(schema.foodOrderClock).where(eq(schema.foodOrderClock.id, 1)).get();
+    if (clock?.lastLifecycleAt != null && issuedAt <= clock.lastLifecycleAt) return false;
+    getOrCreateUser(ctx, userId, displayName);
     // A food command may already have been delivered before this Hub invocation.
     ctx.db.update(schema.users).set({
-      foodOrdersAfter: sql`max(${issuedAt}, coalesce((SELECT latest_at_ms FROM food_order_clock WHERE id = 1), 0))`,
+      foodOrdersAfter: Math.max(issuedAt, clock?.latestAt ?? 0),
     }).where(and(eq(schema.users.discordId, userId), isNull(schema.users.foodOrdersAfter))).run();
+    return true;
   }, { behavior: 'immediate' });
 }
 

@@ -78,7 +78,9 @@ describe('one-step food orders', () => {
       await send('hub', 'open', 100);
       await send('shop', 'paid', 101);
       expect(readStat(ctx, 'buyer', 'shop_purchases')).toBe(1);
-      expect(resolveDeletion(ctx, 'buyer', beginDeletion(ctx, 'buyer')!, true)).toBe('deleted');
+      expect(resolveDeletion(ctx, 'buyer', beginDeletion(ctx, 'buyer')!, true, 150)).toBe('deleted');
+      expect(await send('hub', 'delayed-opening', 110)).toMatchObject({ content: expect.stringContaining('expired') });
+      expect(await send('shop', 'unseen', 120)).toMatchObject(openFirst);
       expect(await send('shop', 'paid', 101)).toMatchObject(openFirst);
       expect(ctx.db.select().from(schema.users).all()).toHaveLength(0);
       expect(ctx.db.select().from(schema.txLog).all()).toHaveLength(0);
@@ -105,6 +107,12 @@ describe('one-step food orders', () => {
       expect(ctx.db.select().from(schema.users).get()?.cash).toBe(480);
       expect(ctx.economy.getFoodInventory('buyer').ferns).toBe(12);
       expect(readStat(ctx, 'buyer', 'shop_season_credits')).toBe(1);
+      adminReset(ctx, 'buyer', 300);
+      expect(await send('hub', 'before-reset', 250)).toMatchObject({ content: expect.stringContaining('expired') });
+      expect(await send('shop', 'before-reset-order', 260)).toMatchObject(openFirst);
+      await send('hub', 'after-reset', 301);
+      await send('shop', 'after-reset-order', 302);
+      expect(ctx.db.select().from(schema.users).get()?.cash).toBe(480);
     } finally { ctx.db.$client.close(); }
   });
 
