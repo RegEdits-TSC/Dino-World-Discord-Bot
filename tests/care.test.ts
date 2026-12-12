@@ -237,6 +237,14 @@ describe('care module', () => {
     expect(dinoRow(stored.id).hunger).toBe(100);
     expect(dinoRow(resident.id).hunger).toBe(100);
   });
+  it('keeps a handled error private after a public bulk acknowledgement', async () => {
+    ctx.economy.getFoodInventory = () => { throw new CareError('private fixture detail'); };
+    const i = fakeCommand({ name: 'feed', sub: 'all', user: 'u1' });
+    await careModule.commands[0].execute(ctx, i.asChatInput());
+    expect(replyText(i.replies[0])).not.toContain('private fixture detail');
+    expect(i.replies[1]).toMatchObject({ flags: MessageFlags.Ephemeral, content: 'private fixture detail' });
+  });
+
   it('explains how to restock when a stored-meal preview cannot feed anyone', async () => {
     addDino({ hunger: 40, nickname: 'Fern' });
     ctx.db.delete(schema.foodInventory).run();

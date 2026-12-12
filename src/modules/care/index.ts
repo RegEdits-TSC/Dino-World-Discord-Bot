@@ -123,8 +123,12 @@ export const careModule: ModuleManifest = {
             const what = e.foodId ? FOODS[e.foodId].name : e.wallet;
             content = `Not enough ${what} — ${shortfallLine(e)}. Buy more with /shop food.`;
           } else throw e;
-          if (i.deferred) await i.editReply({ content });
-          else await i.reply({ content, flags: MessageFlags.Ephemeral });
+          if (!i.deferred) await i.reply({ content, flags: MessageFlags.Ephemeral });
+          else if (includeStored) await i.editReply({ content });
+          else {
+            await i.editReply({ content: 'The feeding request could not be completed.' });
+            await i.followUp({ content, flags: MessageFlags.Ephemeral });
+          }
         }
       },
       async autocomplete(ctx, i) {
