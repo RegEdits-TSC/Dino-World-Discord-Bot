@@ -54,7 +54,7 @@ it('0036 grandfathers the collection score and only marks a previously credited 
     db.exec(`INSERT INTO users(discord_id,last_collect_at_ms,created_at_ms) VALUES ('paid',0,0),('reset',0,0),('zero',0,0),('unopened',0,0);
       INSERT INTO user_stats(user_id,stat,value) VALUES ('paid','income_collections',12),('reset','income_collections',1),('zero','income_collections',1),('unopened','income_collections',1);
       INSERT INTO season_progress(user_id,season_index,baselines,created_at_ms) VALUES ('paid',0,'{"income_collections":5}',0),('reset',0,'{}',0),('zero',0,'{"income_collections":1}',0);
-      INSERT INTO tx_log(user_id,reason,created_at_ms,cash_delta) VALUES ('paid','collect',86400000,100),('reset','collect',86400000,100),('reset','admin:reset',86400000,0),('zero','collect',86400000,50),('unopened','collect',86400000,50);`);
+      INSERT INTO tx_log(user_id,reason,created_at_ms,cash_delta) VALUES ('paid','collect',86400000,100),('reset','collect',86400000,100),('reset','admin:reset',86300000,0),('reset','collect',86310000,100),('zero','collect',86400000,50),('unopened','collect',86400000,50);`);
     execFile(db, '0036_daily_collection_season_credit.sql');
     expect(db.prepare("SELECT value FROM user_stats WHERE user_id='paid' AND stat='collection_season_credits'").pluck().get()).toBe(12);
     expect(db.prepare("SELECT json_extract(baselines,'$.collection_season_credits') FROM season_progress WHERE user_id='paid'").pluck().get()).toBe(5);
