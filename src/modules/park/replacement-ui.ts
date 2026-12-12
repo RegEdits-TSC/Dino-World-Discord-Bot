@@ -48,7 +48,7 @@ export const replacementSelect: SelectDef = {
       });
     } catch (err) {
       if (!(err instanceof ReplacementError)) throw err;
-      await i.update({ content: err.message, components: [] });
+      await i.reply({ content: err.message, flags: MessageFlags.Ephemeral });
     }
   },
 };

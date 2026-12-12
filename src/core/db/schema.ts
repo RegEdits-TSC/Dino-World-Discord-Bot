@@ -148,7 +148,7 @@ export const dinos = sqliteTable('dinos', {
   // match either way, and the second column additionally serves the paddock-occupancy check in
   // park/dinos.ts for the same write cost — lot_id only moves on assign/unassign, so the
   // frequent writes (feed, battle XP, splice) never relocate a row within this index.
-}, (t) => [index('dinos_user_lot').on(t.userId, t.lotId)]);
+}, (t) => [index('dinos_user_lot').on(t.userId, t.lotId), index('dinos_lot').on(t.lotId)]);
 
 export const eggs = sqliteTable('eggs', {
   id: integer('id').primaryKey({ autoIncrement: true }),
