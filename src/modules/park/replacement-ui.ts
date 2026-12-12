@@ -33,14 +33,19 @@ export const replacementSelect: SelectDef = {
       const { source, facility, lastOfKind, key } = replacementQuote(ctx, owner, kind, Number(i.values[0]));
       const counts = new Map<string, number>();
       for (const item of source.decor) {
-        const name = Object.hasOwn(DECOR, item) ? DECOR[item].name : 'Retired decoration';
+        if (!Object.hasOwn(DECOR, item) && !/^[a-z0-9_]{1,48}$/.test(item)) {
+          throw new ReplacementError('This paddock has an unidentified decoration. Choose another paddock or ask the bot owner for help.');
+        }
+        const name = Object.hasOwn(DECOR, item) ? DECOR[item].name : `Retired (\`${item}\`)`;
         counts.set(name, (counts.get(name) ?? 0) + 1);
       }
       const decor = [...counts].map(([name, n]) => `${n}× ${name}`).join(', ');
+      if (decor.length > 1_400) throw new ReplacementError('The decoration list is too long to show safely. Choose another paddock or ask the bot owner for help.');
       const price = facility.buildCost.toLocaleString('en-US');
       const button = new ButtonBuilder().setCustomId(`replace:${owner}:${kind}:${source.id}:${key}`)
         .setStyle(ButtonStyle.Danger).setLabel(`Replace for ${price} cash`);
-      await i.update({
+      await i.reply({
+        flags: MessageFlags.Ephemeral,
         content: `Replace empty **${source.name} #${source.id}** (level ${source.level}) with a **level 1 ${facility.name}** for **${price} cash**?\n`
           + `The paddock and its upgrades are permanently removed without a refund. Decorations removed: ${decor || 'none'}.`
           + (lastOfKind ? `\nThis is your last ${source.name}. At ten lots you cannot build another matching paddock for this diet. Dinosaurs in an off-diet paddock earn less and escape sooner.` : ''),
