@@ -5,7 +5,7 @@ import { eq } from 'drizzle-orm';
 import type { Ctx } from './context.js';
 import type { ModuleRegistry } from './modules.js';
 import { schema } from './db/index.js';
-import { logger } from './logger.js';
+import { deliveryErrorFields, InteractionFailure, logger } from './logger.js';
 import { clickedIdIsOnMessage, submittedValuesAreOnMessage } from './components.js';
 
 export interface RouterHooks {
@@ -28,7 +28,7 @@ export async function routeInteraction(
       if (cmd?.autocomplete) await cmd.autocomplete(ctx, interaction);
       else await interaction.respond([]);
     } catch (err) {
-      logger.debug(interaction.commandName === 'rescue' ? { operation: 'care.rescue', stage: 'autocomplete' } : { err }, 'autocomplete failed');
+      logger.debug(interaction.commandName === 'rescue' ? { operation: 'care.rescue', stage: 'autocomplete' } : deliveryErrorFields(err), 'autocomplete failed');
       await interaction.respond([]).catch(() => {});
     }
     return;
@@ -47,6 +47,7 @@ export async function routeInteraction(
   // other kinds needs its own predicate, its own registry namespace, and its own pair of
   // guards, not an assumption that this branch already covers it.
   if (!isCommand && !isButton && !isSelect) return;
+  let operation = 'interaction';
   const accountAction = isCommand ? interaction.commandName === 'account' : interaction.customId.startsWith('account:');
   const isClockTool = (isCommand && interaction.commandName === 'admin' && interaction.options.getSubcommand(false) === 'fast-forward')
     || (isButton && interaction.customId.startsWith('admin:time:'));
@@ -71,7 +72,7 @@ export async function routeInteraction(
         const dispatchCtx = hooks?.preDispatch?.(ctx, interaction.user.id);
         if (dispatchCtx) ctx = dispatchCtx;
       } catch (err) {
-        logger.warn(rescueAction ? { operation: logOperation, stage: 'preDispatch' } : { err }, 'preDispatch hook failed');
+        logger.warn(rescueAction ? { operation: logOperation, stage: 'preDispatch' } : deliveryErrorFields(err), 'preDispatch hook failed');
       }
     }
     // Hub and shop mutate synchronously before awaiting Discord. Remember the park
@@ -89,10 +90,14 @@ export async function routeInteraction(
       return response;
     };
     if (isCommand) {
-      if (cmd) await waitForReply(cmd.execute(ctx, interaction as ChatInputCommandInteraction));
+      if (cmd) {
+        operation = cmd.data.name;
+        await waitForReply(cmd.execute(ctx, interaction as ChatInputCommandInteraction));
+      }
     } else if (isSelect) {
       const sel = registry.findSelect((interaction as StringSelectMenuInteraction).customId);
       if (sel) {
+        operation = sel.prefix;
         const s = interaction as StringSelectMenuInteraction;
         // Two guards, enforced centrally by the router — not left to individual select
         // handlers as their only proof. The Lots tab's Build/Upgrade menu
@@ -134,6 +139,7 @@ export async function routeInteraction(
       }
     } else {
       if (comp) {
+        operation = comp.prefix;
         const b = interaction as ButtonInteraction;
         // Every clicked customId must actually be on the message it was clicked from.
         // A component interaction can be emitted straight at the gateway with any
@@ -159,6 +165,7 @@ export async function routeInteraction(
           // benign shapes are expected: pager double-clicks and a late battle:skip.
           logger.warn(
             logOperation ? { operation: logOperation, stage: 'stale-control' }
+              : b.customId.startsWith('trade:') ? { operation: 'trade.list', stage: 'stale-control' }
               : { customId: b.customId, userId: b.user.id, messageId: b.message?.id },
             'component id not present on its message',
           );
@@ -187,17 +194,22 @@ export async function routeInteraction(
       await hooks?.postDispatch?.(
         ctx, interaction as ChatInputCommandInteraction | ButtonInteraction | StringSelectMenuInteraction, source);
     } catch (err) {
-      logger.warn(rescueAction ? { operation: logOperation, stage: 'postDispatch' } : { err }, 'postDispatch hook failed');
+      logger.warn(rescueAction ? { operation: logOperation, stage: 'postDispatch' } : deliveryErrorFields(err), 'postDispatch hook failed');
     }
   } catch (err) {
     const i = interaction as ChatInputCommandInteraction | ButtonInteraction | StringSelectMenuInteraction;
-    const content = accountAction ? 'Open `/account delete` to check your current account status.'
+    let content = accountAction ? 'Open `/account delete` to check your current account status.'
       : isClockTool ? 'Check the park before requesting another clock preview.'
       : rescueAction ? 'Check /dino list and your balance before opening /rescue again.'
-      : 'Something went wrong — nothing was charged. Try again.';
+      : 'Something went wrong. Check your park and balance before trying again.';
+    if (err instanceof InteractionFailure && err.stage === 'confirmation') {
+      content = err.operation === 'trade.availability'
+        ? 'Your listing change was saved. Search for the item in /trade availability to check its status.'
+        : 'Your action was saved, but Discord could not confirm it. Check /trade list for pending offers.';
+    }
     const payload: InteractionReplyOptions = { content, flags: MessageFlags.Ephemeral };
     if (i.deferred || i.replied) await i.followUp(payload).catch(() => {});
     else await i.reply(payload).catch(() => {});
-    logger.error(rescueAction ? { operation: logOperation, stage: 'dispatch' } : privateOperation ? { operation: privateOperation } : { err }, 'interaction handling failed');
+    logger.error(rescueAction ? { operation: logOperation, stage: 'dispatch' } : privateOperation ? { operation: privateOperation } : { operation, stage: 'dispatch', ...deliveryErrorFields(err) }, 'interaction handling failed');
   }
 }

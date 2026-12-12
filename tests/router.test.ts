@@ -1,6 +1,8 @@
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, vi } from 'vitest';
 import { SlashCommandBuilder, MessageFlags } from 'discord.js';
 import type { Interaction } from 'discord.js';
+import { shopModule } from '../src/modules/shop/index.js';
+import { logger } from '../src/core/logger.js';
 import { routeInteraction } from '../src/core/router.js';
 import { ModuleRegistry } from '../src/core/modules.js';
 import type { ComponentDef } from '../src/core/modules.js';
@@ -11,7 +13,7 @@ import { eq } from 'drizzle-orm';
 import { track } from '../src/core/stats.js';
 import { dayKeyUTC } from '../src/core/clock.js';
 import { SEASON_DAYS } from '../src/core/world.js';
-import { getOrCreateUser } from '../src/modules/park/service.js';
+import { getOrCreateUser, openParkFromHub } from '../src/modules/park/service.js';
 import { dailyRouterHooks } from '../src/modules/daily/hooks.js';
 import { rollSeason, seasonView } from '../src/modules/daily/season.js';
 import { rollDailyQuests } from '../src/modules/daily/service.js';
@@ -26,6 +28,20 @@ import { guestsPayload } from '../src/modules/guests/embeds.js';
 import { leaderboardsModule } from '../src/modules/leaderboards/index.js';
 
 describe('routeInteraction', () => {
+  it('records the registered operation when ordinary command errors have no numeric codes', async () => {
+    const ctx = makeCtx();
+    const log = vi.spyOn(logger, 'error');
+    try {
+      const registry = new ModuleRegistry([{ name: 'm', components: [], commands: ['one', 'two'].map(name => ({
+        data: new SlashCommandBuilder().setName(name).setDescription('fixture'),
+        execute: async () => { throw Object.assign(new Error('private message'), { requestBody: { content: 'private content' } }); },
+      })) }], { m: true });
+      for (const name of ['one', 'two']) {
+        await routeInteraction(ctx, registry, fakeCommand({ name, user: 'private-user' }).asInteraction());
+        expect(log).toHaveBeenLastCalledWith({ operation: name, stage: 'dispatch' }, 'interaction handling failed');
+      }
+    } finally { log.mockRestore(); ctx.db.$client.close(); }
+  });
   it('dispatches a command without recording guild membership', async () => {
     const ctx = makeCtx();
     ctx.db.insert(schema.users).values({ discordId: 'u1', lastCollectAt: 0, createdAt: 0 }).run();
@@ -66,6 +82,22 @@ describe('routeInteraction', () => {
     await routeInteraction(ctx, registry, i.asInteraction());
     const payload = i.replies[0] as { flags?: unknown };
     expect(payload.flags).toBe(MessageFlags.Ephemeral);
+  });
+
+  it('gives accurate recovery guidance when the shop commits and Discord loses the receipt', async () => {
+    const ctx = makeCtx();
+    const user = getOrCreateUser(ctx, 'u1', 'u1');
+    openParkFromHub(ctx, 'u1', 'u1', 0);
+    const before = ctx.economy.getFoodInventory('u1').ferns ?? 0;
+    const i = fakeCommand({ name: 'shop', sub: 'food', user: 'u1', options: { item: 'ferns', units: 1 } });
+    vi.spyOn(i.asChatInput(), 'reply').mockRejectedValueOnce(new Error('synthetic delivery failure'));
+    await routeInteraction(ctx, new ModuleRegistry([shopModule], { shop: true }), i.asInteraction());
+    const after = ctx.db.select().from(schema.users).where(eq(schema.users.discordId, 'u1')).get()!;
+    expect(after.cash).toBeLessThan(user.cash);
+    expect(ctx.economy.getFoodInventory('u1').ferns).toBe(before + 1);
+    expect(i.replies).toHaveLength(1);
+    expect(replyText(i.replies[0])).toContain('Check your park and balance');
+    expect(replyText(i.replies[0])).not.toContain('nothing was charged');
   });
 
   it('refreshes the display name without recording membership', async () => {

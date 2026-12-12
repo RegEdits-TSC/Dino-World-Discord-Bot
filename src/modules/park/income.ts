@@ -2,8 +2,8 @@ import { eq } from 'drizzle-orm';
 import type { Ctx } from '../../core/context.js';
 import * as schema from '../../core/db/schema.js';
 import { incomeBetween } from '../../core/clock.js';
-import { recordDailyAction } from '../daily/action-credit.js';
 import { track } from '../../core/stats.js';
+import { recordDailyAction } from '../daily/action-credit.js';
 import { capHours, facilityBonusPct, toClockDinos, type User, type Lot } from './clock-state.js';
 
 export interface IncomePark {

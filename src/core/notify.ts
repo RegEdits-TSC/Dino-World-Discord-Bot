@@ -5,7 +5,7 @@ import { schema } from './db/index.js';
 import type { Ctx } from './context.js';
 import { closeMissingRetry, recordActivityDelivery, type ActivityOutcome } from './activity-history.js';
 import { DAY_MS } from './clock.js';
-import { logger } from './logger.js';
+import { deliveryErrorFields, logger } from './logger.js';
 import { EXPEDITION_SITES } from '../data/sites.js';
 import { assetImage, attach } from './images.js';
 
@@ -102,7 +102,7 @@ async function routeNotification(sender: Sender, ctx: Ctx, userId: string, origi
     }
     catch (error) {
       if (error instanceof ActivitySkipped) return 'obsolete';
-      logger.warn({ status: deliveryStatus(error) }, 'notify DM failed');
+      logger.warn({ status: deliveryStatus(error), ...deliveryErrorFields(error) }, 'notify DM failed');
       const outcome = dmFailureOutcome(error);
       return retryChannel && outcome === 'blocked' ? 'retryable' : outcome;
     }

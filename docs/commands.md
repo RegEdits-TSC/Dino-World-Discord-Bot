@@ -88,8 +88,8 @@ Run `/account delete` for a private review. Choose **Permanently delete my accou
 | Command | What it does | Notes |
 | --- | --- | --- |
 | `/trade availability` | Choose what players across servers may request | Search your items. Set food units or list a dinosaur or egg with 1. Use 0 to withdraw. |
-| `/trade offer` | Offer a trade to another player | Autocomplete on all six give/want fields |
-| `/trade list` | Your pending trades, incoming and outgoing | Paginated, 10 per page |
+| `/trade offer` | Privately offer a trade to another player | The recipient can receive one new-offer DM per rolling 24 hours. They can find pending offers in their private trade list. Autocomplete on all six give/want fields |
+| `/trade list` | Your private list of pending trades, incoming and outgoing | Paginated, 10 per page |
 | `/trade accept` | Accept a trade offered to you | Autocomplete: id |
 | `/trade decline` | Decline a trade offered to you | Autocomplete: id |
 | `/trade cancel` | Withdraw a trade you sent | Autocomplete: id |
@@ -149,7 +149,7 @@ Run `/account delete` for a private review. Choose **Permanently delete my accou
 
 | Command | What it does | Notes |
 | --- | --- | --- |
-| `/settings channel` | Set where the bot posts hatch, expedition, breeding, trade, and world-bulletin notifications | **Manage Server by default.** Server admins can delegate `/settings` in Discord’s integration settings. Doesn't cover the three proactive park alerts (escape warning, income cap, season ending) — those are always a DM, toggled per-player with `/park alerts` |
+| `/settings channel` | Set where the bot posts hatch, expedition, breeding, and world-bulletin notifications | **Manage Server by default.** Server admins can delegate `/settings` in Discord’s integration settings. Doesn't cover the three proactive park alerts (escape warning, income cap, season ending) — those are always a DM, toggled per-player with `/park alerts` |
 | `/settings world-news` | Turn the daily world bulletin on or off for this server | **Manage Server by default.** Server admins can delegate `/settings` in Discord’s integration settings. Posts to the channel set by `/settings channel` — needs one configured to actually post |
 | `/admin give` | Grant resources after the player opens their own park | Autocomplete: dino-species. **Bot owner only** |
 | `/admin inspect` | Dump a player's raw state | **Bot owner only** |

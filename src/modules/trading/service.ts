@@ -24,7 +24,8 @@ export type Trade = typeof schema.trades.$inferSelect;
 // The stored parkRating IS the live rating (maintained by every recompute-triggering action, unlike
 // ratingHighWater). Read it directly — do NOT recompute here.
 export function liveRating(ctx: Ctx, userId: string): number {
-  return ctx.db.select({ rating: schema.users.parkRating }).from(schema.users).where(eq(schema.users.discordId, userId)).get()?.rating ?? 0;
+  return ctx.db.select({ rating: schema.users.parkRating }).from(schema.users)
+    .where(eq(schema.users.discordId, userId)).get()?.rating ?? 0;
 }
 
 function validateAmounts(side: TradeSide): void {
@@ -124,6 +125,12 @@ function moveItems(ctx: Ctx, side: TradeSide, toUser: string): void {
     .where(inArray(schema.eggs.id, side.eggIds)).run();
 }
 
+function participantTrade(ctx: Ctx, userId: string, tradeId: number): Trade {
+  const trade = ctx.db.select().from(schema.trades).where(eq(schema.trades.id, tradeId)).get();
+  if (!trade || (trade.toUser !== userId && trade.fromUser !== userId)) throw new TradeError('No such trade.');
+  return trade;
+}
+
 // Called inside the acceptance transaction. Both directions and all guilds share one allowance.
 function claimTradeCredit(ctx: Ctx, trade: Trade): boolean {
   const { offer, request } = trade;
@@ -141,10 +148,10 @@ function claimTradeCredit(ctx: Ctx, trade: Trade): boolean {
 
 export function acceptTrade(context: Ctx, userId: string, tradeId: number): Trade {
   return context.db.transaction(() => {
+    // Pin the period, transfer and award to the instant this writer acquired the trade.
     const acceptedAt = context.now();
     const ctx = { ...context, now: () => acceptedAt };
-    const trade = ctx.db.select().from(schema.trades).where(eq(schema.trades.id, tradeId)).get();
-    if (!trade) throw new TradeError('No such trade.');
+    const trade = participantTrade(ctx, userId, tradeId);
     if (trade.status !== 'pending') throw new TradeError('That trade is no longer open.');
     if (trade.toUser !== userId) throw new TradeError('Only the recipient can accept this trade.');
     if (trade.createdAt + TRADE_EXPIRY_MS <= ctx.now()) throw new TradeError('That trade has expired.');
@@ -203,16 +210,17 @@ function closeTrade(ctx: Ctx, trade: Trade, status: 'declined' | 'cancelled'): v
   if (!result.changes) throw new TradeError('That trade is no longer open.');
 }
 
-export function declineTrade(ctx: Ctx, userId: string, tradeId: number): void {
-  const t = ctx.db.select().from(schema.trades).where(eq(schema.trades.id, tradeId)).get();
-  if (!t || t.status !== 'pending') throw new TradeError('That trade is no longer open.');
+export function declineTrade(ctx: Ctx, userId: string, tradeId: number): string {
+  const t = participantTrade(ctx, userId, tradeId);
+  if (t.status !== 'pending') throw new TradeError('That trade is no longer open.');
   if (t.toUser !== userId) throw new TradeError('Only the recipient can decline.');
   closeTrade(ctx, t, 'declined');
+  return t.fromUser;
 }
 
 export function cancelTrade(ctx: Ctx, userId: string, tradeId: number): void {
-  const t = ctx.db.select().from(schema.trades).where(eq(schema.trades.id, tradeId)).get();
-  if (!t || t.status !== 'pending') throw new TradeError('That trade is no longer open.');
+  const t = participantTrade(ctx, userId, tradeId);
+  if (t.status !== 'pending') throw new TradeError('That trade is no longer open.');
   if (t.fromUser !== userId) throw new TradeError('Only the sender can cancel.');
   closeTrade(ctx, t, 'cancelled');
 }

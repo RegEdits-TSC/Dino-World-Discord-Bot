@@ -9,8 +9,8 @@ import { makeCtx as makeTestCtx, newFoodOrder, fakeCommand, fakeButton, fakeAuto
 import { schema } from '../src/core/db/index.js';
 import { dayKeyUTC } from '../src/core/clock.js';
 import { runFight } from '../src/modules/battles/service.js';
-import { incubateEgg } from '../src/modules/hatchery/service.js';
 import { sellDino } from '../src/modules/shop/shards.js';
+import { incubateEgg } from '../src/modules/hatchery/service.js';
 import { buyFood } from '../src/modules/shop/service.js';
 import { track } from '../src/core/stats.js';
 import { getOrCreateUser, openParkFromHub } from '../src/modules/park/service.js';

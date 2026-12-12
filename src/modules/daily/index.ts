@@ -6,7 +6,6 @@ import { rollDailyQuests, protectEmptyBoard, claimQuests, claimAchievements } fr
 import { hubPayload, claimPayload, achievementsPayload, claimAllPayload } from './embeds.js';
 import { rollSeason, seasonView, claimSeason } from './season.js';
 import { seasonPayload, seasonClaimPayload } from './season-embeds.js';
-import { seasonIndexFor } from '../../core/world.js';
 
 export const dailyModule: ModuleManifest = {
   name: 'daily',
@@ -88,12 +87,11 @@ export const dailyModule: ModuleManifest = {
         if (action !== 'claim') { await i.deferUpdate(); return; }
         if (i.user.id !== uid) { await i.reply({ content: 'Not your season track.', flags: MessageFlags.Ephemeral }); return; }
         const offered = Number(indexStr);
-        if (!Number.isInteger(offered) || offered !== seasonIndexFor(ctx.now())) {
+        const result = claimSeason(ctx, i.user.id, offered);
+        if (!result) {
           await i.reply({ content: 'That season has ended — run **/season** for the current one.', flags: MessageFlags.Ephemeral });
           return;
         }
-        rollSeason(ctx, i.user.id);
-        const result = claimSeason(ctx, i.user.id);
         if (!result.claimed.length) {
           await i.reply({ content: 'Nothing to claim yet — keep playing.', flags: MessageFlags.Ephemeral });
           return;

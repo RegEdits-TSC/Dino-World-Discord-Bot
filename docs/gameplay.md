@@ -1161,7 +1161,7 @@ DM, and if that also fails, the notification is simply dropped. The channel
 used is always the one configured in the server where you started the
 timer — not wherever you happen to be when it eventually fires — and if you
 started the incubation or expedition inside a DM, the notification arrives
-by DM regardless. Trade notifications follow the same channel-then-DM rule.
+by DM regardless. The first new offer starts a rolling 24-hour window for the recipient across servers. During that window, later offers go straight to their private trade list. A new offer after the window can trigger the next DM. Both players can see it in their private `/trade list` while it is pending, including when the DM fails. If the recipient accepts or declines, the bot attempts to DM the sender. Completed, declined and cancelled offers leave the pending list.
 
 Notifications are checked roughly every 30 seconds, so one can land up to
 about half a minute after it technically came due. Alerts run on their own,
@@ -1174,7 +1174,7 @@ dropped.
 
 Members with Manage Server can run `/settings` by default. Server admins can also
 grant a role access to the command in Discord’s integration settings. Use `/settings channel`
-to set where hatch, expedition, breeding, and trade notifications post in
+to set where hatch, expedition, and breeding notifications post in
 that server. Choose a text channel you can see in the same server where the bot has View Channel
 and Send Messages. Running it again simply replaces the previous
 channel; there's no way to clear or unset it once set. The same channel is
