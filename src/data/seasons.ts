@@ -17,7 +17,7 @@ export interface SeasonSource {
 }
 
 /**
- * Nine sources, 1,335 available against an 800 capstone. No source reaches 32% of the
+ * Nine sources with nominal caps totaling 1,335 against an 800 capstone. No source reaches 32% of the
  * capstone, so breadth is forced without any single source being mandatory.
  *
  * Deliberately excluded: stages_first_cleared / lots_built / lots_upgraded (finite
@@ -69,8 +69,7 @@ export interface SeasonRung {
 }
 
 /**
- * Eight rungs. The moderate profile scores 37.3 points/day, clearing the capstone on day
- * 21.4 with 8.6 days of slack; a 10-day lapsed player reaches 373 and lands on rung 4.
+ * Eight rungs. The 30-day pacing model is exercised in tests/season-balance.test.ts.
  *
  * Totals: 60,000 cash (1.32x a month of daily quests) and 110 shards (24% of the quest
  * shard line). Cash high, shards low, on purpose.

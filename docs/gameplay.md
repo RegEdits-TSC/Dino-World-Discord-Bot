@@ -1517,7 +1517,9 @@ doing, each worth points only up to its own ceiling:
 | Commerce | A completed trade (15 points) or your first food or egg purchase of the UTC day (1 point) | 60 |
 | Park collections | First park collection that pays cash each UTC day — 1 point | 60 |
 
-That's 1,335 points available against an 800-point capstone, so you can clear
+The source caps total 1,335. In a fresh 30-day season the daily collection
+limit lowers the source ceiling to 1,305, or 1,275 without trades.
+With an 800-point capstone you can clear
 the whole track without maxing a single source — and no one source can carry
 you there alone; even the two largest, Campaign and Expeditions, top out
 under a third of the capstone on their own. **The cap on each source is what
@@ -1581,8 +1583,8 @@ modeled mix of activities reaches 408 points in ten days and the 800-point
 capstone on day 22 of 30. With the same schedule and no Gene Lab, the
 capstone takes 29 days. Both projections assume zero Commerce points.
 
-Dino care, Sales, Splicing, Commerce, and Park collections together cap
-at 430 points. Shopping on all 30 days earns 30 of the 60 possible Commerce
+Dino care, Sales, Splicing, Commerce, and Park collections can contribute
+up to 400 points together over a fresh season. Shopping on all 30 days earns 30 of the 60 possible Commerce
 points. Completed trades can fill the rest. Collecting every day of a new season earns 30 collection points. Extra collections still pay cash and count toward collection quests.
 
 ## 19. The world

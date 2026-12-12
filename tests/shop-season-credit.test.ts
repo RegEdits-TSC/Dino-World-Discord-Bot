@@ -54,18 +54,18 @@ it('credits the first successful order once daily progression is enabled', () =>
 });
 
 it('pays equal cash and one separate collection point for one visit or eight on the same UTC day', () => {
-  ctx.setNow(DAY);
+  const start = ctx.now();
   for (const id of ['bulk','split']) {
     buyFood(ctx, id, 'ferns', 1);
     const lot = buildLot(ctx, id, 'herbivore_paddock');
     ctx.db.insert(schema.dinos).values({ userId: id, lotId: lot.id, speciesId: 'triceratops',
-      hunger: 100, lastFedAt: DAY, hatchedAt: DAY }).run();
+      hunger: 100, lastFedAt: start, hatchedAt: start }).run();
     expect(collectIncome(ctx, id).amount).toBe(0);
     expect(readStat(ctx, id, 'collection_season_credits')).toBe(0);
   }
   let installments = 0;
   for (let hour = 1; hour <= 8; hour++) {
-    ctx.setNow(DAY + hour * 3_600_000);
+    ctx.setNow(start + hour * 3_600_000);
     installments += collectIncome(ctx, 'split').amount;
   }
   expect(installments).toBeGreaterThan(0);
