@@ -69,6 +69,7 @@ export function hatchEgg(ctx: Ctx, userId: string, eggId: number): { species: Sp
   const traits = egg.source === 'breeding' ? egg.traits
     : rollTraits(ctx.rng, eventMods(ctx.now()).hatchTraitOdds ?? undefined);
   const dinoId = ctx.db.transaction(() => {
+    track(ctx, userId, 'eggs_hatched', 1);
     const dino = ctx.db.insert(schema.dinos).values({
       userId, lotId: null, speciesId: species.id, hunger: 100, lastFedAt: ctx.now(), hatchedAt: ctx.now(),
       // Provenance survives the hatch: without this the dino takes the column default and a
@@ -78,7 +79,6 @@ export function hatchEgg(ctx: Ctx, userId: string, eggId: number): { species: Sp
       traits,
     }).returning().get();
     ctx.db.delete(schema.eggs).where(eq(schema.eggs.id, eggId)).run();
-    track(ctx, userId, 'eggs_hatched', 1);
     // Inside the transaction on purpose: a rolled-back hatch must not credit the dex.
     recordSpeciesSeen(ctx, userId, species.id);
     return dino.id;

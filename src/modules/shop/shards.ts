@@ -39,7 +39,7 @@ export function sellCashAt(rarity: Rarity, now: number): number {
 }
 
 export function sellDino(ctx: Ctx, userId: string, dinoId: number): { cash: number; shards: number; capped: boolean } {
-  return withIncomeChange(ctx, [userId], () => {
+  return withIncomeChange(ctx, [userId], (now) => {
     const dino = ctx.db.select().from(schema.dinos)
       .where(and(eq(schema.dinos.id, dinoId), eq(schema.dinos.userId, userId))).get();
     if (!dino) throw new ShardError('You do not own that dino.');
@@ -47,7 +47,6 @@ export function sellDino(ctx: Ctx, userId: string, dinoId: number): { cash: numb
     const species = getSpecies(dino.speciesId);
     if (species.rarity === 'mythic') throw new ShardError('Mythics cannot be sold.');
     const user = ctx.db.select().from(schema.users).where(eq(schema.users.discordId, userId)).get()!;
-    const now = ctx.now();
     let windowStart = user.shardsWindowStart; let windowEarned = user.shardsWindowEarned;
     if (now - windowStart >= SHARD_WINDOW_MS) { windowStart = now; windowEarned = 0; }
     const rolled = dino.viaTrade ? 0 : rollSellShards(species.rarity, ctx.rng);

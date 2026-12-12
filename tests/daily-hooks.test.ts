@@ -7,6 +7,7 @@ import type { CommandDef, ComponentDef } from '../src/core/modules.js';
 import { makeCtx, fakeCommand, fakeButton, fakeAutocomplete, replyText, testRegistry } from './harness.js';
 import { schema } from '../src/core/db/index.js';
 import { dayKeyUTC } from '../src/core/clock.js';
+import { runFight } from '../src/modules/battles/service.js';
 import { sellDino } from '../src/modules/shop/shards.js';
 import { incubateEgg } from '../src/modules/hatchery/service.js';
 import { buyFood } from '../src/modules/shop/service.js';
@@ -189,6 +190,26 @@ describe('dailyRouterHooks', () => {
     incubateEgg(ctx, 'p', egg.id, null);
     sellDino(ctx, 'p', dino.id);
     expect(reads).toBe(2);
+  });
+
+  it('draws the next UTC board before recording a first battle', () => {
+    const ctx = makeCtx({ nowMs: 86_400_000 - 1 });
+    getOrCreateUser(ctx, 'p', 'P');
+    const prepared = dailyRouterHooks.preDispatch!(ctx, 'p')!;
+    const dino = ctx.db.insert(schema.dinos).values({ userId: 'p', speciesId: 'tyrannosaurus', hatchedAt: 0,
+      lastFedAt: ctx.now(), hunger: 100, battleXp: 999999 }).returning().get();
+    ctx.setNow(86_400_000);
+    let first = true;
+    runFight({ ...prepared, preparePlayerProgress(at, id) {
+      if (first) {
+        expect(at.now()).toBe(86_400_000);
+        expect(at.db.select().from(schema.battleProgress).all()).toEqual([]);
+        first = false;
+      }
+      prepared.preparePlayerProgress?.(at, id);
+    } }, 'p', 'coastal_dig_1', [dino.id]);
+    expect(first).toBe(false);
+    expect(ctx.db.select().from(schema.battleProgress).all()).toHaveLength(1);
   });
 
   it('dates the purchase and its progress to the same instant across season rollover', () => {
