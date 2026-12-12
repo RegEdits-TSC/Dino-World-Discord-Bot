@@ -1,4 +1,8 @@
+import { parkControlKey } from '../park/control-key.js';
 import { MessageFlags } from 'discord.js';
+import type { Ctx } from '../../core/context.js';
+import { dayKeyUTC } from '../../core/clock.js';
+import { logger } from '../../core/logger.js';
 import type { RouterHooks } from '../../core/router.js';
 import { eq } from 'drizzle-orm';
 import { schema } from '../../core/db/index.js';
@@ -21,14 +25,29 @@ const EXEMPT_PREFIXES = new Set(['daily', 'ach', 'alert', 'season', 'hub']);
 // their own try/logger.warn (src/core/router.ts) — a throw here must never surface as
 // a command error, so this module never needs its own try/catch.
 export const dailyRouterHooks: RouterHooks = {
-  // Rolls BEFORE the command runs, so the day's first action counts toward its own
-  // quest. rollDailyQuests no-ops when today's rows already exist or the user row
-  // doesn't exist yet (brand-new player) — the latter case is covered below instead.
-  preDispatch: (ctx, userId) => { rollDailyQuests(ctx, userId); rollSeason(ctx, userId); },
+  preDispatch: (ctx, userId) => {
+    let preparedDay: string | undefined;
+    function preparePlayerProgress(operation: Ctx, ownerId: string) {
+      if (ownerId !== userId) return;
+      const now = operation.now();
+      const day = dayKeyUTC(now);
+      if (preparedDay === day) return;
+      const atAction = { ...operation, now: () => now };
+      if (!rollDailyQuests(atAction, ownerId)) return;
+      rollSeason(atAction, ownerId);
+      // A surrounding purchase or park-creation transaction can still roll back.
+      if (!operation.db.$client.inTransaction) preparedDay = day;
+    }
+    try {
+      preparePlayerProgress(ctx, userId);
+    } catch {
+      // Read-only actions can still answer. The park/award path must establish
+      // both baselines successfully before allowing progress to advance.
+      logger.warn('Could not initialize daily progress before dispatch');
+    }
+    return { ...ctx, preparePlayerProgress };
+  },
   postDispatch: async (ctx, i, source) => {
-    // Covers the brand-new player whose users row was just created mid-dispatch
-    // (preDispatch no-op'd on the missing row). Their first action does not count
-    // toward its own quest — the baseline snapshots after it — which is accepted.
     rollDailyQuests(ctx, i.user.id);
     rollSeason(ctx, i.user.id);
     // The badge stamp runs BEFORE the exemption returns below. Those exemptions suppress
@@ -68,14 +87,20 @@ export const dailyRouterHooks: RouterHooks = {
     const lines: string[] = [];
     if (crossed.length) lines.push('🎯 Quest complete — **/daily** to claim!');
     if (rungReady) lines.push('🎖️ Season reward ready — **/season** to claim!');
+    const instance = () => parkControlKey(ctx, i.user.id);
+    const origin = instance();
+    if (origin === undefined) return;
     await i.followUp({ content: lines.join('\n'), flags: MessageFlags.Ephemeral });
     // Stamped ONLY after the followUp above succeeds: an errored send must leave
     // the hint owed for the next command, never silently consumed. Same discipline as
     // the quest notifiedAt loop right below.
-    if (rungReady) stampSeasonHint(ctx, i.user.id, view!.index, topReady);
-    for (const v of crossed) {
-      ctx.db.update(schema.dailyQuests).set({ notifiedAt: ctx.now() })
-        .where(eq(schema.dailyQuests.id, v.row.id)).run();
-    }
+    ctx.db.transaction(() => {
+      if (instance() !== origin) return;
+      if (rungReady) stampSeasonHint(ctx, i.user.id, view!.index, topReady);
+      for (const v of crossed) {
+        ctx.db.update(schema.dailyQuests).set({ notifiedAt: ctx.now() })
+          .where(eq(schema.dailyQuests.id, v.row.id)).run();
+      }
+    }, { behavior: 'immediate' });
   },
 };

@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import { eq } from 'drizzle-orm';
-import { makeCtx } from './harness.js';
+import { makeCtx as makeTestCtx } from './harness.js';
 import { schema } from '../src/core/db/index.js';
 import { getOrCreateUser } from '../src/modules/park/service.js';
 import { track } from '../src/core/stats.js';
@@ -9,6 +9,12 @@ import { QUESTS, CHURN_STATS } from '../src/data/quests.js';
 import { RARITY } from '../src/data/rarity.js';
 import { TRADE_MIN_RATING } from '../src/data/trade.js';
 import { rollDailyQuests, questProgress, dailyEarningCapacity } from '../src/modules/daily/service.js';
+
+function makeCtx(options: Parameters<typeof makeTestCtx>[0]) {
+  const ctx = makeTestCtx(options);
+  Object.assign(ctx.config.modules, { park: true, care: true, expeditions: true, hatchery: true, battles: true, genelab: true });
+  return ctx;
+}
 
 type TestCtx = ReturnType<typeof makeCtx>;
 type QuestRow = typeof schema.dailyQuests.$inferSelect;
@@ -49,6 +55,7 @@ function findRoll(
     const rows = rowsFor(ctx, userId);
     const hit = rows.find(matches);
     if (hit) return { ctx, userId, rows, row: hit };
+    ctx.db.$client.close();
   }
   return null;
 }
@@ -107,7 +114,7 @@ describe('rollDailyQuests: eligibility', () => {
     rollDailyQuests(ctx, 'newbie');
     const defs = rowsFor(ctx, 'newbie').map((r) => defFor(r)!);
     expect(defs).toHaveLength(3);
-    for (const d of defs) expect(d.requirement).toBe('none');
+    for (const d of defs) expect(['hatchery', 'expeditions']).toContain(d.requirement);
   });
 
   it('a battle_progress row unlocks battle-requirement defs (searched across 30 days)', () => {
@@ -115,6 +122,7 @@ describe('rollDailyQuests: eligibility', () => {
     getOrCreateUser(ctx, 'battler', 'Battler');
     ctx.db.insert(schema.battleProgress)
       .values({ userId: 'battler', stageId: 'coastal_dig_1', stars: 1, attempts: 1 }).run();
+    assignDino(ctx, 'battler', 'triceratops');
     let foundBattleDef = false;
     for (let day = 0; day < 30 && !foundBattleDef; day++) {
       ctx.setNow(day * DAY_MS);
@@ -124,28 +132,61 @@ describe('rollDailyQuests: eligibility', () => {
     expect(foundBattleDef).toBe(true);
   });
 
-  it('a dino assigned to a lot (even escaped) unlocks income-requirement defs', () => {
+  it('a housed non-escaped dinosaur unlocks income-requirement defs', () => {
     const found = findRoll(
-      (ctx, userId) => { assignDino(ctx, userId, 'triceratops', { escapedAt: 1 }); },
+      (ctx, userId) => { assignDino(ctx, userId, 'triceratops'); },
       (row) => defFor(row)?.requirement === 'income',
     );
     expect(found).not.toBeNull();
   });
 
-  it('ratingHighWater at the trade minimum unlocks the trading-requirement def', () => {
-    const found = findRoll(
-      (ctx, userId) => {
-        ctx.db.update(schema.users).set({ ratingHighWater: TRADE_MIN_RATING })
-          .where(eq(schema.users.discordId, userId)).run();
-      },
-      (row) => row.questId === 'trade_1',
-    );
+  it('offers trade quests only with trading enabled and a current four-star rating', () => {
+    function tradeBoards(rating: number, trading: boolean): number {
+      const ctx = makeCtx({ nowMs: 0 });
+      ctx.config.modules.trading = trading;
+      ctx.config.modules.shop = true;
+      let count = 0;
+      try {
+        for (let i = 0; i < 100; i++) {
+          const id = `park-${i}`;
+          getOrCreateUser(ctx, id, id);
+          ctx.db.update(schema.users).set({ parkRating: rating, ratingHighWater: TRADE_MIN_RATING })
+            .where(eq(schema.users.discordId, id)).run();
+          rollDailyQuests(ctx, id);
+          const rows = rowsFor(ctx, id);
+          expect(rows).toHaveLength(3);
+          if (rows.some(row => row.questId === 'trade_1')) count++;
+        }
+        return count;
+      } finally { ctx.db.$client.close(); }
+    }
+    expect(tradeBoards(TRADE_MIN_RATING, true)).toBeGreaterThan(0);
+    expect(tradeBoards(TRADE_MIN_RATING - 1, true)).toBe(0);
+    expect(tradeBoards(TRADE_MIN_RATING, false)).toBe(0);
+  });
+
+  it('keeps the issued board and earned trade progress after a rating drop', () => {
+    const found = findRoll((ctx, id) => {
+      ctx.config.modules.trading = true;
+      ctx.db.update(schema.users).set({ parkRating: TRADE_MIN_RATING, ratingHighWater: TRADE_MIN_RATING })
+        .where(eq(schema.users.discordId, id)).run();
+    }, row => row.questId === 'trade_1');
     expect(found).not.toBeNull();
+    const { ctx, userId, rows, row } = found!;
+    try {
+      track(ctx, userId, 'trades_completed', 1);
+      ctx.db.update(schema.users).set({ parkRating: 350 }).where(eq(schema.users.discordId, userId)).run();
+      rollDailyQuests(ctx, userId);
+      expect(rowsFor(ctx, userId)).toEqual(rows);
+      expect(questProgress(ctx, userId).find(q => q.row.id === row.id)?.complete).toBe(true);
+    } finally { ctx.db.$client.close(); }
   });
 
   it('a built Gene Lab unlocks genelab-requirement defs', () => {
     const found = findRoll(
       (ctx, userId) => {
+        assignDino(ctx, userId, 'triceratops');
+        ctx.db.update(schema.users).set({ shards: 20 }).where(eq(schema.users.discordId, userId)).run();
         ctx.db.insert(schema.lots).values({ userId, type: 'facility', kind: 'gene_lab', name: 'Gene Lab' }).run();
       },
       (row) => defFor(row)?.requirement === 'genelab',
@@ -170,7 +211,7 @@ describe('rollDailyQuests: baseline snapshot', () => {
 
   it('a rolled dinos_fed def snapshots baseline 5 and reads progress 0 (found by seed search)', () => {
     const found = findRoll(
-      (ctx, userId) => track(ctx, userId, 'dinos_fed', 5),
+      (ctx, userId) => { assignDino(ctx, userId, 'triceratops'); ctx.economy.apply(userId, { foods: { ferns: 50 } }, 'fixture', 0); track(ctx, userId, 'dinos_fed', 5); },
       (row) => defFor(row)?.stat === 'dinos_fed',
     );
     expect(found).not.toBeNull();

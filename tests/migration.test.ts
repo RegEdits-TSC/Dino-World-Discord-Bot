@@ -1,3 +1,5 @@
+import { makeCtx } from './harness.js';
+import { collectIncome } from '../src/modules/park/income.js';
 import { describe, it, expect } from 'vitest';
 import Database from 'better-sqlite3';
 import { drizzle } from 'drizzle-orm/better-sqlite3';
@@ -16,6 +18,195 @@ function execFile(db: InstanceType<typeof Database>, file: string): void {
     if (stmt.trim()) db.exec(stmt);
   }
 }
+
+it('0037 admits existing parks at the migration instant regardless of historical clock skew', () => {
+  const db = new Database(':memory:');
+  try {
+    for (const file of sqlFiles.filter(f => f < '0037')) execFile(db, file);
+    db.exec(`INSERT INTO users(discord_id,last_collect_at_ms,created_at_ms) VALUES ('original',4,4),('reset',5,5);
+      INSERT INTO tx_log(user_id,reason,created_at_ms) VALUES ('reset','admin:reset',23),('reset','admin:reset',21);`);
+    db.function('unixepoch', (_precision: string) => 0.012);
+    execFile(db, '0037_food_order_park_boundary.sql');
+    expect(db.prepare('SELECT discord_id, food_orders_after_ms, cash FROM users ORDER BY discord_id').raw().all())
+      .toEqual([['original',12,500],['reset',12,500]]);
+  } finally { db.close(); }
+});
+
+it('0035 preserves earned shopping points, claims and badges and counts only current-park paid orders today', () => {
+  const db = new Database(':memory:');
+  try {
+    for (const file of sqlFiles.filter(f => f < '0035')) execFile(db, file);
+    db.function('unixepoch', () => 86401n);
+    db.exec(`INSERT INTO users(discord_id,last_collect_at_ms,created_at_ms) VALUES ('u',0,0),('reset',0,0),('prior',0,0),('mythic',0,0),('partial',0,0),('unopened',0,0),('zero',0,0);
+      INSERT INTO user_stats(user_id,stat,value) VALUES ('u','shop_purchases',12),('partial','shop_purchases',1),('reset','shop_purchases',1),('prior','shop_purchases',1),('unopened','shop_purchases',1),('zero','shop_purchases',1),('mythic','shop_purchases',1);
+      INSERT INTO season_progress(user_id,season_index,baselines,badge_at_ms,created_at_ms)
+        VALUES ('u',0,'{"shop_purchases":5,"trades_completed":1}',42,0),('reset',0,'{}',NULL,0),('prior',0,'{}',NULL,0),('partial',0,'{}',NULL,0),('zero',0,'{"shop_purchases":1}',NULL,0),('mythic',0,'{}',NULL,0);
+      INSERT INTO season_claims(user_id,season_index,rung,claimed_at_ms) VALUES ('u',0,0,41);
+      WITH RECURSIVE prior(n) AS (VALUES(1) UNION ALL SELECT n+1 FROM prior WHERE n < 11)
+      INSERT INTO tx_log(user_id,reason,created_at_ms,cash_delta) SELECT 'u','shop-food:ferns:1',100,-10 FROM prior;
+      INSERT INTO tx_log(user_id,reason,created_at_ms,cash_delta,shards_delta) VALUES
+        ('partial','shop-food:ferns:1',86399000,-10,0),('partial','shop-food:ferns:1',86400000,-10,0),
+        ('unopened','shop-egg:common',86400000,-50,0),('zero','shop-egg:common',86400000,-50,0),
+        ('u','shop-egg:common',86400000,-50,0),('reset','shop-food:ferns:1',86400000,-10,0),
+        ('reset','admin:reset',86400000,0,0),('prior','shop-food:ferns:1',86399999,-10,0),
+        ('prior','shop-egg:common',86400000,0,0),('mythic','mythic:indoraptor',86400000,0,-500);`);
+    execFile(db, '0035_daily_shop_season_credit.sql');
+    expect(db.prepare("SELECT value FROM user_stats WHERE stat='shop_season_credits' AND user_id='u'").pluck().get()).toBe(12);
+    expect(db.prepare("SELECT baselines,badge_at_ms FROM season_progress WHERE user_id='u'").raw().get())
+      .toEqual(['{"shop_purchases":5,"trades_completed":1,"shop_season_credits":5}',42]);
+    expect(db.prepare("SELECT claimed_at_ms FROM season_claims").pluck().get()).toBe(41);
+    expect(db.prepare("SELECT discord_id,last_shop_credit_day FROM users ORDER BY discord_id").raw().all())
+      .toEqual([['mythic',1],['partial',null],['prior',null],['reset',null],['u',1],['unopened',null],['zero',null]]);
+  } finally { db.close(); }
+});
+
+it('0036 grandfathers the collection score and only marks a previously credited paying day', () => {
+  const db = new Database(':memory:');
+  try {
+    for (const file of sqlFiles.filter(f => f < '0036')) execFile(db, file);
+    db.function('unixepoch', () => 86401n);
+    db.exec(`INSERT INTO users(discord_id,last_collect_at_ms,created_at_ms) VALUES ('paid',0,0),('reset',0,0),('zero',0,0),('unopened',0,0);
+      INSERT INTO user_stats(user_id,stat,value) VALUES ('paid','income_collections',12),('reset','income_collections',1),('zero','income_collections',1),('unopened','income_collections',1);
+      INSERT INTO season_progress(user_id,season_index,baselines,created_at_ms) VALUES ('paid',0,'{"income_collections":5}',0),('reset',0,'{}',0),('zero',0,'{"income_collections":1}',0);
+      WITH RECURSIVE prior(n) AS (VALUES(1) UNION ALL SELECT n+1 FROM prior WHERE n < 11)
+      INSERT INTO tx_log(user_id,reason,created_at_ms,cash_delta) SELECT 'paid','collect',100,10 FROM prior;
+      INSERT INTO tx_log(user_id,reason,created_at_ms,cash_delta) VALUES ('paid','collect',86400000,100),('reset','collect',86400000,100),('reset','admin:reset',86300000,0),('reset','collect',86310000,100),('zero','collect',86400000,50),('unopened','collect',86400000,50);`);
+    execFile(db, '0036_daily_collection_season_credit.sql');
+    expect(db.prepare("SELECT value FROM user_stats WHERE user_id='paid' AND stat='collection_season_credits'").pluck().get()).toBe(12);
+    expect(db.prepare("SELECT json_extract(baselines,'$.collection_season_credits') FROM season_progress WHERE user_id='paid'").pluck().get()).toBe(5);
+    expect(db.prepare("SELECT discord_id,last_collection_credit_day FROM users ORDER BY discord_id").raw().all())
+      .toEqual([['paid',1],['reset',null],['unopened',null],['zero',null]]);
+  } finally { db.close(); }
+});
+
+it('ignores pre-baseline receipts when the clock rewinds after a later credited day', () => {
+  const db = new Database(':memory:');
+  try {
+    for (const file of sqlFiles.filter(f => f < '0035')) execFile(db, file);
+    db.function('unixepoch', () => 86401n);
+    db.exec(`INSERT INTO users(discord_id,last_collect_at_ms,created_at_ms) VALUES ('rewind',0,0);
+      INSERT INTO user_stats(user_id,stat,value) VALUES ('rewind','shop_purchases',2),('rewind','income_collections',2);
+      INSERT INTO season_progress(user_id,season_index,baselines,created_at_ms)
+        VALUES ('rewind',0,'{"shop_purchases":1,"income_collections":1}',86400000);
+      INSERT INTO tx_log(user_id,reason,created_at_ms,cash_delta) VALUES
+        ('rewind','shop-egg:common',86400000,-10),('rewind','collect',86400000,10),
+        ('rewind','shop-egg:common',172800000,-10),('rewind','collect',172800000,10);`);
+    execFile(db, '0035_daily_shop_season_credit.sql');
+    execFile(db, '0036_daily_collection_season_credit.sql');
+    expect(db.prepare('SELECT last_shop_credit_day,last_collection_credit_day FROM users').raw().get()).toEqual([null,null]);
+  } finally { db.close(); }
+});
+
+it('0032 freezes existing storage at cutover and leaves housed clocks intact', () => {
+  const db = new Database(':memory:');
+  try {
+    for (const file of sqlFiles.filter(f => f < '0032')) execFile(db, file);
+    db.function('unixepoch', (_precision: string) => 12.345);
+    db.exec(`INSERT INTO users(discord_id,last_collect_at_ms,created_at_ms) VALUES ('u',0,0);
+      INSERT INTO lots(user_id,type,kind,name) VALUES ('u','paddock','herbivore_paddock','P');
+      INSERT INTO dinos(user_id,species_id,last_fed_at_ms,hatched_at_ms,lot_id)
+      VALUES ('u','triceratops',1200,0,NULL), ('u','triceratops',1200,0,1), ('u','triceratops',13000,0,NULL);`);
+    execFile(db, '0032_paused_hunger.sql');
+    expect(db.prepare('SELECT stored_hunger_age_ms,last_fed_at_ms FROM dinos ORDER BY id').raw().all())
+      .toEqual([[11145, 1200], [0, 1200], [0, 13000]]);
+  } finally { db.close(); }
+});
+
+describe('0031 first-hatch eligibility', () => {
+  it('leaves existing parks outside the new-player grant', () => {
+    const db = new Database(':memory:');
+    try {
+      for (const file of sqlFiles.filter(f => f < '0031')) execFile(db, file);
+      db.exec("INSERT INTO users(discord_id,last_collect_at_ms,created_at_ms) VALUES ('existing',0,0)");
+      execFile(db, '0031_first_hatch_paddock.sql');
+      expect(db.prepare("SELECT starter_paddock, cash FROM users WHERE discord_id='existing'").get())
+        .toEqual({ starter_paddock: null, cash: 500 });
+    } finally { db.close(); }
+  });
+});
+
+describe('0029 UTC trade credit cutover', () => {
+  it('carries over only real movements on both retained UTC days and preserves earned stats', () => {
+    const db = new Database(':memory:');
+    try {
+      for (const file of sqlFiles.filter(f => f < '0029')) execFile(db, file);
+      const day = 20_000, midnight = day * 86_400_000;
+      db.function('unixepoch', () => BigInt(midnight / 1000 + 60));
+      for (const id of ['a', 'b', 'c', 'd', 'e', 'f', 'g'])
+        db.prepare('INSERT INTO users(discord_id,last_collect_at_ms,created_at_ms) VALUES (?,0,0)').run(id);
+      db.exec("INSERT INTO user_stats(user_id,stat,value) VALUES ('b','trades_completed',11)");
+      const side = (cash: number, foods: Record<string, number> = {}, eggIds: number[] = []) =>
+        JSON.stringify({ dinoIds: [], eggIds, cash, foods });
+      const add = db.prepare("INSERT INTO trades(from_user,to_user,offer,request,status,created_at_ms,resolved_at_ms) VALUES ('b',?,?,?, ?,?,?)");
+      add.run('a', side(1), side(0), 'accepted', midnight - 2, midnight);
+      add.run('a', side(1), side(0), 'accepted', midnight, midnight + 1);
+      add.run('c', side(1, { fish: 3 }), side(1, { ferns: 3 }), 'accepted', midnight, midnight);
+      add.run('d', side(2, { fish: 1 }), side(2, { fish: 1 }), 'accepted', midnight, midnight);
+      add.run('e', side(3), side(0), 'accepted', midnight - 2, midnight - 1);
+      add.run('f', side(3), side(0), 'accepted', midnight - 86_400_002, midnight - 86_400_001);
+      add.run('f', side(3), side(0), 'declined', midnight, midnight);
+      add.run('g', side(0), side(0, {}, [1]), 'accepted', midnight, midnight);
+      execFile(db, '0029_daily_trade_credit_pairs.sql');
+      expect(db.prepare('SELECT day,first_user,second_user FROM trade_credit_pairs ORDER BY first_user,second_user').all())
+        .toEqual([{ day, first_user: 'a', second_user: 'b' }, { day, first_user: 'b', second_user: 'c' }, { day: day - 1, first_user: 'b', second_user: 'e' }, { day, first_user: 'b', second_user: 'g' }]);
+      expect(db.prepare("SELECT value FROM user_stats WHERE user_id='b'").pluck().get()).toBe(11);
+    } finally { db.close(); }
+  });
+});
+
+describe('0028 world news attempt day', () => {
+  it.each(['finished', 'interrupted', 'future', 'yesterday'] as const)(
+    'preserves server settings and accounts for a %s legacy broadcast', state => {
+      const db = new Database(':memory:');
+      try {
+        for (const file of sqlFiles.filter(f => f < '0028')) execFile(db, file);
+        db.function('unixepoch', () => 1_728_003_600n);
+        db.exec("INSERT INTO guild_settings(guild_id, world_broadcast, notify_channel_id) VALUES ('on',1,'news'),('off',0,'other'),('unset',1,NULL)");
+        const today = db.prepare('SELECT unixepoch() / 86400').pluck().get() as number;
+        const midnight = today * 86_400_000;
+        const handled = state === 'finished' ? midnight : state === 'yesterday' ? midnight - 1 : null;
+        db.prepare("INSERT INTO timers(kind,user_id,ref_id,fires_at_ms,handled_at_ms) VALUES ('world_broadcast','0',0,?,?)")
+          .run(state === 'future' ? midnight + 86_400_000 : midnight - 1, handled);
+        execFile(db, '0028_world_news_attempt_day.sql');
+        expect(db.prepare('SELECT world_news_attempt_day FROM guild_settings WHERE guild_id=?').pluck().get('on'))
+          .toBe(state === 'interrupted' || state === 'finished' ? today : null);
+        db.exec("UPDATE guild_settings SET world_broadcast=1,notify_channel_id='new' WHERE guild_id='off'");
+        const cutoff = state === 'interrupted' || state === 'finished' ? today : null;
+        expect(db.prepare('SELECT world_news_attempt_day FROM guild_settings WHERE guild_id != ?').pluck().all('on')).toEqual([cutoff, cutoff]);
+        expect(db.prepare('SELECT world_broadcast,notify_channel_id FROM guild_settings WHERE guild_id=?').get('on'))
+          .toEqual({ world_broadcast: 1, notify_channel_id: 'news' });
+      } finally { db.close(); }
+    });
+});
+
+describe('0027 opt-in trade listings', () => {
+  it('starts existing inventory private and preserves pending offers and their original deadline', () => {
+    const sqlite = new Database(':memory:');
+    try {
+      sqlite.pragma('foreign_keys = OFF');
+      for (const file of sqlFiles.filter(f => f < '0027')) execFile(sqlite, file);
+      sqlite.exec(`
+        INSERT INTO users(discord_id, last_collect_at_ms, created_at_ms) VALUES ('a',0,0),('b',0,0);
+        INSERT INTO dinos(user_id,species_id,last_fed_at_ms,hatched_at_ms) VALUES ('b','triceratops',0,0);
+        INSERT INTO eggs(user_id,rarity,source,obtained_at_ms) VALUES ('b','rare','shop',0);
+        INSERT INTO food_inventory(user_id,food_id,qty) VALUES ('b','fish',7);
+      `);
+      const offer = JSON.stringify({ dinoIds: [], eggIds: [], foods: {}, cash: 99 });
+      const request = JSON.stringify({ dinoIds: [1], eggIds: [1], foods: { fish: 3 }, cash: 0 });
+      sqlite.prepare("INSERT INTO trades(from_user,to_user,offer,request,status,created_at_ms) VALUES ('a','b',?,?,'pending',123)").run(offer, request);
+      sqlite.pragma('foreign_keys = ON');
+      execFile(sqlite, '0027_opt_in_trade_listings.sql');
+      expect(sqlite.prepare('SELECT trade_listed FROM dinos').pluck().get()).toBe(0);
+      expect(sqlite.prepare('SELECT trade_listed FROM eggs').pluck().get()).toBe(0);
+      expect(sqlite.prepare('SELECT qty, listed_qty FROM food_inventory').get()).toEqual({ qty: 7, listed_qty: 0 });
+      expect(sqlite.prepare('SELECT offer, request, status, created_at_ms FROM trades').get())
+        .toEqual({ offer, request, status: 'pending', created_at_ms: 123 });
+      expect(sqlite.pragma('foreign_key_check')).toEqual([]);
+    } finally {
+      sqlite.close();
+    }
+  });
+});
 
 describe('0001 diet food types migration', () => {
   it('refunds generic food as cash with a ledger row and drops the column', () => {
@@ -739,6 +930,7 @@ describe('0018 read indexes via the real drizzle migrator (production path)', ()
                     VALUES ('u1', 'triceratops', 100, 0, 0)`).run();
     sqlite.prepare(`INSERT INTO tx_log (user_id, reason, created_at_ms) VALUES ('u1', 'old-shop-charge', 1)`).run();
     sqlite.prepare(`INSERT INTO user_guilds (user_id, guild_id, last_seen_at_ms) VALUES ('u1', 'old-guild', 0)`).run();
+    sqlite.prepare(`INSERT INTO alerts_sent (user_id, kind, ref_id, tier, fired_for_ms, sent_at_ms) VALUES ('u1', 'income_cap', 0, '', 7, 8)`).run();
     // One handled and one live timer: the partial index must contain only the live one.
     sqlite.prepare(`INSERT INTO timers (kind, user_id, ref_id, fires_at_ms, handled_at_ms)
                     VALUES ('alert_sweep', '0', 0, 10, 5)`).run();
@@ -766,16 +958,19 @@ describe('0018 read indexes via the real drizzle migrator (production path)', ()
         'attractions_user',
         'breedings_user_claimed',
         'daily_quests_user_day_slot',
+        'dinos_lot',
         'dinos_user_lot',
         'eggs_user',
         'expeditions_user_claimed',
         'lots_user',
+        'personal_duels_user',
         'season_progress_season_user',
         'timers_due',
         'trades_status_from',
         'trades_status_to',
         'tx_log_purchase_message',
         'tx_log_reverses',
+        'tx_log_user',
         'user_guilds_guild',
       ]);
 
@@ -784,6 +979,9 @@ describe('0018 read indexes via the real drizzle migrator (production path)', ()
 
       expect(sqlite.prepare(`SELECT * FROM leaderboard_members`).all()).toEqual([]);
       expect(sqlite.prepare(`SELECT user_id FROM user_guilds WHERE guild_id = 'old-guild'`).get()).toEqual({ user_id: 'u1' });
+
+      expect(sqlite.prepare(`SELECT fired_for_ms, sent_at_ms, delivery_state, attempts FROM alerts_sent WHERE user_id = 'u1'`).get())
+        .toEqual({ fired_for_ms: 7, sent_at_ms: 8, delivery_state: 'legacy', attempts: 0 });
 
       // timers_due is PARTIAL, and that is the whole point: nothing prunes handled timers, so an
       // index over every row would grow without bound while only the unhandled rows are ever read.
@@ -814,6 +1012,13 @@ describe('0018 read indexes via the real drizzle migrator (production path)', ()
          WHERE handled_at_ms IS NULL AND fires_at_ms <= ? ORDER BY fires_at_ms`,
       ).all(100) as Array<{ detail: string }>).map((r) => r.detail).join(' | ');
       expect(tickPlan).toContain('timers_due');
+      const receiptPlan = sqlite.prepare(
+        `EXPLAIN QUERY PLAN SELECT id, reason, cash_delta, created_at_ms FROM tx_log WHERE user_id = ?
+          AND (reason = 'admin:reset' OR (reason LIKE 'shop-food:%' AND cash_delta < 0))
+          ORDER BY id DESC LIMIT 1`,
+      ).all('u1') as Array<{ detail: string }>;
+      expect(receiptPlan.map(row => row.detail).join(' ')).toContain('SEARCH tx_log USING INDEX tx_log_user');
+      expect(receiptPlan.map(row => row.detail).join(' ')).not.toContain('TEMP B-TREE');
       expect(tickPlan).not.toContain('SCAN timers');
 
       const dinoPlan = (sqlite.prepare(
@@ -885,6 +1090,61 @@ describe('0019 operator refunds via the real drizzle migrator (production path)'
 
       expect((sqlite.prepare(`PRAGMA foreign_keys`).get() as { foreign_keys: number }).foreign_keys).toBe(1);
     } finally {
+      rmSync(scratch, { recursive: true, force: true });
+    }
+  });
+});
+
+describe('0024 pending park income cutover', () => {
+  it('materializes the displayed legacy quote at one instant, survives retry and starts with no payout or rewards', () => {
+    const scratch = mkdtempSync(resolve(tmpdir(), 'dw-mig24-'));
+    const sqlite = new Database(':memory:');
+    try {
+      mkdirSync(resolve(scratch, 'meta'));
+      const journal = JSON.parse(readFileSync(resolve(DRIZZLE, 'meta/_journal.json'), 'utf8'));
+      journal.entries = journal.entries.filter((e: { idx: number }) => e.idx < 24);
+      for (const entry of journal.entries) cpSync(resolve(DRIZZLE, entry.tag + '.sql'), resolve(scratch, entry.tag + '.sql'));
+      writeFileSync(resolve(scratch, 'meta/_journal.json'), JSON.stringify(journal));
+      const db = drizzle(sqlite, { schema });
+      migrate(db, { migrationsFolder: scratch });
+      sqlite.exec(`
+        INSERT INTO users(discord_id, cash, last_collect_at_ms, created_at_ms) VALUES ('a', 55, 0, 0), ('b', 88, 0, 0);
+        INSERT INTO lots(id,user_id,type,kind,name) VALUES (1,'a','paddock','herbivore_paddock','Meadow');
+        INSERT INTO dinos(user_id,lot_id,species_id,hunger,last_fed_at_ms,hatched_at_ms) VALUES ('a',1,'triceratops',100,0,0);
+        CREATE TRIGGER interrupt_quote BEFORE UPDATE ON users
+          WHEN OLD.legacy_income_until_ms IS NOT NULL AND NEW.legacy_income_until_ms IS NULL AND NEW.discord_id = 'b'
+          BEGIN SELECT RAISE(ABORT,'interrupted cutover'); END;
+      `);
+      sqlite.function('unixepoch', { varargs: true }, () => 8 * 3600);
+      expect(() => migrateDb(db)).toThrow('interrupted cutover');
+      const pending = () => sqlite.prepare('SELECT discord_id,cash,pending_park_cash,income_settled_at_ms,legacy_income_until_ms FROM users ORDER BY discord_id').all();
+      expect(pending()).toMatchObject([
+        { pending_park_cash: 0, legacy_income_until_ms: 28_800_000 },
+        { pending_park_cash: 0, legacy_income_until_ms: 28_800_000 },
+      ]);
+      sqlite.exec('DROP TRIGGER interrupt_quote');
+      migrateDb(db);
+      const banked = pending();
+      expect(banked).toEqual([
+        { discord_id: 'a', cash: 55, pending_park_cash: 330, income_settled_at_ms: 28_800_000, legacy_income_until_ms: null },
+        { discord_id: 'b', cash: 88, pending_park_cash: 0, income_settled_at_ms: 28_800_000, legacy_income_until_ms: null },
+      ]);
+      migrateDb(db);
+      expect(pending()).toEqual(banked);
+      expect(db.select().from(schema.txLog).all()).toEqual([]);
+      expect(db.select().from(schema.userStats).all()).toEqual([]);
+      expect(db.select().from(schema.seasonProgress).all()).toEqual([]);
+      const ctx = makeCtx({ db, nowMs: 28_800_000 });
+      expect(collectIncome(ctx, 'a').amount).toBe(330);
+      expect(collectIncome(ctx, 'a').amount).toBe(0);
+      expect(collectIncome(ctx, 'b').amount).toBe(0);
+      expect(pending()).toMatchObject([{ cash: 385, pending_park_cash: 0 }, { cash: 88, pending_park_cash: 0 }]);
+      expect(db.select().from(schema.txLog).all()).toMatchObject([{ userId: 'a', cashDelta: 330, reason: 'collect' }]);
+      expect(db.select().from(schema.userStats).orderBy(schema.userStats.stat).all()).toEqual([
+        { userId: 'a', stat: 'income_collected', value: 330 }, { userId: 'a', stat: 'income_collections', value: 1 },
+      ]);
+    } finally {
+      sqlite.close();
       rmSync(scratch, { recursive: true, force: true });
     }
   });

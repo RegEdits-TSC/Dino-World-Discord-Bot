@@ -1,8 +1,9 @@
+import { eq } from 'drizzle-orm';
 import { describe, it, expect } from 'vitest';
-import { EmbedBuilder } from 'discord.js';
+import { ChannelType, EmbedBuilder, PermissionFlagsBits, AttachmentBuilder } from 'discord.js';
 import { makeCtx } from './harness.js';
 import { schema } from '../src/core/db/index.js';
-import { eggHatchHandler, breedingReadyHandler, expeditionReturnHandler, clientSender, type Sender, type NotifyPayload } from '../src/core/notify.js';
+import { eggHatchHandler, breedingReadyHandler, expeditionReturnHandler, clientSender, deliverNotification, sendCareDm, type Sender, type NotifyPayload } from '../src/core/notify.js';
 
 function capture() {
   const dms: NotifyPayload[] = [];
@@ -24,7 +25,7 @@ describe('scheduler notification handlers', () => {
     const ctx = makeCtx();
     ctx.db.insert(schema.users).values({ discordId: 'u1', lastCollectAt: 0, createdAt: 0 }).run();
     const egg = ctx.db.insert(schema.eggs)
-      .values({ userId: 'u1', rarity: 'rare', source: 'shop', obtainedAt: 0 }).returning().get();
+      .values({ userId: 'u1', rarity: 'rare', source: 'shop', obtainedAt: 0, incubationStartedAt: 0, hatchesAt: 0 }).returning().get();
     const { dms, sender } = capture();
     const handler = eggHatchHandler(sender, ctx);
     await handler({ userId: 'u1', refId: egg.id, originGuildId: null });
@@ -46,7 +47,7 @@ describe('scheduler notification handlers', () => {
     // null-degrade path the way tests/images.test.ts does at the function level,
     // but here through the handler that actually wires it into a payload.
     const egg = ctx.db.insert(schema.eggs)
-      .values({ userId: 'u1', rarity: 'no-such-rarity' as never, source: 'shop', obtainedAt: 0 }).returning().get();
+      .values({ userId: 'u1', rarity: 'no-such-rarity' as never, source: 'shop', obtainedAt: 0, incubationStartedAt: 0, hatchesAt: 0 }).returning().get();
     const { dms, sender } = capture();
     const handler = eggHatchHandler(sender, ctx);
     await handler({ userId: 'u1', refId: egg.id, originGuildId: null });
@@ -59,7 +60,7 @@ describe('scheduler notification handlers', () => {
     const ctx = makeCtx();
     ctx.db.insert(schema.users).values({ discordId: 'u1', lastCollectAt: 0, createdAt: 0 }).run();
     const exp = ctx.db.insert(schema.expeditions)
-      .values({ userId: 'u1', siteId: 'coastal_dig', departedAt: 0, returnsAt: 1 }).returning().get();
+      .values({ userId: 'u1', siteId: 'coastal_dig', departedAt: 0, returnsAt: 0 }).returning().get();
     const { dms, sender } = capture();
     const handler = expeditionReturnHandler(sender, ctx);
     await handler({ userId: 'u1', refId: exp.id, originGuildId: null });
@@ -79,7 +80,7 @@ describe('scheduler notification handlers', () => {
     const ctx = makeCtx();
     ctx.db.insert(schema.users).values({ discordId: 'u1', lastCollectAt: 0, createdAt: 0 }).run();
     const egg = ctx.db.insert(schema.eggs)
-      .values({ userId: 'u1', rarity: 'common', source: 'shop', obtainedAt: 0 }).returning().get();
+      .values({ userId: 'u1', rarity: 'common', source: 'shop', obtainedAt: 0, incubationStartedAt: 0, hatchesAt: 0 }).returning().get();
     const hostile: Sender = {
       channelSend: async () => { throw new Error('x'); },
       dmSend: async () => { throw new Error('y'); },
@@ -98,7 +99,7 @@ describe('notification handler buttons', () => {
     const ctx = makeCtx();
     ctx.db.insert(schema.users).values({ discordId: 'u1', lastCollectAt: 0, createdAt: 0 }).run();
     const egg = ctx.db.insert(schema.eggs)
-      .values({ userId: 'u1', rarity: 'rare', source: 'shop', obtainedAt: 0 }).returning().get();
+      .values({ userId: 'u1', rarity: 'rare', source: 'shop', obtainedAt: 0, incubationStartedAt: 0, hatchesAt: 0 }).returning().get();
     const { dms, sender } = capture();
     await eggHatchHandler(sender, ctx)({ userId: 'u1', refId: egg.id, originGuildId: null });
     expect(customIds(dms[0])).toEqual([`hatch:crack:${egg.id}`]);
@@ -119,6 +120,20 @@ describe('notification handler buttons', () => {
     expect(fileNames(dms[0])).toContain('gene_lab-v2.webp');
   });
 
+  it('skips return notices addressed to another owner or already claimed at time zero', async () => {
+    const ctx = makeCtx();
+    ctx.db.insert(schema.users).values({ discordId: 'u1', lastCollectAt: 0, createdAt: 0 }).run();
+    const exp = ctx.db.insert(schema.expeditions).values({
+      userId: 'u1', siteId: 'coastal_dig', departedAt: 0, returnsAt: 0,
+    }).returning().get();
+    const { sender, dms } = capture();
+    const handle = expeditionReturnHandler(sender, ctx);
+    await handle({ userId: 'other', refId: exp.id, originGuildId: null });
+    ctx.db.update(schema.expeditions).set({ claimedAt: 0 }).where(eq(schema.expeditions.id, exp.id)).run();
+    await handle({ userId: 'u1', refId: exp.id, originGuildId: null });
+    expect(dms).toEqual([]);
+  });
+
   it('the expedition-return notification carries a Claim button', async () => {
     const ctx = makeCtx();
     ctx.db.insert(schema.users).values({ discordId: 'u1', lastCollectAt: 0, createdAt: 0 }).run();
@@ -127,7 +142,7 @@ describe('notification handler buttons', () => {
     }).returning().get();
     const { dms, sender } = capture();
     await expeditionReturnHandler(sender, ctx)({ userId: 'u1', refId: exp.id, originGuildId: null });
-    expect(customIds(dms[0])).toEqual(['exp:claim:u1']);
+    expect(customIds(dms[0])).toEqual([`exp:claim:u1:${exp.id}`]);
   });
 
   it('the expedition-return notification\'s banner is seeded on the addressee, not fixed to the base face', async () => {
@@ -146,29 +161,64 @@ describe('notification handler buttons', () => {
 });
 
 describe('clientSender', () => {
+  it('keeps a final rejection after DM submission uncertain', async () => {
+    const client = { users: { createDM: async () => ({ send: async () => {
+      throw Object.assign(new Error('late rejection'), { status: 403 });
+    } }) } };
+    expect(await sendCareDm(clientSender(client as never), 'u1', 'fixture')).toBe('uncertain');
+  });
+
   it('sends to a text channel and rejects non-sendable channels', async () => {
     const sent: unknown[] = [];
     const fakeClient = {
-      channels: { fetch: async () => ({ isTextBased: () => true, send: async (p: unknown) => { sent.push(p); } }) },
-      users: { fetch: async () => ({ send: async (p: unknown) => { sent.push(`dm:${String(p)}`); } }) },
+      user: { id: 'bot' },
+      channels: { fetch: async () => ({ type: ChannelType.GuildText, guildId: 'g1', permissionsFor: () => ({ has: () => true }), send: async (p: unknown) => { sent.push(p); } }) },
+      users: { createDM: async () => ({ send: async (p: unknown) => { sent.push(`dm:${String(p)}`); } }) },
     };
     const s = clientSender(fakeClient as never);
-    await s.channelSend('c1', 'hello');
+    await s.channelSend('c1', 'hello', 'g1');
+    await expect(s.channelSend('c1', 'different server', 'other')).rejects.toThrow('not sendable');
     expect(sent).toEqual(['hello']);
     await s.dmSend('u1', 'direct');
     expect(sent).toEqual(['hello', 'dm:direct']);
     const badClient = { channels: { fetch: async () => ({ isTextBased: () => false }) } };
-    await expect(clientSender(badClient as never).channelSend('c1', 'x')).rejects.toThrow('not sendable');
+    await expect(clientSender(badClient as never).channelSend('c1', 'x', 'g1')).rejects.toThrow('not sendable');
   });
-  it('passes an object payload straight through to channel.send and user.send', async () => {
+  it.each([PermissionFlagsBits.AttachFiles, PermissionFlagsBits.EmbedLinks])('keeps bulletin fields and footer when permission %s is missing', async missing => {
+    const sent: NotifyPayload[] = [];
+    const client = {
+      user: { id: 'bot' },
+      channels: { fetch: async () => ({ type: ChannelType.GuildText, guildId: 'g1',
+        permissionsFor: () => ({ has: (flag: bigint) => flag !== missing }),
+        send: async (p: NotifyPayload) => { sent.push(p); } }) },
+    };
+    const embed = new EmbedBuilder().setTitle('Cold snap').addFields({ name: 'Today', value: 'Feed cost changes' }).setFooter({ text: 'Tomorrow: Clear skies' });
+    await clientSender(client as never).channelSend('c1', {
+      embeds: [embed], files: [new AttachmentBuilder(Buffer.from('fixture'), { name: 'art.webp' })],
+    }, 'g1');
+    expect(sent).toEqual([{ content: 'Cold snap\nToday\nFeed cost changes\nTomorrow: Clear skies', allowedMentions: { parse: [] } }]);
+  });
+  it('uses the player DM fallback for a historical destination belonging to another server', async () => {
+    const ctx = makeCtx();
+    ctx.db.insert(schema.guildSettings).values({ guildId: 'original', notifyChannelId: 'legacy' }).run();
+    const sent: string[] = [];
+    const client = {
+      channels: { fetch: async () => ({ type: ChannelType.GuildText, guildId: 'other', send: async () => { sent.push('channel'); } }) },
+      users: { createDM: async (id: string) => ({ send: async () => { sent.push(id); } }) },
+    };
+    await deliverNotification(clientSender(client as never), ctx, 'player', 'original', 'Ready');
+    expect(sent).toEqual(['player']);
+  });
+  it('passes an object payload straight through to the configured channel and DM channel', async () => {
     const sent: unknown[] = [];
     const fakeClient = {
-      channels: { fetch: async () => ({ isTextBased: () => true, send: async (p: unknown) => { sent.push(p); } }) },
-      users: { fetch: async () => ({ send: async (p: unknown) => { sent.push(p); } }) },
+      user: { id: 'bot' },
+      channels: { fetch: async () => ({ type: ChannelType.GuildText, guildId: 'g1', permissionsFor: () => ({ has: () => true }), send: async (p: unknown) => { sent.push(p); } }) },
+      users: { createDM: async () => ({ send: async (p: unknown) => { sent.push(p); } }) },
     };
     const s = clientSender(fakeClient as never);
     const embed = new EmbedBuilder().setTitle('t');
-    await s.channelSend('c1', { content: '<@u1>', embeds: [embed] });
+    await s.channelSend('c1', { content: '<@u1>', embeds: [embed] }, 'g1');
     await s.dmSend('u1', { embeds: [embed] });
     expect(sent).toEqual([{ content: '<@u1>', embeds: [embed] }, { embeds: [embed] }]);
   });

@@ -69,7 +69,7 @@ export function duelResultPayload(outcome: DuelOutcome): DuelPayload {
  */
 export function challengePayload(
   challengerId: string, defenderId: string,
-  challengerName: string, defenderName: string, expiresAtMs: number,
+  challengerName: string, defenderName: string, expiresAtMs: number, cardKey = '',
 ): DuelPayload {
   const embed = new EmbedBuilder().setColor(CHALLENGE)
     .setTitle('⚔️ Duel challenge')
@@ -79,9 +79,9 @@ export function challengePayload(
       `Expires <t:${Math.floor(expiresAtMs / 1000)}:R>.`,
     ].join('\n'));
   const row = new ActionRowBuilder<ButtonBuilder>().addComponents(
-    new ButtonBuilder().setCustomId(`${DUEL_PREFIX}:accept:${challengerId}:${defenderId}:${expiresAtMs}`)
+    new ButtonBuilder().setCustomId(`${DUEL_PREFIX}:accept:${challengerId}:${defenderId}:${expiresAtMs}${cardKey ? ':' + cardKey : ''}`)
       .setLabel('Accept').setStyle(ButtonStyle.Success),
-    new ButtonBuilder().setCustomId(`${DUEL_PREFIX}:decline:${challengerId}:${defenderId}:${expiresAtMs}`)
+    new ButtonBuilder().setCustomId(`${DUEL_PREFIX}:decline:${challengerId}:${defenderId}:${expiresAtMs}${cardKey ? ':' + cardKey : ''}`)
       .setLabel('Decline').setStyle(ButtonStyle.Secondary),
   );
   const payload: DuelPayload = { embeds: [embed], components: [row] };

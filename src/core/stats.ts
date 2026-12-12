@@ -7,17 +7,18 @@ import type { Ctx } from './context.js';
 // (enforced by tests/daily-content.test.ts).
 export const STATS = {
   dinos_fed: 'count', eggs_hatched: 'count', eggs_incubated: 'count',
-  income_collected: 'sum', income_collections: 'count',
+  income_collected: 'sum', income_collections: 'count', collection_season_credits: 'count',
   expeditions_claimed: 'count', battles_fought: 'count', battles_won: 'count',
   stages_first_cleared: 'count', trades_completed: 'count',
   breedings_started: 'count', breedings_claimed: 'count', splices_done: 'count',
-  dinos_sold: 'count', shop_purchases: 'count', lots_built: 'count',
+  dinos_sold: 'count', shop_purchases: 'count', shop_season_credits: 'count', lots_built: 'count',
   lots_upgraded: 'count', dinos_rescued: 'count', attractions_built: 'count',
 } as const satisfies Record<string, 'count' | 'sum'>;
 export type StatId = keyof typeof STATS;
 
 export function track(ctx: Ctx, userId: string, stat: StatId, delta: number): void {
   if (delta <= 0) return;
+  ctx.preparePlayerProgress?.(ctx, userId);
   ctx.db.insert(schema.userStats).values({ userId, stat, value: delta })
     .onConflictDoUpdate({
       target: [schema.userStats.userId, schema.userStats.stat],

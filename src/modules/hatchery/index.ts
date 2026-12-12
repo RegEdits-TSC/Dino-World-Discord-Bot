@@ -167,7 +167,7 @@ export const hatcheryModule: ModuleManifest = {
         if (action !== 'crack') { await i.deferUpdate(); return; }
         const idStr = a2;
         try {
-          const { species, dinoId, traits } = hatchEgg(ctx, i.user.id, Number(idStr));
+          const { species, dinoId, traits, starterLot, reservedPaddock } = hatchEgg(ctx, i.user.id, Number(idStr));
           const payload = revealPayload(species, Number(idStr));
           // Traits field appended after revealPayload's Diet/Biome/Income/hr fields —
           // added here rather than inside revealPayload so the two attach() calls
@@ -178,18 +178,22 @@ export const hatcheryModule: ModuleManifest = {
           // park: id minted while park is off is a button that silently answers nothing. The
           // gate belongs at the MINT — the handler lives in the module that may be absent, so
           // it cannot possibly refuse on its own behalf.
+          if (starterLot) payload.embeds[0].addFields({ name: 'First hatch', value: `Your free **${starterLot.name}** is ready in lot #${starterLot.id}. Assign your dinosaur to move it in.` });
+          if (reservedPaddock) payload.embeds[0].addFields({ name: 'First hatch', value: ctx.config.modules.park
+            ? `Your free **${reservedPaddock}** is saved. When a lot opens, use \`/park claim-paddock\`.`
+            : `Your free **${reservedPaddock}** is saved until park building is available.` });
           if (ctx.config.modules.park) {
             const eligible = eligiblePaddocks(ctx, i.user.id, dinoId);
             // PUSHED, never assigned: revealPayload's empty components array is what this
             // i.update uses to strip the crack button, and an assignment would work by
             // accident today and break the moment revealPayload mints a row of its own.
-            payload.components.push(assignRow(i.user.id, dinoId, eligible));
+            if (eligible.length || !reservedPaddock) payload.components.push(assignRow(i.user.id, dinoId, eligible));
             // The footer is decided HERE, beside the control, because it is a function of
             // which of assignRow's three shapes was just minted — something revealPayload
             // cannot see. With an Assign control on the card, "Next: /dino assign" was the
             // exact instruction this change exists to replace, so it goes. With only "Build a
             // paddock", the pointer is still the step AFTER building, so it stays.
-            if (eligible.length === 0) {
+            if (eligible.length === 0 && !reservedPaddock) {
               payload.embeds[0].setFooter({
                 text: 'Build a paddock, then /dino assign — unassigned dinos earn nothing.',
               });

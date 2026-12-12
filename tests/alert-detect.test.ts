@@ -124,12 +124,17 @@ const lot = (over: Partial<Lot> = {}) =>
   ({ id: 1, userId: 'u1', type: 'paddock', kind: 'herbivore_paddock', name: 'p',
      level: 1, decor: [], ...over }) as unknown as Lot;
 
+function capAlert(dinos: ClockDino[], lots: Lot[], lastCollectAt: number, now: number) {
+  const user = { lastCollectAt, pendingParkCash: 0, incomeWindowStart: null, incomeSettledAt: null };
+  return incomeCapAlertFor({ clockDinos: dinos, lots, user }, now);
+}
+
 describe('incomeCapAlertFor', () => {
   it('is null before the cap instant and non-null at or after it', () => {
     const c = clock();
     const CAP = 8 * 3_600_000;                       // no visitor center → capHours 8
-    expect(incomeCapAlertFor([c], [lot()], 0, CAP - 1)).toBeNull();
-    const hit = incomeCapAlertFor([c], [lot()], 0, CAP);
+    expect(capAlert([c], [lot()], 0, CAP - 1)).toBeNull();
+    const hit = capAlert([c], [lot()], 0, CAP);
     expect(hit).not.toBeNull();
     expect(hit!.capAt).toBe(CAP);
     expect(hit!.capHours).toBe(8);
@@ -138,9 +143,9 @@ describe('incomeCapAlertFor', () => {
 
   it('is null when nothing is pending, even past the cap', () => {
     // An empty park, or one whose dinos are all unassigned, must not be nagged.
-    expect(incomeCapAlertFor([], [lot()], 0, 100 * 3_600_000)).toBeNull();
+    expect(capAlert([], [lot()], 0, 100 * 3_600_000)).toBeNull();
     const unassigned = clock({ paddock: null });
-    expect(incomeCapAlertFor([unassigned], [lot()], 0, 100 * 3_600_000)).toBeNull();
+    expect(capAlert([unassigned], [lot()], 0, 100 * 3_600_000)).toBeNull();
   });
 
   it('uses the Visitor Center cap when one is built above level 1', () => {
@@ -148,8 +153,8 @@ describe('incomeCapAlertFor', () => {
     const c = clock();
     const vc1 = [lot(), lot({ id: 2, type: 'facility', kind: 'visitor_center', level: 1 })];
     const vc2 = [lot(), lot({ id: 2, type: 'facility', kind: 'visitor_center', level: 2 })];
-    expect(incomeCapAlertFor([c], vc1, 0, 8 * 3_600_000)!.capHours).toBe(8);
-    expect(incomeCapAlertFor([c], vc2, 0, 8 * 3_600_000)).toBeNull();
-    expect(incomeCapAlertFor([c], vc2, 0, 12 * 3_600_000)!.capHours).toBe(12);
+    expect(capAlert([c], vc1, 0, 8 * 3_600_000)!.capHours).toBe(8);
+    expect(capAlert([c], vc2, 0, 8 * 3_600_000)).toBeNull();
+    expect(capAlert([c], vc2, 0, 12 * 3_600_000)!.capHours).toBe(12);
   });
 });
