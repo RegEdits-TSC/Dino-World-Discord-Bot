@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeEach } from 'vitest';
+import { describe, it, expect, beforeEach, vi } from 'vitest';
 import { MessageFlags } from 'discord.js';
 import { eq } from 'drizzle-orm';
 import { makeCtx, fakeButton, fakeCommand, testRegistry } from './harness.js';
@@ -87,6 +87,17 @@ describe('the hub component', () => {
     const order = fakeCommand({ name: 'shop', sub: 'food', user: 'u1', options: { item: 'ferns', units: 1 } });
     await routeInteraction(ctx, testRegistry, order.asInteraction());
     expect(ctx.db.select().from(schema.users).get()?.cash).toBeLessThan(500);
+  });
+
+  it('skips profile writes and hooks on unrecognized or unbound Hub buttons', async () => {
+    const hooks = { preDispatch: vi.fn(), postDispatch: vi.fn() };
+    for (const [action, ids] of [['open', []], ['unknown', ['hub:unknown:u1']]] as const) {
+      const b = fakeButton({ customId: `hub:${action}:u1`, user: 'u1', componentIds: [...ids] });
+      await routeInteraction(ctx, testRegistry, b.asInteraction(), hooks);
+    }
+    expect(ctx.db.select().from(schema.users).get()?.displayName).toBe('U1');
+    expect(hooks.preDispatch).not.toHaveBeenCalled();
+    expect(hooks.postDispatch).not.toHaveBeenCalled();
   });
 
   it('hub:refresh UPDATES in place, shedding the previous render', async () => {
