@@ -1,3 +1,4 @@
+import * as parkControls from '../src/modules/park/control-key.js';
 import { openParkFromHub } from '../src/modules/park/service.js';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -53,6 +54,29 @@ describe('one-step food orders', () => {
       if (first.db.$client.open) first.db.$client.close();
       second.db.$client.close();
       rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it.each([1, 2])('keeps the paid receipt when park identity lookup %i fails', async (failureAt) => {
+    const ctx = makeCtx();
+    openParkFromHub(ctx, 'buyer', 'Buyer', 0);
+    const action = order('key-failure');
+    const hooks = { postDispatch: vi.fn() };
+    const original = parkControls.parkControlKey;
+    let reads = 0;
+    const lookup = vi.spyOn(parkControls, 'parkControlKey').mockImplementation((...args) => {
+      if (++reads === failureAt) throw new Error('synthetic lookup failure');
+      return original(...args);
+    });
+    try {
+      await routeInteraction(ctx, testRegistry, action.asInteraction(), hooks);
+      expect(lookup).toHaveBeenCalledTimes(failureAt);
+      expect(hooks.postDispatch).not.toHaveBeenCalled();
+      expect(action.replies).toHaveLength(1);
+      expect(lastFoodReceipt(ctx, 'buyer')).toMatchObject({ total: 20 });
+    } finally {
+      lookup.mockRestore();
+      ctx.db.$client.close();
     }
   });
 
