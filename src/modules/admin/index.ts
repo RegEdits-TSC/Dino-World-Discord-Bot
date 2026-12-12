@@ -12,6 +12,7 @@ import { requireOwner } from './guard.js';
 import { adminGive, adminReset, adminFastForward, adminReverse, AdminError, NOTE_MAX } from './service.js';
 import { FOODS, type FoodId } from '../../data/foods.js';
 import { emojiTag } from '../../core/emojis.js';
+import { activityHistory } from '../../core/activity-history.js';
 import { ledgerPayload, parseShowAll } from './ledger.js';
 
 const RARITIES: Rarity[] = ['common', 'uncommon', 'rare', 'epic', 'legendary', 'mythic'];
@@ -56,6 +57,9 @@ export const adminModule: ModuleManifest = {
           .addStringOption((o) => o.setName('dino-species').setDescription('Species — type to search').setAutocomplete(true)))
         .addSubcommand((s) => s.setName('inspect').setDescription('Dump a player’s raw state')
           .addUserOption((o) => o.setName('user').setDescription('Player').setRequired(true)))
+        .addSubcommand((s) => s.setName('reminders').setDescription('Inspect activity reminder outcomes from the last 30 days')
+          .addUserOption((o) => o.setName('user').setDescription('Player').setRequired(true))
+          .addIntegerOption((o) => o.setName('page').setDescription('Page, newest first').setMinValue(1).setMaxValue(1_000_000)))
         .addSubcommand((s) => s.setName('ledger').setDescription('Read a player’s transaction ledger')
           .addUserOption((o) => o.setName('user').setDescription('Player').setRequired(true))
           .addIntegerOption((o) => o.setName('page').setDescription('Page').setMinValue(1))
@@ -109,6 +113,16 @@ export const adminModule: ModuleManifest = {
             if (!exists) { await i.reply({ content: 'That player has no park to reset.', flags: MessageFlags.Ephemeral }); return; }
             adminReset(ctx, target.id);
             await i.reply({ content: `♻️ Reset <@${target.id}> to a fresh start.`, flags: MessageFlags.Ephemeral });
+          } else if (sub === 'reminders') {
+            const page = i.options.getInteger('page') ?? 1;
+            const rows = activityHistory(ctx, target.id, page);
+            const labels: Record<string, string> = { egg_hatch: 'Egg', expedition_return: 'Expedition', breeding_ready: 'Breeding' };
+            const outcomes: Record<string, string> = {
+              delivered: 'Discord accepted the reminder', blocked: 'Delivery blocked', uncertain: 'Delivery unconfirmed',
+              expired: 'Skipped after 24 hours', obsolete: 'No longer ready', retryable: 'Retry scheduled', exhausted: 'Retry limit or deadline reached',
+            };
+            const lines = rows.map(r => `<t:${Math.floor(r.at / 1000)}:f> · ${labels[r.kind]} · ${outcomes[r.outcome] ?? 'Outcome unavailable'} · ${r.attempts} attempt${r.attempts === 1 ? '' : 's'}`);
+            await i.reply({ content: `**Activity reminders · page ${page}**\n${lines.join('\n') || 'No recorded outcomes on this page in the last 30 days.'}`, flags: MessageFlags.Ephemeral });
           } else if (sub === 'ledger') {
             const page = i.options.getInteger('page') ?? 1;
             const showAll = i.options.getBoolean('show-all') ?? false;
@@ -143,6 +157,8 @@ export const adminModule: ModuleManifest = {
             throw new AdminError('Unknown subcommand.');
           }
         } catch (e) {
+          // A Discord error can carry the rendered private history in its request body.
+          if (sub === 'reminders') throw new Error('Activity reminder lookup failed');
           if (e instanceof AdminError) await i.reply({ content: e.message, flags: MessageFlags.Ephemeral });
           else throw e;
         }

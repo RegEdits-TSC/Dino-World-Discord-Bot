@@ -1,5 +1,6 @@
 import { and, inArray, isNull, lte, eq } from 'drizzle-orm';
 import { schema, type Db } from './db/index.js';
+import { ACTIVITY_KINDS } from './activity-history.js';
 import { logger } from './logger.js';
 
 export type Timer = typeof schema.timers.$inferSelect;
@@ -43,7 +44,8 @@ export class Scheduler {
         this.attempted.delete(t.id);
         fired++;
       } catch (err) {
-        logger.error({ err, timerId: t.id, kind: t.kind }, 'timer failed');
+        const details = ACTIVITY_KINDS.some(kind => kind === t.kind) ? {} : { err };
+        logger.error({ ...details, timerId: t.id, kind: t.kind }, 'timer failed');
       }
     }
     return fired;
