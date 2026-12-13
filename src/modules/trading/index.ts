@@ -1,5 +1,5 @@
 import { SlashCommandBuilder, MessageFlags, EmbedBuilder } from 'discord.js';
-import type { AttachmentBuilder } from 'discord.js';
+import type { AttachmentBuilder, ChatInputCommandInteraction } from 'discord.js';
 import { eq, lte } from 'drizzle-orm';
 import { DAY_MS } from '../../core/clock.js';
 import type { ModuleManifest } from '../../core/modules.js';
@@ -7,7 +7,7 @@ import type { TradeSide } from '../../core/db/schema.js';
 import { schema } from '../../core/db/index.js';
 import { InteractionFailure } from '../../core/logger.js';
 import { getOrCreateUser } from '../park/service.js';
-import { createTrade, acceptTrade, declineTrade, cancelTrade, expireStale, listTrades, TradeError } from './service.js';
+import { requireTradeAssets, createTrade, acceptTrade, declineTrade, cancelTrade, expireStale, listTrades, TradeError } from './service.js';
 import { parseIdList } from './validate.js';
 import { InsufficientFundsError } from '../../core/economy.js';
 import { matches, respondRanked, emptyRow, listCompleter } from '../../core/autocomplete.js';
@@ -18,6 +18,23 @@ import { paginate, pageRow } from '../../core/paginate.js';
 import type { Ctx } from '../../core/context.js';
 import { emojiTag, EMOJI_FALLBACK } from '../../core/emojis.js';
 import { assetImage, attach } from '../../core/images.js';
+
+function offerTerms(i: ChatInputCommandInteraction) {
+  function side(prefix: 'give' | 'want'): TradeSide {
+    const food = i.options.getString(`${prefix}-food`);
+    const qty = i.options.getInteger(`${prefix}-food-qty`);
+    if (Boolean(food) !== Boolean(qty)) throw new TradeError('Set both the food item and its qty, or neither.');
+    return {
+      dinoIds: parseIdList(i.options.getString(`${prefix}-dinos`) ?? ''),
+      eggIds: parseIdList(i.options.getString(`${prefix}-eggs`) ?? ''),
+      cash: i.options.getInteger(`${prefix}-cash`) ?? 0,
+      foods: food && qty ? { [food]: qty } : {},
+    };
+  }
+  const offer = side('give'), request = side('want');
+  requireTradeAssets(offer, request);
+  return { offer, request };
+}
 
 // Default formatter is the unicode fallback table, so autocomplete call
 // sites (Discord renders custom emoji as literal text there) can call
@@ -97,12 +114,20 @@ export const tradingModule: ModuleManifest = {
           .addIntegerOption((o) => o.setName('id').setDescription('Trade — type to search').setRequired(true).setAutocomplete(true)))
         .addSubcommand((s) => s.setName('cancel').setDescription('Cancel a trade you sent')
           .addIntegerOption((o) => o.setName('id').setDescription('Trade — type to search').setRequired(true).setAutocomplete(true))),
+      canUpdatePlayer(_ctx, i) {
+        if (i.options.getSubcommand() !== 'offer') return true;
+        // The command will report validation errors privately. Rejected terms
+        // must not reach the router's name or daily progress writes first.
+        try { offerTerms(i); return true; }
+        catch (e) { if (e instanceof TradeError) return false; throw e; }
+      },
       async execute(ctx, i) {
         const sub = i.options.getSubcommand();
         const operation = ['offer', 'accept', 'decline', 'cancel', 'list', 'availability'].includes(sub) ? `trade.${sub}` : 'trade';
         let committed = false;
         try {
-          getOrCreateUser(ctx, i.user.id, i.user.displayName);
+          const terms = sub === 'offer' ? offerTerms(i) : undefined;
+          if (!terms) getOrCreateUser(ctx, i.user.id, i.user.displayName);
           if (sub === 'availability') {
             const amount = i.options.getInteger('amount', true);
             setAvailability(ctx, i.user.id, i.options.getString('item', true), amount);
@@ -113,26 +138,10 @@ export const tradingModule: ModuleManifest = {
             return;
           }
           expireStale(ctx, i.user.id);
-          if (sub === 'offer') {
+          if (terms) {
             const target = i.options.getUser('user', true);
             if (target.bot) throw new TradeError('You cannot trade with a bot.');
-            const sideFoods = (item: string | null, qty: number | null): Record<string, number> => {
-              if (!item && !qty) return {};
-              if (!item || !qty) throw new TradeError('Set both the food item and its qty, or neither.');
-              return { [item]: qty };
-            };
-            const offer: TradeSide = {
-              dinoIds: parseIdList(i.options.getString('give-dinos') ?? ''),
-              eggIds: parseIdList(i.options.getString('give-eggs') ?? ''),
-              cash: i.options.getInteger('give-cash') ?? 0,
-              foods: sideFoods(i.options.getString('give-food'), i.options.getInteger('give-food-qty')),
-            };
-            const request: TradeSide = {
-              dinoIds: parseIdList(i.options.getString('want-dinos') ?? ''),
-              eggIds: parseIdList(i.options.getString('want-eggs') ?? ''),
-              cash: i.options.getInteger('want-cash') ?? 0,
-              foods: sideFoods(i.options.getString('want-food'), i.options.getInteger('want-food-qty')),
-            };
+            const { offer, request } = terms;
             const t = createTrade(ctx, i.user.id, target.id, offer, request);
             committed = true;
             const offerEmbed = new EmbedBuilder().setColor(0x5865F2)

@@ -36,6 +36,16 @@ function validateAmounts(side: TradeSide): void {
   }
 }
 
+// Gifts and requests may leave one side empty. Never reserve an offer slot
+// or notify another player when neither side contains any assets.
+export function requireTradeAssets(offer: TradeSide, request: TradeSide) {
+  validateAmounts(offer);
+  validateAmounts(request);
+  if (!offer.cash && !request.cash && !sideItemCount(offer) && !sideItemCount(request)) {
+    throw new TradeError('Give or request cash, food, an egg or a dinosaur before sending an offer.');
+  }
+}
+
 // Verify a user owns every dino/egg in a side, none Mythic, none escrowed, no escaped dino, and has the cash/food.
 // forTradeId waives EXACTLY ONE lock: the named trade's own escrow, because at accept time the offer side is
 // locked BY THAT TRADE — expected, not an exploit. Every other reason still rejects. This must stay scoped to a
@@ -77,6 +87,7 @@ export function verifySide(ctx: Ctx, userId: string, side: TradeSide, opts: { fo
 }
 
 export function createTrade(ctx: Ctx, fromUser: string, toUser: string, offer: TradeSide, request: TradeSide): Trade {
+  requireTradeAssets(offer, request);
   return ctx.db.transaction(() => {
     if (fromUser === toUser) throw new TradeError('You cannot trade with yourself.');
     if (liveRating(ctx, fromUser) < TRADE_MIN_RATING) throw new TradeError('You need a 4★ park rating to trade.');
@@ -89,7 +100,6 @@ export function createTrade(ctx: Ctx, fromUser: string, toUser: string, offer: T
       .where(and(eq(usage.userId, fromUser), gt(usage.offeredAt, since))).get();
     if (recent + Number(former?.n ?? 0) >= TRADE_DAILY_CAP) throw new TradeError(`You can only start ${TRADE_DAILY_CAP} trades per day.`);
     verifySide(ctx, fromUser, offer);
-    validateAmounts(request);
     requireListings(ctx, toUser, request);
     // Inserting the pending row IS the lock: locksFor (src/core/locks.ts) derives escrow
     // from this row, so there is nothing to flip on the dino/egg.
