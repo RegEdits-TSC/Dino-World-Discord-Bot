@@ -43,11 +43,6 @@ export const guestsModule: ModuleManifest = {
             await i.reply(guestsPayload(ctx, i.user.id));
             return;
           case 'build': {
-            // Stamped here because buildAttraction reads the high-water as its unlock gate:
-            // every account predating that column starts at a stored 0, so without this the
-            // catalog would refuse a kind the dashboard already shows as earned. This arm
-            // mutates regardless, so the parkRating write riding along carries no surprise.
-            recomputeRating(ctx, i.user.id);
             const kind = i.options.getString('attraction', true);
             // One subcommand for both: an unowned kind is built, an owned one is upgraded.
             // Two subcommands would have made the player track which state they are in.

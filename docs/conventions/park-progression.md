@@ -292,11 +292,11 @@ and `acceptTrade`, so opening `/guests view` after a few hours of hunger drain c
 have dropped a park below the trade gate and killed a pending offer — a state change
 caused by reading a screen. That consequence is unique to this site and is why the
 general rule (`§legacy-high-water-write-split`) is not enough on its own here.
-`view` is a pure read and deliberately never recomputes;
-`build` and `claim` still call it, because each reads the high-water as its own unlock
-gate and each mutates regardless, so the `parkRating` write riding along carries no
-surprise. The high-water still advances on every build, claim, feed, assign, upgrade
-and decorate, so nothing becomes unreachable.
+When an attraction purchase needs to check an unlock for an older park,
+`buildAttraction` refreshes the high-water inside its write transaction.
+Both building and upgrading recompute the scores before committing the charge.
+`claim` refreshes the high-water before listing available milestones.
+`view` reads the park without updating its scores.
 
 ## landmark-users-column-not-decor
 

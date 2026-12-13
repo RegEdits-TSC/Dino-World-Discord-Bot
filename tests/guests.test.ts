@@ -44,7 +44,10 @@ describe('buildAttraction', () => {
 
   it('refuses an unknown kind', () => {
     rich();
-    expect(() => buildAttraction(ctx, 'u1', 'no_such_kind')).toThrow(UnknownAttractionError);
+    for (const kind of ['no_such_kind', 'constructor', '__proto__', 'toString']) {
+      expect(() => buildAttraction(ctx, 'u1', kind)).toThrow(UnknownAttractionError);
+      expect(() => upgradeAttraction(ctx, 'u1', kind)).toThrow(UnknownAttractionError);
+    }
   });
 
   it('refuses a kind whose unlock threshold the high-water has not reached', () => {
@@ -63,6 +66,37 @@ describe('buildAttraction', () => {
     expect(() => buildAttraction(ctx, 'u1', 'picnic_lawn')).toThrow(InsufficientFundsError);
     expect(ctx.db.select().from(schema.attractions).all()).toHaveLength(0);
     expect(readStat(ctx, 'u1', 'attractions_built')).toBe(0);
+  });
+});
+
+describe('guest purchase rollback', () => {
+  it.each([1, 2])('rolls back a failed purchase of level %i and charges once on retry', async level => {
+    rich();
+    const buy = () => guestsModule.commands[0].execute(ctx, fakeCommand({
+      name: 'guests', sub: 'build', user: 'u1', options: { attraction: 'picnic_lawn' },
+    }).asChatInput());
+    if (level === 2) await buy();
+    const state = () => ({
+      park: ctx.db.select().from(schema.users).get()!,
+      attractions: ctx.db.select().from(schema.attractions).all(),
+      built: readStat(ctx, 'u1', 'attractions_built'),
+      ledger: ctx.db.select().from(schema.txLog).all(),
+    });
+    const before = state();
+    ctx.db.$client.exec(`CREATE TEMP TRIGGER fail_rating BEFORE UPDATE OF park_rating ON users
+      WHEN EXISTS (SELECT 1 FROM attractions WHERE user_id = NEW.discord_id AND level = ${level})
+      BEGIN SELECT RAISE(ABORT, 'rating unavailable'); END`);
+    await expect(buy()).rejects.toThrow('rating unavailable');
+    expect(state()).toEqual(before);
+
+    ctx.db.$client.exec('DROP TRIGGER fail_rating');
+    await buy();
+    const after = state();
+    const lawn = ATTRACTIONS.picnic_lawn;
+    expect(after.park.cash).toBe(before.park.cash - (level === 1 ? lawn.buildCost : lawn.upgradeCosts[0]));
+    expect(after.attractions).toMatchObject([{ kind: 'picnic_lawn', level }]);
+    expect(after.ledger).toHaveLength(before.ledger.length + 1);
+    expect(after.built).toBe(1);
   });
 });
 
