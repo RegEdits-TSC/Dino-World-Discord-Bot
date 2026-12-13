@@ -1,4 +1,6 @@
 import Database from 'better-sqlite3';
+import { isDeepStrictEqual } from 'node:util';
+import { SEASON_RUNGS } from '../../data/season-rewards.js';
 import { createHash } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { readMigrationFiles } from 'drizzle-orm/migrator';
@@ -23,6 +25,14 @@ export function releaseHistory(db: Database.Database) {
     }
   }
   return { applied: known.slice(0, applied.length), current: applied.length === known.length };
+}
+
+// The schema and journal can be intact even if a recovered file lost its published prize data.
+export function verifyOpeningSeasonRewards(db: Database.Database): void {
+  const stored = db.prepare('SELECT rungs FROM season_reward_ladders WHERE first_season = 0').pluck().get();
+  if (typeof stored !== 'string' || !isDeepStrictEqual(JSON.parse(stored), SEASON_RUNGS)) {
+    throw new Error('Missing or incompatible opening season reward ladder.');
+  }
 }
 
 // Rebuild the reference in memory, never on the source. The journal alone would
@@ -58,5 +68,6 @@ export function verifyReleaseSchema(db: Database.Database, history: ReturnType<t
         }
       }
     }
+    if (required.some(object => object.name === 'season_reward_ladders')) verifyOpeningSeasonRewards(db);
   } finally { reference.close(); }
 }

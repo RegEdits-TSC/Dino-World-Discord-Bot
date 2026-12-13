@@ -643,7 +643,7 @@ Stop old writers before applying migration 0029. It records qualifying pairs fro
 
 Migration 0044 records the published prize ladder from season index zero. Each park uses the most recent ladder effective at or before its absolute UTC season index. List positions identify existing claims. Keep the original migration intact.
 
-Publish revised rewards at a future boundary after both the current UTC season and the newest season already played in this database. A late installation must move the change to its next eligible boundary. If several releases arrive together, consolidate changes scheduled for the same future boundary into the latest approved terms. Check both boards on a disposable copy. Use a schedule-aware build for rollback. A binary predating 0044 cannot read these terms and normal startup rejects a newer migration history.
+Publish revised rewards at a future boundary after both the current UTC season and the newest season already played in this database. A late installation must move the change to its next eligible boundary. If several releases arrive together, consolidate changes scheduled for the same future boundary into the latest approved terms. Check both boards on a disposable copy. Stop or drain every pre-0044 writer before revised rewards take effect, including during recovery. Use a schedule-aware build for rollback. Startup and recovery check the opening ladder against the published terms. A binary predating 0044 cannot read these terms and normal startup rejects a newer migration history.
 
 ## Expedition rewards across upgrade and rollback
 

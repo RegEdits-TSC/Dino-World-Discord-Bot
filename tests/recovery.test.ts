@@ -105,6 +105,18 @@ describe('database recovery', () => {
     expect(existsSync(join(out, 'park.db'))).toBe(false);
   });
 
+  it.each(['missing', 'repriced'])('refuses a %s opening ladder at startup and restore', async damage => {
+    // Arrange damaged data before the synthetic first season. Keep the release schema and triggers intact.
+    db.$client.function('unixepoch', (_now: string) => -2_592_000);
+    if (damage === 'missing') db.$client.exec('DELETE FROM season_reward_ladders WHERE first_season = 0');
+    else db.$client.exec(`UPDATE season_reward_ladders SET rungs = json_set(rungs, '$[0].rewards.cash', 1) WHERE first_season = 0`);
+    expect(db.$client.pragma('integrity_check', { simple: true })).toBe('ok');
+    expect(() => openGameDb(source())).toThrow(/opening season reward ladder/i);
+    const out = join(root, 'candidate');
+    await expect(prepareDatabase('restore', source(), out)).rejects.toThrow(/opening season reward ladder/i);
+    expect(existsSync(join(out, 'park.db'))).toBe(false);
+  });
+
   it('opens established parks, and requires explicit initialization for new persistent parks', () => {
     const path = join(root, 'new.db');
     expect(() => openGameDb(path)).toThrow(/missing/i);
