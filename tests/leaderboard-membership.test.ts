@@ -57,6 +57,9 @@ describe('server leaderboard consent', () => {
       expect(ctx.db.select().from(schema.leaderboardMembers).all()).toEqual([
         { guildId: 'A', userId: user, discordJoinedAt: Date.UTC(2026, 0, 1), joinRequestId: null },
       ]);
+      ctx.config.modules.park = true;
+      expect(await board('A')).not.toContain('top:local:A:spectator');
+      ctx.db.insert(schema.parkTourShares).values({ guildId: 'A', userId: user, grantId: 'explicit' }).run();
       const joinedBoard = await board('A');
       const visit = joinedBoard.find(id => id === 'top:local:A:spectator')!;
       expect(visit).toBeTruthy();

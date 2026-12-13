@@ -568,7 +568,7 @@ describe('router component guard — every live component surface still routes',
     const ctx = makeCtx();
     ctx.setNow(SEASON_1);
     const user = getOrCreateUser(ctx, 'u1', 'u1');
-    Object.assign(ctx.config.modules, { expeditions: true, hatchery: true });
+    Object.assign(ctx.config.modules, { expeditions: true, hatchery: true, park: true });
     rollDailyQuests(ctx, 'u1');
     rollSeason(ctx, 'u1');
     // Past the first attendance milestone (200), so /guests mints its claim button.
@@ -585,7 +585,8 @@ describe('router component guard — every live component surface still routes',
     };
     // The /top board's Visit row is built by a module-private helper, so its ids come from
     // the command's own recorded reply rather than from a direct builder call.
-    const top = fakeCommand({ name: 'top', user: 'u1', options: { metric: 'cash', scope: 'global' } });
+    ctx.db.insert(schema.parkTourShares).values({ guildId: 'g', userId: 'u1', grantId: 'share' }).run();
+    const top = fakeCommand({ name: 'top', user: 'u1', guild: 'g', options: { metric: 'cash', scope: 'global' } });
     await leaderboardsModule.commands[0].execute(ctx, top.asChatInput());
     const topRows = (top.replies[0] as { components: Array<{ toJSON(): unknown }> }).components;
 

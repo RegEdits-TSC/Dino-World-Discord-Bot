@@ -65,9 +65,10 @@ export async function routeInteraction(
       return true;
     };
     // Browsing or changing tour consent must not open a park or award daily progress.
-    const tourInteraction = isCommand
-      ? interaction.commandName === 'park' && interaction.options.getSubcommand(false) === 'tour'
-      : isButton && /^park:(tour|tourtab|vtab):/.test(interaction.customId);
+    const parkSub = isCommand && interaction.commandName === 'park' ? interaction.options.getSubcommand(false) : null;
+    const visitTarget = isCommand && parkSub === 'view' ? interaction.options.getUser('user') : null;
+    const tourInteraction = parkSub === 'tour' || (visitTarget && visitTarget.id !== interaction.user.id)
+      || (isButton && /^(park:(tour|tourtab|directtab|vtab)|top:(local|global|visit)):/.test(interaction.customId));
     const updatePlayer = !privateOperation && !tourInteraction && canUpdatePlayer();
     if (updatePlayer) {
       ctx.db.update(schema.users).set({ displayName: interaction.user.displayName })

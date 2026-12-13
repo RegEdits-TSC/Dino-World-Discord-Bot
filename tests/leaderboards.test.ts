@@ -459,29 +459,38 @@ describe('new metrics', () => {
 });
 
 describe('/top visit buttons', () => {
-  beforeEach(() => { ctx = makeCtx(); });
+  beforeEach(() => { ctx = makeCtx(); ctx.config.modules.park = true; });
 
-  const board = async (n: number) => {
+  const board = async (n: number, withholdFirst = false) => {
     for (let k = 0; k < n; k++) {
       getOrCreateUser(ctx, `p${k}`, `P${k}`);
+      if (k || !withholdFirst) ctx.db.insert(schema.parkTourShares).values({ userId: `p${k}`, guildId: 'home', grantId: `g${k}` }).run();
       ctx.db.update(schema.users).set({ cash: 1_000 - k, parkRating: 100 })
         .where(eq(schema.users.discordId, `p${k}`)).run();
     }
-    const i = fakeCommand({ name: 'top', user: 'p0', options: { metric: 'cash', scope: 'global' } });
+    const i = fakeCommand({ name: 'top', user: 'p0', guild: 'home', options: { metric: 'cash', scope: 'global' } });
     await leaderboardsModule.commands[0].execute(ctx, i.asChatInput());
     return i;
   };
 
   it('mints one Visit button per row, capped at five', async () => {
     const i = await board(8);
-    const ids = JSON.stringify(i.replies[0]).match(/top:global:p\d+/g)!;
+    const ids = JSON.stringify(i.replies[0]).match(/top:global:home:p\d+/g)!;
     // Discord allows five buttons per action row; the board shows ten.
-    expect(ids).toEqual(['top:global:p0', 'top:global:p1', 'top:global:p2', 'top:global:p3', 'top:global:p4']);
+    expect(ids).toEqual(['top:global:home:p0', 'top:global:home:p1', 'top:global:home:p2', 'top:global:home:p3', 'top:global:home:p4']);
   });
 
   it('mints exactly as many buttons as there are rows when fewer than five', async () => {
     const i = await board(2);
-    expect(JSON.stringify(i.replies[0]).match(/top:global:p\d+/g)).toEqual(['top:global:p0', 'top:global:p1']);
+    expect(JSON.stringify(i.replies[0]).match(/top:global:home:p\d+/g)).toEqual(['top:global:home:p0', 'top:global:home:p1']);
+  });
+
+  it('keeps an unshared park’s score and labels the shared park with its original rank', async () => {
+    const text = JSON.stringify((await board(2, true)).replies[0]);
+    expect(text).toContain('P0');
+    expect(text).toContain('Visit #2');
+    expect(text).not.toContain('Visit #1');
+    expect(text).not.toContain('top:global:home:p0');
   });
 
   it('keeps a spectator off an empty board', async () => {
@@ -493,10 +502,10 @@ describe('/top visit buttons', () => {
 });
 
 describe('top:visit', () => {
-  beforeEach(() => { ctx = makeCtx(); });
+  beforeEach(() => { ctx = makeCtx(); ctx.config.modules.park = true; });
 
   const click = async (customId: string, user = 'viewer') => {
-    const i = fakeButton({ customId, user });
+    const i = fakeButton({ customId, user, guild: 'home' });
     await leaderboardsModule.components.find((c) => c.prefix === 'top')!.execute(ctx, i.asInteraction() as never);
     return i;
   };
@@ -504,11 +513,23 @@ describe('top:visit', () => {
   it('renders that park as a new message, leaving the board intact', async () => {
     getOrCreateUser(ctx, 'a', 'A');
     ctx.db.update(schema.users).set({ parkRating: 300 }).where(eq(schema.users.discordId, 'a')).run();
-    const i = await click('top:global:a');
+    ctx.db.insert(schema.parkTourShares).values({ userId: 'a', guildId: 'home', grantId: 'grant' }).run();
+    const i = await click('top:global:home:a');
     // deferReply + editReply, never i.update: the leaderboard the button sits on must
     // survive the click.
     expect(i.deferOpts).toHaveLength(1);
     expect((i.replies[0] as { embeds?: unknown[] }).embeds).toHaveLength(1);
+  });
+
+  it('withholds an old global Visit after withdrawal, across servers, and with the park module disabled', async () => {
+    getOrCreateUser(ctx, 'a', 'A');
+    ctx.db.insert(schema.parkTourShares).values({ userId: 'a', guildId: 'other', grantId: 'elsewhere' }).run();
+    for (const id of ['top:global:other:a', 'top:global:home:a', 'top:global:a']) {
+      expect((await click(id)).replies[0]).not.toHaveProperty('embeds');
+    }
+    ctx.db.insert(schema.parkTourShares).values({ userId: 'a', guildId: 'home', grantId: 'local' }).run();
+    ctx.config.modules.park = false;
+    expect((await click('top:global:home:a')).replies[0]).not.toHaveProperty('embeds');
   });
 
   it('absorbs an unknown action instead of erroring', async () => {
@@ -518,19 +539,21 @@ describe('top:visit', () => {
   });
 
   it('answers ephemerally for a target with no park, never publicly', async () => {
-    const i = await click('top:global:ghost');
+    const i = await click('top:global:home:ghost');
     // The existence check runs ahead of the defer: deferReply commits the interaction to a
     // PUBLIC message, so answering after it broadcast the miss to the channel. Both sibling
     // surfaces (/park view user:, park:tour) answer this condition ephemerally.
     expect(i.deferOpts).toHaveLength(0);
-    expect(replyText(i.replies[0])).toContain('no park yet');
+    expect(replyText(i.replies[0])).toContain('no shared showcase');
     expect((i.replies[0] as { flags?: number }).flags).toBe(MessageFlags.Ephemeral);
   });
 
   it('creates no user row for the clicker', async () => {
     getOrCreateUser(ctx, 'a', 'A');
     ctx.db.update(schema.users).set({ parkRating: 300 }).where(eq(schema.users.discordId, 'a')).run();
-    await click('top:global:a', 'stranger');
+    ctx.db.insert(schema.parkTourShares).values({ userId: 'a', guildId: 'home', grantId: 'shared' }).run();
+    const visit = await click('top:global:home:a', 'stranger');
+    expect(JSON.stringify(visit.replies)).toContain('Park grounds');
     expect(ctx.db.select().from(schema.users).where(eq(schema.users.discordId, 'stranger')).get())
       .toBeUndefined();
   });

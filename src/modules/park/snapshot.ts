@@ -9,11 +9,11 @@ import { seasonFor, type Season } from '../../core/world.js';
 
 export interface SnapshotDino { speciesId: string; rarity: Rarity; escaped: boolean }
 export interface SnapshotLot {
-  id: number; type: 'paddock' | 'facility'; kind: string; name: string;
+  id?: number; type: 'paddock' | 'facility'; kind: string; name: string;
   level: number; decorCount: number; dinos: SnapshotDino[];
 }
 export interface ParkSnapshot {
-  parkName: string; cash: number; parkRating: number;
+  parkName: string; cash: number | null; parkRating: number;
   dinoCount: number; escapedCount: number; lotCap: number;
   // Cosmetic season the map's ground art draws for — optional so an older or synthetic
   // snapshot with no season resolves to the base (non-seasonal) ground art in draw.ts,
@@ -37,12 +37,13 @@ export interface ParkSnapshot {
 
 // Read-only park state for the renderer. Settles escapes first (Plan 3 rule),
 // then returns a plain object safe to postMessage across the worker boundary.
-export function buildParkSnapshot(ctx: Ctx, userId: string): ParkSnapshot {
-  settleEscapes(ctx, userId);
+export function buildParkSnapshot(ctx: Ctx, userId: string, audience: 'owner' | 'showcase' = 'owner'): ParkSnapshot {
+  const owner = audience === 'owner';
+  if (owner) settleEscapes(ctx, userId);
   const user = ctx.db.select().from(schema.users).where(eq(schema.users.discordId, userId)).get();
   if (!user) throw new Error(`No park for user ${userId}`);
   const lots = ctx.db.select().from(schema.lots).where(eq(schema.lots.userId, userId)).all();
-  const dinos = ctx.db.select().from(schema.dinos).where(eq(schema.dinos.userId, userId)).all();
+  const dinos = owner ? ctx.db.select().from(schema.dinos).where(eq(schema.dinos.userId, userId)).all() : [];
   const attractionRows = ctx.db.select().from(schema.attractions)
     .where(eq(schema.attractions.userId, userId)).all();
 
@@ -59,15 +60,15 @@ export function buildParkSnapshot(ctx: Ctx, userId: string): ParkSnapshot {
   }
 
   return {
-    parkName: user.parkName, cash: user.cash, parkRating: user.parkRating,
-    dinoCount: dinos.length, escapedCount, lotCap: lotSlots(user.ratingHighWater),
+    parkName: user.parkName, cash: owner ? user.cash : null, parkRating: user.parkRating,
+    dinoCount: dinos.length, escapedCount, lotCap: owner ? lotSlots(user.ratingHighWater) : lots.length,
     season: seasonFor(ctx.now()),
     ...(user.landmarkTier > 0 ? { landmarkTier: user.landmarkTier } : {}),
     ...(attractionRows.length > 0
       ? { attractions: attractionRows.map((r) => ({ kind: r.kind, level: r.level })) }
       : {}),
     lots: lots.map((l) => ({
-      id: l.id, type: l.type, kind: l.kind, name: l.name, level: l.level,
+      ...(owner ? { id: l.id } : {}), type: l.type, kind: l.kind, name: l.name, level: l.level,
       decorCount: l.decor.length, dinos: byLot.get(l.id) ?? [],
     })),
   };

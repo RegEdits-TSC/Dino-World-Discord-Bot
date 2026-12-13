@@ -7,7 +7,8 @@ import { displayScores, type Metric, type Scope } from './service.js';
 import { assetImage, attach } from '../../core/images.js';
 import { emojiTag } from '../../core/emojis.js';
 import { currentMemberJoins } from './membership.js';
-import { visitPayload } from '../park/visit.js';
+import { openShowcase, renderShowcaseMap, showcaseGrant, SHOWCASE_UNAVAILABLE, visitPayload } from '../park/visit.js';
+import type { Ctx } from '../../core/context.js';
 
 // Never call emojiTag at module scope — the app-emoji map loads after the
 // client is ready, so a module-level constant would freeze the unicode
@@ -33,12 +34,16 @@ function formatValue(metric: Metric, value: number): string {
 // Unlike pageRow these carry NO viewer id: the message is public and the path is
 // read-only. A local Visit also carries the guild where the player joined.
 // No setEmoji anywhere here — a tag that resolves to '' throws rather than degrading.
-function visitRow(rows: Array<{ userId: string }>, guildId: string | null) {
-  return new ActionRowBuilder<ButtonBuilder>().addComponents(
-    ...rows.slice(0, 5).map((r, idx) =>
-      new ButtonBuilder().setCustomId(guildId ? `top:local:${guildId}:${r.userId}` : `top:global:${r.userId}`)
-        .setLabel(`Visit #${idx + 1}`).setStyle(ButtonStyle.Secondary)),
-  );
+function visitRow(ctx: Ctx, rows: Array<{ userId: string }>, guildId: string | null, scope: Scope) {
+  if (!guildId || !rows.length || !ctx.config.modules.park) return null;
+  const grants = ctx.db.select({ userId: schema.parkTourShares.userId }).from(schema.parkTourShares)
+    .where(and(eq(schema.parkTourShares.guildId, guildId), inArray(schema.parkTourShares.userId, rows.map(r => r.userId)))).all();
+  const shared = new Set(grants.map(g => g.userId));
+  const buttons = rows.flatMap((r, idx) => shared.has(r.userId) ? [
+    new ButtonBuilder().setCustomId(`top:${scope === 'server' ? 'local' : 'global'}:${guildId}:${r.userId}`)
+      .setLabel(`Visit #${idx + 1}`).setStyle(ButtonStyle.Secondary),
+  ] : []).slice(0, 5);
+  return buttons.length ? new ActionRowBuilder<ButtonBuilder>().addComponents(buttons) : null;
 }
 
 export const leaderboardsModule: ModuleManifest = {
@@ -119,11 +124,12 @@ export const leaderboardsModule: ModuleManifest = {
           const value = formatValue(metric, scores[myIndex].value);
           embed.setFooter({ text: multipleBatches ? `Your score: ${value} · outside the top 10` : `Your rank: #${myIndex + 1} — ${value}` });
         }
+        const visits = visitRow(ctx, rows, i.guildId, scope);
         const payload: {
           embeds: EmbedBuilder[];
           components: ActionRowBuilder<ButtonBuilder>[];
           files?: AttachmentBuilder[];
-        } = { embeds: [embed], components: rows.length ? [visitRow(rows, scope === 'server' ? i.guildId : null)] : [] };
+        } = { embeds: [embed], components: visits ? [visits] : [] };
         if (scope === 'server' && i.guildId) {
           payload.components.push(new ActionRowBuilder<ButtonBuilder>().addComponents(
             new ButtonBuilder().setCustomId(`top:join:${i.guildId}`).setLabel('Join server rankings').setStyle(ButtonStyle.Primary),
@@ -186,10 +192,16 @@ export const leaderboardsModule: ModuleManifest = {
           await i.reply({ content: 'Open /top for current park visits.', flags: MessageFlags.Ephemeral });
           return;
         }
+        if (!ctx.config.modules.park) {
+          await i.reply({ content: SHOWCASE_UNAVAILABLE, flags: MessageFlags.Ephemeral });
+          return;
+        }
         let targetId: string;
         if (action === 'local' && parts.length === 4 && i.guildId && id === i.guildId) {
           targetId = parts[3];
           const guild = i.guild;
+          const grant = showcaseGrant(ctx, i.guildId, targetId);
+          if (!grant) { await i.reply({ content: SHOWCASE_UNAVAILABLE, flags: MessageFlags.Ephemeral }); return; }
           const membership = () => ctx.db.select().from(schema.leaderboardMembers).where(and(
             eq(schema.leaderboardMembers.guildId, id), eq(schema.leaderboardMembers.userId, targetId),
           )).get();
@@ -214,26 +226,20 @@ export const leaderboardsModule: ModuleManifest = {
             return false;
           };
           if (!await eligible()) return;
-          const park = await visitPayload(ctx, targetId, i.guildId);
-          if (!park) { await i.followUp(unavailable); return; }
+          const map = await renderShowcaseMap(ctx, targetId, i.guildId, grant);
           if (!await eligible()) return;
-          await i.followUp(park);
+          const park = visitPayload(ctx, targetId, i.guildId, grant, map);
+          if (!park) {
+            await i.followUp({ content: 'Showcase sharing changed. Open a fresh visit.', flags: MessageFlags.Ephemeral });
+            return;
+          }
+          await i.followUp({ ...park, flags: MessageFlags.Ephemeral });
           return;
-        } else if (action === 'global' && parts.length === 3) {
-          targetId = id;
-        } else { await i.deferUpdate(); return; }
-        // The existence check stays AHEAD of the defer: deferReply commits this interaction
-        // to a PUBLIC message, so answering the miss afterwards posted "That player has no
-        // park yet" to the whole channel. Both sibling surfaces (/park view user:,
-        // park:tour) answer that same condition ephemerally.
-        const target = ctx.db.select().from(schema.users)
-          .where(eq(schema.users.discordId, targetId)).get();
-        if (!target) { await i.reply({ content: 'That player has no park yet.', flags: MessageFlags.Ephemeral }); return; }
-        // deferReply + editReply, never i.update: the leaderboard these buttons sit on
-        // must survive the click. Rendering a park runs a worker render, so the defer is
-        // also what keeps this inside Discord's 3-second window.
-        await i.deferReply();
-        await i.editReply((await visitPayload(ctx, targetId, i.guildId))!);
+        } else if (action === 'global' && parts.length === 4 && id === i.guildId) {
+          await openShowcase(ctx, i, parts[3]);
+        } else if (action === 'global' || action === 'local') {
+          await i.reply({ content: 'Open /top in this server for current park showcases.', flags: MessageFlags.Ephemeral });
+        } else { await i.deferUpdate(); }
       },
     },
   ],

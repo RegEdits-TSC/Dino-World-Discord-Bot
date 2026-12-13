@@ -88,12 +88,7 @@ on both the escaped/at-risk line and the wrong-habitat line. Check the Park
 tab for "is anything wrong," and the Animals tab for "what, exactly, and how
 many separate problems."
 
-Visiting another player's park (`/park view user:<player>`, or a **Visit**
-button on `/top`) shows the same four tabs, but read-only: there's no
-Collect, Feed all, Full roster, Landmark, or Guests button, since none of
-those act on your own park. A **Next park ▶** button walks you to the next
-rated park shared in this server and survives tab switches, so you can look
-around before moving on — see Showcase and visiting parks, below.
+Use `/park view user:<player>` or a leaderboard **Visit** button to open a private showcase shared in this server. It shows the park’s name, motto, rating, grounds and featured dinosaur. **Next park ▶** browses other shared, rated parks here.
 
 ### Lot slots
 
@@ -1050,7 +1045,7 @@ and in the footer of `/dex list`.
 `/park motto [text]` sets a short line — up to 80 characters — shown under
 your park's name on the Park tab; leave the option blank to clear it.
 `/park feature [dino]` picks one of your dinos to display by name and art
-on the Animals tab instead; leave it blank to clear the pick. Both are
+on your Animals tab and shared showcase; leave it blank to clear the pick. Both are
 purely cosmetic — neither touches income, comfort, escapes, habitat fit, or
 park rating. A motto — like a dino nickname — can't carry a hidden link:
 the `](` in Discord's `[text](url)` link syntax is split with a space when
@@ -1064,7 +1059,7 @@ anything, and looking at someone else's park never creates a park for you.
 Reach one either through a **Visit** button on `/top` or with `/park view
 user:<player>`. Open `/park tour` to browse the rated parks that players have shared in this server. Browsing opens a private card. **Next park ▶** moves down the rating order and wraps to the first park. When there’s only one park, the tour ends there.
 
-Choose **Share my park here** in `/park tour` to add your park, or **Stop sharing here** to remove it. Sharing is separate from leaderboard enrollment. Each server has its own tour. Sharing lasts until you withdraw it or reset your park. If you leave a server, use **Stop sharing in all servers** from another server to clear your tour choices. With global command registration, you can also do this from a bot DM. Direct visits through a player’s handle or a leaderboard are still available independently.
+Choose **Share my park here** in `/park tour` to add your park, or **Stop sharing here** to remove it. Sharing is separate from leaderboard enrollment. Each server has its own tour. Sharing lasts until you withdraw it or reset your park. If you leave a server, use **Stop sharing in all servers** from another server to clear your tour choices. With global command registration, you can also do this from a bot DM. Direct visits by handle and leaderboard Visit also require sharing here. An unrated shared park can be visited by handle before it joins the tour. Sharing does not change any scores.
 
 ## 14. Notifications and alerts
 
@@ -1824,8 +1819,7 @@ cheapest way to shards in the game.
 ### On your park card and the leaderboard
 
 The Prestige tab of `/park view` shows your attendance alongside your other
-prestige fields. Unlike shards, it's deliberately public — attendance is a prestige number,
-`/top` ranks on it, and a visited park is meant to show it off.
+prestige fields. Attendance also appears in its leaderboard.
 `/top metric:attendance` ranks every player by it: the first leaderboard a
 wide, varied collection can win outright and a narrow, cash-maximal one
 cannot.
@@ -1841,12 +1835,11 @@ or your landmark tier — none of those can move it, on purpose. It's a
 gate, and a gate whose threshold moved with the clock, the calendar, or a
 deliberately powerless cosmetic ladder would have no stable line to cross.
 
-Your park card and a visited park both settle any escapes that are due
-before showing attendance, so the number you see there is always current.
+Your own park card settles due escapes before calculating attendance. Visiting a showcase leaves care and attendance alone.
 `/guests view`, `/guests claim` and `/top` do not settle first, so a dino
 that's due to escape but hasn't been stamped yet can still count toward
 your variety term on those three screens for a little longer — the next
-command that touches your park (or the next time someone visits it) closes
+command that settles your park closes
 the gap. Likewise, a dino held in an active trade or an unclaimed breeding
 pairing still counts toward attendance, the same way it can still fight in
 battle — it hasn't actually left your park yet.

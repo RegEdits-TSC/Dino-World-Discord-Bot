@@ -472,7 +472,7 @@ describe('prestige achievements badge wiring', () => {
   // are seeded with genuinely different counts — 1 vs 3 — so a renderTab that read
   // i.user.id anywhere it should read the target id would either show 3 (the viewer's own
   // count) or throw when '3 tiers' collides with the `not.toContain` assertion.
-  it('renders the TARGET\'s earnedTierCount on a visited card, never the viewer\'s own', async () => {
+  it('withholds the target’s earned tier count on an old visitor card', async () => {
     getOrCreateUser(ctx, 'u1', 'Reg');
     getOrCreateUser(ctx, 'u2', 'Other');
     ctx.db.insert(schema.achievementClaims).values([
@@ -486,12 +486,9 @@ describe('prestige achievements badge wiring', () => {
     const parkComp = () => parkModule.components.find((c) => c.prefix === 'park')!;
 
     // u2 (the viewer, holding 3 claims) visits u1's park (the target, holding 1).
-    const b = fakeButton({ customId: 'park:directtab:u1:prestige', user: 'u2' });
-    await parkComp().execute(ctx, b.asInteraction() as never);
-    const fields = (b.replies[0] as { embeds: Array<{ toJSON(): { fields?: Array<{ name: string; value: string }> } }> }).embeds[0].toJSON().fields!;
-    const field = fields.find((f) => f.name === '🏆 Achievements')!;
-    expect(field.value).toContain('1 tier');       // u1's own count, the TARGET
-    expect(field.value).not.toContain('3 tier');   // never u2's count, the VIEWER
+    const oldCard = fakeButton({ customId: 'park:directtab:u1:prestige', user: 'u2' });
+    await parkComp().execute(ctx, oldCard.asInteraction() as never);
+    expect(oldCard.replies[0]).not.toHaveProperty('embeds');
   });
 });
 
@@ -549,15 +546,10 @@ describe('prestige attendance wiring', () => {
     expect(otherField.value).toContain(u2Attendance.toLocaleString());
     expect(otherField.value).not.toContain(u1Attendance.toLocaleString());
 
-    // Pays the OWED assertion for this field: u2 (the viewer) visits u1's park (the
-    // target) via park:directtab:u1:prestige. The rendered field must carry u1's attendance,
-    // never u2's own — a renderTab that read i.user.id anywhere it should read the target
-    // id would render u2Attendance here instead.
-    const visit = fakeButton({ customId: 'park:directtab:u1:prestige', user: 'u2' });
-    await parkComp().execute(ctx, visit.asInteraction() as never);
-    const visitField = attendanceField(visit.replies);
-    expect(visitField.value).toContain(u1Attendance.toLocaleString());       // u1's, the TARGET
-    expect(visitField.value).not.toContain(u2Attendance.toLocaleString());   // never u2's, the VIEWER
+    // Retired management cards cannot reveal attendance to visitors.
+    const oldCard = fakeButton({ customId: 'park:directtab:u1:prestige', user: 'u2' });
+    await parkComp().execute(ctx, oldCard.asInteraction() as never);
+    expect(oldCard.replies[0]).not.toHaveProperty('embeds');
   });
 });
 
@@ -639,7 +631,7 @@ describe('prestige legacy rank wiring', () => {
   // clicking viewer) is Keeper — genuinely different titles, so a renderTab that read
   // i.user.id anywhere it should read the target id would render "Keeper" on u1's own
   // visited card instead of "Groundskeeper".
-  it('renders the TARGET\'s legacy rank on a visited card, never the viewer\'s own', async () => {
+  it('withholds the target’s legacy rank on an old visitor card', async () => {
     getOrCreateUser(ctx, 'u1', 'Reg');
     getOrCreateUser(ctx, 'u2', 'Other');
     for (const s of allSpecies().slice(0, 15)) recordSpeciesSeen(ctx, 'u1', s.id);   // Groundskeeper (rank 1)
@@ -647,13 +639,9 @@ describe('prestige legacy rank wiring', () => {
     const parkComp = () => parkModule.components.find((c) => c.prefix === 'park')!;
 
     // u2 (Keeper) visits u1's park (Groundskeeper).
-    const b = fakeButton({ customId: 'park:directtab:u1:prestige', user: 'u2' });
-    await parkComp().execute(ctx, b.asInteraction() as never);
-    const fields = (b.replies[0] as { embeds: Array<{ toJSON(): { fields?: Array<{ name: string; value: string }> } }> }).embeds[0].toJSON().fields!;
-    const field = fields.find((f) => f.name === '🏛️ Legacy');
-    expect(field).toBeTruthy();
-    expect(field!.value).toContain('Groundskeeper');   // u1's rank, the TARGET
-    expect(field!.value).not.toContain('Keeper');       // never u2's rank, the VIEWER
+    const oldCard = fakeButton({ customId: 'park:directtab:u1:prestige', user: 'u2' });
+    await parkComp().execute(ctx, oldCard.asInteraction() as never);
+    expect(oldCard.replies[0]).not.toHaveProperty('embeds');
   });
 });
 

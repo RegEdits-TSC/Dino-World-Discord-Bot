@@ -9,11 +9,11 @@ suites that cover them (`tests/park.test.ts`, `tests/park-tabs.test.ts`,
 
 - Handle `/park tour` before account creation so a spectator can browse and an owner can withdraw from a DM. For subcommands that use the owner’s park, add a dedicated `case`: before the switch existed a brand-new subcommand fell through unguarded to the dashboard and reported success for a command that did nothing — and it owes its `HELP_TOPICS.park.body` line in the same change, `§help-body-must-name-every-subcommand` in `docs/conventions/help-topics.md`. §park-subcommand-switch-with-default
 - `/park`'s `autocomplete()` serves `feature`'s `dino` option, so `'park feature': ['dino']` has to stay in `tests/contract.test.ts`'s `AUTOCOMPLETE_OPTIONS` manifest — that file enforces the mapping bidirectionally. §park-feature-autocomplete-manifest
-- `park:tab:<uid>:<tab>` is owner-checked and `park:directtab:<targetId>:<tab>` carries a TARGET and deliberately is not; never merge them into one shape with a flag. §park-tabs-two-customid-families
+- Owner tabs check the clicker. Visitor cards use the separate showcase builder, with current server consent. §park-tabs-two-customid-families
 - Every tab switch sends an explicit `attachments: []` — the Park tab carries no `files` key at all when `renderPark` fails, and without it the PREVIOUS tab's uploads survive as orphan attachment cards under the failed render's embed. §tab-switch-explicit-attachments
 - The Park tab `deferUpdate()`s BEFORE rendering and then `editReply`s: `RENDER_TIMEOUT_MS` is 3000, Discord's whole initial-response window, and renders serialize process-wide, so rendering first can lose the interaction to 10062. §park-tab-defers-before-render
 - `settleEscapes` runs ONCE per interaction in `renderTab`, never per builder — it is write-bearing and `buildParkSnapshot` settles again internally. §settle-escapes-once-per-interaction
-- `bumpLegacyBest` fires once per `/park view` COMMAND invocation and never from a tab click; every tab builder and the whole visit path read the pure `legacyRank` instead, so a navigation click never mutates a row. §bump-legacy-best-once-per-command
+- `bumpLegacyBest` fires once per `/park view` COMMAND invocation and never from a tab click; owner Prestige reads the pure `legacyRank` instead, so a navigation click never mutates a row. §bump-legacy-best-once-per-command
 - Collect must stay the first button of the first row — `tests/park.test.ts:208-218` indexes `components[0].toJSON().components[0]` positionally. §collect-first-button-first-row
 - `park:goto:landmark` and `park:goto:guests` reply EPHEMERALLY and never `i.update`: those handlers re-render their own message with no tab row, so updating in place strands the player one click from losing navigation. §goto-surfaces-reply-ephemerally
 - Tabs are a UI win, not a performance win: a tab switch re-pays the whole render's `SELECT`s, and about half of them are exact duplicates from `toClockDinos` running four times — any dedup must preserve the settle-escapes-once ordering. §park-view-select-cost-and-dupes
@@ -73,9 +73,7 @@ so `'park feature': ['dino']` lives in `tests/contract.test.ts`'s
 `/park view` renders one of four tabs — `park | animals | lots | prestige`
 (`ParkTab`, `src/modules/park/embeds.ts`) — swapped in place. `dashboardPayload` keeps
 its name and IS the Park tab; `animalsPayload`, `lotsPayload` and `prestigePayload` are
-the others. The direct park controls use two families: `park:tab:<uid>:<tab>` is owner-checked, and
-`park:directtab:<targetId>:<tab>` carries a TARGET and deliberately is not — the `park:tour`
-precedent. Tour tabs use `park:tourtab:<guildId>:<targetId>:<tab>` and validate current server sharing on each click. Retired `park:vtab` cards ask for a fresh visit.
+the others. Owner tabs check `park:tab:<uid>:<tab>` against the clicker. Old `vtab`, `directtab` and `tourtab` controls ask for a fresh showcase. A showcase exposes only the server-scoped Next park control.
 
 ## tab-switch-explicit-attachments
 
@@ -109,8 +107,8 @@ write-bearing and `buildParkSnapshot` settles again internally.
 
 `bumpLegacyBest` fires once per `/park view` COMMAND invocation — coupled to the fact
 that the Park tab is always the first screen a fresh `/park view` renders, not to the
-Park tab itself. `renderTab`'s `park` branch (a `park:tab`/`park:directtab` click navigating
-to or back to that tab) never calls it; every tab builder and the whole visit path read
+Park tab itself. `renderTab`'s `park` branch (an owner tab click navigating
+to or back to that tab) never calls it; owner Prestige reads
 the pure `legacyRank` instead, so a navigation click never mutates a row.
 
 ## collect-first-button-first-row
@@ -149,41 +147,19 @@ guard bans the `payload.files = [...]` idiom, not appending to the key.
 
 ## dashboardpayload-ships-no-art-of-its-own
 
-`dashboardPayload`
-(the Park tab, `src/modules/park/embeds.ts`) calls no `attach()` of its
-own — it ships no art beyond whatever `withParkImage` adds, at all
-three call sites that wrap it: `/park view` on your own park and
-`renderTab`'s `park` branch (both `src/modules/park/index.ts`), plus
-`visitPayload` (`src/modules/park/visit.ts`). The featured dino's
-thumbnail lives on the ANIMALS tab instead (`animalsPayload`), attached
-alongside the roster banner via two `attach()` calls of its own — a
-different builder for a different tab, never wrapped by `withParkImage`.
-Adding art here would break the attachment accounting
-`§tab-switch-explicit-attachments` rests on.
+The owner dashboard receives its map from `withParkImage`. The visitor showcase uses a separate builder and may already have a featured portrait. Append the map to the existing attachments.
 
 ## animals-tab-seeds-on-owner
 
-A deliberate departure from the default of seeding a banner on the viewer's Discord id
-(`§seeds-by-family` in `docs/conventions/embed-payload-builders.md`):
-`animalsPayload` (`src/modules/park/embeds.ts`) seeds on `user.discordId`,
-the park OWNER, because `park:directtab:<targetId>:animals` puts a visitor on someone else's
-tab and seeding on the clicker would give one park two faces.
+`animalsPayload` seeds the owner dashboard’s Animals banner on the park owner’s ID.
 
 ## visitpayload-reuses-dashboard-components
 
-`visitPayload` no longer hand-builds `components: []` the way an earlier
-version did: it calls `dashboardPayload(user, 0, { …, visit: true })`
-directly and takes ITS `components` (and, defensively, its `files`, though
-`dashboardPayload` never sets that key today).
+Visitor cards have a separate field list. Build the showcase and visitor map with the current server grant, then verify that same grant before delivery. Include only the park identity, grounds, rating and featured animal.
 
 ## visit-suppresses-park-collect
 
-`visit: true` already
-suppresses `park:collect` at the source (that button carries no user id,
-so a viewer clicking it on someone else's park card would collect the
-CLICKER's own income) while still minting the tab row, so there is neither
-a components array to hand-build nor a featured-dino upload to forward: a
-visited Park tab never carries one.
+The only control on the showcase is Next park when another rated park is shared here. Keep Collect, management tabs, supplies and care alerts on the owner path.
 
 ## display-only-comfort-clamp-is-legitimate
 

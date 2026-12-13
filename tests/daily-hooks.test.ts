@@ -159,7 +159,7 @@ describe('dailyRouterHooks', () => {
     const ctx = makeCtx();
     const visit = fakeCommand({ name, sub, user: 'viewer', options: { [option]: 'missing' } });
     await routeInteraction(ctx, testRegistry, visit.asInteraction(), dailyRouterHooks);
-    expect(replyText(visit.replies[0])).toContain('That player has no park yet.');
+    expect(replyText(visit.replies[0])).toContain(name === 'park' ? 'no shared showcase' : 'That player has no park yet.');
     expect(ctx.db.select().from(schema.users).all()).toHaveLength(0);
     expect(ctx.db.select().from(schema.dailyQuests).all()).toHaveLength(0);
     expect(ctx.db.select().from(schema.seasonProgress).all()).toHaveLength(0);
