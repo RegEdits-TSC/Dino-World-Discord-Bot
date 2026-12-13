@@ -86,7 +86,9 @@ export const shopModule: ModuleManifest = {
           .addStringOption((o) => o.setName('item').setDescription('Food — type to search').setRequired(true).setAutocomplete(true))
           .addIntegerOption((o) => o.setName('units').setDescription('How many').setRequired(true).setMinValue(1))),
       canUpdatePlayer(ctx, i) {
-        return i.options.getSubcommand() !== 'food' || !foodOrderRejection(ctx, i.user.id, i.createdTimestamp);
+        const sub = i.options.getSubcommand();
+        if (sub === 'egg') return !fullIncubator(ctx, i.user.id);
+        return sub !== 'food' || !foodOrderRejection(ctx, i.user.id, i.createdTimestamp);
       },
       async execute(ctx, i) {
         const sub = i.options.getSubcommand();
@@ -302,7 +304,9 @@ export const shopModule: ModuleManifest = {
       } },
     { prefix: 'shop', canUpdatePlayer(ctx, i) {
         const [, action, uid, , , park] = i.customId.split(':');
-        return action !== 'waitbuy' || (uid === i.user.id && !!park && park === parkControlKey(ctx, uid));
+        if (uid !== i.user.id) return false;
+        if (action === 'again') return !fullIncubator(ctx, uid);
+        return action !== 'waitbuy' || (!!park && park === parkControlKey(ctx, uid));
       }, async execute(ctx, i) {
         const parts = i.customId.split(':');
         const [, action, uid, rarityRaw] = parts;

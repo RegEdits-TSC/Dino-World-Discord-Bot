@@ -11,6 +11,7 @@ import { readStat } from '../src/core/stats.js';
 import { MYTHIC_UNLOCK_RATING } from '../src/data/progression.js';
 import { MYTHIC_SHARD_COST } from '../src/data/sell.js';
 import { getOrCreateUser } from '../src/modules/park/service.js';
+import { dailyRouterHooks } from '../src/modules/daily/hooks.js';
 import { adminReset } from '../src/modules/admin/service.js';
 import { buyEgg, eggPriceAt } from '../src/modules/shop/service.js';
 
@@ -44,6 +45,26 @@ describe('full-incubator shop warning', () => {
     await routeInteraction(ctx, testRegistry, cmd.asInteraction());
     return cmd.replies[0] as { flags?: number; content: string; components: Array<{ toJSON(): { components: Array<{ custom_id: string }> } }> };
   }
+
+  it('leaves both full-incubator previews read-only with normal daily dispatch hooks', async () => {
+    const ctx = park();
+    try {
+      ctx.config.modules.daily = true;
+      ctx.db.update(schema.users).set({ displayName: 'Original name' }).run();
+      for (const open of [
+        fakeCommand({ name: 'shop', sub: 'egg', user: 'u1', options: { rarity: 'common' } }),
+        fakeButton({ customId: 'shop:again:u1:common', user: 'u1' }),
+      ]) {
+        const changes = () => ctx.db.$client.prepare('SELECT total_changes()').pluck().get();
+        const before = changes();
+        await routeInteraction(ctx, testRegistry, open.asInteraction(), dailyRouterHooks);
+        expect(open.replies[0]).toMatchObject({ flags: MessageFlags.Ephemeral,
+          content: expect.stringContaining('Eggs already waiting: **2**') });
+        expect((open.replies[0] as { content: string }).content).toContain('**500** cash');
+        expect(changes()).toBe(before);
+      }
+    } finally { ctx.db.$client.close(); }
+  });
 
   it('privately quotes the real price and own waiting stock without spending, then pays once', async () => {
     const ctx = park();
