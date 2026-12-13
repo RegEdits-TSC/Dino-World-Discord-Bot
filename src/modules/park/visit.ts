@@ -8,7 +8,7 @@ import { withParkImage } from './embeds.js';
 import { featuredFor } from './showcase.js';
 import { attach, dinoImage } from '../../core/images.js';
 import { getSpecies } from '../../data/species/index.js';
-import { buildParkSnapshot, type ParkSnapshot } from './snapshot.js';
+import { buildParkSnapshot, describeGrounds, type ParkSnapshot } from './snapshot.js';
 import { renderPark } from '../../core/render/client.js';
 
 export interface VisitPayload {
@@ -93,8 +93,13 @@ export function visitPayload(ctx: Ctx, target: string, guildId: string, grant: s
     attach(embed, payload, 'thumbnail', dinoImage(species.id, species.archetype, species.diet));
   }
   const snapshot = buildParkSnapshot(ctx, target, 'showcase');
-  embed.addFields({ name: 'Park grounds', value: `${snapshot.lots.length} built lots · ${snapshot.attractions?.length ?? 0} guest attractions` });
-  return map && isDeepStrictEqual(map.snapshot, snapshot) ? withParkImage(payload, map.png) : payload;
+  const counts = `${snapshot.lots.length} built lots · ${snapshot.attractions?.length ?? 0} guest attractions`;
+  if (map && isDeepStrictEqual(map.snapshot, snapshot)) {
+    embed.addFields({ name: 'Park grounds', value: counts });
+    return withParkImage(payload, map.png, describeGrounds(snapshot));
+  }
+  embed.addFields({ name: 'Park grounds', value: `${counts}\n${describeGrounds(snapshot)}` });
+  return payload;
 }
 
 /** Only the owner's explicit slash command can publish a visitor card. */

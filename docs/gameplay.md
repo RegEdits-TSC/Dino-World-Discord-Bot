@@ -233,11 +233,13 @@ bought.
 
 ### The park map
 
-The Park tab of `/park view` doesn't just show numbers — it renders an image
-of your park as a grid of tiles, one per lot, showing each lot's icon, name,
-level, and the dinos assigned to it. If the image ever fails to render, the
-Park tab still replies with the same information as plain text, so the map
-is never required to play.
+Your private `/park view` and `/help topic:park` map shows your lots,
+levels and assigned dinosaurs. Open **Lots** to build or upgrade and
+**Animals** to check care. The visitor map shows only the grounds.
+
+Each map includes an attachment description listing the structures and
+their levels in map order. If rendering fails, the card lists the grounds
+as text. An open lot on your own map points you to `/build`.
 
 ### Landmarks
 

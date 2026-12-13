@@ -8,12 +8,11 @@ import { incomeCapAt } from './income.js';
 import { feedAll, feedSkipReport } from '../care/service.js';
 import { settleEscapes } from './escapes.js';
 import { assignDino, unassignDino, decorateLot, listDinos, paddockCapacity, eligiblePaddocks, assignableDinosFor, PADDOCK_FULL, DINO_ESCAPED, AssignError, DietMismatchError, renameDino } from './dinos.js';
-import { dashboardPayload, animalsPayload, lotsPayload, prestigePayload, confirmPayload, assignSelectRow, buildDinoRow, buildDinoSelectRow, withParkImage, landmarkPayload, isParkTab, type ParkTab } from './embeds.js';
+import { dashboardPayload, animalsPayload, lotsPayload, prestigePayload, confirmPayload, assignSelectRow, buildDinoRow, buildDinoSelectRow, landmarkPayload, isParkTab, type ParkTab } from './embeds.js';
 import { guestsPayload } from '../guests/embeds.js';
 import { openShowcase, postShowcase, SHOWCASE_UNAVAILABLE, nextInRing, setTourSharing } from './visit.js';
 import { bumpLegacyBest, legacyRank } from './ranks.js';
-import { buildParkSnapshot } from './snapshot.js';
-import { renderPark } from '../../core/render/client.js';
+import { withOwnerMap } from './owner-map.js';
 import { InsufficientFundsError, shortfallLine } from '../../core/economy.js';
 import { buyLandmark, nextLandmark, landmarkTierOf, LandmarkMaxedError } from './landmarks.js';
 import { landmarkFor, MAX_LANDMARK_TIER } from '../../data/landmarks.js';
@@ -397,9 +396,7 @@ export const parkModule: ModuleManifest = {
           attention, capped, now: nowMs, motto: user.motto, dinoCount: dinos.length,
           hub: ctx.config.modules.hub,
         });
-        let png: Buffer | undefined;
-        try { png = await renderPark(buildParkSnapshot(ctx, i.user.id)); } catch { png = undefined; }
-        await i.editReply(png ? withParkImage(base, png) : base);
+        await i.editReply(await withOwnerMap(ctx, i.user.id, base));
       },
       async autocomplete(ctx, i) {
         // /park's only autocompleting option, on `feature`. Provider contract: i.respond
@@ -1331,9 +1328,8 @@ async function renderTab(
       attention: escaped + needsAttentionCount(clockDinos, nowMs), capped, now: nowMs,
       motto: user.motto, dinoCount: dinos.length, hub: ctx.config.modules.hub,
     });
-    let png: Buffer | undefined;
-    try { png = await renderPark(buildParkSnapshot(ctx, ownerId)); } catch { png = undefined; }
-    await i.editReply({ content: content ?? '', ...(png ? withParkImage(base, png) : base), attachments: [] });
+    const park = await withOwnerMap(ctx, ownerId, base);
+    await i.editReply({ content: content ?? '', ...park, attachments: [] });
     return;
   }
   if (tab === 'animals') {

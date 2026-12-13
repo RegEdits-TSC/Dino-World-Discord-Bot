@@ -1,6 +1,10 @@
-import { describe, it, expect, beforeEach } from 'vitest';
-import { ApplicationCommandOptionType } from 'discord.js';
-import { makeCtx, fakeCommand } from './harness.js';
+import { describe, it, expect, beforeEach, vi } from 'vitest';
+import { ApplicationCommandOptionType, MessageFlags, type AttachmentBuilder } from 'discord.js';
+import { routeInteraction } from '../src/core/router.js';
+import { getOrCreateUser } from '../src/modules/park/service.js';
+import { renderParkPng } from '../src/core/render/draw.js';
+import * as renderer from '../src/core/render/client.js';
+import { makeCtx, fakeCommand, testRegistry } from './harness.js';
 import { helpModule, HELP_TOPICS } from '../src/modules/help/index.js';
 import { parkModule } from '../src/modules/park/index.js';
 import { schema } from '../src/core/db/index.js';
@@ -134,6 +138,25 @@ describe('/help', () => {
     expect(subs.length, 'no subcommands scraped — wrong builder?').toBeGreaterThan(3);
     for (const sub of subs) expect(HELP_TOPICS.park.body, `/park ${sub}`).toContain(`/park ${sub}`);
   });
+  it('keeps the personal map in park help private, including when rendering fails', async () => {
+    getOrCreateUser(ctx, 'a', 'A');
+    const render = vi.spyOn(renderer, 'renderPark').mockImplementationOnce(async s => renderParkPng(s))
+      .mockRejectedValueOnce(new Error('map unavailable'));
+    try {
+      const help = () => fakeCommand({ name: 'help', user: 'a', guild: 'g', options: { topic: 'park' } });
+      const withMap = help();
+      await routeInteraction(ctx, testRegistry, withMap.asInteraction());
+      expect(withMap.deferOpts).toEqual([{ flags: MessageFlags.Ephemeral }]);
+      const reply = withMap.replies[0] as { files: AttachmentBuilder[] };
+      expect(reply.files[0]).toMatchObject({ name: 'park.png', description: 'Open lot — use /build.' });
+      const fallback = help();
+      await routeInteraction(ctx, testRegistry, fallback.asInteraction());
+      expect(fallback.deferOpts).toEqual([{ flags: MessageFlags.Ephemeral }]);
+      expect(fallback.replies[0]).not.toHaveProperty('files');
+      expect(JSON.stringify(fallback.replies[0])).toContain('Open lot — use /build.');
+    } finally { render.mockRestore(); }
+  });
+
   it('the park topic defers and still renders one embed when the map render fails', async () => {
     // 'no-park' has no user row, so buildParkSnapshot throws inside the try —
     // /help must never create rows, and must never die on a render failure.
