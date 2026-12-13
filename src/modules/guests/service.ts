@@ -42,7 +42,8 @@ export function quoteAttraction(ctx: Ctx, userId: string, kind: string, expected
     throw new AttractionQuoteError('This confirmation is no longer current. Check /guests view or open /guests build again.');
   }
   const user = ctx.db.select({ cash: schema.users.cash, best: schema.users.attendanceHighWater }).from(schema.users)
-    .where(eq(schema.users.discordId, userId)).get()!;
+    .where(eq(schema.users.discordId, userId)).get();
+  if (!user) throw new AttractionQuoteError('Open your park with /park view first.');
   if (!owned && user.best < def.unlockAt && attendanceOf(ctx, userId).attendance < def.unlockAt) {
     throw new AttractionLockedError(def.name);
   }
@@ -50,11 +51,12 @@ export function quoteAttraction(ctx: Ctx, userId: string, kind: string, expected
   return { def, cost, level, customId };
 }
 
-export function confirmAttraction(ctx: Ctx, userId: string, kind: string, customId: string) {
+export function confirmAttraction(ctx: Ctx, userId: string, kind: string, customId: string, recordPurchase?: () => void) {
   return ctx.db.transaction(() => {
     const quote = quoteAttraction(ctx, userId, kind, customId);
     if (quote.level === 1) buildAttraction(ctx, userId, kind);
     else upgradeAttraction(ctx, userId, kind);
+    recordPurchase?.();
     return quote;
   }, { behavior: 'immediate' });
 }

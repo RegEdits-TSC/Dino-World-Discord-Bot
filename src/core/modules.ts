@@ -13,7 +13,8 @@ export interface CommandDef {
 }
 export interface ComponentDef {
   prefix: string;
-  execute(ctx: Ctx, i: ButtonInteraction): Promise<void>;
+  // Purchases may run player updates inside the transaction after validating the terms.
+  execute(ctx: Ctx, i: ButtonInteraction, recordPurchase?: () => void): Promise<void>;
   canUpdatePlayer?(ctx: Ctx, i: ButtonInteraction): boolean;
 }
 /**

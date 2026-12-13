@@ -53,7 +53,8 @@ export async function routeInteraction(
     || (isButton && interaction.customId.startsWith('admin:time:'));
   const rescueAction = isCommand ? interaction.commandName === 'rescue' : interaction.customId.startsWith('rescuelist:');
   const privateOperation = accountAction ? 'account.delete' : isClockTool ? 'admin.fast-forward' : undefined;
-  const logOperation = rescueAction ? 'care.rescue' : privateOperation;
+  const guestPurchase = isButton && interaction.customId.startsWith('guests:buy:');
+  const logOperation = guestPurchase ? 'guests.buy' : rescueAction ? 'care.rescue' : privateOperation;
   try {
     const cmd = isCommand ? registry.findCommand(interaction.commandName) : undefined;
     const comp = isButton ? registry.findComponent(interaction.customId) : undefined;
@@ -70,17 +71,18 @@ export async function routeInteraction(
     const tourInteraction = parkSub === 'tour' || parkSub === 'showcase' || (visitTarget && visitTarget.id !== interaction.user.id)
       || (isButton && /^(park:(tour|tourtab|directtab|vtab)|top:(local|global|visit)):/.test(interaction.customId));
     const retired = (isButton || isSelect) && retiredDashboardControl(interaction);
-    const updatePlayer = !privateOperation && !tourInteraction && !retired && canUpdatePlayer();
-    if (updatePlayer) {
+    let updatePlayer = !privateOperation && !tourInteraction && !retired && !guestPurchase && canUpdatePlayer();
+    const preparePlayer = () => {
       ctx.db.update(schema.users).set({ displayName: interaction.user.displayName })
         .where(eq(schema.users.discordId, interaction.user.id)).run();
       try {
         const dispatchCtx = hooks?.preDispatch?.(ctx, interaction.user.id);
         if (dispatchCtx) ctx = dispatchCtx;
       } catch (err) {
-        logger.warn(rescueAction ? { operation: logOperation, stage: 'preDispatch' } : deliveryErrorFields(err), 'preDispatch hook failed');
+        logger.warn(logOperation ? { operation: logOperation, stage: 'preDispatch' } : deliveryErrorFields(err), 'preDispatch hook failed');
       }
-    }
+    };
+    if (updatePlayer) preparePlayer();
     // Hub and shop mutate synchronously before awaiting Discord. Remember the park
     // they actually used so a delayed reply cannot award progress to its replacement.
     const bindPost = updatePlayer && hooks?.postDispatch && (cmd?.canUpdatePlayer || comp?.canUpdatePlayer);
@@ -188,24 +190,33 @@ export async function routeInteraction(
           // hintedRung stamps for a message nobody asked for.
           return;
         }
-        await waitForReply(comp.execute(ctx, b));
+        if (guestPurchase) {
+          // Only a valid charge reaches this callback. The display name and
+          // progress updates share its transaction and park identity.
+          await comp.execute(ctx, b, () => {
+            preparePlayer();
+            postPark = parkControlKey(ctx, b.user.id);
+            updatePlayer = true;
+          });
+        } else await waitForReply(comp.execute(ctx, b));
       }
     }
     if (!updatePlayer) return;
     try {
-      if (bindPost && (!postPark || postPark !== parkControlKey(ctx, interaction.user.id))) return;
+      if ((bindPost || guestPurchase) && (!postPark || postPark !== parkControlKey(ctx, interaction.user.id))) return;
       const source = isCommand
         ? { command: (interaction as ChatInputCommandInteraction).commandName }
         : { prefix: (interaction as ButtonInteraction | StringSelectMenuInteraction).customId.split(':')[0] };
       await hooks?.postDispatch?.(
         ctx, interaction as ChatInputCommandInteraction | ButtonInteraction | StringSelectMenuInteraction, source);
     } catch (err) {
-      logger.warn(rescueAction ? { operation: logOperation, stage: 'postDispatch' } : deliveryErrorFields(err), 'postDispatch hook failed');
+      logger.warn(logOperation ? { operation: logOperation, stage: 'postDispatch' } : deliveryErrorFields(err), 'postDispatch hook failed');
     }
   } catch (err) {
     const i = interaction as ChatInputCommandInteraction | ButtonInteraction | StringSelectMenuInteraction;
     let content = accountAction ? 'Open `/account delete` to check your current account status.'
       : isClockTool ? 'Check the park before requesting another clock preview.'
+      : guestPurchase ? 'Check /guests view and your balance before confirming another purchase.'
       : rescueAction ? 'Check /dino list and your balance before opening /rescue again.'
       : 'Something went wrong. Check your park and balance before trying again.';
     if (err instanceof InteractionFailure && err.stage === 'confirmation') {
@@ -216,6 +227,6 @@ export async function routeInteraction(
     const payload: InteractionReplyOptions = { content, flags: MessageFlags.Ephemeral };
     if (i.deferred || i.replied) await i.followUp(payload).catch(() => {});
     else await i.reply(payload).catch(() => {});
-    logger.error(rescueAction ? { operation: logOperation, stage: 'dispatch' } : privateOperation ? { operation: privateOperation } : { operation, stage: 'dispatch', ...deliveryErrorFields(err) }, 'interaction handling failed');
+    logger.error(rescueAction || guestPurchase ? { operation: logOperation, stage: 'dispatch' } : privateOperation ? { operation: privateOperation } : { operation, stage: 'dispatch', ...deliveryErrorFields(err) }, 'interaction handling failed');
   }
 }

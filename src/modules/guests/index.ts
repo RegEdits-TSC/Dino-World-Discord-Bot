@@ -55,7 +55,7 @@ export const guestsModule: ModuleManifest = {
           case 'build': {
             const kind = i.options.getString('attraction', true);
             let quote;
-            try { quote = quoteAttraction(ctx, i.user.id, kind); }
+            try { quote = ctx.db.transaction(() => quoteAttraction(ctx, i.user.id, kind)); }
             catch (e) {
               await i.reply({ content: purchaseError(e, kind), flags: MessageFlags.Ephemeral });
               return;
@@ -79,15 +79,11 @@ export const guestsModule: ModuleManifest = {
   components: [
     {
       prefix: 'guests',
-      canUpdatePlayer(ctx, i) {
-        const [, action, uid, kind] = i.customId.split(':');
-        if (uid !== i.user.id) return false;
-        if (action !== 'buy') return action === 'claim';
-        if (!i.message.flags?.has(MessageFlags.Ephemeral)) return false;
-        try { quoteAttraction(ctx, uid, kind, i.customId); return true; }
-        catch { return false; } // The handler reports expired or unaffordable terms without awarding progress.
+      canUpdatePlayer(_ctx, i) {
+        const [, action, owner] = i.customId.split(':');
+        return action === 'claim' && owner === i.user.id;
       },
-      async execute(ctx, i) {
+      async execute(ctx, i, recordPurchase) {
         // The milestone rides in the customId, validated after the owner check and before
         // any read or write. This is the park:landmark:buy lesson: a Discord message is
         // durable and its label is not re-derived, so one stale button charged 5M/10M/20M/40M
@@ -105,7 +101,7 @@ export const guestsModule: ModuleManifest = {
           }
           const kind = atStr;
           let purchase;
-          try { purchase = confirmAttraction(ctx, uid, kind, i.customId); }
+          try { purchase = confirmAttraction(ctx, uid, kind, i.customId, recordPurchase); }
           catch (e) {
             await i.reply({ content: purchaseError(e, kind), flags: MessageFlags.Ephemeral });
             return;

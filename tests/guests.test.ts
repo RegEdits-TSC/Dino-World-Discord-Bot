@@ -507,6 +507,31 @@ describe('private guest purchase quotes', () => {
     expect(ctx.db.select().from(schema.attractions).get()!.level).toBe(2);
   });
 
+  it('keeps rejected and failed confirmations out of player progress through the router', async () => {
+    rich();
+    const id = confirmId(await preview());
+    const before = ctx.db.select().from(schema.users).get();
+    const steps: string[] = [];
+    const attempt = async (ephemeral = true) => {
+      const confirm = fakeButton({ user: 'u1', customId: id, ephemeral });
+      await routeInteraction(ctx, testRegistry, confirm.asInteraction(), {
+        preDispatch: () => { steps.push('pre'); },
+        postDispatch: async () => { steps.push('post'); },
+      });
+    };
+    await attempt(false);
+    ctx.db.$client.exec(`CREATE TEMP TRIGGER fail_rating BEFORE UPDATE OF park_rating ON users
+      BEGIN SELECT RAISE(ABORT, 'rating unavailable'); END`);
+    await attempt();
+    expect(steps).toEqual([]);
+    expect(ctx.db.select().from(schema.users).get()).toEqual(before);
+    ctx.db.$client.exec('DROP TRIGGER fail_rating');
+    await attempt();
+    expect(steps).toEqual(['pre', 'post']);
+    await attempt();
+    expect(steps).toEqual(['pre', 'post']);
+  });
+
   it('rejects changed price, insufficient funds, and confirmations from before a reset', async () => {
     rich();
     const id = confirmId(await preview());
