@@ -1039,6 +1039,7 @@ describe('0018 read indexes via the real drizzle migrator (production path)', ()
         'eggs_user',
         'expeditions_user_claimed',
         'lots_user',
+        'park_tour_shares_user',
         'personal_duels_user',
         'season_progress_season_user',
         'timers_due',
@@ -1054,6 +1055,7 @@ describe('0018 read indexes via the real drizzle migrator (production path)', ()
         .toEqual([{ reason: 'old-shop-charge', purchase_message_id: null, purchased_egg_id: null }]);
 
       expect(sqlite.prepare(`SELECT * FROM leaderboard_members`).all()).toEqual([]);
+      expect(sqlite.prepare(`SELECT * FROM park_tour_shares`).all()).toEqual([]);
       expect(sqlite.prepare(`SELECT user_id FROM user_guilds WHERE guild_id = 'old-guild'`).get()).toEqual({ user_id: 'u1' });
 
       expect(sqlite.prepare(`SELECT fired_for_ms, sent_at_ms, delivery_state, attempts FROM alerts_sent WHERE user_id = 'u1'`).get())

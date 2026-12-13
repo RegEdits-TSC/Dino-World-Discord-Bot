@@ -92,7 +92,7 @@ Visiting another player's park (`/park view user:<player>`, or a **Visit**
 button on `/top`) shows the same four tabs, but read-only: there's no
 Collect, Feed all, Full roster, Landmark, or Guests button, since none of
 those act on your own park. A **Next park ▶** button walks you to the next
-park in the ranked list and survives every tab switch, so you can look
+rated park shared in this server and survives tab switches, so you can look
 around before moving on — see Showcase and visiting parks, below.
 
 ### Lot slots
@@ -1062,15 +1062,9 @@ nothing to re-set — pick a new one whenever you like.
 Visiting another player's park is read-only: nothing you do there changes
 anything, and looking at someone else's park never creates a park for you.
 Reach one either through a **Visit** button on `/top` or with `/park view
-user:<player>`. From a visited park, a **Next park ▶** button walks you to
-the next park in descending rating order, wrapping back to the top once it
-reaches the end — parks with no rating at all (an account that hasn't done
-anything yet) are skipped, so the walk never lands on an empty lot.
+user:<player>`. Open `/park tour` to browse the rated parks that players have shared in this server. Browsing opens a private card. **Next park ▶** moves down the rating order and wraps to the first park. When there’s only one park, the tour ends there.
 
-There is no way to hide a park from discovery. Parks have always been
-viewable by anyone who knows your @handle — visiting and the leaderboards
-above simply make parks easier to find, not more exposed than they already
-were.
+Choose **Share my park here** in `/park tour` to add your park, or **Stop sharing here** to remove it. Sharing is separate from leaderboard enrollment. Each server has its own tour. Sharing lasts until you withdraw it or reset your park. If you leave a server, use **Stop sharing in all servers** from another server to clear your tour choices. With global command registration, you can also do this from a bot DM. Direct visits through a player’s handle or a leaderboard are still available independently.
 
 ## 14. Notifications and alerts
 

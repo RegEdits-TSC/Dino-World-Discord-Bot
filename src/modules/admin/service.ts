@@ -215,6 +215,7 @@ export function adminReset(ctx: Ctx, targetId: string, issuedAt = ctx.now()): vo
     // derived from pending trades (src/core/locks.ts), never stored on the dino/egg. When
     // targetId is the recipient (toUser) the offer belongs to a different player, and their
     // items free up the moment the row is gone.
+    ctx.db.delete(schema.parkTourShares).where(eq(schema.parkTourShares.userId, targetId)).run();
     ctx.db.delete(schema.dinos).where(eq(schema.dinos.userId, targetId)).run();
     ctx.db.delete(schema.eggs).where(eq(schema.eggs.userId, targetId)).run();
     ctx.db.delete(schema.lots).where(eq(schema.lots.userId, targetId)).run();
