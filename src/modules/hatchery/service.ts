@@ -1,4 +1,4 @@
-import { and, eq, isNotNull } from 'drizzle-orm';
+import { and, count, eq, isNotNull } from 'drizzle-orm';
 import { schema } from '../../core/db/index.js';
 import type { Ctx } from '../../core/context.js';
 import { PADDOCKS } from '../../data/paddocks.js';
@@ -18,13 +18,22 @@ import { recordSpeciesSeen } from '../../core/species-seen.js';
 export class HatcheryError extends Error {}
 export type Egg = typeof schema.eggs.$inferSelect;
 
-export function incubatorSlots(lots: Lot[]): number {
+export function incubatorSlots(lots: ReadonlyArray<Pick<Lot, 'kind' | 'level'>>): number {
   return levelValue(FACILITIES.hatchery_lab.incubatorSlots, facilityLevel(lots, 'hatchery_lab'), 1);
 }
 
 export function incubatingCount(ctx: Ctx, userId: string): number {
-  return ctx.db.select().from(schema.eggs)
-    .where(and(eq(schema.eggs.userId, userId), isNotNull(schema.eggs.incubationStartedAt))).all().length;
+  return ctx.db.select({ occupied: count() }).from(schema.eggs)
+    .where(and(eq(schema.eggs.userId, userId), isNotNull(schema.eggs.incubationStartedAt))).get()!.occupied;
+}
+
+export function fullIncubator(ctx: Ctx, userId: string) {
+  const lots = ctx.db.select({ kind: schema.lots.kind, level: schema.lots.level }).from(schema.lots)
+    .where(eq(schema.lots.userId, userId)).all();
+  const slots = incubatorSlots(lots);
+  const { total, occupied } = ctx.db.select({ total: count(), occupied: count(schema.eggs.incubationStartedAt) })
+    .from(schema.eggs).where(eq(schema.eggs.userId, userId)).get()!;
+  return occupied >= slots ? { slots, waiting: total - occupied } : null;
 }
 
 export function incubateEgg(ctx: Ctx, userId: string, eggId: number, guildId: string | null): Egg {

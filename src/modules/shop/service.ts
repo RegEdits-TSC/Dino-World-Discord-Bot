@@ -1,5 +1,7 @@
 import { and, desc, eq, like, lt, or } from 'drizzle-orm';
 import { RESET_MARKER_REASON } from '../admin/service.js';
+import { fullIncubator } from '../hatchery/service.js';
+import { parkControlKey } from '../park/control-key.js';
 import { purchaseEgg, type EggConfirmation } from './purchase.js';
 import { schema } from '../../core/db/index.js';
 import type { Ctx } from '../../core/context.js';
@@ -125,15 +127,32 @@ export function notInRotation(rarity: string): string {
   return `A ${rarity} egg isn't in today's rotation — see /shop view.`;
 }
 
-export function buyEgg(ctx: Ctx, userId: string, rarity: Rarity, confirmation?: EggConfirmation): Egg {
+export class FullIncubatorQuote extends ShopError {
+  constructor(readonly rarity: Rarity, readonly price: number, readonly waiting: number, readonly park: string) {
+    super('All incubator slots are occupied.');
+  }
+}
+
+export function fullEggQuote(ctx: Ctx, userId: string, rarity: Rarity, price: number) {
+  const full = fullIncubator(ctx, userId);
+  return full && new FullIncubatorQuote(rarity, price, full.waiting, parkControlKey(ctx, userId)!);
+}
+
+export function buyEgg(ctx: Ctx, userId: string, rarity: Rarity, confirmation?: EggConfirmation & { park?: string }): Egg {
   return purchaseEgg(ctx, userId, confirmation, now => {
     if (rarity === 'mythic') throw new ShopError('Mythic eggs are not sold in the shop.');
     const price = eggPriceAt(rarity, now);
-    if (confirmation) {
-      const user = ctx.db.select().from(schema.users).where(eq(schema.users.discordId, userId)).get()!;
+    if (!confirmation) {
+      const quote = fullEggQuote(ctx, userId, rarity, price);
+      if (quote) throw quote;
+    } else {
+      if (confirmation.park !== undefined && confirmation.park !== parkControlKey(ctx, userId))
+        throw new ShopError('That quote belongs to an earlier park. Open `/shop egg` for a fresh quote.');
+      const user = ctx.db.select().from(schema.users).where(eq(schema.users.discordId, userId)).get();
+      if (!user) throw new ShopError('That park is no longer available.');
       if (!dailyEggOffers(user.ratingHighWater, now).includes(rarity)) throw new ShopError(notInRotation(rarity));
       if (price !== confirmation.price) {
-        throw new ShopError(`A ${rarity} egg costs ${price.toLocaleString('en-US')} cash now, not ${confirmation.price.toLocaleString('en-US')} — open the Buy another card for the current price.`);
+        throw new ShopError(`A ${rarity} egg costs ${price.toLocaleString('en-US')} cash now, not ${confirmation.price.toLocaleString('en-US')} — ${confirmation.park ? 'use /shop egg' : 'open the Buy another card'} for the current price.`);
       }
     }
     const chargeId = ctx.economy.apply(userId, { cash: -price }, `shop-egg:${rarity}`, now);
