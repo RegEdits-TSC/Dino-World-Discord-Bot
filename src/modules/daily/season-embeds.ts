@@ -1,5 +1,6 @@
 import { EmbedBuilder, ActionRowBuilder, ButtonBuilder, ButtonStyle } from 'discord.js';
 import { assetImage, attach } from '../../core/images.js';
+import { SEASON_CAPSTONE } from '../../data/seasons.js';
 import { FOODS } from '../../data/foods.js';
 import type { Payload } from './embeds.js';
 import { bar } from './embeds.js';
@@ -25,12 +26,11 @@ export function seasonPayload(view: SeasonView, userId: string, park: string, sh
     if (r.rung.rewards.eggRarity) parts.push(`1 ${r.rung.rewards.eggRarity} egg`);
     return `${mark} **${r.rung.points}** — ${parts.join(', ')}`;
   }).join('\n');
-  const capstone = view.rungs[view.rungs.length - 1].rung.points;
 
   const embed = new EmbedBuilder().setColor(0x9b59b6)
     .setTitle(`🎖️ Season ${view.number} — ${SEASON_NAMES[view.season] ?? view.season}`)
     .setDescription([
-      `${bar(Math.min(view.points, capstone), capstone)} **${view.points}**/${capstone} — ${view.daysLeft} days left`,
+      `${bar(Math.min(view.points, SEASON_CAPSTONE), SEASON_CAPSTONE)} **${view.points}**/${SEASON_CAPSTONE} — ${view.daysLeft} days left`,
       view.headStart > 0 ? `*Veteran head start: ${view.headStart}*` : '',
       view.badgeAt !== null ? '**Badge earned — it is yours permanently.**' : '',
     ].filter(Boolean).join('\n'))

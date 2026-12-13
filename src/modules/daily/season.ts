@@ -1,10 +1,10 @@
-import { and, eq, gt, isNotNull, isNull, sql } from 'drizzle-orm';
+import { and, desc, eq, gt, isNotNull, isNull, lte, sql } from 'drizzle-orm';
 import { schema } from '../../core/db/index.js';
 import type { Ctx } from '../../core/context.js';
 import { seasonIndexFor, seasonFor, seasonDay, seasonNumberOf, SEASON_DAYS, type Season } from '../../core/world.js';
 import { readStats, STATS, track, type StatId } from '../../core/stats.js';
 import {
-  HEAD_START_CAP, SEASON_SOURCES, SEASON_RUNGS, SEASON_CAPSTONE, pointsFrom,
+  HEAD_START_CAP, SEASON_SOURCES, SEASON_CAPSTONE, pointsFrom,
   type SeasonSource, type SeasonRung,
 } from '../../data/seasons.js';
 import { hasNewerSeason, keeperAvailable, KEEPER_DAYS, markKeeperActivity, type KeeperActivity } from './keeper.js';
@@ -105,6 +105,10 @@ export function seasonView(ctx: Ctx, userId: string): SeasonView | null {
   const now = ctx.now();
   const stats = readStats(ctx, userId);
   const { total: points, breakdown } = pointsFrom(row.baselines, stats, row.headStart);
+  const ladder = ctx.db.select({ rungs: schema.seasonRewardLadders.rungs }).from(schema.seasonRewardLadders)
+    .where(lte(schema.seasonRewardLadders.firstSeason, row.seasonIndex))
+    .orderBy(desc(schema.seasonRewardLadders.firstSeason)).limit(1).get();
+  if (!ladder) throw new Error('Missing reward schedule for season ' + row.seasonIndex);
   const claimed = new Set(ctx.db.select().from(schema.seasonClaims)
     .where(and(
       eq(schema.seasonClaims.userId, userId),
@@ -119,7 +123,7 @@ export function seasonView(ctx: Ctx, userId: string): SeasonView | null {
     headStart: row.headStart,
     points,
     breakdown,
-    rungs: SEASON_RUNGS.map((rung, idx) => ({
+    rungs: ladder.rungs.map((rung, idx) => ({
       idx, rung, unlocked: points >= rung.points, claimed: claimed.has(idx),
     })),
     badgeAt: row.badgeAt,

@@ -309,6 +309,13 @@
       "when": 1797134134448,
       "tag": "0043_issued_daily_quests",
       "breakpoints": true
+    },
+    {
+      "idx": 44,
+      "version": "6",
+      "when": 1797136615865,
+      "tag": "0044_season_reward_ladders",
+      "breakpoints": true
     }
   ]
 }

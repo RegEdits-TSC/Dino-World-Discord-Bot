@@ -4,7 +4,7 @@ import { migrate } from 'drizzle-orm/better-sqlite3/migrator';
 import type { Database as DatabaseType } from 'better-sqlite3';
 import { resolve } from 'node:path';
 import { closeSync, lstatSync, openSync } from 'node:fs';
-import { migrationsFolder, releaseHistory } from './release-schema.js';
+import { migrationsFolder, releaseHistory, verifySeasonRewardSchedule } from './release-schema.js';
 import * as schema from './schema.js';
 import { preserveLegacyIncome } from './income-cutover.js';
 
@@ -58,6 +58,7 @@ export function openGameDb(input: string): Db {
     }
     const db = connect(sqlite);
     migrateDb(db);
+    verifySeasonRewardSchedule(sqlite);
     return db;
   } catch (error) {
     sqlite.close();

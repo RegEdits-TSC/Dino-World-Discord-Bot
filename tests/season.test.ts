@@ -9,6 +9,7 @@ import { createDb, migrateDb, schema } from '../src/core/db/index.js';
 import { getOrCreateUser } from '../src/modules/park/service.js';
 import { track, STATS } from '../src/core/stats.js';
 import { rollSeason, headStartFor, seasonPoints, seasonView, claimSeason } from '../src/modules/daily/season.js';
+import { SEASON_RUNGS } from '../src/data/seasons.js';
 import { SEASON_DAYS } from '../src/core/world.js';
 
 const DAY = 86_400_000;
@@ -17,6 +18,55 @@ const S2 = S1 + 30 * DAY;
 
 let ctx: ReturnType<typeof makeCtx>;
 beforeEach(() => { ctx = makeCtx(); ctx.setNow(S1); getOrCreateUser(ctx, 'p', 'P'); });
+
+describe('published season prizes', () => {
+  beforeEach(() => {
+    ctx.db.$client.function('unixepoch', (_now: string) => S1 / 1000);
+    rollSeason(ctx, 'p');
+  });
+
+  it('preserves claimed and earned rungs for everyone until the next UTC season', () => {
+    track(ctx, 'p', 'expeditions_claimed', 10);
+    expect(claimSeason(ctx, 'p').rewards.cash).toBe(3000);
+    track(ctx, 'p', 'expeditions_claimed', 15);
+    const next = [{ points: 50, rewards: { cash: 1 } }, { points: 800, rewards: { shards: 40 } }];
+    ctx.db.insert(schema.seasonRewardLadders).values({ firstSeason: 691, rungs: next }).run();
+    ctx.setNow(S2 - 1);
+    expect(seasonView(ctx, 'p')!.rungs[0].claimed).toBe(true);
+    expect(claimSeason(ctx, 'p').rewards).toEqual({ cash: 6000, shards: 0, foods: { royal_greens: 20 } });
+    expect(claimSeason(ctx, 'p').claimed).toHaveLength(0);
+    getOrCreateUser(ctx, 'late', 'Late');
+    rollSeason(ctx, 'late');
+    expect(seasonView(ctx, 'late')!.rungs.map(r => r.rung)).toEqual(SEASON_RUNGS);
+    ctx.setNow(S2);
+    rollSeason(ctx, 'p');
+    track(ctx, 'p', 'expeditions_claimed', 10);
+    expect(seasonView(ctx, 'p')!.rungs.map(r => r.rung)).toEqual(next);
+    expect(claimSeason(ctx, 'p', 690)).toBeNull();
+    expect(claimSeason(ctx, 'p', 691)!.rewards.cash).toBe(1);
+    expect(claimSeason(ctx, 'p').claimed).toHaveLength(0);
+    ctx.setNow(S1);
+    expect(claimSeason(ctx, 'p', 690)).toBeNull();
+  });
+
+  it('guards published entries from replacement, deletion and backdating', () => {
+    const db = ctx.db.$client;
+    const insert = db.prepare('INSERT OR REPLACE INTO season_reward_ladders(first_season,rungs) VALUES (?,?)');
+    const ladder = JSON.stringify(SEASON_RUNGS);
+    expect(() => insert.run(690, ladder)).toThrow(/future season/);
+    expect(() => insert.run(0, ladder)).toThrow(/future season/);
+    insert.run(692, ladder);
+    expect(() => db.exec('UPDATE season_reward_ladders SET first_season = 690 WHERE first_season = 692')).toThrow(/future season/);
+    expect(() => db.exec('DELETE FROM season_reward_ladders WHERE first_season = 0')).toThrow(/future season/);
+    ctx.setNow(S2 + 30 * DAY);
+    rollSeason(ctx, 'p');
+    // The SQLite clock still reads season 690. Player history proves 692 has begun.
+    expect(() => insert.run(691, ladder)).toThrow(/future season/);
+    expect(() => insert.run(692, ladder)).toThrow(/future season/);
+    expect(() => db.exec('UPDATE season_reward_ladders SET first_season = 693 WHERE first_season = 692')).toThrow(/future season/);
+    expect(() => db.exec('DELETE FROM season_reward_ladders WHERE first_season = 692')).toThrow(/future season/);
+  });
+});
 
 const rows = (userId = 'p') => ctx.db.select().from(schema.seasonProgress)
   .where(eq(schema.seasonProgress.userId, userId)).all();

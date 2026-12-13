@@ -1,4 +1,6 @@
 import Database from 'better-sqlite3';
+import { isDeepStrictEqual } from 'node:util';
+import { SEASON_RUNGS } from '../../data/season-rewards.js';
 import { createHash } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { readMigrationFiles } from 'drizzle-orm/migrator';
@@ -23,6 +25,16 @@ export function releaseHistory(db: Database.Database) {
     }
   }
   return { applied: known.slice(0, applied.length), current: applied.length === known.length };
+}
+
+// The schema and journal can be intact even if a recovered file lost its published prize data.
+export function verifySeasonRewardSchedule(db: Database.Database): void {
+  // Release 0044 publishes one ladder. An extra row could supersede valid opening terms.
+  const rows = db.prepare('SELECT first_season, rungs FROM season_reward_ladders ORDER BY first_season LIMIT 2').all() as
+    Array<{ first_season: number; rungs: string }>;
+  if (rows.length !== 1 || rows[0].first_season !== 0 || !isDeepStrictEqual(JSON.parse(rows[0].rungs), SEASON_RUNGS)) {
+    throw new Error('Missing or incompatible published season reward schedule.');
+  }
 }
 
 // Rebuild the reference in memory, never on the source. The journal alone would
@@ -58,5 +70,6 @@ export function verifyReleaseSchema(db: Database.Database, history: ReturnType<t
         }
       }
     }
+    if (required.some(object => object.name === 'season_reward_ladders')) verifySeasonRewardSchedule(db);
   } finally { reference.close(); }
 }
