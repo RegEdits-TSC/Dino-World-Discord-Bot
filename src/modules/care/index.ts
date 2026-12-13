@@ -6,11 +6,11 @@ import { schema } from '../../core/db/index.js';
 import type { Ctx } from '../../core/context.js';
 import { handleRescueList, openRescueList } from './rescue-list.js';
 import { parkControlKey } from '../park/control-key.js';
-import { getOrCreateUser } from '../park/service.js';
+import { getOrCreateUser, toClockDinos } from '../park/service.js';
 import { settleEscapes } from '../park/escapes.js';
 import { feedDino, feedAll, feedFromCard, mealRequestState, EXPIRED_MEALS, previewStoredMeals, feedSkipReport, rescueDino, feedCostFor, CareError } from './service.js';
 import { InsufficientFundsError, shortfallLine } from '../../core/economy.js';
-import { currentHunger, hungerAgeMs } from '../../core/clock.js';
+import { currentHunger, escapeMoment, hungerAgeMs } from '../../core/clock.js';
 import { getSpecies } from '../../data/species/index.js';
 import { FOODS, foodsForDiet, type FoodId } from '../../data/foods.js';
 import { matches, respondRanked, emptyRow, dinoLabel, VERY_HUNGRY_MS } from '../../core/autocomplete.js';
@@ -106,8 +106,15 @@ export const careModule: ModuleManifest = {
               const state = mealRequestState(ctx, owner, i.createdTimestamp);
               if (origin !== parkControlKey(ctx, owner) || state === 'expired') throw new CareError(EXPIRED_MEALS);
               if (state === 'review') {
-                const quote = previewStoredMeals(ctx, owner, !!includeStored);
-                return { quote, neglected: hasNeglectedDino(ctx, owner) };
+                const now = ctx.now();
+                const quote = previewStoredMeals({ ...ctx, now: () => now }, owner, !!includeStored);
+                if (includeStored || quote.fed) return { quote };
+                // No stored escape stamps on a read-only preview. Use the same
+                // effective escape deadline as the meal planner.
+                const { dinos, clockDinos } = toClockDinos(ctx, owner);
+                const neglected = dinos.some((d, n) => escapeMoment(clockDinos[n], now) === null
+                  && hungerAgeMs(d, now) >= VERY_HUNGRY_MS);
+                return { quote, neglected };
               }
               settleEscapes(ctx, owner);
               if (includeStored) {

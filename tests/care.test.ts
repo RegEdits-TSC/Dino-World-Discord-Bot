@@ -672,6 +672,18 @@ describe('care module', () => {
     expect(payload.files![0].name).toBe('care_neglect.webp');
   });
 
+  it('excludes an unstamped escape from the read-only preview and banner', async () => {
+    const lot = ctx.db.insert(schema.lots).values({ userId: 'u1', type: 'paddock', kind: 'herbivore_paddock', name: 'Pen' }).returning().get();
+    const d = addDino({ lotId: lot.id, hunger: 50 });
+    ctx.setNow(200 * H);
+    const i = fakeCommand({ name: 'feed', sub: 'all', user: 'u1' });
+    await routeInteraction(ctx, testRegistry, i.asInteraction(), dailyRouterHooks);
+    const embed = careReply(i).embeds[0].toJSON();
+    expect(embed.image?.url).toBe('attachment://care-v2.webp');
+    expect(embed.description).toContain('No hungry housed');
+    expect(dinoRow(d.id).escapedAt).toBeNull();
+  });
+
   it('care banner stays a care face when the long-unfed dino has escaped', async () => {
     const escaped = addDino({ storedHungerAgeMs: 40 * H, escapedAt: 1 }); // hungry, but escaped — must not count as neglected
     const fedNow = addDino({ hunger: 50 });                // this one gets fed by the command below
