@@ -131,6 +131,7 @@ describe('showcases after server departure', () => {
     try {
       const tour = fakeCommand({ name: 'park', sub: 'tour', user: 'visitor', guild: 'g' });
       await routeInteraction(ctx, testRegistry, tour.asInteraction(), dailyRouterHooks);
+      expect(map).toHaveBeenCalledOnce();
       expect(JSON.stringify(tour.replies)).toContain('Park grounds');
     } finally { map.mockRestore(); clock.mockRestore(); }
   });
@@ -145,6 +146,23 @@ describe('showcases after server departure', () => {
     const tour = fakeCommand({ name: 'park', sub: 'tour', user: 'visitor', guild: 'g' });
     expect(await dispatch(tour, guild)).toContain('Fern Hollow');
     expect(ctx.db.select().from(schema.parkTourShares).all()).toHaveLength(26);
+  });
+
+  it.each([true, false])('rechecks the owner alone if a later successor batch fails (present %s)', async present => {
+    player('owner', 800); share('owner');
+    for (let n = 0; n < 26; n++) { player(String(n), 500); share(String(n)); }
+    const sizes: number[] = [];
+    const guild = gatewayGuild('g', async ({ user }) => {
+      sizes.push(user.length);
+      if (sizes.length === 2) throw new Error('synthetic timeout');
+      if (sizes.length === 3 && !present) return new Map();
+      return new Map(user.map(id => [id, { guild: { id: 'g' }, joinedTimestamp: id === 'owner' ? early : null }]));
+    });
+    const direct = fakeCommand({ name: 'park', sub: 'view', options: { user: { id: 'owner' } }, user: 'visitor', guild: 'g' });
+    const result = await dispatch(direct, guild);
+    expect(sizes).toEqual([26, 2, 1]);
+    expect(result.includes('Park grounds')).toBe(present);
+    expect(direct.replies[0]).toMatchObject({ components: [] });
   });
 
   it('reloads global scores after Discord verification so a removed player stays off the post', async () => {

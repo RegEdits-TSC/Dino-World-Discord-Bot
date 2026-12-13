@@ -117,7 +117,10 @@ export async function verifyVisit(ctx: Ctx, guild: Guild | null, guildId: string
   do {
     const rows = page.done ? [owner] : [owner, ...page.value];
     const checked = await verifyShares(ctx, guild, guildId, rows, deadline);
-    if (!checked) return null;
+    if (!checked) {
+      if (page.done) return null;
+      break;
+    }
     if (checked.absent.has(owner.id)) return { joinedAt: undefined };
     const joinedAt = checked.joins.get(owner.id);
     if (joinedAt === undefined) return null;
@@ -127,7 +130,12 @@ export async function verifyVisit(ctx: Ctx, guild: Guild | null, guildId: string
     page = pages.next();
     if (page.done) return { joinedAt };
   } while (performance.now() < deadline);
-  return null;
+
+  // Next is optional. Reserve one bounded lookup of the owner alone if
+  // successor discovery stalls. Never reuse an earlier membership result.
+  const solo = await verifyShares(ctx, guild, guildId, [owner], performance.now() + 5_000);
+  if (!solo || solo.unknown) return null;
+  return { joinedAt: solo.absent.has(owner.id) ? undefined : solo.joins.get(owner.id) };
 }
 
 function nextParkRow(guildId: string, targetUserId: string): ActionRowBuilder<ButtonBuilder> {
