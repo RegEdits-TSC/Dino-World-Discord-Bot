@@ -1,3 +1,6 @@
+import { createHash } from 'node:crypto';
+import { parkControlKey } from '../park/control-key.js';
+import { individualName } from '../../core/text.js';
 import { withIncomeChange } from '../park/income.js';
 import { and, eq } from 'drizzle-orm';
 import { schema } from '../../core/db/index.js';
@@ -39,11 +42,11 @@ export function sellCashAt(rarity: Rarity, now: number): number {
   return roundPayout(SELL_CASH[rarity], eventMods(now).sellCash);
 }
 
-type SaleQuote = { cashValue: number; minShards: number; maxShards: number };
+type SaleQuote = { identity: string; cashValue: number; minShards: number; maxShards: number };
 
 export class SaleQuoteChanged extends ShardError {
-  constructor(readonly quote: SaleQuote & { capReached: boolean }) {
-    super('Sale terms changed. Review the new payout before confirming.');
+  constructor(readonly quote: SaleQuote & { capReached: boolean; name: string }) {
+    super('Sale terms changed. Review the dinosaur and payout before confirming.');
   }
 }
 
@@ -59,6 +62,10 @@ function saleState(ctx: Ctx, userId: string, dinoId: number, now: number) {
   const remaining = Math.max(0, SHARD_DAILY_CAP - earned);
   const [lo, hi] = RARITY[species.rarity].sellShards;
   const quote = {
+    identity: createHash('sha256').update(JSON.stringify([
+      userId, parkControlKey(ctx, userId), dinoId, dino.speciesId, dino.nickname, species.name,
+    ])).digest('base64url').slice(0, 22),
+    name: individualName(dino.nickname, species.name),
     minShards: dino.viaTrade ? 0 : Math.min(lo, remaining),
     maxShards: dino.viaTrade ? 0 : Math.min(hi, remaining),
     cashValue: sellCashAt(species.rarity, now),
@@ -77,7 +84,8 @@ export function sellDino(ctx: Ctx, userId: string, dinoId: number, expected?: Sa
     const { species, viaTrade, quote, remaining, windowStart, earned } = saleState(ctx, userId, dinoId, now);
     const blocked = saleBlockReason(species.rarity, species.rarity !== 'mythic' && locksFor(ctx, userId).dinos.has(dinoId));
     if (blocked) throw new ShardError(blocked);
-    if (expected && (expected.cashValue !== quote.cashValue || expected.minShards !== quote.minShards || expected.maxShards !== quote.maxShards)) {
+    if (expected && (expected.identity !== quote.identity || expected.cashValue !== quote.cashValue
+        || expected.minShards !== quote.minShards || expected.maxShards !== quote.maxShards)) {
       throw new SaleQuoteChanged(quote);
     }
     const rolled = viaTrade ? 0 : rollSellShards(species.rarity, ctx.rng);

@@ -1,7 +1,9 @@
 import { describe, it, expect, beforeEach } from 'vitest';
 import type { EmbedBuilder } from 'discord.js';
 import { MessageFlags } from 'discord.js';
-import { makeCtx, fakeCommand, fakeButton, replyText } from './harness.js';
+import { routeInteraction } from '../src/core/router.js';
+import { dailyRouterHooks } from '../src/modules/daily/hooks.js';
+import { makeCtx, fakeCommand, fakeButton, fakeAutocomplete, testRegistry, replyText } from './harness.js';
 import { getOrCreateUser, buildLot } from '../src/modules/park/service.js';
 import { decorateLot } from '../src/modules/park/dinos.js';
 import { feedDino, feedAll, previewStoredMeals, rescueDino, feedCostFor, CareError } from '../src/modules/care/service.js';
@@ -240,12 +242,12 @@ describe('care module', () => {
     expect(dinoRow(stored.id).hunger).toBe(100);
     expect(dinoRow(resident.id).hunger).toBe(100);
   });
-  it('keeps a handled error private after a public bulk acknowledgement', async () => {
+  it('reports a bulk error once in the private response', async () => {
     ctx.economy.getFoodInventory = () => { throw new CareError('private fixture detail'); };
     const i = fakeCommand({ name: 'feed', sub: 'all', user: 'u1' });
     await careModule.commands[0].execute(ctx, i.asChatInput());
-    expect(replyText(i.replies[0])).not.toContain('private fixture detail');
-    expect(i.replies[1]).toMatchObject({ flags: MessageFlags.Ephemeral, content: 'private fixture detail' });
+    expect(i.deferOpts).toEqual([{ flags: MessageFlags.Ephemeral }]);
+    expect(i.replies).toEqual([{ content: 'private fixture detail' }]);
   });
 
   it('explains how to restock when a stored-meal preview cannot feed anyone', async () => {
@@ -416,6 +418,49 @@ describe('care module', () => {
     const json = careReply(i).embeds[0].toJSON();
     expect(json.title).toBe('🍖 Care');
     expect(json.description).toBe('Fed your Triceratops (−5 Ferns).');
+  });
+
+  it('identifies a named dinosaur privately through feeding, rescue and the sale preview', async () => {
+    const d = addDino({ nickname: 'Willow', hunger: 50 });
+    const command = async (name: string, sub?: string) => {
+      const i = fakeCommand({ name, sub, user: 'u1', guild: 'g', options: { dino: d.id } });
+      await routeInteraction(ctx, testRegistry, i.asInteraction());
+      expect(i.replies[0]).toMatchObject({ flags: MessageFlags.Ephemeral });
+      expect(JSON.stringify(i.replies[0])).toContain('Willow (Triceratops)');
+    };
+    for (const name of ['sell', 'rescue', 'feed']) {
+      const ac = fakeAutocomplete({ name, sub: name === 'feed' ? 'one' : undefined, user: 'u1',
+        focused: { name: 'dino', value: 'willow' } });
+      await routeInteraction(ctx, testRegistry, ac.asInteraction());
+      expect(JSON.stringify(ac.replies)).toContain('Willow (Triceratops)');
+    }
+    await command('feed', 'one');
+    ctx.db.update(schema.dinos).set({ escapedAt: ctx.now() }).where(eq(schema.dinos.id, d.id)).run();
+    await command('rescue');
+    await command('sell');
+  });
+
+  it('rejects older public care and sale controls without changes and keeps channel reminder results private', async () => {
+    const d = addDino({ nickname: 'Willow', hunger: 50 });
+    const writes = () => ctx.db.$client.prepare('SELECT total_changes()').pluck().get();
+    const before = writes();
+    for (const customId of [`care:feed:u1:${d.id}`, `sell:confirm:${d.id}`, 'hub:feedall:u1', 'hub:refresh:u1']) {
+      const b = fakeButton({ user: 'u1', guild: 'g', ephemeral: false, customId });
+      await routeInteraction(ctx, testRegistry, b.asInteraction(), dailyRouterHooks);
+      expect(b.replyKinds).toEqual(['reply']);
+      expect(b.replies[0]).toMatchObject({ flags: MessageFlags.Ephemeral });
+      expect(JSON.stringify(b.replies)).not.toContain('Willow');
+    }
+    expect(writes()).toEqual(before);
+    getOrCreateUser(ctx, 'other', 'Other');
+    const beforeOther = writes();
+    const other = fakeButton({ user: 'other', guild: 'g', customId: 'alert:feedall:u1' });
+    await routeInteraction(ctx, testRegistry, other.asInteraction(), dailyRouterHooks);
+    expect(other.replies[0]).toMatchObject({ flags: MessageFlags.Ephemeral });
+    expect(writes()).toEqual(beforeOther);
+    const reminder = fakeButton({ user: 'u1', guild: 'g', ephemeral: false, customId: 'alert:feedall:u1' });
+    await routeInteraction(ctx, testRegistry, reminder.asInteraction());
+    expect(reminder.deferOpts).toEqual([{ kind: 'reply', flags: MessageFlags.Ephemeral }]);
   });
 
   it('care banner is a care face when no dino is very hungry', async () => {

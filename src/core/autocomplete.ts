@@ -62,8 +62,8 @@ export function eggLabel(egg: EggRow, now: number, locked = false): string {
 // 75% of the 48h HUNGER_DRAIN_MS window (src/core/clock.ts) — spec's VERY HUNGRY threshold.
 export const VERY_HUNGRY_MS = 36 * 3_600_000;
 
-export function dinoLabel(dino: DinoRow, species: Species, now: number): string {
-  const base = `🦖 #${dino.id} ${species.name}`;
+export function dinoLabel(dino: DinoRow, species: Species, now: number, displayName = species.name): string {
+  const base = `🦖 #${dino.id} ${displayName}`;
   if (dino.escapedAt !== null) return `${base} — ESCAPED, rescue first`;
   const percent = Math.floor(currentHunger(dino, now));
   if (dino.lotId === null) return `${base} — unassigned · hunger paused at ${percent}%`;

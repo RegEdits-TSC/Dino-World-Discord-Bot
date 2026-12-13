@@ -1,3 +1,5 @@
+import { escapeMarkdown } from 'discord.js';
+import { defangLinks, individualName } from '../../core/text.js';
 import { createHash } from 'node:crypto';
 import { and, eq, inArray, isNotNull } from 'drizzle-orm';
 import { schema } from '../../core/db/index.js';
@@ -70,7 +72,7 @@ function stockPhrase(stock: { food: FoodDef; qty: number }, diet: Diet): string 
 export interface FeedSkip { id: number; name: string; diet: Diet; cost: number }
 
 export function feedDino(context: Ctx, userId: string, dinoId: number, foodId?: string):
-    { species: Species; food: FoodDef; cost: number } {
+    { species: Species; food: FoodDef; cost: number; name: string } {
   return withIncomeChange(context, [userId], now => {
     const ctx = { ...context, now: () => now };
     const dino = ctx.db.select().from(schema.dinos)
@@ -108,7 +110,7 @@ export function feedDino(context: Ctx, userId: string, dinoId: number, foodId?: 
       .where(eq(schema.dinos.id, dinoId)).run();
     if (fullness < 100) trackSeasonAction(ctx, userId, 'dinos_fed', 1, dino.lotId !== null ? 'feed' : undefined);   // re-feeding a full dino is not care
     recomputeRating(ctx, userId);
-    return { species, food, cost };
+    return { species, food, cost, name: individualName(dino.nickname, species.name) };
   });
 }
 
@@ -209,7 +211,7 @@ export function feedSkipReport(ctx: Ctx, userId: string, skipped: FeedSkip[]): s
     const need = group.reduce((sum, s) => sum + s.cost, 0);
     lines.push(`${foodEmoji(stock.food.id)}**${diet[0].toUpperCase()}${diet.slice(1)}**`
       + ` — need **${need}**, you have ${stockPhrase(stock, diet)}`);
-    const named = group.slice(0, SKIP_NAMES_SHOWN).map((s) => `#${s.id} ${s.name} (${s.cost})`);
+    const named = group.slice(0, SKIP_NAMES_SHOWN).map((s) => `#${s.id} ${escapeMarkdown(defangLinks(s.name))} (${s.cost})`);
     const rest = group.length - named.length;
     lines.push(`└ ${named.join(' · ')}${rest > 0 ? ` · +${rest} more` : ''}`);
   }
@@ -227,7 +229,7 @@ export function escapedRoster(ctx: Ctx, userId: string): RescueItem[] {
   return ctx.db.select().from(schema.dinos).where(and(eq(schema.dinos.userId, userId), isNotNull(schema.dinos.escapedAt)))
     .orderBy(schema.dinos.id).all().map(d => {
       const species = getSpecies(d.speciesId);
-      return { id: d.id, escapedAt: d.escapedAt!, fee: rescueFee(species), name: d.nickname || species.name };
+      return { id: d.id, escapedAt: d.escapedAt!, fee: rescueFee(species), name: individualName(d.nickname, species.name) };
     });
 }
 
@@ -249,10 +251,10 @@ function recapture(ctx: Ctx, userId: string, dinoId: number, now: number, quote?
   ctx.db.update(schema.dinos).set({ hunger: newHunger, lastFedAt: now, storedHungerAgeMs: 0, hungerHistory: [], habitatClock: null, escapedAt: null })
     .where(eq(schema.dinos.id, dinoId)).run();
   track(ctx, userId, 'dinos_rescued', 1);
-  return { fee, species };
+  return { fee, species, name: individualName(dino.nickname, species.name) };
 }
 
-export function rescueDino(context: Ctx, userId: string, dinoId: number): { fee: number; species: Species } {
+export function rescueDino(context: Ctx, userId: string, dinoId: number): { fee: number; species: Species; name: string } {
   return withIncomeChange(context, [userId], now => {
     const ctx = { ...context, now: () => now };
     const result = recapture(ctx, userId, dinoId, now);

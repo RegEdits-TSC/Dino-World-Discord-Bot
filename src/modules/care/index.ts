@@ -1,4 +1,5 @@
-import { SlashCommandBuilder, MessageFlags, EmbedBuilder, ActionRowBuilder, ButtonBuilder, ButtonStyle, type AttachmentBuilder } from 'discord.js';
+import { individualName } from '../../core/text.js';
+import { escapeMarkdown, SlashCommandBuilder, MessageFlags, EmbedBuilder, ActionRowBuilder, ButtonBuilder, ButtonStyle, type AttachmentBuilder } from 'discord.js';
 import { and, eq } from 'drizzle-orm';
 import type { ModuleManifest } from '../../core/modules.js';
 import { schema } from '../../core/db/index.js';
@@ -47,7 +48,7 @@ function carePayload(ctx: Ctx, userId: string, description: string) {
 // the care component below reproduces that skip before it spends anything, which is what
 // makes the two genuinely equivalent — the confirm rule in this feature is scoped to CASH.
 //
-// This reply is PUBLIC, so the owner uid rides in the customId beside the dino id.
+// Keep the owner and animal bound even on a private reply.
 function rescuePayload(speciesName: string, fee: number, userId: string, dinoId: number) {
   const embed = new EmbedBuilder().setTitle('🪝 Rescue').setColor(0x3ba55c)
     .setDescription(`Recaptured your ${speciesName} for ${fee.toLocaleString()} cash.`);
@@ -91,7 +92,7 @@ export const careModule: ModuleManifest = {
       async execute(ctx, i) {
         const bulk = i.options.getSubcommand() === 'all';
         const includeStored = bulk && i.options.getBoolean('include_stored');
-        if (bulk) await i.deferReply(includeStored ? { flags: MessageFlags.Ephemeral } : {});
+        if (bulk) await i.deferReply({ flags: MessageFlags.Ephemeral });
         getOrCreateUser(ctx, i.user.id, i.user.displayName);
         settleEscapes(ctx, i.user.id);
         try {
@@ -113,9 +114,9 @@ export const careModule: ModuleManifest = {
             const report = feedSkipReport(ctx, i.user.id, skipped);
             await i.editReply(carePayload(ctx, i.user.id, report ? `${msg}\n\n${report}` : msg));
           } else {
-            const { species, food, cost } = feedDino(ctx, i.user.id,
+            const { name, food, cost } = feedDino(ctx, i.user.id,
               i.options.getInteger('dino', true), i.options.getString('food') ?? undefined);
-            await i.reply(carePayload(ctx, i.user.id, `Fed your ${species.name} (−${cost} ${food.name}).`));
+            await i.reply({ ...carePayload(ctx, i.user.id, `Fed your ${escapeMarkdown(name)} (−${cost} ${food.name}).`), flags: MessageFlags.Ephemeral });
           }
         } catch (e) {
           let content: string;
@@ -125,11 +126,7 @@ export const careModule: ModuleManifest = {
             content = `Not enough ${what} — ${shortfallLine(e)}. Buy more with /shop food.`;
           } else throw e;
           if (!i.deferred) await i.reply({ content, flags: MessageFlags.Ephemeral });
-          else if (includeStored) await i.editReply({ content });
-          else {
-            await i.editReply({ content: 'The feeding request could not be completed.' });
-            await i.followUp({ content, flags: MessageFlags.Ephemeral });
-          }
+          else await i.editReply({ content });
         }
       },
       async autocomplete(ctx, i) {
@@ -169,10 +166,10 @@ export const careModule: ModuleManifest = {
         const now = ctx.now();
         await respondRanked(i, dinos
           .map((d) => ({ d, species: getSpecies(d.speciesId) }))
-          .filter(({ d, species }) => matches(q, d.id, species.name, species.rarity))
+          .filter(({ d, species }) => matches(q, d.id, d.nickname, species.name, species.rarity))
           .sort((a, b) => currentHunger(a.d, now)
                         - currentHunger(b.d, now))
-          .map(({ d, species }) => ({ value: d.id, label: dinoLabel(d, species, now), valid: d.escapedAt === null })));
+          .map(({ d, species }) => ({ value: d.id, label: dinoLabel(d, species, now, individualName(d.nickname, species.name)), valid: d.escapedAt === null })));
       } },
     { data: new SlashCommandBuilder().setName('rescue').setDescription('Open your private rescue list or recapture one dinosaur')
         .addIntegerOption((o) => o.setName('dino').setDescription('Recapture this dinosaur immediately').setAutocomplete(true)),
@@ -182,8 +179,8 @@ export const careModule: ModuleManifest = {
         try {
           const dinoId = i.options.getInteger('dino');
           if (dinoId === null) { await openRescueList(ctx, i); return; }
-          const { species, fee } = rescueDino(ctx, i.user.id, dinoId);
-          await i.reply(rescuePayload(species.name, fee, i.user.id, dinoId));
+          const { name, fee } = rescueDino(ctx, i.user.id, dinoId);
+          await i.reply({ ...rescuePayload(escapeMarkdown(name), fee, i.user.id, dinoId), flags: MessageFlags.Ephemeral });
         } catch (e) {
           if (e instanceof CareError) await i.reply({ content: e.message, flags: MessageFlags.Ephemeral });
           else if (e instanceof InsufficientFundsError) await i.reply({ content: `Not enough cash — that recapture ${shortfallLine(e)}.`, flags: MessageFlags.Ephemeral });
@@ -197,8 +194,8 @@ export const careModule: ModuleManifest = {
         const now = ctx.now();
         await respondRanked(i, dinos
           .map((d) => ({ d, species: getSpecies(d.speciesId) }))
-          .filter(({ d, species }) => matches(q, d.id, species.name, species.rarity))
-          .map(({ d, species }) => ({ value: d.id, label: dinoLabel(d, species, now), valid: d.escapedAt !== null })));
+          .filter(({ d, species }) => matches(q, d.id, d.nickname, species.name, species.rarity))
+          .map(({ d, species }) => ({ value: d.id, label: dinoLabel(d, species, now, individualName(d.nickname, species.name)), valid: d.escapedAt !== null })));
       } },
   ],
   selects: [{ prefix: 'rescuelist', execute: handleRescueList }],
@@ -209,10 +206,20 @@ export const careModule: ModuleManifest = {
       // so 'care:feed' here would match nothing and this button would be dead in production
       // while every direct-execute test still passed.
       prefix: 'care',
+      canUpdatePlayer(_ctx, i) {
+        const [, action, owner] = i.customId.split(':');
+        return owner === i.user.id && (action === 'feed' || action === 'bulk')
+          && i.message.flags?.has(MessageFlags.Ephemeral) === true;
+      },
       async execute(ctx, i) {
         const [, action, uid, dinoIdRaw] = i.customId.split(':');
         // deferUpdate, never a bare return — a bare return paints "This interaction failed"
         // after three seconds, and a stale id from an older deploy lands right here.
+        // Old public rescue messages must never be updated with a name or food cost.
+        if ((action === 'feed' || action === 'bulk') && !i.message.flags?.has(MessageFlags.Ephemeral)) {
+          await i.reply({ content: 'Open /feed for a fresh private meal.', flags: MessageFlags.Ephemeral });
+          return;
+        }
         if (action === 'bulk') {
           if (i.user.id !== uid) { await i.reply({ content: 'This meal plan belongs to another player.', flags: MessageFlags.Ephemeral }); return; }
           if (!/^[A-Za-z0-9_-]{22}$/.test(dinoIdRaw ?? '')) { await i.deferUpdate(); return; }
@@ -229,9 +236,6 @@ export const careModule: ModuleManifest = {
           return;
         }
         if (action !== 'feed') { await i.deferUpdate(); return; }
-        // The /rescue reply is a PUBLIC message. feedDino resolves against the CALLER, so a
-        // bystander spends nothing either way; without this they would simply be told they do
-        // not own a dino they never named. A message-quality layer, not the spend barrier.
         if (i.user.id !== uid) { await i.reply({ content: 'Not your dino.', flags: MessageFlags.Ephemeral }); return; }
         // No integer guard on the dino segment: Number('nonsense') is NaN, better-sqlite3
         // binds NaN as a legal no-match, and both reads below therefore land on the same
@@ -248,7 +252,7 @@ export const careModule: ModuleManifest = {
         if (dino && dino.escapedAt === null
             && currentHunger(dino, ctx.now()) >= 100) {
           await i.update({
-            ...carePayload(ctx, i.user.id, `Your ${getSpecies(dino.speciesId).name} is already full.`),
+            ...carePayload(ctx, i.user.id, `Your ${escapeMarkdown(individualName(dino.nickname, getSpecies(dino.speciesId).name))} is already full.`),
             content: '', components: [], attachments: [],
           });
           return;
@@ -256,9 +260,9 @@ export const careModule: ModuleManifest = {
         try {
           // No food id, so feedDino auto-picks the cheapest affordable stack and, when there is
           // none, throws a CareError that already names the cost and what is held.
-          const { species, food, cost } = feedDino(ctx, i.user.id, dinoId);
+          const { name, food, cost } = feedDino(ctx, i.user.id, dinoId);
           await i.update({
-            ...carePayload(ctx, i.user.id, `Fed your ${species.name} (−${cost} ${food.name}).`),
+            ...carePayload(ctx, i.user.id, `Fed your ${escapeMarkdown(name)} (−${cost} ${food.name}).`),
             // content: '' because discord.js drops an OMITTED content key and Discord then
             // leaves the message's existing content in place. components: [] strips the spent
             // one-shot button — neither router guard reads `disabled`, so a disabled button is

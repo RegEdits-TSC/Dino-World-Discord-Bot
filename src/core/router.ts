@@ -54,7 +54,9 @@ export async function routeInteraction(
   const rescueAction = isCommand ? interaction.commandName === 'rescue' : interaction.customId.startsWith('rescuelist:');
   const privateOperation = accountAction ? 'account.delete' : isClockTool ? 'admin.fast-forward' : undefined;
   const guestPurchase = isButton && interaction.customId.startsWith('guests:buy:');
-  const logOperation = guestPurchase ? 'guests.buy' : rescueAction ? 'care.rescue' : privateOperation;
+  const logOperation = guestPurchase ? 'guests.buy' : rescueAction ? 'care.rescue'
+    : isButton && interaction.customId.startsWith('care:') ? 'care.feed'
+    : isButton && interaction.customId.startsWith('sell:') ? 'shop.sell' : privateOperation;
   try {
     const cmd = isCommand ? registry.findCommand(interaction.commandName) : undefined;
     const comp = isButton ? registry.findComponent(interaction.customId) : undefined;

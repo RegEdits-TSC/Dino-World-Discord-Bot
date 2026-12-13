@@ -302,6 +302,38 @@ describe('sell confirm button', () => {
     expect(bal().cash - initial.cash).toBe(40);
   });
 
+  it('refreshes a price-only card or changed nickname before selling the named animal', async () => {
+    const d = addDino('triceratops');
+    const original = saleButtonId(await openSale(ctx, d.id));
+    const initial = bal();
+    const legacy = await clickSale(original.split(':').slice(0, -1).join(':'));
+    expect(saleButtonId(legacy)).toBe(original);
+    ctx.db.update(schema.dinos).set({ nickname: 'Willow' }).where(eq(schema.dinos.id, d.id)).run();
+    const updated = await clickSale(original);
+    expect(JSON.stringify(updated)).toContain('Willow (Triceratops)');
+    expect(saleButtonId(updated)).not.toContain('Willow');
+    expect(saleButtonId(updated)).not.toBe(original);
+    expect(bal()).toEqual(initial);
+    expect(replyText(await clickSale(saleButtonId(updated)))).toContain('Sold');
+  });
+
+  it('refreshes the displayed species after a catalog rename without selling', async () => {
+    const { getSpecies } = await import('../src/data/species/index.js');
+    const d = addDino('triceratops');
+    const id = saleButtonId(await openSale(ctx, d.id));
+    const species = getSpecies(d.speciesId);
+    const name = species.name;
+    try {
+      species.name = 'New display name';
+      const card = await clickSale(id);
+      expect(JSON.stringify(card)).toContain('New display name');
+      expect(saleButtonId(card)).not.toBe(id);
+      expect(ctx.db.select().from(schema.dinos).where(eq(schema.dinos.id, d.id)).get()).toBeDefined();
+    } finally {
+      species.name = name;
+    }
+  });
+
   it('reconfirms when only the upper shard estimate falls', async () => {
     const dino = addDino('tyrannosaurus');
     const card = await openSale(ctx, dino.id);

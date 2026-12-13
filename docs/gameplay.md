@@ -494,7 +494,7 @@ average behind your rating. It can, however, still be sold.
 Open `/rescue` for a private list of escaped dinosaurs. Choose individual dinosaurs or use **Select all** to include every dinosaur on the list.
 You can change the selection on any page. Review the total, then press **Confirm rescue**. If any selected rescue has changed or the
 park can no longer afford the total, the whole selection stays uncharged. A list expires
-after ten minutes. You can still use `/rescue dino` to recapture one dinosaur immediately.
+after ten minutes. You can still use `/rescue dino` to recapture one dinosaur immediately. Only you see the result, including its nickname and species.
 
 Each rescue costs four hours of that dinosaur's normal income:
 
@@ -555,6 +555,8 @@ units a single feed consumes depends on the dino's rarity:
 | Epic | 40 |
 | Legendary | 80 |
 | Mythic | 160 |
+
+All feeding results and pantry shortages are private. Use an animal’s nickname or species to find it in the feeding, rescue and sale pickers. A private sale confirmation shows the animal and its ID. If the name or payout changes, review the updated card and confirm again.
 
 Leave the food option blank on `/feed one` and the game automatically picks
 the cheapest food of the right diet that you own enough of. A meal only spends food

@@ -1189,6 +1189,10 @@ export const parkModule: ModuleManifest = {
     },
     {
       prefix: 'alert',
+      canUpdatePlayer(_ctx, i) {
+        const [, action, owner] = i.customId.split(':');
+        return owner === i.user.id && ['feedall', 'collect', 'mute'].includes(action);
+      },
       async execute(ctx, i) {
         const [, action, uid] = i.customId.split(':');
         // deferUpdate BEFORE the owner check, copying daily/ach: a customId shape from an
@@ -1224,8 +1228,9 @@ export const parkModule: ModuleManifest = {
           });
           return;
         }
-        // feedall
-        await i.deferUpdate();
+        // Keep channel reminders intact and give the owner a private receipt.
+        if (i.guildId) await i.deferReply({ flags: MessageFlags.Ephemeral });
+        else await i.deferUpdate();
         settleEscapes(ctx, i.user.id);
         const { fed, skipped } = feedAll(ctx, i.user.id);
         // The bare count stranded the player: feedSkipReport names each skipped dino and
