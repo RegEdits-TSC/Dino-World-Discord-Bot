@@ -98,7 +98,8 @@ describe('dexListPayload', () => {
     recordSpeciesSeen(ctx, 'u1', 'triceratops');
     const text = JSON.stringify(dexListPayload(ctx, 'u1', {}, 1));
     expect(text).toContain('1/52');
-    expect(text).toContain('Triceratops');
+    expect(text).toContain('Triceratops — Common · Herbivore Tank · Seen');
+    expect(text).toMatch(/ · Unseen/);
   });
   it('renders an empty filter result without throwing', () => {
     // legendary+support is empty on the current roster — see the note in the dexRows

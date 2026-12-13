@@ -53,7 +53,9 @@ export function dexListPayload(ctx: Ctx, userId: string, filters: DexFilters, pa
   const rank = tierForPoints(bumpLegacyBest(ctx, userId));
   const rankPart = rank ? ` · ${rank.title}` : '';
   const lines = items.length
-    ? items.map((r) => `${r.seen ? '✅' : '▫️'} ${rarityEmoji(r.species.rarity)}${r.species.name} — ${capitalize(r.species.diet)} ${capitalize(r.species.archetype)}`).join('\n')
+    ? items.map(({ species, seen }) =>
+      `${species.name} — ${rarityEmoji(species.rarity)}${capitalize(species.rarity)} · ${capitalize(species.diet)} ${capitalize(species.archetype)} · ${seen ? 'Seen' : 'Unseen'}`,
+    ).join('\n')
     : 'No species match that filter.';
   const embed = new EmbedBuilder().setColor(0x9b59b6)
     .setTitle(`📖 Dex${filterLabel(filters)}`)

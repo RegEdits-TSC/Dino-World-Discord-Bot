@@ -78,6 +78,12 @@ describe('write sites', () => {
     // already credited for) this species.
     acceptTrade(ctx, 'u2', trade.id);
     expect(seenSpecies(ctx, 'u2').has('triceratops')).toBe(true);
+    const egg = ctx.db.insert(schema.eggs)
+      .values({ userId: 'u2', rarity: 'common', speciesId: 'triceratops', source: 'shop', obtainedAt: 0 })
+      .returning().get();
+    incubateEgg(ctx, 'u2', egg.id, 'g1');
+    ctx.setNow(ctx.now() + 15 * 60_000);
+    expect(hatchEgg(ctx, 'u2', egg.id).firstDiscovery).toBe(false);
   });
 
   it('a rolled-back hatch leaves no credit', async () => {
@@ -102,6 +108,7 @@ describe('write sites', () => {
     ctx.setNow(ctx.now() + 15 * 60_000);
     expect(() => hatchEgg(ctx, 'u1', egg.id)).toThrow('boom');
     expect(seenSpecies(ctx, 'u1').size).toBe(0);
+    expect(hatchEgg(ctx, 'u1', egg.id).firstDiscovery).toBe(true);
   });
 });
 

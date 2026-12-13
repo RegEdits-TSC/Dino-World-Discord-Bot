@@ -92,7 +92,7 @@ export function hatchEgg(context: Ctx, userId: string, eggId: number) {
     }).returning().get();
     ctx.db.delete(schema.eggs).where(eq(schema.eggs.id, eggId)).run();
     // Inside the transaction on purpose: a rolled-back hatch must not credit the dex.
-    recordSpeciesSeen(ctx, userId, species.id);
+    const firstDiscovery = recordSpeciesSeen(ctx, userId, species.id);
     recomputeRating(ctx, userId);
     const kind = species.diet === 'herbivore' ? 'herbivore_paddock' : 'carnivore_paddock';
     const reserved = ctx.db.update(schema.users).set({ starterPaddock: kind })
@@ -102,7 +102,7 @@ export function hatchEgg(context: Ctx, userId: string, eggId: number) {
       try { starterLot = buildLot(ctx, userId, kind, { requireFree: true }); }
       catch (error) { if (!(error instanceof LotLimitError)) throw error; }
     }
-    return { species, dinoId: dino.id, traits, starterLot,
+    return { species, dinoId: dino.id, traits, firstDiscovery, starterLot,
       reservedPaddock: reserved.changes && !starterLot ? PADDOCKS[kind].name : undefined };
   }, { behavior: 'immediate' });
 }

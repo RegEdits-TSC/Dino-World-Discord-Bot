@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeEach } from 'vitest';
-import type { ActionRowBuilder, ButtonBuilder } from 'discord.js';
+import type { ActionRowBuilder, ButtonBuilder, EmbedBuilder } from 'discord.js';
 import { MessageFlags } from 'discord.js';
 import { eq } from 'drizzle-orm';
 import { makeCtx, fakeButton, fakeSelect, replyText, testRegistry } from './harness.js';
@@ -393,6 +393,26 @@ describe('the hatch reveal mints the assign follow-through', () => {
     ctx.db.select().from(schema.dinos).where(eq(schema.dinos.userId, 'u1')).all().at(-1)!.id;
   const footerOf = (reply: unknown) =>
     (reply as { embeds: Array<{ toJSON(): { footer?: { text: string } } }> }).embeds[0].toJSON().footer;
+
+  it('features the portrait once per species, even if the first animal has left the park', async () => {
+    seedUser();
+    async function crack() {
+      const egg = readyEgg();
+      const button = fakeButton({ customId: `hatch:crack:${egg.id}`, user: 'u1' });
+      await routeInteraction(ctx, testRegistry, button.asInteraction());
+      return (button.replies[0] as { embeds: EmbedBuilder[] }).embeds[0].toJSON();
+    }
+    const shell = /^attachment:\/\/common-crack(?:-v\d+)?\.webp$/;
+    const first = await crack();
+    expect(first.description).toContain('New Dex entry');
+    expect(first.image?.url).toBe('attachment://triceratops.webp');
+    expect(first.thumbnail?.url).toMatch(shell);
+    ctx.db.delete(schema.dinos).where(eq(schema.dinos.id, hatchedDinoId())).run();
+    const repeat = await crack();
+    expect(repeat.description).not.toContain('New Dex entry');
+    expect(repeat.image?.url).toMatch(shell);
+    expect(repeat.thumbnail?.url).toBe('attachment://triceratops.webp');
+  });
 
   it('offers Assign to the single eligible paddock, and drops the typed-command footer', async () => {
     seedUser();

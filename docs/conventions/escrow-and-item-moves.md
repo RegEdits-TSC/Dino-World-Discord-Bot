@@ -23,7 +23,7 @@ cover all of it.
 - Any future path that MINTS an item from an existing one has to carry provenance across that boundary too. §mint-carries-provenance
 - Credit `species_seen` from exactly three write sites, each INSIDE the transaction that mints or transfers the dino, and never credit an egg — not even a species-pinned Mythic bought with shards. §record-species-seen-write-sites
 - A dino holds 0–2 traits and NEVER two from one `TraitDomain`: `pickTrait` and `spliceTrait` both exclude every occupied domain before drawing, so no caller checks and cancelling pairs are structurally impossible. §trait-domains-never-doubled
-- `revealPayload` ships two files on one `i.update` payload — the rarity crack as `image`, the archetype as `thumbnail` — each degrading independently. §revealpayload-two-files-degrade-independently
+- `revealPayload` ships two files on one `i.update` payload — the new Dex portrait as `image` on a first discovery, the rarity crack as `image` on a repeat — each degrading independently. §revealpayload-two-files-degrade-independently
 - Quote and charge every price a world event can scale through its one helper, never a raw table value re-multiplied inline at a call site. §one-helper-per-scalable-price
 
 ## escrow-derived-never-stored
@@ -206,12 +206,13 @@ guard nobody would think to look at.
 
 ## revealpayload-two-files-degrade-independently
 
-`revealPayload` is the hatch-reveal surface, and the second place archetype art is dressed
-onto an embed: it ships the rarity crack as `image` and the archetype as `thumbnail`, two
-files on one `i.update` payload, each degrading independently. The two names cannot
+`revealPayload` attaches the dinosaur portrait and rarity crack to the same edited message.
+The first successful Dex insert features the portrait, with the shell as its thumbnail.
+Repeat hatches feature the shell. The first-discovery text survives missing images,
+and a missing portrait leaves the shell in the main slot. The two names cannot
 collide, which is why the cracks are `hatch/<rarity>-crack.webp` rather than
 `hatch/<rarity>.webp` — `§attachment-name-dedupe` in
-`docs/conventions/embed-payload-builders.md` has the general rule. The archetype half
+`docs/conventions/embed-payload-builders.md` has the general rule. The portrait
 resolves through `dinoImage`, never a bare `assetImage('dinos', …)`:
 `§dino-art-archetype-diet-with-species-override` in `docs/conventions/art-resolver.md`.
 
