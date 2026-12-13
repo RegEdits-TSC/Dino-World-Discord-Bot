@@ -4,7 +4,7 @@ import { eq } from 'drizzle-orm';
 import type { ModuleManifest } from '../../core/modules.js';
 import { getOrCreateUser } from '../park/service.js';
 import type { ExpeditionRewardTerms } from '../../core/db/schema.js';
-import { rewardQuote, startExpedition, claimExpedition, activeExpedition, expeditionFeeFor, ExpeditionError } from './service.js';
+import { repeatDigKey, rewardQuote, startExpedition, claimExpedition, activeExpedition, expeditionFeeFor, ExpeditionError } from './service.js';
 import { EXPEDITION_SITES } from '../../data/sites.js';
 import { InsufficientFundsError, shortfallLine } from '../../core/economy.js';
 import { schema } from '../../core/db/index.js';
@@ -16,6 +16,7 @@ import { emojiTag, rarityEmoji } from '../../core/emojis.js';
 import { parkControlKey } from '../park/control-key.js';
 import { eventMods } from '../../core/world.js';
 import { eventHeaderLine } from '../world/embeds.js';
+import { hubReturnRows } from '../hub/embeds.js';
 import { incubateRow } from '../hatchery/embeds.js';
 
 // '🌋 ' when the site marker resolves, '' when it doesn't — keeps titles clean either way.
@@ -155,7 +156,7 @@ export const expeditionsModule: ModuleManifest = {
   components: [
     {
       prefix: 'exp',
-      async execute(ctx, i) {
+      async execute(ctx, i, prepareAction) {
         const parts = i.customId.split(':');
         const [, action, uid] = parts;
         // Unknown action FIRST, and it must acknowledge: a bare return paints "This
@@ -183,7 +184,7 @@ export const expeditionsModule: ModuleManifest = {
             return;
           }
           try {
-            const { loot, site, egg, rewardTerms, legacy } = claimExpedition(ctx, i.user.id, expeditionId);
+            const { loot, site, egg, rewardTerms, legacy } = claimExpedition(ctx, i.user.id, expeditionId, prepareAction);
             // ONE named local, PUSHED into, never assigned: spec §3 puts two controls on this
             // message and an assignment would silently delete whichever one it did not name.
             const rows: ActionRowBuilder<ButtonBuilder>[] = [];
@@ -193,6 +194,7 @@ export const expeditionsModule: ModuleManifest = {
             // so with "hatchery": false in modules.json this button would be a dead control on
             // a durable public message — a click nothing answers at all.
             if (ctx.config.modules.hatchery) rows.push(incubateRow(i.user.id, egg.id));
+            rows.push(...hubReturnRows(i, ctx.config.modules.hub));
             await i.update({
               content: `🧭 **${site.name}** claimed — a **${loot.eggRarity}** egg, **${loot.cash}** cash, and **${loot.food.qty}× ${FOODS[loot.food.foodId].name}**.\n${legacy ? 'Collection' : 'Departure'} rewards · ${rewardSummary(rewardTerms)}`,
               embeds: [], components: rows, attachments: [],
@@ -217,13 +219,13 @@ export const expeditionsModule: ModuleManifest = {
           const price = expeditionFeeFor(site.cost, mods.expeditionFee);
           const duration = Math.round(site.durationMs * mods.expeditionMs);
           const firstDig = parts[4] === 'first';
-          const key = firstDig ? parkControlKey(ctx, uid) : undefined;
-          if (firstDig && !key) {
-            await i.reply({ content: 'Open your park before previewing your first dig.', flags: MessageFlags.Ephemeral });
+          const key = firstDig ? parkControlKey(ctx, uid) : ctx.db.transaction(() => repeatDigKey(ctx, uid));
+          if (!key) {
+            await i.reply({ content: 'Open your park before previewing a dig.', flags: MessageFlags.Ephemeral });
             return;
           }
           const confirmId = firstDig ? `exp:firstsend:${uid}:${siteId}:${price}:${rewardQuote(mods)}:${duration}:${key}`
-            : `exp:send:${uid}:${siteId}:${price}:${rewardQuote(mods)}`;
+            : `exp:send:${uid}:${siteId}:${price}:${rewardQuote(mods)}:${key}`;
           const row = new ActionRowBuilder<ButtonBuilder>().addComponents(
             new ButtonBuilder().setCustomId(confirmId)
               .setLabel(`Dig — ${price.toLocaleString('en-US')} cash`).setStyle(ButtonStyle.Success));
@@ -237,10 +239,12 @@ export const expeditionsModule: ModuleManifest = {
         const quoted = Number(parts[4]);
         if (!Number.isInteger(quoted)) { await i.deferUpdate(); return; }
         try {
-          if (parts.length !== (action === 'firstsend' ? 8 : 6)) throw new ExpeditionError('Open a new expedition preview to check the terms.');
+          if (!i.message.flags?.has(MessageFlags.Ephemeral) || parts.length !== (action === 'firstsend' ? 8 : 7)) {
+            throw new ExpeditionError('Open a new expedition preview to check the terms.');
+          }
           const quote = { fee: quoted, rewards: parts[5], ...(action === 'firstsend'
-            ? { duration: Number(parts[6]), firstParkKey: parts[7] } : {}) };
-          const exp = startExpedition(ctx, i.user.id, siteId, i.guildId, quote);
+            ? { duration: Number(parts[6]), firstParkKey: parts[7] } : { repeatKey: parts[6] }) };
+          const exp = startExpedition(ctx, i.user.id, siteId, i.guildId, quote, prepareAction);
           await i.update({
             content: `🧭 Crew dispatched to **${site.name}** — back <t:${Math.floor(exp.returnsAt / 1000)}:R>.`,
             embeds: [], components: [], attachments: [],

@@ -10,7 +10,7 @@ import {
 import { routeInteraction } from '../src/core/router.js';
 import { schema } from '../src/core/db/index.js';
 import { getOrCreateUser, buildLot } from '../src/modules/park/service.js';
-import { startExpedition, activeExpedition, expeditionFeeFor, rewardQuote } from '../src/modules/expeditions/service.js';
+import { repeatDigKey, startExpedition, activeExpedition, expeditionFeeFor, rewardQuote } from '../src/modules/expeditions/service.js';
 import { feedCostFor } from '../src/modules/care/service.js';
 import { dailyEggOffers, eggPriceAt } from '../src/modules/shop/service.js';
 import { mythicSpeciesChoices } from '../src/modules/shop/shards.js';
@@ -682,9 +682,9 @@ const GRAPH: GraphRow[] = [
         'opening the Dig again card started an expedition').toBeUndefined();
       return {
         payload: b.replies[0],
-        required: [`exp:send:${OWNER}:coastal_dig:${price}:${quote}`],
-        exactly: [`exp:send:${OWNER}:coastal_dig:${price}:${quote}`],
-        follow: `exp:send:${OWNER}:coastal_dig:${price}:${quote}`,
+        required: [`exp:send:${OWNER}:coastal_dig:${price}:${quote}:${repeatDigKey(ctx, OWNER)}`],
+        exactly: [`exp:send:${OWNER}:coastal_dig:${price}:${quote}:${repeatDigKey(ctx, OWNER)}`],
+        follow: `exp:send:${OWNER}:coastal_dig:${price}:${quote}:${repeatDigKey(ctx, OWNER)}`,
         async effect() {
           expect(cashOf(ctx), 'the confirmed dig did not charge exactly the price it quoted')
             .toBe(cashAtOpen - price);
@@ -796,7 +796,7 @@ describe('a spend confirm refuses a price that moved under it', () => {
     const card = fakeButton({ customId: open, user: OWNER, componentIds: [open] });
     await routeInteraction(ctx, testRegistry, card.asInteraction());
     const minted = controlsOf(card.replies[0], open).map((c) => c.custom_id);
-    const stale = `exp:send:${OWNER}:coastal_dig:${quoted}:${rewardQuote(eventMods(ctx.now()))}`;
+    const stale = `exp:send:${OWNER}:coastal_dig:${quoted}:${rewardQuote(eventMods(ctx.now()))}:${repeatDigKey(ctx, OWNER)}`;
     expect(minted, `the card did not quote ${quoted}`).toContain(stale);
 
     ctx.setNow(after * DAY_MS);

@@ -1,12 +1,15 @@
 import { parkControlKey } from '../src/modules/park/control-key.js';
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, vi } from 'vitest';
+import { dailyRouterHooks } from '../src/modules/daily/hooks.js';
+import { adminReset } from '../src/modules/admin/service.js';
+import { beginDeletion, resolveDeletion } from '../src/modules/account/service.js';
 import { MessageFlags } from 'discord.js';
 import { eq } from 'drizzle-orm';
 import { makeCtx, fakeButton, fakeCommand, replyText, testRegistry } from './harness.js';
 import { routeInteraction } from '../src/core/router.js';
 import { schema } from '../src/core/db/index.js';
 import { getOrCreateUser } from '../src/modules/park/service.js';
-import { startExpedition, activeExpedition, expeditionFeeFor } from '../src/modules/expeditions/service.js';
+import { repeatDigKey, startExpedition, activeExpedition, expeditionFeeFor } from '../src/modules/expeditions/service.js';
 import { EXPEDITION_SITES } from '../src/data/sites.js';
 import { dailyEggOffers, eggPriceAt, todaysDeal } from '../src/modules/shop/service.js';
 import { eventMods, worldEventFor } from '../src/core/world.js';
@@ -127,6 +130,26 @@ const eggsOf = (c: ReturnType<typeof makeCtx>, id: string) =>
   c.db.select().from(schema.eggs).where(eq(schema.eggs.userId, id)).all();
 
 describe('the exp:claim update carries both follow-through controls', () => {
+  it('leaves the replacement park and its ready expedition untouched on an old click', async () => {
+    const ctx = ctxWithModules({}, 9 * DAY);
+    try {
+      seedDigger(ctx);
+      const original = digAndReturn(ctx);
+      adminReset(ctx, 'u1');
+      const ready = digAndReturn(ctx);
+      const stale = fakeButton({ customId: `exp:claim:u1:${original.id}`, user: 'u1' });
+      const hooks = { preDispatch: vi.fn(), postDispatch: vi.fn() };
+      const writes = () => ctx.db.$client.prepare('SELECT total_changes()').pluck().get();
+      const before = writes();
+      await routeInteraction(ctx, testRegistry, stale.asInteraction(), hooks);
+      expect(stale.replies[0]).toMatchObject({ flags: MessageFlags.Ephemeral, content: expect.stringContaining('out of date') });
+      expect(hooks.preDispatch).not.toHaveBeenCalled();
+      expect(hooks.postDispatch).not.toHaveBeenCalled();
+      expect(writes()).toBe(before);
+      expect(activeExpedition(ctx, 'u1')?.id).toBe(ready.id);
+    } finally { ctx.db.$client.close(); }
+  });
+
   it('mints Dig again AND Incubate for the egg it just found, and the Incubate id routes', async () => {
     // ctxWithModules, not a plain makeCtx: the Incubate mint is gated on
     // ctx.config.modules.hatchery and the harness default is `{}`, so a plain ctx would make
@@ -197,8 +220,8 @@ describe('Dig again — the confirm card', () => {
     expect(open.deferOpts).toHaveLength(0);
     expect(open.replies).toHaveLength(1);
     expect((open.replies[0] as { flags?: number }).flags).toBe(MessageFlags.Ephemeral);
-    expect(mintedIds(open.replies[0])).toContain('exp:send:u1:coastal_dig:200:1,0');
-    expect(labelOf(open.replies[0], 'exp:send:u1:coastal_dig:200:1,0')).toBe('Dig — 200 cash');
+    expect(mintedIds(open.replies[0])).toContain(`exp:send:u1:coastal_dig:200:1,0:${repeatDigKey(ctx, 'u1')}`);
+    expect(labelOf(open.replies[0], `exp:send:u1:coastal_dig:200:1,0:${repeatDigKey(ctx, 'u1')}`)).toBe('Dig — 200 cash');
     // Nothing is spent by OPENING the card — read before the click, compared after it.
     expect(cashOf(ctx, 'u1')).toBe(before);
     expect(activeExpedition(ctx, 'u1')).toBeUndefined();
@@ -209,8 +232,8 @@ describe('Dig again — the confirm card', () => {
     seedDigger(ctx);
     const b = fakeButton({ customId: 'exp:again:u1:coastal_dig', user: 'u1' });
     await routeInteraction(ctx, testRegistry, b.asInteraction());
-    expect(mintedIds(b.replies[0])).toContain('exp:send:u1:coastal_dig:400:1,0');
-    expect(labelOf(b.replies[0], 'exp:send:u1:coastal_dig:400:1,0')).toBe('Dig — 400 cash');
+    expect(mintedIds(b.replies[0])).toContain(`exp:send:u1:coastal_dig:400:1,0:${repeatDigKey(ctx, 'u1')}`);
+    expect(labelOf(b.replies[0], `exp:send:u1:coastal_dig:400:1,0:${repeatDigKey(ctx, 'u1')}`)).toBe('Dig — 400 cash');
     // The LAST rendered line, whole — never a substring around the number. The line above it
     // is the world-event header, whose emoji resolves through EMOJI_FALLBACK and is not what
     // this case is about.
@@ -256,6 +279,72 @@ describe('Dig again — the confirm click', () => {
   const digRows = (c: ReturnType<typeof makeCtx>) =>
     c.db.select().from(schema.txLog).all().filter((r) => r.reason === 'expedition:coastal_dig');
 
+  it.each(['legacy', 'public', 'reset', 'deleted', 'replacement', 'claimed', 'shortfall'])(
+    'rejects a %s order before player updates', async kind => {
+      const ctx = makeCtx({ nowMs: 9 * DAY });
+      try {
+        seedDigger(ctx);
+        const customId = kind === 'legacy' ? 'exp:send:u1:coastal_dig:200:1,0' : await openCard(ctx);
+        const click = () => fakeButton({ customId, user: 'u1', ephemeral: kind !== 'public' });
+        if (kind === 'shortfall') ctx.db.update(schema.users).set({ cash: 199 }).run();
+        if (kind === 'reset') adminReset(ctx, 'u1');
+        if (kind === 'deleted' || kind === 'replacement') {
+          resolveDeletion(ctx, 'u1', beginDeletion(ctx, 'u1')!, true);
+          if (kind === 'replacement') seedDigger(ctx);
+        }
+        if (kind === 'claimed') {
+          const hooks = { postDispatch: vi.fn() };
+          await routeInteraction(ctx, testRegistry, click().asInteraction(), hooks);
+          expect(hooks.postDispatch).toHaveBeenCalledOnce();
+          ctx.setNow(activeExpedition(ctx, 'u1')!.returnsAt);
+          const claim = fakeCommand({ name: 'expedition', sub: 'claim', user: 'u1' });
+          await routeInteraction(ctx, testRegistry, claim.asInteraction());
+          expect(activeExpedition(ctx, 'u1')).toBeUndefined();
+        }
+        const writes = () => ctx.db.$client.prepare('SELECT total_changes()').pluck().get();
+        const before = writes();
+        const hooks = { preDispatch: vi.fn(), postDispatch: vi.fn() };
+        const b = click();
+        await routeInteraction(ctx, testRegistry, b.asInteraction(), hooks);
+        expect(b.replies[0]).toMatchObject({ flags: MessageFlags.Ephemeral,
+          content: expect.stringMatching(/preview|Not enough cash/) });
+        expect(writes()).toBe(before);
+        expect(hooks.preDispatch).not.toHaveBeenCalled();
+        expect(hooks.postDispatch).not.toHaveBeenCalled();
+        if (kind === 'claimed') {
+          const fresh = fakeButton({ customId: await openCard(ctx), user: 'u1' });
+          await routeInteraction(ctx, testRegistry, fresh.asInteraction());
+          expect(activeExpedition(ctx, 'u1')).toBeDefined();
+        }
+      } finally { ctx.db.$client.close(); }
+    });
+
+  it('draws the same quests before an Amber Ridge departure spends the last $1,000', async () => {
+    const depart = async (viaButton: boolean) => {
+      const ctx = makeCtx({ nowMs: 9 * DAY });
+      try {
+        Object.assign(ctx.config.modules, { daily: true, park: true, expeditions: true, hatchery: true, shop: true });
+        getOrCreateUser(ctx, 'u1', 'Reg');
+        ctx.db.update(schema.users).set({ cash: 1000, ratingHighWater: 300 }).run();
+        if (viaButton) {
+          const open = fakeButton({ customId: 'exp:again:u1:amber_ridge', user: 'u1' });
+          await routeInteraction(ctx, testRegistry, open.asInteraction(), dailyRouterHooks);
+          expect(ctx.db.select().from(schema.dailyQuests).all()).toHaveLength(0);
+          const click = fakeButton({ customId: mintedIds(open.replies[0])[0], user: 'u1' });
+          await routeInteraction(ctx, testRegistry, click.asInteraction(), dailyRouterHooks);
+        } else {
+          const start = fakeCommand({ name: 'expedition', sub: 'start', user: 'u1', options: { site: 'amber_ridge' } });
+          await routeInteraction(ctx, testRegistry, start.asInteraction(), dailyRouterHooks);
+        }
+        expect(cashOf(ctx, 'u1')).toBe(0);
+        const board = ctx.db.select().from(schema.dailyQuests).all();
+        expect(board.some(q => q.questId === 'expedition_2')).toBe(true);
+        return board;
+      } finally { ctx.db.$client.close(); }
+    };
+    expect(await depart(true)).toEqual(await depart(false));
+  });
+
   it('honors the displayed fee if the event changes while the purchase waits for its transaction', async () => {
     const ctx = makeCtx({ nowMs: 9 * DAY });
     seedDigger(ctx);
@@ -278,7 +367,7 @@ describe('Dig again — the confirm click', () => {
     const ctx = makeCtx({ nowMs: 9 * DAY });
     seedDigger(ctx);
     const confirmId = await openCard(ctx);
-    expect(confirmId).toBe('exp:send:u1:coastal_dig:200:1,0');
+    expect(confirmId).toBe(`exp:send:u1:coastal_dig:200:1,0:${repeatDigKey(ctx, 'u1')}`);
 
     ctx.setNow(10 * DAY);
     const before = cashOf(ctx, 'u1');

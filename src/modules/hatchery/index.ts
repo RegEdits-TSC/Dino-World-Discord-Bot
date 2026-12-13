@@ -18,6 +18,7 @@ import { traitLines } from '../../core/trait-display.js';
 import { InsufficientFundsError, shortfallLine } from '../../core/economy.js';
 import { matches, respondRanked, emptyRow, eggLabel } from '../../core/autocomplete.js';
 import { eligiblePaddocks } from '../park/dinos.js';
+import { hubReturnRows } from '../hub/embeds.js';
 import { assignRow } from '../park/embeds.js';
 
 const mythicChoices = mythicSpeciesChoices().map((s) => ({ name: s.name, value: s.id }));
@@ -226,7 +227,9 @@ export const hatcheryModule: ModuleManifest = {
               });
             }
           }
-          await i.update(payload);
+          const back = hubReturnRows(i, ctx.config.modules.hub);
+          payload.components.push(...back);
+          await i.update(back.length ? { ...payload, content: '' } : payload);
         } catch (e) {
           if (e instanceof HatcheryError) await i.reply({ content: e.message, flags: MessageFlags.Ephemeral }); else throw e;
         }
