@@ -330,7 +330,7 @@ export function hubView(ctx: Ctx, userId: string): HubSignal[] {
   }
 
   // Count TIERS, not tracks: one track can hold several claimable tiers at once.
-  const claimableTiers = achievementsView(ctx, userId).flatMap((t) => t.claimable);
+  const claimableTiers = achievementsView(ctx, userId, lots.length).flatMap((t) => t.claimable);
   if (claimableTiers.length > 0) {
     out.push({
       id: 'achievements-claimable',

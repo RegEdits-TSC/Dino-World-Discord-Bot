@@ -2,8 +2,12 @@ import { describe, it, expect } from 'vitest';
 import { eq } from 'drizzle-orm';
 import { makeCtx } from './harness.js';
 import { schema } from '../src/core/db/index.js';
-import { getOrCreateUser } from '../src/modules/park/service.js';
-import { track } from '../src/core/stats.js';
+import { FACILITIES } from '../src/data/facilities.js';
+import { hatchEgg } from '../src/modules/hatchery/service.js';
+import { achievementsPayload } from '../src/modules/daily/embeds.js';
+import { hubView } from '../src/modules/hub/service.js';
+import { getOrCreateUser, buildLot } from '../src/modules/park/service.js';
+import { track, readStat } from '../src/core/stats.js';
 import { achievementsView, claimAchievements, earnedTierCount } from '../src/modules/daily/service.js';
 
 type TestCtx = ReturnType<typeof makeCtx>;
@@ -108,6 +112,65 @@ describe('claimAchievements: claim-all in one transaction', () => {
     expect(result).toEqual({ claimed: [], cash: 0, shards: 0 });
     expect(txRows(ctx, 'u1')).toHaveLength(0);
     expect(claimRows(ctx, 'u1')).toHaveLength(0);
+  });
+});
+
+describe('Park Architect Platinum', () => {
+  it('recognizes an existing ten-lot park, keeps paid builds at nine and awards Platinum once', () => {
+    const ctx = makeCtx({ nowMs: 1234567 });
+    try {
+      ctx.config.modules.park = true;
+      getOrCreateUser(ctx, 'owner', 'Owner');
+      ctx.db.update(schema.users).set({ cash: 1_000_000, ratingHighWater: 1000 }).run();
+      const egg = ctx.db.insert(schema.eggs).values({ userId: 'owner', rarity: 'common', source: 'expedition',
+        obtainedAt: 1, incubationStartedAt: 1, hatchesAt: 2 }).returning().get();
+      hatchEgg(ctx, 'owner', egg.id);
+      for (const kind of [...Object.keys(FACILITIES), ...Array<string>(4).fill('herbivore_paddock')])
+        buildLot(ctx, 'owner', kind);
+      const architect = () => achievementsView(ctx, 'owner').find(v => v.def.id === 'lots_built')!;
+      const line = () => achievementsPayload(ctx, 'owner', 2).embeds[0].toJSON().fields!
+        .find(field => field.name === 'Park Architect')!.value;
+      expect(architect().claimable).toEqual([0, 1, 2]);
+      claimAchievements(ctx, 'owner');
+      expect(line()).toContain('9/10');
+      buildLot(ctx, 'owner', 'herbivore_paddock');
+      expect(readStat(ctx, 'owner', 'lots_built')).toBe(9);
+      expect(architect().claimable).toEqual([3]);
+      expect(line()).toBe('🥉🥈🥇 MAXED');
+      expect(hubView(ctx, 'owner').find(s => s.id === 'achievements-claimable')?.text).toContain('1 achievement tier ready');
+      const before = txRows(ctx, 'owner', 'quest:achievements').length;
+      const wallet = () => ctx.db.select({ cash: schema.users.cash, shards: schema.users.shards }).from(schema.users)
+        .where(eq(schema.users.discordId, 'owner')).get()!;
+      const opening = wallet();
+      ctx.db.$client.exec("CREATE TRIGGER fail_medal BEFORE INSERT ON achievement_claims BEGIN SELECT RAISE(ABORT,'fixture'); END;");
+      expect(() => claimAchievements(ctx, 'owner')).toThrow();
+      expect(wallet()).toEqual(opening);
+      expect(txRows(ctx, 'owner', 'quest:achievements')).toHaveLength(before);
+      expect(architect().claimable).toEqual([3]);
+      ctx.db.$client.exec('DROP TRIGGER fail_medal');
+      expect(claimAchievements(ctx, 'owner')).toEqual({ claimed: [{ trackId: 'lots_built', tier: 3 }], cash: 5000, shards: 20 });
+      expect(wallet()).toEqual({ cash: opening.cash + 5000, shards: opening.shards + 20 });
+      expect(line()).toBe('🥉🥈🥇🏆 MAXED');
+      expect(claimAchievements(ctx, 'owner').claimed).toEqual([]);
+      expect(txRows(ctx, 'owner', 'quest:achievements')).toHaveLength(before + 1);
+      expect(readStat(ctx, 'owner', 'lots_built')).toBe(9);
+    } finally { ctx.db.$client.close(); }
+  });
+
+  it('uses occupancy only for Platinum and preserves the ten-paid-build route', () => {
+    const ctx = makeCtx();
+    try {
+      for (const id of ['full', 'paid']) getOrCreateUser(ctx, id, id);
+      for (let i = 0; i < 10; i++) ctx.db.insert(schema.lots).values({
+        userId: 'full', kind: 'herbivore_paddock', type: 'paddock', name: 'Paddock',
+      }).run();
+      track(ctx, 'full', 'lots_built', 2);
+      const architect = (id: string) => achievementsView(ctx, id).find(v => v.def.id === 'lots_built')!;
+      expect(architect('full').claimable).toEqual([3]);
+      expect(architect('paid').claimable).toEqual([]);
+      track(ctx, 'paid', 'lots_built', 10);
+      expect(architect('paid').claimable).toEqual([0, 1, 2, 3]);
+    } finally { ctx.db.$client.close(); }
   });
 });
 

@@ -1,4 +1,4 @@
-import { and, eq, gt, lt, ne, or } from 'drizzle-orm';
+import { and, count, eq, gt, lt, ne, or } from 'drizzle-orm';
 import { schema } from '../../core/db/index.js';
 import type { Ctx } from '../../core/context.js';
 import { dayKeyUTC, DAY_MS } from '../../core/clock.js';
@@ -222,16 +222,17 @@ export function claimQuests(ctx: Ctx, userId: string): ClaimResult {
 }
 
 export interface TrackView {
-  def: AchievementTrack; value: number; claimedTiers: Set<number>; claimable: number[];
+  def: AchievementTrack; value: number; tierProgress: number[]; claimedTiers: Set<number>; claimable: number[];
 }
 
-// Tier state is DERIVED, never stored: a tier is claimable iff the stat total has
-// crossed its threshold AND no achievement_claims row exists for (userId, trackId,
+// Tier state is derived. Each tier needs its threshold met and no claim row for (userId, trackId,
 // tier) yet — same philosophy as quest progress and escrow locks elsewhere in this
 // file. Tier indices are 0-based, aligned with `tiers[i]`/`TIER_REWARDS[i]`/
 // `TIER_NAMES[i]` everywhere a tier index is consumed. Batches with one readStats
 // call and one claims query, never a per-track or per-tier query.
-export function achievementsView(ctx: Ctx, userId: string): TrackView[] {
+export function achievementsView(ctx: Ctx, userId: string, knownLotCount?: number): TrackView[] {
+  const lotCount = knownLotCount ?? ctx.db.select({ n: count() }).from(schema.lots)
+    .where(eq(schema.lots.userId, userId)).get()!.n;
   const stats = readStats(ctx, userId);
   const claims = ctx.db.select().from(schema.achievementClaims)
     .where(eq(schema.achievementClaims.userId, userId)).all();
@@ -242,12 +243,15 @@ export function achievementsView(ctx: Ctx, userId: string): TrackView[] {
   }
   return ACHIEVEMENTS.map((def) => {
     const value = stats[def.stat] ?? 0;
+    // The starter paddock occupies a lot without earning paid construction credit.
+    const tierProgress = def.tiers.map((_, tier) =>
+      def.id === 'lots_built' && tier === 3 ? Math.max(value, lotCount) : value);
     const claimedTiers = claimedByTrack.get(def.id) ?? new Set<number>();
     const claimable = def.tiers
       .map((threshold, tier) => ({ threshold, tier }))
-      .filter(({ threshold, tier }) => value >= threshold && !claimedTiers.has(tier))
+      .filter(({ threshold, tier }) => tierProgress[tier] >= threshold && !claimedTiers.has(tier))
       .map(({ tier }) => tier);
-    return { def, value, claimedTiers, claimable };
+    return { def, value, tierProgress, claimedTiers, claimable };
   });
 }
 
@@ -258,21 +262,21 @@ export function achievementsView(ctx: Ctx, userId: string): TrackView[] {
 export function claimAchievements(
   ctx: Ctx, userId: string,
 ): { claimed: Array<{ trackId: string; tier: number }>; cash: number; shards: number } {
-  const now = ctx.now();
-  const claimed = achievementsView(ctx, userId)
-    .flatMap((v) => v.claimable.map((tier) => ({ trackId: v.def.id, tier })));
-  if (!claimed.length) return { claimed: [], cash: 0, shards: 0 };
+  return ctx.db.transaction(() => {
+    const now = ctx.now();
+    const claimed = achievementsView(ctx, userId)
+      .flatMap((v) => v.claimable.map((tier) => ({ trackId: v.def.id, tier })));
+    if (!claimed.length) return { claimed: [], cash: 0, shards: 0 };
 
-  const cash = claimed.reduce((sum, c) => sum + TIER_REWARDS[c.tier].cash, 0);
-  const shards = claimed.reduce((sum, c) => sum + TIER_REWARDS[c.tier].shards, 0);
-  ctx.db.transaction(() => {
+    const cash = claimed.reduce((sum, c) => sum + TIER_REWARDS[c.tier].cash, 0);
+    const shards = claimed.reduce((sum, c) => sum + TIER_REWARDS[c.tier].shards, 0);
     ctx.economy.apply(userId, { cash, shards }, 'quest:achievements', now);
     for (const c of claimed) {
       ctx.db.insert(schema.achievementClaims)
         .values({ userId, trackId: c.trackId, tier: c.tier, claimedAt: now }).run();
     }
-  });
-  return { claimed, cash, shards };
+    return { claimed, cash, shards };
+  }, { behavior: 'immediate' });
 }
 
 // Counts CLAIMED tiers, not claimable ones — the park badge shows progress already
