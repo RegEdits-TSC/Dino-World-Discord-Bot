@@ -10,12 +10,12 @@ import {
   ATTENDANCE_MAX, ATTENDANCE_SPECIES_TARGET, ATTRACTION_DRAW_TARGET,
   type MilestoneDef,
 } from '../../data/attendance.js';
-import { attractionRows, buildableKinds, claimableMilestones, nextMilestone } from './service.js';
+import { type quoteAttraction, attractionRows, buildableKinds, claimableMilestones, nextMilestone } from './service.js';
 
 // Matches dex/embeds.ts's Payload shape, `files` and all. The previous version of this
 // comment said there would never be a files key here because the module shipped no art;
 // that recorded what a past release had not done, not a design decision, and it is no
-// longer true. All three builders below attach banners/guests through attach(), so every
+// longer true. All four builders below attach banners/guests through attach(), so every
 // /guests surface carries exactly one upload. The i.update at src/modules/guests/index.ts
 // re-renders through guestsPayload, and an update carrying `files` replaces the message's
 // whole attachment set — with an identical one, because the pre- and post-claim renders go
@@ -26,6 +26,19 @@ export interface Payload {
   embeds: EmbedBuilder[];
   components?: ActionRowBuilder<ButtonBuilder>[];
   files?: AttachmentBuilder[];
+}
+
+export function attractionPrompt(quote: ReturnType<typeof quoteAttraction>): Payload {
+  const { def, level, cost, customId } = quote;
+  const action = level === 1 ? 'Build' : 'Upgrade';
+  const embed = new EmbedBuilder().setColor(0xe67e22)
+    .setTitle(`🎡 ${action} ${def.name}?`)
+    .setDescription(`Level **${level}** · **${cost.toLocaleString('en-US')} cash**`);
+  const button = new ButtonBuilder().setCustomId(customId)
+    .setLabel(`Confirm ${action.toLowerCase()}`).setStyle(ButtonStyle.Primary);
+  const payload: Payload = { embeds: [embed], components: [new ActionRowBuilder<ButtonBuilder>().addComponents(button)] };
+  attach(embed, payload, 'image', assetImage('banners', 'guests'));
+  return payload;
 }
 
 /**

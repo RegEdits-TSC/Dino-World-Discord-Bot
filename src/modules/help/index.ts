@@ -108,7 +108,7 @@ export const HELP_TOPICS: Record<string, HelpTopic> = {
   guests: { title: '🎡 Guests', art: { kind: 'banners', name: 'guests' }, body: [
     'Attendance measures how many visitors your park draws — a gate for the attraction catalog, not a currency.',
     '`/guests view` — your attendance and its three terms (species variety, attraction draw, Visitor Center level), the attractions you own, the next one still locked, and any milestone reward ready to claim.',
-    '`/guests build attraction:<kind>` — build a new attraction, or upgrade one you already own to its next level. Priced in cash; each of the six kinds unlocks at its own attendance threshold.',
+    '`/guests build attraction:<kind>` — build a new attraction, or upgrade one you already own to its next level. Confirm the level and cash price privately. Each kind unlocks at its own attendance threshold.',
     '`/guests claim` — see and claim any attendance milestone your high-water has crossed. Milestones pay once each, permanently — cash, shards, food, or an egg.',
   ].join('\n') },
   duel: { title: '⚔️ Duels', art: { kind: 'banners', name: 'duel' }, body: [

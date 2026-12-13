@@ -2,6 +2,9 @@ import { and, eq } from 'drizzle-orm';
 import { schema } from '../../core/db/index.js';
 import type { Ctx } from '../../core/context.js';
 import { track } from '../../core/stats.js';
+import { parkControlKey } from '../park/control-key.js';
+import { attendanceOf } from '../park/attendance.js';
+import { InsufficientFundsError } from '../../core/economy.js';
 import { levelValue } from '../park/service.js';
 import { recomputeRating } from '../park/rating.js';
 import { ATTRACTIONS, attractionFor, type AttractionDef } from '../../data/attractions.js';
@@ -20,6 +23,42 @@ export function attractionRows(ctx: Ctx, userId: string) {
 function highWaterOf(ctx: Ctx, userId: string): number {
   return ctx.db.select().from(schema.users)
     .where(eq(schema.users.discordId, userId)).get()?.attendanceHighWater ?? 0;
+}
+
+export class AttractionQuoteError extends Error {}
+
+// Preview and commit use the same terms. Only the latter holds a write lock.
+export function quoteAttraction(ctx: Ctx, userId: string, kind: string, expectedId?: string) {
+  const def = attractionFor(kind);
+  if (!def) throw new UnknownAttractionError(kind);
+  const park = parkControlKey(ctx, userId);
+  if (!park) throw new AttractionQuoteError('Open your park with /park view first.');
+  const owned = attractionRows(ctx, userId).find(row => row.kind === kind);
+  if (owned && owned.level >= def.maxLevel) throw new AttractionMaxedError(def.name);
+  const level = owned ? owned.level + 1 : 1;
+  const cost = owned ? levelValue(def.upgradeCosts, owned.level, 0) : def.buildCost;
+  const customId = `guests:buy:${userId}:${kind}:${level}:${cost}:${park}`;
+  if (expectedId !== undefined && customId !== expectedId) {
+    throw new AttractionQuoteError('This confirmation is no longer current. Check /guests view or open /guests build again.');
+  }
+  const user = ctx.db.select({ cash: schema.users.cash, best: schema.users.attendanceHighWater }).from(schema.users)
+    .where(eq(schema.users.discordId, userId)).get();
+  if (!user) throw new AttractionQuoteError('Open your park with /park view first.');
+  if (!owned && user.best < def.unlockAt && attendanceOf(ctx, userId).attendance < def.unlockAt) {
+    throw new AttractionLockedError(def.name);
+  }
+  if (user.cash < cost) throw new InsufficientFundsError('cash', cost, user.cash);
+  return { def, cost, level, customId };
+}
+
+export function confirmAttraction(ctx: Ctx, userId: string, kind: string, customId: string, recordPurchase?: () => void) {
+  return ctx.db.transaction(() => {
+    const quote = quoteAttraction(ctx, userId, kind, customId);
+    if (quote.level === 1) buildAttraction(ctx, userId, kind);
+    else upgradeAttraction(ctx, userId, kind);
+    recordPurchase?.();
+    return quote;
+  }, { behavior: 'immediate' });
 }
 
 // Hold the write lock before checking eligibility or prices. Commit the debit,

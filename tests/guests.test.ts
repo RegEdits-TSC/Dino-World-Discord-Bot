@@ -1,7 +1,10 @@
 import { describe, it, expect, beforeEach } from 'vitest';
 import { eq } from 'drizzle-orm';
-import type { EmbedBuilder, ButtonInteraction } from 'discord.js';
-import { makeCtx, fakeCommand, fakeButton, replyText } from './harness.js';
+import { MessageFlags, type EmbedBuilder, type ButtonInteraction } from 'discord.js';
+import { adminReset } from '../src/modules/admin/service.js';
+import { routeInteraction } from '../src/core/router.js';
+import { dailyRouterHooks } from '../src/modules/daily/hooks.js';
+import { makeCtx, fakeCommand, fakeButton, replyText, testRegistry } from './harness.js';
 import { schema } from '../src/core/db/index.js';
 import { getOrCreateUser, buildLot } from '../src/modules/park/service.js';
 import { recomputeRating } from '../src/modules/park/rating.js';
@@ -69,12 +72,23 @@ describe('buildAttraction', () => {
   });
 });
 
+function confirmId(reply: unknown) {
+  const card = reply as { components: Array<{ toJSON(): { components: Array<{ custom_id: string }> } }> };
+  return card.components[0].toJSON().components[0].custom_id;
+}
+
+async function buyLawn() {
+  const i = fakeCommand({ name: 'guests', sub: 'build', user: 'u1', options: { attraction: 'picnic_lawn' } });
+  await cmd().execute(ctx, i.asChatInput());
+  const confirm = fakeButton({ user: 'u1', customId: confirmId(i.replies[0]), ephemeral: true });
+  await comp().execute(ctx, confirm.asInteraction() as ButtonInteraction);
+  return confirm;
+}
+
 describe('guest purchase rollback', () => {
   it.each([1, 2])('rolls back a failed purchase of level %i and charges once on retry', async level => {
     rich();
-    const buy = () => guestsModule.commands[0].execute(ctx, fakeCommand({
-      name: 'guests', sub: 'build', user: 'u1', options: { attraction: 'picnic_lawn' },
-    }).asChatInput());
+    const buy = buyLawn;
     if (level === 2) await buy();
     const state = () => ({
       park: ctx.db.select().from(schema.users).get()!,
@@ -228,8 +242,7 @@ describe('/guests', () => {
   it('build charges the exact attraction cost and confirms it by name', async () => {
     rich(0);
     const before = ctx.db.select().from(schema.users).all()[0].cash;
-    const i = fakeCommand({ name: 'guests', sub: 'build', user: 'u1', options: { attraction: 'picnic_lawn' } });
-    await cmd().execute(ctx, i.asChatInput());
+    const i = await buyLawn();
 
     expect(ctx.db.select().from(schema.users).all()[0].cash)
       .toBe(before - ATTRACTIONS.picnic_lawn.buildCost);
@@ -249,10 +262,8 @@ describe('/guests', () => {
 
   it('upgrades instead of rebuilding when the kind is already owned', async () => {
     rich(0);
-    const first = fakeCommand({ name: 'guests', sub: 'build', user: 'u1', options: { attraction: 'picnic_lawn' } });
-    await cmd().execute(ctx, first.asChatInput());
-    const second = fakeCommand({ name: 'guests', sub: 'build', user: 'u1', options: { attraction: 'picnic_lawn' } });
-    await cmd().execute(ctx, second.asChatInput());
+    await buyLawn();
+    await buyLawn();
 
     const rows = ctx.db.select().from(schema.attractions).all();
     expect(rows).toHaveLength(1);
@@ -261,11 +272,7 @@ describe('/guests', () => {
 
   it('reports a maxed attraction ephemerally rather than charging again', async () => {
     rich(0);
-    for (let n = 0; n < 3; n++) {
-      await cmd().execute(ctx, fakeCommand({
-        name: 'guests', sub: 'build', user: 'u1', options: { attraction: 'picnic_lawn' },
-      }).asChatInput());
-    }
+    for (let n = 0; n < 3; n++) await buyLawn();
     const cashAtTop = ctx.db.select().from(schema.users).all()[0].cash;
     const i = fakeCommand({ name: 'guests', sub: 'build', user: 'u1', options: { attraction: 'picnic_lawn' } });
     await cmd().execute(ctx, i.asChatInput());
@@ -453,6 +460,107 @@ describe('/guests', () => {
     // send sites and each must shed the other's set; this payload is built fresh by
     // guestsPayload and sent exactly once, so the replacement set is already identical.
     expect('attachments' in update).toBe(false);
+  });
+});
+
+describe('private guest purchase quotes', () => {
+  const dispatch = (i: ReturnType<typeof fakeCommand>) =>
+    routeInteraction(ctx, testRegistry, i.asInteraction(), dailyRouterHooks);
+  const preview = async () => {
+    const i = fakeCommand({ name: 'guests', sub: 'build', user: 'u1', options: { attraction: 'picnic_lawn' } });
+    await dispatch(i);
+    return i.replies[0];
+  };
+  const click = async (customId: string, user = 'u1') => {
+    const i = fakeButton({ customId, user, ephemeral: true });
+    await dispatch(i);
+    return i.replies[0];
+  };
+  const writes = () => ctx.db.$client.prepare('SELECT total_changes()').pluck().get();
+
+  it('requires a new confirmation for each price and level, even after a lost reply', async () => {
+    rich();
+    const start = writes();
+    const quote = await preview();
+    const id = confirmId(quote);
+    expect(quote).toMatchObject({ flags: MessageFlags.Ephemeral });
+    const prompt = (reply: unknown) => (reply as { embeds: EmbedBuilder[] }).embeds[0].toJSON();
+    expect(prompt(quote)).toMatchObject({ title: '🎡 Build Picnic Lawn?', description: 'Level **1** · **250,000 cash**' });
+    expect(confirmId(await preview())).toBe(id);
+    expect(replyText(await click(id, 'other'))).toContain('Not your park');
+    expect(writes()).toEqual(start);
+
+    const lost = fakeButton({ user: 'u1', customId: id, ephemeral: true });
+    Object.assign(lost.asInteraction(), { update: async () => { throw new Error('reply lost'); } });
+    await expect(comp().execute(ctx, lost.asInteraction() as ButtonInteraction)).rejects.toThrow('reply lost');
+    const committed = writes();
+    expect(replyText(await click(id))).toContain('no longer current');
+    const next = await preview();
+    expect(prompt(next)).toMatchObject({ title: '🎡 Upgrade Picnic Lawn?', description: 'Level **2** · **750,000 cash**' });
+    expect(writes()).toEqual(committed);
+    expect(ctx.db.select().from(schema.attractions).get()!.level).toBe(1);
+    const receipt = await click(confirmId(next));
+    expect(receipt).toMatchObject({ components: [], content: expect.stringContaining('750,000 cash') });
+    const upgraded = writes();
+    await click(confirmId(next));
+    expect(writes()).toEqual(upgraded);
+    expect(ctx.db.select().from(schema.attractions).get()!.level).toBe(2);
+  });
+
+  it('keeps rejected and failed confirmations out of player progress through the router', async () => {
+    rich();
+    const id = confirmId(await preview());
+    const before = ctx.db.select().from(schema.users).get();
+    const steps: string[] = [];
+    const attempt = async (ephemeral = true) => {
+      const confirm = fakeButton({ user: 'u1', customId: id, ephemeral });
+      await routeInteraction(ctx, testRegistry, confirm.asInteraction(), {
+        preDispatch: () => { steps.push('pre'); },
+        postDispatch: async () => { steps.push('post'); },
+      });
+    };
+    await attempt(false);
+    ctx.db.$client.exec(`CREATE TEMP TRIGGER fail_rating BEFORE UPDATE OF park_rating ON users
+      BEGIN SELECT RAISE(ABORT, 'rating unavailable'); END`);
+    await attempt();
+    expect(steps).toEqual([]);
+    expect(ctx.db.select().from(schema.users).get()).toEqual(before);
+    ctx.db.$client.exec('DROP TRIGGER fail_rating');
+    await attempt();
+    expect(steps).toEqual(['pre', 'post']);
+    await attempt();
+    expect(steps).toEqual(['pre', 'post']);
+  });
+
+  it('ignores progress from a delayed receipt if the park changes before the daily writes', async () => {
+    rich();
+    const customId = confirmId(await preview());
+    const i = fakeButton({ user: 'u1', customId, ephemeral: true });
+    let afterReset: unknown;
+    await routeInteraction(ctx, testRegistry, i.asInteraction(), {
+      postDispatch: async (operation, interaction, source) => {
+        adminReset(ctx, 'u1');
+        afterReset = writes();
+        await dailyRouterHooks.postDispatch!(operation, interaction, source);
+      },
+    });
+    expect(afterReset).toBeDefined();
+    expect(writes()).toEqual(afterReset);
+  });
+
+  it('rejects changed price, insufficient funds, and confirmations from before a reset', async () => {
+    rich();
+    const id = confirmId(await preview());
+    const oldPrice = id.replace(':250000:', ':240000:');
+    expect(replyText(await click(oldPrice))).toContain('no longer current');
+    ctx.db.update(schema.users).set({ cash: 10 }).run();
+    expect(replyText(await click(id))).toContain('Not enough cash');
+    adminReset(ctx, 'u1');
+    rich();
+    const start = writes();
+    expect(replyText(await click(id))).toContain('no longer current');
+    expect(writes()).toEqual(start);
+    expect(ctx.db.select().from(schema.attractions).all()).toHaveLength(0);
   });
 });
 

@@ -4,12 +4,21 @@ import { getOrCreateUser } from '../park/service.js';
 import { recomputeRating } from '../park/rating.js';
 import { InsufficientFundsError, shortfallLine } from '../../core/economy.js';
 import { ATTRACTIONS } from '../../data/attractions.js';
-import { guestsPayload, builtPayload, milestonePayload } from './embeds.js';
+import { guestsPayload, attractionPrompt, builtPayload, milestonePayload } from './embeds.js';
 import {
-  attractionRows, buildAttraction, upgradeAttraction, claimMilestone,
+  quoteAttraction, confirmAttraction, claimMilestone, AttractionQuoteError,
   UnknownAttractionError, AttractionLockedError,
-  DuplicateAttractionError, AttractionMaxedError, MilestoneUnavailableError,
+  AttractionMaxedError, MilestoneUnavailableError,
 } from './service.js';
+
+function purchaseError(e: unknown, kind: string): string {
+  if (e instanceof AttractionQuoteError) return e.message;
+  if (e instanceof AttractionLockedError) return `Your park is not drawing enough guests for the ${e.message} yet.`;
+  if (e instanceof AttractionMaxedError) return `Your ${e.message} is already at its top level.`;
+  if (e instanceof UnknownAttractionError) return 'No such attraction.';
+  if (e instanceof InsufficientFundsError) return `Not enough cash — the ${ATTRACTIONS[kind].name} ${shortfallLine(e)}.`;
+  throw e;
+}
 
 const attractionChoices = Object.values(ATTRACTIONS).map((d) => ({ name: d.name, value: d.kind }));
 
@@ -23,8 +32,9 @@ export const guestsModule: ModuleManifest = {
           .addStringOption((o) => o.setName('attraction').setDescription('Which attraction')
             .setRequired(true).addChoices(...attractionChoices)))
         .addSubcommand((s) => s.setName('claim').setDescription('Claim a reached attendance milestone')),
+      canUpdatePlayer: (_ctx, i) => i.options.getSubcommand() !== 'build',
       async execute(ctx, i) {
-        getOrCreateUser(ctx, i.user.id, i.user.displayName);
+        if (i.options.getSubcommand() !== 'build') getOrCreateUser(ctx, i.user.id, i.user.displayName);
         // A real switch with a default arm, never a fallthrough to the view: the /park
         // dispatch trap (a new subcommand silently rendering the dashboard and reporting
         // success for a command that did nothing) is what this shape exists to avoid.
@@ -44,33 +54,13 @@ export const guestsModule: ModuleManifest = {
             return;
           case 'build': {
             const kind = i.options.getString('attraction', true);
-            // One subcommand for both: an unowned kind is built, an owned one is upgraded.
-            // Two subcommands would have made the player track which state they are in.
-            const owned = attractionRows(ctx, i.user.id).some((r) => r.kind === kind);
-            try {
-              const result = owned
-                ? upgradeAttraction(ctx, i.user.id, kind)
-                : { def: buildAttraction(ctx, i.user.id, kind), level: 1 };
-              await i.reply(builtPayload(ctx, i.user.id, result.def, result.level));
-            } catch (e) {
-              // Every service error maps to an ephemeral reply; anything unrecognised
-              // rethrows so the router's error path reports it rather than swallowing it.
-              const msg =
-                e instanceof AttractionLockedError ? `Your park is not drawing enough guests for the ${e.message} yet.`
-                : e instanceof DuplicateAttractionError ? `You already have a ${e.message}.`
-                : e instanceof AttractionMaxedError ? `Your ${e.message} is already at its top level.`
-                : e instanceof UnknownAttractionError ? 'No such attraction.'
-                : e instanceof InsufficientFundsError
-                  // `kind` was validated by attractionFor inside the service and the
-                  // UnknownAttractionError arm above is evaluated first, so ATTRACTIONS[kind]
-                  // is a real def here. The cost comes off the error, which is what lets ONE
-                  // clause serve both halves — build and upgrade have different prices and the
-                  // upgrade price needs levelValue, which this module does not import.
-                  ? `Not enough cash — the ${ATTRACTIONS[kind].name} ${shortfallLine(e)}.`
-                : null;
-              if (msg === null) throw e;
-              await i.reply({ content: msg, flags: MessageFlags.Ephemeral });
+            let quote;
+            try { quote = ctx.db.transaction(() => quoteAttraction(ctx, i.user.id, kind)); }
+            catch (e) {
+              await i.reply({ content: purchaseError(e, kind), flags: MessageFlags.Ephemeral });
+              return;
             }
+            await i.reply({ ...attractionPrompt(quote), flags: MessageFlags.Ephemeral });
             return;
           }
           case 'claim':
@@ -89,15 +79,36 @@ export const guestsModule: ModuleManifest = {
   components: [
     {
       prefix: 'guests',
-      async execute(ctx, i) {
+      canUpdatePlayer(_ctx, i) {
+        const [, action, owner] = i.customId.split(':');
+        return action === 'claim' && owner === i.user.id;
+      },
+      async execute(ctx, i, recordPurchase) {
         // The milestone rides in the customId, validated after the owner check and before
         // any read or write. This is the park:landmark:buy lesson: a Discord message is
         // durable and its label is not re-derived, so one stale button charged 5M/10M/20M/40M
         // against a ladder that re-derived its own rung on every click.
         const [, action, uid, atStr] = i.customId.split(':');
-        if (action !== 'claim') { await i.deferUpdate(); return; }
+        if (action !== 'claim' && action !== 'buy') { await i.deferUpdate(); return; }
         if (i.user.id !== uid) {
           await i.reply({ content: 'Not your park.', flags: MessageFlags.Ephemeral });
+          return;
+        }
+        if (action === 'buy') {
+          if (!i.message.flags?.has(MessageFlags.Ephemeral)) {
+            await i.reply({ content: 'Open /guests build for a fresh confirmation.', flags: MessageFlags.Ephemeral });
+            return;
+          }
+          const kind = atStr;
+          let purchase;
+          try { purchase = confirmAttraction(ctx, uid, kind, i.customId, recordPurchase); }
+          catch (e) {
+            await i.reply({ content: purchaseError(e, kind), flags: MessageFlags.Ephemeral });
+            return;
+          }
+          const { def, level, cost } = purchase;
+          await i.update({ ...builtPayload(ctx, uid, def, level), components: [],
+            content: `Paid **${cost.toLocaleString('en-US')} cash**.` });
           return;
         }
         const at = Number(atStr);

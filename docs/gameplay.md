@@ -1773,7 +1773,10 @@ scale figure alone would suggest.
 ### Attractions
 
 `/guests build attraction:<kind>` builds a new attraction, or upgrades one
-you already own to its next level. Every attraction is priced entirely in
+you already own to its next level. Review the private quote, then confirm
+the level and price. Dismiss the quote to keep your cash. If a reply
+goes missing, check the level with `/guests view`. Each level requires
+its own confirmation. Every attraction is priced entirely in
 cash and pays no currency of its own. Each of the six kinds unlocks at its
 own attendance high-water threshold, can be built once, and upgrades
 through two further levels from there:
