@@ -1,4 +1,5 @@
 import { QUESTS } from '../src/data/quests.js';
+import { shareId } from './leaderboard-guild.js';
 import { describe, it, expect, vi } from 'vitest';
 import { SlashCommandBuilder, MessageFlags } from 'discord.js';
 import type { Interaction } from 'discord.js';
@@ -585,7 +586,7 @@ describe('router component guard — every live component surface still routes',
     };
     // The /top board's Visit row is built by a module-private helper, so its ids come from
     // the command's own recorded reply rather than from a direct builder call.
-    ctx.db.insert(schema.parkTourShares).values({ guildId: 'g', userId: 'u1', grantId: 'share' }).run();
+    ctx.db.insert(schema.parkTourShares).values({ guildId: 'g', userId: 'u1', grantId: shareId() }).run();
     const top = fakeCommand({ name: 'top', user: 'u1', guild: 'g', options: { metric: 'cash', scope: 'global' } });
     await leaderboardsModule.commands[0].execute(ctx, top.asChatInput());
     const topRows = (top.replies[0] as { components: Array<{ toJSON(): unknown }> }).components;

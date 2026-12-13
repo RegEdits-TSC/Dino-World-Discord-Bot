@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { gatewayGuild } from './leaderboard-guild.js';
+import { gatewayGuild, shareId } from './leaderboard-guild.js';
 import { MessageFlags } from 'discord.js';
 import { eq } from 'drizzle-orm';
 import { schema } from '../src/core/db/index.js';
@@ -47,7 +47,7 @@ describe('Visit from an existing local leaderboard message', () => {
       ctx.config.modules.park = true;
       ctx.db.insert(schema.users).values({ discordId: 'park-owner', lastCollectAt: 0, createdAt: 0 }).run();
       ctx.db.insert(schema.leaderboardMembers).values({ guildId: 'home', userId: 'park-owner', discordJoinedAt: 100 }).run();
-      ctx.db.insert(schema.parkTourShares).values({ guildId: 'home', userId: 'park-owner', grantId: 'explicit' }).run();
+      ctx.db.insert(schema.parkTourShares).values({ guildId: 'home', userId: 'park-owner', grantId: shareId() }).run();
       if (reason === 'curation changed') {
         const d = ctx.db.insert(schema.dinos).values({userId: 'park-owner', speciesId: 'triceratops', nickname: 'Old feature',
           hunger: 100, lastFedAt: 0, hatchedAt: 0}).returning().get();
@@ -62,7 +62,7 @@ describe('Visit from an existing local leaderboard message', () => {
         }
         if (reason === 'unavailable') throw new Error('synthetic outage');
         if (reason === 'replaced showcase grant' && lookups === 2) {
-          ctx.db.update(schema.parkTourShares).set({ grantId: 'new permission' }).run();
+          ctx.db.update(schema.parkTourShares).set({ grantId: shareId() }).run();
         }
         if (reason === 'withdrawn during lookup') ctx.db.delete(schema.leaderboardMembers).run();
         return reason === 'left' || (reason === 'left during rendering' && lookups === 2) ? new Map() : new Map([['park-owner', {

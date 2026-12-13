@@ -7,7 +7,7 @@ import { displayScores, type Metric, type Scope } from './service.js';
 import { assetImage, attach } from '../../core/images.js';
 import { emojiTag } from '../../core/emojis.js';
 import { currentMemberJoins } from './membership.js';
-import { openShowcase, renderShowcaseMap, showcaseGrant, SHOWCASE_UNAVAILABLE, visitPayload } from '../park/visit.js';
+import { openShowcase, renderShowcaseMap, showcaseGrant, sharedSinceJoin, SHOWCASE_UNAVAILABLE, visitPayload } from '../park/visit.js';
 import type { Ctx } from '../../core/context.js';
 
 // Never call emojiTag at module scope — the app-emoji map loads after the
@@ -34,11 +34,14 @@ function formatValue(metric: Metric, value: number): string {
 // Unlike pageRow these carry NO viewer id: the message is public and the path is
 // read-only. A local Visit also carries the guild where the player joined.
 // No setEmoji anywhere here — a tag that resolves to '' throws rather than degrading.
-function visitRow(ctx: Ctx, rows: Array<{ userId: string }>, guildId: string | null, scope: Scope) {
-  if (!guildId || !rows.length || !ctx.config.modules.park) return null;
-  const grants = ctx.db.select({ userId: schema.parkTourShares.userId }).from(schema.parkTourShares)
-    .where(and(eq(schema.parkTourShares.guildId, guildId), inArray(schema.parkTourShares.userId, rows.map(r => r.userId)))).all();
-  const shared = new Set(grants.map(g => g.userId));
+function visitGrants(ctx: Ctx, rows: Array<{ userId: string }>, guildId: string | null) {
+  if (!guildId || !rows.length || !ctx.config.modules.park) return [];
+  const shares = schema.parkTourShares;
+  return ctx.db.select({ userId: shares.userId, grantId: shares.grantId }).from(shares)
+    .where(and(eq(shares.guildId, guildId), inArray(shares.userId, rows.map(r => r.userId)))).all();
+}
+
+function visitRow(rows: Array<{ userId: string }>, guildId: string | null, scope: Scope, shared: Set<string>) {
   const buttons = rows.flatMap((r, idx) => shared.has(r.userId) ? [
     new ButtonBuilder().setCustomId(`top:${scope === 'server' ? 'local' : 'global'}:${guildId}:${r.userId}`)
       .setLabel(`Visit #${idx + 1}`).setStyle(ButtonStyle.Secondary),
@@ -124,7 +127,15 @@ export const leaderboardsModule: ModuleManifest = {
           const value = formatValue(metric, scores[myIndex].value);
           embed.setFooter({ text: multipleBatches ? `Your score: ${value} · outside the top 10` : `Your rank: #${myIndex + 1} — ${value}` });
         }
-        const visits = visitRow(ctx, rows, i.guildId, scope);
+        let grants = visitGrants(ctx, rows, i.guildId);
+        if (scope === 'global' && grants.length && i.guild && i.guild.id === i.guildId) {
+          await i.deferReply();
+          try { verified = await currentMemberJoins(i.guild, grants.map(g => g.userId), deadline); }
+          catch { /* Scores remain visible when Discord cannot verify Visit buttons. */ }
+          grants = visitGrants(ctx, rows, i.guildId);
+        }
+        const shared = new Set(grants.filter(g => sharedSinceJoin(g.grantId, verified.get(g.userId))).map(g => g.userId));
+        const visits = visitRow(rows, i.guildId, scope, shared);
         const payload: {
           embeds: EmbedBuilder[];
           components: ActionRowBuilder<ButtonBuilder>[];
@@ -226,6 +237,10 @@ export const leaderboardsModule: ModuleManifest = {
             return false;
           };
           if (!await eligible()) return;
+          if (!sharedSinceJoin(grant, enrolledAt)) {
+            await i.followUp({ content: SHOWCASE_UNAVAILABLE, flags: MessageFlags.Ephemeral });
+            return;
+          }
           const map = await renderShowcaseMap(ctx, targetId, i.guildId, grant);
           if (!await eligible()) return;
           const park = visitPayload(ctx, targetId, i.guildId, grant, map);

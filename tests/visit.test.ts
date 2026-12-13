@@ -5,6 +5,7 @@ import { makeCtx, fakeButton, fakeCommand, fakeSelect, testRegistry } from './ha
 import { schema } from '../src/core/db/index.js';
 import { getOrCreateUser } from '../src/modules/park/service.js';
 import { setMotto, setFeaturedDino } from '../src/modules/park/showcase.js';
+import { gatewayGuild, shareId } from './leaderboard-guild.js';
 import { setTourSharing, nextInRing, type VisitPayload } from '../src/modules/park/visit.js';
 import { routeInteraction } from '../src/core/router.js';
 import { dailyRouterHooks } from '../src/modules/daily/hooks.js';
@@ -22,8 +23,7 @@ const player = (id: string, rating: number) => {
   ctx.db.update(schema.users).set({ parkRating: rating }).where(eq(schema.users.discordId, id)).run();
 };
 
-let grantNumber = 0;
-const share = (id: string, guild = 'g') => setTourSharing(ctx, guild, id, String(++grantNumber));
+const share = (id: string, guild = 'g') => setTourSharing(ctx, guild, id, shareId());
 
 describe('server tour order and consent', () => {
   it('starts empty and ranks only explicitly shared, positive-rated parks in the current server', () => {
@@ -60,6 +60,85 @@ describe('server tour order and consent', () => {
     expect(await invoke('a', undefined, 'unshare_all')).toContain('off every server');
     expect(nextInRing(ctx, 'other')).toBeNull();
     expect(ctx.db.select().from(schema.users).all().map(row => row.discordId)).toEqual(['a']);
+  });
+});
+
+describe('showcases after server departure', () => {
+  const early = Date.UTC(2026, 0, 1);
+  const rejoin = Date.UTC(2026, 11, 5);
+  const dispatch = async (i: ReturnType<typeof fakeCommand>, guild: ReturnType<typeof gatewayGuild>) => {
+    Object.assign(i.asInteraction(), { guild });
+    await routeInteraction(ctx, testRegistry, i.asInteraction(), dailyRouterHooks);
+    return JSON.stringify(i.replies);
+  };
+
+  it('skips a departed park, preserves other servers and requires a fresh Share after a missed departure', async () => {
+    player('a', 500); player('b', 300);
+    share('a'); share('b'); share('a', 'other');
+    const joined = new Map([['b', early]]);
+    const guild = gatewayGuild('g', async ({ user }) => new Map(user.filter(id => joined.has(id))
+      .map(id => [id, { guild: { id: 'g' }, joinedTimestamp: joined.get(id)! }])));
+    const tour = fakeCommand({ name: 'park', sub: 'tour', user: 'visitor', guild: 'g' });
+    expect(await dispatch(tour, guild)).toContain('Park grounds');
+    expect(nextInRing(ctx, 'g')).toBe('b');
+    expect(nextInRing(ctx, 'other')).toBe('a');
+
+    share('a'); // Simulate a bot restart that missed the departure.
+    joined.set('a', rejoin);
+    const direct = () => fakeCommand({ name: 'park', sub: 'view', options: { user: { id: 'a' } }, user: 'visitor', guild: 'g' });
+    expect(await dispatch(direct(), guild)).not.toContain('Park grounds');
+    const again = fakeCommand({ name: 'park', sub: 'tour', options: { action: 'share' },
+      user: 'a', guild: 'g', createdTimestamp: rejoin + 1 });
+    await dispatch(again, guild);
+    expect(await dispatch(direct(), guild)).toContain('Park grounds');
+  });
+
+  it('withholds visits on outage or unknown join date without erasing the grant', async () => {
+    player('a', 500); share('a');
+    const old = ctx.db.select().from(schema.parkTourShares).get();
+    const guilds = [
+      gatewayGuild('g', async () => { throw new Error('timeout'); }),
+      gatewayGuild('g', async () => new Map([['a', { guild: { id: 'g' }, joinedTimestamp: null }]])),
+    ];
+    for (const guild of guilds) {
+      const visit = fakeButton({ customId: 'top:global:g:a', user: 'viewer', guild: 'g' });
+      ctx.config.modules.park = true;
+      expect(await dispatch(visit, guild)).toContain('try again');
+      expect(ctx.db.select().from(schema.parkTourShares).get()).toEqual(old);
+    }
+  });
+
+  it('cancels a public post on departure and never prunes a replacement Share', async () => {
+    player('a', 500); share('a');
+    const fresh = shareId(rejoin + 1);
+    const guild = gatewayGuild('g', async () => {
+      setTourSharing(ctx, 'g', 'a', fresh);
+      return new Map();
+    });
+    const post = fakeCommand({ name: 'park', sub: 'showcase', user: 'a', guild: 'g' });
+    const remove = vi.fn();
+    Object.assign(post.asInteraction(), { deleteReply: remove });
+    expect(await dispatch(post, guild)).not.toContain('Park grounds');
+    expect(remove).toHaveBeenCalledOnce();
+    expect(post.replies[0]).toMatchObject({ flags: MessageFlags.Ephemeral });
+    expect(ctx.db.select().from(schema.parkTourShares).get()?.grantId).toBe(fresh);
+  });
+
+  it('keeps leaderboard scores but hides old Visit buttons after rejoining and enrolling again', async () => {
+    player('a', 500); share('a');
+    ctx.config.modules.park = true;
+    ctx.db.insert(schema.leaderboardMembers).values({ userId: 'a', guildId: 'g', discordJoinedAt: rejoin }).run();
+    const guild = gatewayGuild('g', async () => new Map([['a', { guild: { id: 'g' }, joinedTimestamp: rejoin }]]));
+    for (const scope of ['global', 'server']) {
+      const board = fakeCommand({ name: 'top', user: 'viewer', guild: 'g', options: { metric: 'rating', scope } });
+      const result = await dispatch(board, guild);
+      expect(result).toContain('5.0');
+      expect(result).not.toContain('Visit #');
+    }
+    for (const prefix of ['local', 'global']) {
+      const visit = fakeButton({ customId: `top:${prefix}:g:a`, user: 'visitor', guild: 'g' });
+      expect(await dispatch(visit, guild)).not.toContain('Park grounds');
+    }
   });
 });
 

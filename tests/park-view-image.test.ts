@@ -1,3 +1,4 @@
+import { shareId } from './leaderboard-guild.js';
 import { describe, it, expect, beforeEach } from 'vitest';
 import { AttachmentBuilder } from 'discord.js';
 import { makeCtx } from './harness.js';
@@ -46,7 +47,7 @@ describe('/park view', () => {
   it('viewing another park is read-only — one embed, no Collect button', async () => {
     getOrCreateUser(ctx, 'u1', 'U1');
     getOrCreateUser(ctx, 'other', 'Other');
-    setTourSharing(ctx, 'g', 'other', 'explicit');
+    setTourSharing(ctx, 'g', 'other', shareId());
     const cmd = fakeCommand({ name: 'park', sub: 'view', user: 'u1', guild: 'g', options: { user: 'other' } });
     await parkModule.commands[0].execute(ctx, cmd.asChatInput());
     const reply = cmd.replies[0] as { embeds: unknown[] };

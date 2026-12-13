@@ -1,9 +1,10 @@
-import { ActionRowBuilder, ButtonBuilder, ButtonStyle, EmbedBuilder, MessageFlags } from 'discord.js';
-import type { AttachmentBuilder, ButtonInteraction, ChatInputCommandInteraction } from 'discord.js';
+import { ActionRowBuilder, ButtonBuilder, ButtonStyle, EmbedBuilder, MessageFlags, SnowflakeUtil } from 'discord.js';
+import type { AttachmentBuilder, ButtonInteraction, ChatInputCommandInteraction, Guild } from 'discord.js';
 import { isDeepStrictEqual } from 'node:util';
 import { and, asc, desc, eq, gt, lt, ne, or } from 'drizzle-orm';
 import { schema } from '../../core/db/index.js';
 import type { Ctx } from '../../core/context.js';
+import { currentMemberJoins } from '../leaderboards/membership.js';
 import { withParkImage } from './embeds.js';
 import { featuredFor } from './showcase.js';
 import { attach, dinoImage } from '../../core/images.js';
@@ -21,7 +22,9 @@ const shares = schema.parkTourShares;
 const parks = schema.users;
 
 export function setTourSharing(ctx: Ctx, guildId: string, userId: string, grantId: string | null): void {
-  if (grantId !== null) ctx.db.insert(shares).values({ guildId, userId, grantId }).onConflictDoNothing().run();
+  if (grantId !== null) ctx.db.insert(shares).values({ guildId, userId, grantId }).onConflictDoUpdate({
+    target: [shares.guildId, shares.userId], set: { grantId },
+  }).run();
   else ctx.db.delete(shares).where(and(eq(shares.guildId, guildId), eq(shares.userId, userId))).run();
 }
 
@@ -40,19 +43,56 @@ export function sharedPark(ctx: Ctx, guildId: string, userId: string) {
   return sharedParks(ctx).where(and(eq(shares.guildId, guildId), eq(shares.userId, userId), gt(parks.parkRating, 0))).get();
 }
 
-/** Walk this server's rated, explicitly shared parks in rating order, then by owner ID. */
-export function nextInRing(ctx: Ctx, guildId: string, afterUserId?: string): string | null {
+// A Discord interaction ID records the time of the explicit Share. A rejoin
+// after that choice closes the park even if the bot was offline during departure.
+export function sharedSinceJoin(grantId: string, joinedAt: number | undefined): boolean {
+  if (joinedAt === undefined || !Number.isSafeInteger(joinedAt) || !/^[1-9]\d{16,19}$/.test(grantId)) return false;
+  return SnowflakeUtil.timestampFrom(grantId) > joinedAt;
+}
+
+type Grant = { id: string; grantId: string };
+const VERIFY_RETRY = 'Discord could not verify this showcase. Please try again.';
+
+async function verifyShares(ctx: Ctx, guild: Guild | null, guildId: string, candidates: Grant[], deadline: number) {
+  if (guild?.id !== guildId) return null;
+  const absent = new Set<string>();
+  let joins: Map<string, number>;
+  try { joins = await currentMemberJoins(guild, candidates.map(row => row.id), deadline, absent); }
+  catch { return null; }
+
+  const active: Grant[] = [];
+  for (const row of candidates) {
+    if (sharedSinceJoin(row.grantId, joins.get(row.id)) && !absent.has(row.id)) active.push(row);
+    else if (absent.has(row.id) || joins.has(row.id)) {
+      // A concurrent new Share belongs to a different interaction. An outage
+      // or incomplete member record must never erase the owner's decision.
+      ctx.db.delete(shares).where(and(eq(shares.guildId, guildId), eq(shares.userId, row.id),
+        eq(shares.grantId, row.grantId))).run();
+    }
+  }
+  if (!active.length && candidates.some(row => !absent.has(row.id) && !joins.has(row.id))) return null;
+  return active;
+}
+
+/** Walk this server's rated parks in rating order, then by owner ID. */
+function ringPage(ctx: Ctx, guildId: string, limit: number, afterUserId?: string) {
   const current = afterUserId ? sharedPark(ctx, guildId, afterUserId) : undefined;
   const eligible = and(eq(shares.guildId, guildId), gt(parks.parkRating, 0),
     afterUserId ? ne(parks.discordId, afterUserId) : undefined);
-  const first = (after?: ReturnType<typeof or>) => sharedParks(ctx).where(and(eligible, after))
-    .orderBy(desc(parks.parkRating), asc(parks.discordId)).limit(1).get()?.id;
-  if (current) {
-    const next = first(or(lt(parks.parkRating, current.rating),
-      and(eq(parks.parkRating, current.rating), gt(parks.discordId, current.id))));
-    if (next) return next;
+  const page = (count: number, filter?: ReturnType<typeof or>) => sharedParks(ctx).where(and(eligible, filter))
+    .orderBy(desc(parks.parkRating), asc(parks.discordId)).limit(count).all();
+  if (!current) return page(limit);
+  const next = page(limit, or(lt(parks.parkRating, current.rating),
+    and(eq(parks.parkRating, current.rating), gt(parks.discordId, current.id))));
+  if (next.length < limit) {
+    next.push(...page(limit - next.length, or(gt(parks.parkRating, current.rating),
+      and(eq(parks.parkRating, current.rating), lt(parks.discordId, current.id)))));
   }
-  return first() ?? null;
+  return next;
+}
+
+export function nextInRing(ctx: Ctx, guildId: string, afterUserId?: string): string | null {
+  return ringPage(ctx, guildId, 1, afterUserId)[0]?.id ?? null;
 }
 
 export function nextParkRow(ctx: Ctx, guildId: string | null, targetUserId: string): ActionRowBuilder<ButtonBuilder> | null {
@@ -112,10 +152,11 @@ export async function postShowcase(ctx: Ctx, i: ChatInputCommandInteraction) {
   }
   await i.deferReply();
   const map = await renderShowcaseMap(ctx, i.user.id, guildId, grant);
-  const payload = visitPayload(ctx, i.user.id, guildId, grant, map);
+  const active = await verifyShares(ctx, i.guild, guildId, [{ id: i.user.id, grantId: grant }], performance.now() + 10_000);
+  const payload = active?.length && visitPayload(ctx, i.user.id, guildId, grant, map);
   if (!payload) {
     await i.deleteReply();
-    await i.followUp({ content: 'Showcase sharing changed. Open /park showcase again.', flags: MessageFlags.Ephemeral });
+    await i.followUp({ content: active === null ? VERIFY_RETRY : 'Showcase sharing changed. Choose Share my park here in /park tour before posting.', flags: MessageFlags.Ephemeral });
     return;
   }
   payload.embeds[0].setFooter({ text: 'Dino World · Open /park view to start your own park.' });
@@ -124,16 +165,31 @@ export async function postShowcase(ctx: Ctx, i: ChatInputCommandInteraction) {
 
 export async function openShowcase(ctx: Ctx, i: ChatInputCommandInteraction | ButtonInteraction, target: string, rated = false) {
   const guildId = i.guildId;
-  const activeGrant = () => guildId && (rated ? sharedPark(ctx, guildId, target)?.grantId : showcaseGrant(ctx, guildId, target));
-  const grant = activeGrant();
+  const grant = showcaseGrant(ctx, guildId, target);
   if (!guildId || !grant) { await i.reply({ content: SHOWCASE_UNAVAILABLE, flags: MessageFlags.Ephemeral }); return; }
   if (i.isButton() && i.customId.startsWith('park:tour:') && i.message.flags?.has(MessageFlags.Ephemeral)) await i.deferUpdate();
   else await i.deferReply({ flags: MessageFlags.Ephemeral });
-  const map = await renderShowcaseMap(ctx, target, guildId, grant);
-  const payload = visitPayload(ctx, target, guildId, grant, map);
-  if (!payload || activeGrant() !== grant) {
-    await i.editReply({ content: SHOWCASE_UNAVAILABLE, embeds: [], components: [], attachments: [] });
-    return;
+  const closed = (content = SHOWCASE_UNAVAILABLE) => i.editReply({ content, embeds: [], components: [], attachments: [] });
+  const deadline = performance.now() + 10_000;
+  let owner: Grant = { id: target, grantId: grant };
+  if (rated) {
+    // Skip departed owners in a bounded batch, without making the visitor click
+    // through every expired listing or ever returning them to their starting park.
+    const origin = i.isButton() ? i.customId.split(':')[3] : undefined;
+    const page = ringPage(ctx, guildId, 25, origin);
+    if (page[0]?.id !== target || page[0].grantId !== grant) { await closed(); return; }
+    const eligible = await verifyShares(ctx, i.guild, guildId, page, deadline);
+    if (!eligible?.length) {
+      await closed(eligible === null ? VERIFY_RETRY : SHOWCASE_UNAVAILABLE);
+      return;
+    }
+    owner = eligible[0];
   }
+
+  const map = await renderShowcaseMap(ctx, owner.id, guildId, owner.grantId);
+  const active = await verifyShares(ctx, i.guild, guildId, [owner], deadline);
+  if (!active?.length) { await closed(active === null ? VERIFY_RETRY : SHOWCASE_UNAVAILABLE); return; }
+  const payload = visitPayload(ctx, owner.id, guildId, owner.grantId, map);
+  if (!payload || (rated && !sharedPark(ctx, guildId, owner.id))) { await closed(); return; }
   await i.editReply({ ...payload, content: '', attachments: [] });
 }

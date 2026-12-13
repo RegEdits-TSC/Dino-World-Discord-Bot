@@ -32,7 +32,7 @@ export const HELP_TOPICS: Record<string, HelpTopic> = {
     '`/park rename name:<text>` — rename your park.',
     '`/park motto [text]` — the line visitors see on your park card (up to 80 characters; leave blank to clear).',
     '`/park showcase` — post your shared showcase publicly in this channel.',
-    '`/park tour [action]` — browse this server’s shared parks privately, share your showcase for visits here, or stop sharing.',
+    '`/park tour [action]` — browse this server’s shared parks privately, share your showcase for visits here, or stop sharing. Leaving closes visits here. Share again if you rejoin.',
     '`/park feature [dino]` — pick one dino to display on your park card; leave blank to clear.',
     '`/park alerts state:on|off` — DM warnings before a dino escapes, when income caps, and when another player duels your park. On by default.',
     '`/park landmark` — your park\'s prestige monument: a six-rung ladder from 5,000,000 to 160,000,000. Purely cosmetic, and the one place endgame cash has to go.',

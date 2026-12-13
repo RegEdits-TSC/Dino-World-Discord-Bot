@@ -1,3 +1,4 @@
+import { memberGuild, shareId } from './leaderboard-guild.js';
 import { createDb, migrateDb } from '../src/core/db/index.js';
 import { EconomyService } from '../src/core/economy.js';
 import { Scheduler } from '../src/core/scheduler.js';
@@ -136,13 +137,17 @@ export function fakeCommand(opts: {
     }
   }
   const sequence = ++nextCommandId;
+  const createdTimestamp = opts.createdTimestamp ?? Date.UTC(2026, 11, 1) + sequence;
+  const membership = opts.guild && (opts.name === 'park' || (opts.name === 'top' && opts.options?.scope === 'global'))
+    ? memberGuild(opts.guild) : null;
   const raw = {
-    id: opts.interactionId ?? `fixture-command-${sequence}`,
-    createdTimestamp: opts.createdTimestamp ?? Date.UTC(2026, 11, 1) + sequence,
+    id: opts.interactionId ?? (opts.sub === 'tour' ? shareId(createdTimestamp) : `fixture-command-${sequence}`),
+    createdTimestamp,
     commandName: opts.name,
     authorizingIntegrationOwners: { guildId: opts.guild ?? null },
     guild: opts.guild ? {
-      members: { me: { id: 'bot' } },
+      id: opts.guild, client: membership?.client,
+      members: { me: { id: 'bot' }, fetch: membership?.members.fetch },
       channels: { fetch: async (id: string) => ({
         id, guildId: opts.guild, type: ChannelType.GuildText,
         permissionsFor: () => new PermissionsBitField(['ViewChannel', 'SendMessages']),
@@ -254,6 +259,7 @@ export function fakeButton(opts: {
     customId: opts.customId,
     user: { id: opts.user, displayName: opts.user },
     guildId: opts.guild ?? null,
+    guild: opts.guild && /^(park:tour|top:global):/.test(opts.customId) ? memberGuild(opts.guild) : null,
     // Two server-supplied facts about the message the button lives on, both of which
     // a client can observe but never forge.
     //
