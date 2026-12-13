@@ -4,7 +4,7 @@ import { MessageFlags } from 'discord.js';
 import { makeCtx, fakeCommand, fakeButton, replyText, mulberry32 } from './harness.js';
 import { getOrCreateUser } from '../src/modules/park/service.js';
 import { incubateEgg, hatchEgg, incubatorSlots, HatcheryError } from '../src/modules/hatchery/service.js';
-import { hatcheryModule } from '../src/modules/hatchery/index.js';
+import { mythicCommand, hatcheryModule } from '../src/modules/hatchery/index.js';
 import { schema } from '../src/core/db/index.js';
 import { eq } from 'drizzle-orm';
 import { preHatchPayload, eggListPayload, revealPayload } from '../src/modules/hatchery/embeds.js';
@@ -463,6 +463,53 @@ describe('egg list pagination', () => {
     expect(embed.description).toBe(`#${locked.id} — epic egg — in inventory`);
     expect(locksFor(ctx, 'u1').eggs.has(locked.id)).toBe(false);
     expect(ctx.db.select().from(schema.trades).all()[0].status).toBe('pending');
+  });
+});
+
+describe('/mythic catalog growth', () => {
+  const catalog = (n: number) => Array.from({ length: n }, (_, i) => ({ name: `Mythic ${n - i}`, value: `id${n - i}` }));
+
+  it('keeps production species IDs unambiguous in buttons and meal receipts', async () => {
+    const { allSpecies } = await import('../src/data/species/index.js');
+    for (const species of allSpecies()) expect(species.id).not.toContain(':');
+    for (const species of mythicSpeciesChoices()) {
+      expect(`mythic:buy:${'1'.repeat(20)}:${species.id}:500`.length).toBeLessThanOrEqual(100);
+    }
+  });
+
+  it('keeps all fixed choices through 25 without registering a search provider', () => {
+    const choices = catalog(25);
+    const cmd = mythicCommand(choices);
+    expect(cmd.autocomplete).toBeUndefined();
+    expect(cmd.data.toJSON().options![0]).toMatchObject({ name: 'species', required: true, choices });
+  });
+
+  it.each([26, 100, 250, 500])('serializes and lets every species be found in a catalog of %d', async size => {
+    const choices = catalog(size);
+    const cmd = mythicCommand(choices);
+    const option = cmd.data.toJSON().options![0];
+    expect(option).toMatchObject({ name: 'species', required: true, autocomplete: true });
+    expect('choices' in option && !!option.choices).toBe(false);
+    const search = async (query: string) => {
+      let results: typeof choices = [];
+      await cmd.autocomplete!(ctx, { options: { getFocused: () => query },
+        respond: async (rows: typeof choices) => { results = rows; } } as never);
+      return results;
+    };
+    expect(await search('')).toHaveLength(25);
+    expect((await search('mYtHiC 1'))[0]).toEqual(choices[size - 1]);
+    for (const c of choices) expect((await search(c.value))[0]).toEqual(c);
+  });
+
+  it('privately refuses unchecked free text without creating a park or starting a purchase', async () => {
+    const cmd = mythicCommand(catalog(26));
+    for (const species of ['triceratops', 'unknown']) {
+      const i = fakeCommand({ name: 'mythic', user: 'new-owner', options: { species } });
+      expect(cmd.canUpdatePlayer!(ctx, i.asChatInput())).toBe(false);
+      await cmd.execute(ctx, i.asChatInput());
+      expect(i.replies[0]).toEqual({ content: 'Choose a Mythic species from /mythic.', flags: MessageFlags.Ephemeral });
+    }
+    expect(ctx.db.select().from(schema.users).where(eq(schema.users.discordId, 'new-owner')).get()).toBeUndefined();
   });
 });
 

@@ -1,6 +1,6 @@
 import { SlashCommandBuilder, MessageFlags, ActionRow, ActionRowBuilder, ButtonBuilder, ButtonStyle, EmbedBuilder, type AttachmentBuilder, type MessageActionRowComponent, type APIActionRowComponent, type APIButtonComponent } from 'discord.js';
 import { eq, and } from 'drizzle-orm';
-import type { ModuleManifest } from '../../core/modules.js';
+import type { CommandDef, ModuleManifest } from '../../core/modules.js';
 import { schema } from '../../core/db/index.js';
 import { getOrCreateUser } from '../park/service.js';
 import { incubateEgg, hatchEgg, HatcheryError } from './service.js';
@@ -20,6 +20,42 @@ import { eligiblePaddocks } from '../park/dinos.js';
 import { assignRow } from '../park/embeds.js';
 
 const mythicChoices = mythicSpeciesChoices().map((s) => ({ name: s.name, value: s.id }));
+
+// Discord cannot serialize more than 25 fixed choices. Keep the short picker
+// for today's catalog and switch to a searchable one before crossing the limit.
+export function mythicCommand(choices: typeof mythicChoices): CommandDef {
+  const searchable = choices.length > 25;
+  const eligible = new Map(choices.map(choice => [choice.value, choice]));
+  return {
+    data: new SlashCommandBuilder().setName('mythic').setDescription('Spend 500 shards on a Mythic egg (needs 8★)')
+      .addStringOption(o => {
+        o.setName('species').setDescription('Which Mythic').setRequired(true);
+        return searchable ? o.setAutocomplete(true) : o.addChoices(...choices);
+      }),
+    autocomplete: searchable ? async (_ctx, i) => {
+      const query = String(i.options.getFocused()).trim().toLowerCase();
+      const found = choices.filter(c => matches(query, c.value, c.name));
+      // An exact ID must stay reachable even when it is part of 25 other names.
+      const exact = found.find(c => c.value.toLowerCase() === query)
+        ?? found.find(c => c.name.toLowerCase() === query);
+      await respondRanked(i, found.map(c => ({ value: c.value, label: c.name, valid: c === exact })));
+    } : undefined,
+    canUpdatePlayer: (_ctx, i) => eligible.has(i.options.getString('species', true)),
+    async execute(ctx, i) {
+      const speciesId = i.options.getString('species', true);
+      const species = eligible.get(speciesId);
+      if (!species) {
+        await i.reply({ content: 'Choose a Mythic species from /mythic.', flags: MessageFlags.Ephemeral });
+        return;
+      }
+      getOrCreateUser(ctx, i.user.id, i.user.displayName);
+      const row = new ActionRowBuilder<ButtonBuilder>().addComponents(
+        new ButtonBuilder().setCustomId(`mythic:buy:${i.user.id}:${speciesId}:${MYTHIC_SHARD_COST}`).setLabel(`🌟 Confirm — ${MYTHIC_SHARD_COST} shards`).setStyle(ButtonStyle.Danger),
+      );
+      await i.reply({ content: `Spend **${MYTHIC_SHARD_COST} shards** on a Mythic **${species.name}** egg?`, components: [row], flags: MessageFlags.Ephemeral });
+    },
+  };
+}
 
 export const hatcheryModule: ModuleManifest = {
   name: 'hatchery',
@@ -75,17 +111,7 @@ export const hatcheryModule: ModuleManifest = {
           .map((e) => ({ value: e.id, label: eggLabel(e, ctx.now(), locks.eggs.has(e.id)),
             valid: e.hatchesAt !== null && e.hatchesAt <= ctx.now() && !locks.eggs.has(e.id) })));
       } },
-    { data: new SlashCommandBuilder().setName('mythic').setDescription('Spend 500 shards on a Mythic egg (needs 8★)')
-        .addStringOption((o) => o.setName('species').setDescription('Which Mythic').setRequired(true).addChoices(...mythicChoices)),
-      async execute(ctx, i) {
-        getOrCreateUser(ctx, i.user.id, i.user.displayName);
-        const speciesId = i.options.getString('species', true);
-        const species = getSpecies(speciesId);
-        const row = new ActionRowBuilder<ButtonBuilder>().addComponents(
-          new ButtonBuilder().setCustomId(`mythic:buy:${i.user.id}:${speciesId}:${MYTHIC_SHARD_COST}`).setLabel(`🌟 Confirm — ${MYTHIC_SHARD_COST} shards`).setStyle(ButtonStyle.Danger),
-        );
-        await i.reply({ content: `Spend **${MYTHIC_SHARD_COST} shards** on a Mythic **${species.name}** egg?`, components: [row], flags: MessageFlags.Ephemeral });
-      } },
+    mythicCommand(mythicChoices),
   ],
   components: [
     { prefix: 'hatch', async execute(ctx, i) {
