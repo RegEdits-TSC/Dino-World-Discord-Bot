@@ -92,6 +92,53 @@ describe('Feed All park lifetime', () => {
     expect(writes()).toEqual(after);
   });
 
+  it.each(['reset', 'creation'])('does not spend when the command was issued inside a %s commit', async action => {
+    if (action === 'creation') resolveDeletion(ctx, 'u1', beginDeletion(ctx, 'u1')!, true, 20);
+    ctx.setNow(100);
+    ctx.db.transaction(() => {
+      if (action === 'reset') adminReset(ctx, 'u1', 80);
+      else getOrCreateUser(ctx, 'u1', 'Replacement');
+      // Time passes while the outer transaction is still uncommitted.
+      ctx.setNow(300);
+    });
+    ctx.economy.apply('u1', { cash: 50000, foods: { ferns: 30 } }, 'seed', ctx.now());
+    addDino({ lotId: buildLot(ctx, 'u1', 'herbivore_paddock').id, hunger: 50 });
+    const before = writes();
+    const i = fakeCommand({ user: 'u1', name: 'feed', sub: 'all', createdTimestamp: 200 });
+    await routeInteraction(ctx, testRegistry, i.asInteraction(), dailyRouterHooks);
+    expect(replyText(i.replies[0])).toContain('expired');
+    expect(writes()).toEqual(before);
+  });
+
+  it('confirms a housed-only meal when no ledger entry establishes a current park', async () => {
+    adminReset(ctx, 'u1');
+    const lot = ctx.db.insert(schema.lots).values({ userId: 'u1', type: 'paddock', kind: 'herbivore_paddock', name: 'Pen' }).returning().get();
+    const resident = addDino({ lotId: lot.id, hunger: 50 });
+    const stored = addDino({ hunger: 50 });
+    ctx.db.update(schema.foodInventory).set({ qty: 50 }).where(eq(schema.foodInventory.foodId, 'ferns')).run();
+    const before = writes();
+    const i = fakeCommand({ user: 'u1', name: 'feed', sub: 'all' });
+    await routeInteraction(ctx, testRegistry, i.asInteraction(), dailyRouterHooks);
+    expect(writes()).toEqual(before);
+    expect(replyText(i.replies[0])).toContain('1 housed and 0 stored');
+    const card = i.replies[0] as { components: Array<{ toJSON(): { components: Array<{ custom_id: string }> } }> };
+    const b = fakeButton({ user: 'u1', customId: card.components[0].toJSON().components[0].custom_id });
+    await routeInteraction(ctx, testRegistry, b.asInteraction(), dailyRouterHooks);
+    expect(dinoRow(resident.id).hunger).toBe(100);
+    expect(dinoRow(stored.id).hunger).toBe(50);
+  });
+
+  it('lets another owner reset without expiring this park’s pending meal', async () => {
+    ctx.economy.apply('u1', { cash: 50000 }, 'seed', ctx.now());
+    const resident = addDino({ lotId: buildLot(ctx, 'u1', 'herbivore_paddock').id, hunger: 50 });
+    getOrCreateUser(ctx, 'other', 'Other');
+    ctx.setNow(300);
+    adminReset(ctx, 'other', 300);
+    const i = fakeCommand({ user: 'u1', name: 'feed', sub: 'all', createdTimestamp: 200 });
+    await routeInteraction(ctx, testRegistry, i.asInteraction(), dailyRouterHooks);
+    expect(dinoRow(resident.id).hunger).toBe(100);
+  });
+
   it('rejects a stored plan if its owner resets during confirmation', async () => {
     addDino({ hunger: 50 });
     const plan = previewStoredMeals(ctx, 'u1');

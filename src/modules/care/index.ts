@@ -6,9 +6,9 @@ import { schema } from '../../core/db/index.js';
 import type { Ctx } from '../../core/context.js';
 import { handleRescueList, openRescueList } from './rescue-list.js';
 import { parkControlKey } from '../park/control-key.js';
-import { currentHubRequest, getOrCreateUser } from '../park/service.js';
+import { getOrCreateUser } from '../park/service.js';
 import { settleEscapes } from '../park/escapes.js';
-import { feedDino, feedAll, feedFromCard, mealIssuedForPark, EXPIRED_MEALS, previewStoredMeals, feedSkipReport, rescueDino, feedCostFor, CareError } from './service.js';
+import { feedDino, feedAll, feedFromCard, mealRequestState, EXPIRED_MEALS, previewStoredMeals, feedSkipReport, rescueDino, feedCostFor, CareError } from './service.js';
 import { InsufficientFundsError, shortfallLine } from '../../core/economy.js';
 import { currentHunger, hungerAgeMs } from '../../core/clock.js';
 import { getSpecies } from '../../data/species/index.js';
@@ -29,11 +29,14 @@ import { assetImage, attach } from '../../core/images.js';
 // care_neglect-v2 ships, with no edit here. One call also keeps this readable; what
 // must never happen is hoisting the NAME into a `const`, which
 // tests/images.test.ts's banner-name scrape cannot follow.
-function carePayload(ctx: Ctx, userId: string, description: string) {
-  const embed = new EmbedBuilder().setTitle(`${emojiTag('dw_food')} Care`).setColor(0x3ba55c).setDescription(description);
+function hasNeglectedDino(ctx: Ctx, userId: string) {
   const now = ctx.now();
   const dinos = ctx.db.select().from(schema.dinos).where(eq(schema.dinos.userId, userId)).all();
-  const neglected = dinos.some((d) => d.escapedAt === null && hungerAgeMs(d, now) >= VERY_HUNGRY_MS);
+  return dinos.some((d) => d.escapedAt === null && hungerAgeMs(d, now) >= VERY_HUNGRY_MS);
+}
+
+function carePayload(ctx: Ctx, userId: string, description: string, neglected = hasNeglectedDino(ctx, userId)) {
+  const embed = new EmbedBuilder().setTitle(`${emojiTag('dw_food')} Care`).setColor(0x3ba55c).setDescription(description);
   const payload: { embeds: EmbedBuilder[]; files?: AttachmentBuilder[] } = { embeds: [embed] };
   attach(embed, payload, 'image', assetImage('banners', neglected ? 'care_neglect' : 'care', userId));
   return payload;
@@ -100,15 +103,16 @@ export const careModule: ModuleManifest = {
             await i.deferReply({ flags: MessageFlags.Ephemeral });
             const meal = ctx.db.transaction(() => {
               if (!origin) throw new CareError('Meal request expired. Open your park with /hub first. No food spent.');
-              if (origin !== parkControlKey(ctx, owner) || !currentHubRequest(ctx, owner, i.createdTimestamp, false)
-                  || !mealIssuedForPark(ctx, owner, i.createdTimestamp)) throw new CareError(EXPIRED_MEALS);
+              const state = mealRequestState(ctx, owner, i.createdTimestamp);
+              if (origin !== parkControlKey(ctx, owner) || state === 'expired') throw new CareError(EXPIRED_MEALS);
+              if (state === 'review') return { quote: previewStoredMeals(ctx, owner, !!includeStored) };
               settleEscapes(ctx, owner);
               if (includeStored) {
                 prepareAction?.();
                 return { quote: previewStoredMeals(ctx, owner) };
               }
               const result = feedAll(ctx, owner, undefined, prepareAction);
-              return { result, report: feedSkipReport(ctx, owner, result.skipped) };
+              return { result, report: feedSkipReport(ctx, owner, result.skipped), neglected: hasNeglectedDino(ctx, owner) };
             }, { behavior: 'immediate' });
             if (meal.quote) {
               const { quote } = meal;
@@ -125,7 +129,7 @@ export const careModule: ModuleManifest = {
               .map(([id, q]) => `−${q} ${FOODS[id as FoodId].name}`).join(', ');
             const msg = fed.length ? `Fed ${fed.length} dino(s) (${spentText}).` : (skipped.length ? 'No housed meals could be served.' : 'No hungry housed dinosaurs. To include stored dinosaurs, choose include_stored.');
             const { report } = meal;
-            await i.editReply(carePayload(ctx, i.user.id, report ? `${msg}\n\n${report}` : msg));
+            await i.editReply(carePayload(ctx, i.user.id, report ? `${msg}\n\n${report}` : msg, meal.neglected));
           } else {
             getOrCreateUser(ctx, i.user.id, i.user.displayName);
             settleEscapes(ctx, i.user.id);
@@ -237,7 +241,7 @@ export const careModule: ModuleManifest = {
         }
         if (action === 'bulk') {
           if (i.user.id !== uid) { await i.reply({ content: 'This meal plan belongs to another player.', flags: MessageFlags.Ephemeral }); return; }
-          if (!/^[A-Za-z0-9_-]{22}$/.test(dinoIdRaw ?? '')) { await i.deferUpdate(); return; }
+          if (!/^(?:h\.)?[A-Za-z0-9_-]{22}$/.test(dinoIdRaw ?? '')) { await i.deferUpdate(); return; }
           // The stored meal quote already includes the issuing park key.
           const origin = parkControlKey(ctx, uid);
           await i.deferUpdate();

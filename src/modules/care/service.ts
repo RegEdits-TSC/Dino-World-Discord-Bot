@@ -148,23 +148,33 @@ function mealKey(ctx: Ctx, userId: string, plan: ReturnType<typeof planBulkFeed>
   return createHash('sha256').update(JSON.stringify([parkControlKey(ctx, userId), terms, plan.skipped.length])).digest('base64url').slice(0, 22);
 }
 
-export function previewStoredMeals(ctx: Ctx, userId: string) {
-  const plan = planBulkFeed(ctx, userId, true, ctx.now());
-  return { key: mealKey(ctx, userId, plan), total: plan.spent, extra: plan.extra,
+export function previewStoredMeals(ctx: Ctx, userId: string, includeStored = true) {
+  const plan = planBulkFeed(ctx, userId, includeStored, ctx.now());
+  const key = (includeStored ? '' : 'h.') + mealKey(ctx, userId, plan);
+  return { key, total: plan.spent, extra: plan.extra,
     fed: plan.meals.length, stored: plan.meals.filter(m => m.stored).length, skipped: plan.skipped.length,
     shortage: plan.meals.length ? '' : feedSkipReport(ctx, userId, plan.skipped) };
 }
 
 export const EXPIRED_MEALS = 'That meal request expired. Open /feed all again. No food spent.';
 
-// A slash command carries no park key. Reject commands issued while the
-// reset was queued or before the current account was created.
-export function mealIssuedForPark(ctx: Ctx, owner: string, issuedAt: number): boolean {
-  return Number.isSafeInteger(issuedAt) && !!ctx.db.$client.prepare(`
-    SELECT 1 FROM users WHERE discord_id = ? AND created_at_ms < ?
-      AND NOT EXISTS (SELECT 1 FROM tx_log WHERE user_id = users.discord_id
-                      AND reason = ? AND created_at_ms >= ?)
-  `).get(owner, issuedAt, RESET_MARKER_REASON, issuedAt);
+// The creation/reset timestamp is sampled before commit. The first ledger
+// entry AFTER that operation is evidence that the park was already usable.
+// With no such evidence, preview a park-bound meal and require confirmation.
+export function mealRequestState(ctx: Ctx, owner: string, issuedAt: number) {
+  if (!Number.isSafeInteger(issuedAt)) return 'expired';
+  const account = ctx.db.select({ created: schema.users.createdAt, opened: schema.users.hubOpenedAt })
+    .from(schema.users).where(eq(schema.users.discordId, owner)).get();
+  if (!account || account.created >= issuedAt || (account.opened !== null && account.opened >= issuedAt)) return 'expired';
+  const reset = ctx.db.$client.prepare<[string, string], { id: number; stamp: number }>(`
+    SELECT id, created_at_ms AS stamp FROM tx_log WHERE user_id = ? AND reason = ? ORDER BY id DESC LIMIT 1
+  `).get(owner, RESET_MARKER_REASON);
+  if (reset && reset.stamp >= issuedAt) return 'expired';
+  const first = ctx.db.$client.prepare<[string, number], { stamp: number }>(`
+    SELECT created_at_ms AS stamp FROM tx_log WHERE user_id = ? AND id > ? ORDER BY id LIMIT 1
+  `).get(owner, reset?.id ?? 0);
+  if (!first) return 'review';
+  return first.stamp < issuedAt ? 'current' : 'expired';
 }
 
 // Read the issuing park and its replacement controls in one snapshot.
@@ -188,9 +198,10 @@ export function feedFromCard(ctx: Ctx, userId: string, park: string | undefined,
 export function feedAll(context: Ctx, userId: string, storedQuote?: string, prepareAction?: () => Ctx) {
   return withIncomeChange(context, [userId], now => {
     const ctx = { ...context, now: () => now };
-    const plan = planBulkFeed(ctx, userId, storedQuote !== undefined, now);
-    if (storedQuote !== undefined && storedQuote !== mealKey(ctx, userId, plan)) {
-      throw new CareError('This meal plan has changed. Run /feed all with include_stored again for current costs. No food spent.');
+    const housed = storedQuote?.startsWith('h.');
+    const plan = planBulkFeed(ctx, userId, storedQuote !== undefined && !housed, now);
+    if (storedQuote !== undefined && (housed ? storedQuote.slice(2) : storedQuote) !== mealKey(ctx, userId, plan)) {
+      throw new CareError('This meal plan has changed. Open /feed all again for current costs. No food spent.');
     }
     const progress = prepareAction?.();
     if (plan.meals.length) {

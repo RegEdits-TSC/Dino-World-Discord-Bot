@@ -556,7 +556,7 @@ units a single feed consumes depends on the dino's rarity:
 | Legendary | 80 |
 | Mythic | 160 |
 
-All feeding results and pantry shortages are private. If a Feed All button expires after an update or park reset, open `/feed all` again. Expired controls spend no food. Use an animal’s nickname or species to find it in the feeding, rescue and sale pickers. A private sale confirmation shows the animal and its ID. If the name or payout changes, review the updated card and confirm again.
+All feeding results and pantry shortages are private. If a Feed All button expires after an update or park reset, open `/feed all` again. Expired controls spend no food. A park with no transaction history shows a private meal preview before the first bulk charge. Use an animal’s nickname or species to find it in the feeding, rescue and sale pickers. A private sale confirmation shows the animal and its ID. If the name or payout changes, review the updated card and confirm again.
 
 Leave the food option blank on `/feed one` and the game automatically picks
 the cheapest food of the right diet that you own enough of. A meal only spends food

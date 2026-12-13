@@ -14,6 +14,7 @@ const H = 3_600_000;
 let ctx: ReturnType<typeof makeCtx>;
 let lotId: number;
 beforeEach(() => { ctx = makeCtx(); getOrCreateUser(ctx, 'u1', 'Reg');
+  ctx.economy.apply('u1', { cash: 100 }, 'fixture', ctx.now());
   lotId = ctx.db.insert(schema.lots).values({ userId: 'u1', type: 'paddock', kind: 'herbivore_paddock', name: 'Pen' }).returning().get().id;
 });
 
