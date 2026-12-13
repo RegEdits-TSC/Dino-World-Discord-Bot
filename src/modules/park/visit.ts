@@ -71,7 +71,7 @@ async function verifyShares(ctx: Ctx, guild: Guild | null, guildId: string, cand
     }
   }
   const unknown = candidates.some(row => !absent.has(row.id) && !joins.has(row.id));
-  return { active, unknown };
+  return { active, unknown, joins, absent };
 }
 
 /** Walk this server's rated parks in rating order, then by owner ID. */
@@ -102,10 +102,35 @@ export function nextInRing(ctx: Ctx, guildId: string, afterUserId?: string): str
   return null;
 }
 
-export function nextParkRow(ctx: Ctx, guildId: string | null, targetUserId: string): ActionRowBuilder<ButtonBuilder> | null {
-  if (!guildId) return null;
-  const next = nextInRing(ctx, guildId, targetUserId);
-  if (!next) return null;
+interface VisitCheck {
+  joinedAt: number | undefined;
+  next?: Grant;
+}
+
+// Check the owner and potential successors together after rendering. A slow
+// renderer never consumes the final verification budget. Unknown membership
+// hides a park without revoking the grant.
+export async function verifyVisit(ctx: Ctx, guild: Guild | null, guildId: string, owner: Grant): Promise<VisitCheck | null> {
+  const deadline = performance.now() + 10_000;
+  const pages = ringPages(ctx, guildId, 25, owner.id);
+  let page = pages.next();
+  do {
+    const rows = page.done ? [owner] : [owner, ...page.value];
+    const checked = await verifyShares(ctx, guild, guildId, rows, deadline);
+    if (!checked) return null;
+    if (checked.absent.has(owner.id)) return { joinedAt: undefined };
+    const joinedAt = checked.joins.get(owner.id);
+    if (joinedAt === undefined) return null;
+    if (!sharedSinceJoin(owner.grantId, joinedAt)) return { joinedAt };
+    const next = checked.active.find(row => row.id !== owner.id);
+    if (next) return { joinedAt, next };
+    page = pages.next();
+    if (page.done) return { joinedAt };
+  } while (performance.now() < deadline);
+  return null;
+}
+
+function nextParkRow(guildId: string, targetUserId: string): ActionRowBuilder<ButtonBuilder> {
   return new ActionRowBuilder<ButtonBuilder>().addComponents(
     new ButtonBuilder().setCustomId(`park:tour:${guildId}:${targetUserId}`)
       .setLabel('Next park ▶').setStyle(ButtonStyle.Secondary),
@@ -123,15 +148,16 @@ export async function renderShowcaseMap(ctx: Ctx, target: string, guildId: strin
 
 /** After the final Discord or renderer await, read the current grant and curated fields for delivery. */
 export function visitPayload(ctx: Ctx, target: string, guildId: string, grant: string,
-  map: { snapshot: ParkSnapshot; png: Buffer } | null): VisitPayload | null {
-  if (!grant || showcaseGrant(ctx, guildId, target) !== grant) return null;
+  map: { snapshot: ParkSnapshot; png: Buffer } | null, checked: VisitCheck | null): VisitPayload | null {
+  if (!checked || !sharedSinceJoin(grant, checked.joinedAt) || showcaseGrant(ctx, guildId, target) !== grant) return null;
   const user = ctx.db.select({ discordId: parks.discordId, parkName: parks.parkName, motto: parks.motto,
     parkRating: parks.parkRating, featuredDinoId: parks.featuredDinoId }).from(parks).where(eq(parks.discordId, target)).get();
   if (!user) return null;
   const embed = new EmbedBuilder().setColor(0x3ba55c).setTitle(`🏞️ ${user.parkName}`)
     .addFields({ name: 'Park rating', value: (user.parkRating / 100).toFixed(1), inline: true });
   if (user.motto) embed.setDescription(user.motto);
-  const next = nextParkRow(ctx, guildId, target);
+  const next = checked.next && sharedPark(ctx, guildId, checked.next.id)?.grantId === checked.next.grantId
+    ? nextParkRow(guildId, target) : null;
   const payload: VisitPayload = { embeds: [embed], components: next ? [next] : [] };
   const featured = featuredFor(ctx, user);
   if (featured) {
@@ -159,11 +185,11 @@ export async function postShowcase(ctx: Ctx, i: ChatInputCommandInteraction) {
   }
   await i.deferReply();
   const map = await renderShowcaseMap(ctx, i.user.id, guildId, grant);
-  const checked = await verifyShares(ctx, i.guild, guildId, [{ id: i.user.id, grantId: grant }], performance.now() + 10_000);
-  const payload = checked?.active.length && visitPayload(ctx, i.user.id, guildId, grant, map);
+  const checked = await verifyVisit(ctx, i.guild, guildId, { id: i.user.id, grantId: grant });
+  const payload = visitPayload(ctx, i.user.id, guildId, grant, map, checked);
   if (!payload) {
     await i.deleteReply();
-    await i.followUp({ content: !checked || checked.unknown ? VERIFY_RETRY : 'Showcase sharing changed. Choose Share my park here in /park tour before posting.', flags: MessageFlags.Ephemeral });
+    await i.followUp({ content: !checked ? VERIFY_RETRY : 'Showcase sharing changed. Choose Share my park here in /park tour before posting.', flags: MessageFlags.Ephemeral });
     return;
   }
   payload.embeds[0].setFooter({ text: 'Dino World · Open /park view to start your own park.' });
@@ -197,12 +223,9 @@ export async function openShowcase(ctx: Ctx, i: ChatInputCommandInteraction | Bu
   }
 
   const map = await renderShowcaseMap(ctx, owner.id, guildId, owner.grantId);
-  const checked = await verifyShares(ctx, i.guild, guildId, [owner], deadline);
-  if (!checked?.active.length) {
-    await closed(!checked || checked.unknown ? VERIFY_RETRY : SHOWCASE_UNAVAILABLE);
-    return;
-  }
-  const payload = visitPayload(ctx, owner.id, guildId, owner.grantId, map);
+  const checked = await verifyVisit(ctx, i.guild, guildId, owner);
+  if (!checked) { await closed(VERIFY_RETRY); return; }
+  const payload = visitPayload(ctx, owner.id, guildId, owner.grantId, map, checked);
   if (!payload || (rated && !sharedPark(ctx, guildId, owner.id))) { await closed(); return; }
   await i.editReply({ ...payload, content: '', attachments: [] });
 }

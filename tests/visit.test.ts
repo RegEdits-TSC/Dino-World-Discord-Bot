@@ -93,6 +93,48 @@ describe('showcases after server departure', () => {
     expect(await dispatch(direct(), guild)).toContain('Park grounds');
   });
 
+  it('omits the Next button on public and private cards if the only other owner left', async () => {
+    player('a', 500); player('b', 300); share('a');
+    const guild = gatewayGuild('g', async () => new Map([['a', { guild: { id: 'g' }, joinedTimestamp: early }]]));
+    const post = fakeCommand({ name: 'park', sub: 'showcase', user: 'a', guild: 'g' });
+    const direct = fakeCommand({ name: 'park', sub: 'view', user: 'visitor', guild: 'g', options: { user: { id: 'a' } } });
+    for (const view of [post, direct]) {
+      share('b');
+      expect(await dispatch(view, guild)).toContain('Park grounds');
+      expect(view.replies[0]).toMatchObject({ components: [] });
+    }
+  });
+
+  it.each(['reorder', 'replace'])('uses current ranking but rejects replacement grants during acknowledgement (%s)', async change => {
+    player('a', 500); player('b', 300); share('a'); share('b');
+    setMotto(ctx, 'b', 'Fern Hollow');
+    const tour = fakeCommand({ name: 'park', sub: 'tour', user: 'visitor', guild: 'g' });
+    const i = tour.asChatInput();
+    const defer = i.deferReply.bind(i);
+    i.deferReply = ((opts: Parameters<typeof defer>[0]) => {
+      player('b', 600);
+      if (change === 'replace') share('a');
+      return defer(opts);
+    }) as typeof i.deferReply;
+    await routeInteraction(ctx, testRegistry, i, dailyRouterHooks);
+    if (change === 'reorder') expect(JSON.stringify(tour.replies)).toContain('Fern Hollow');
+    else expect(tour.replies[0]).toMatchObject({ embeds: [], components: [] });
+  });
+
+  it('gives membership verification a fresh deadline after a delayed render failure', async () => {
+    player('a', 500); share('a');
+    const clock = vi.spyOn(performance, 'now').mockReturnValue(100);
+    const map = vi.spyOn(renderer, 'renderPark').mockImplementationOnce(async () => {
+      clock.mockReturnValue(15_000);
+      throw new Error('synthetic render timeout');
+    });
+    try {
+      const tour = fakeCommand({ name: 'park', sub: 'tour', user: 'visitor', guild: 'g' });
+      await routeInteraction(ctx, testRegistry, tour.asInteraction(), dailyRouterHooks);
+      expect(JSON.stringify(tour.replies)).toContain('Park grounds');
+    } finally { map.mockRestore(); clock.mockRestore(); }
+  });
+
   it('reaches the next batch when 25 higher-rated owners have unknown membership dates', async () => {
     for (let n = 0; n < 25; n++) {
       player(String(n), 500); share(String(n));

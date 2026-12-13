@@ -7,7 +7,7 @@ import { displayScores, type Metric, type Scope } from './service.js';
 import { assetImage, attach } from '../../core/images.js';
 import { emojiTag } from '../../core/emojis.js';
 import { currentMemberJoins } from './membership.js';
-import { openShowcase, renderShowcaseMap, showcaseGrant, sharedSinceJoin, SHOWCASE_UNAVAILABLE, visitPayload } from '../park/visit.js';
+import { openShowcase, renderShowcaseMap, showcaseGrant, sharedSinceJoin, SHOWCASE_UNAVAILABLE, verifyVisit, visitPayload } from '../park/visit.js';
 import type { Ctx } from '../../core/context.js';
 
 // Never call emojiTag at module scope — the app-emoji map loads after the
@@ -246,8 +246,13 @@ export const leaderboardsModule: ModuleManifest = {
             return;
           }
           const map = await renderShowcaseMap(ctx, targetId, i.guildId, grant);
-          if (!await eligible()) return;
-          const park = visitPayload(ctx, targetId, i.guildId, grant, map);
+          const checked = await verifyVisit(ctx, guild, id, { id: targetId, grantId: grant });
+          if (!checked) { await i.followUp(retry); return; }
+          if (checked.joinedAt !== enrolledAt || membership()?.discordJoinedAt !== enrolledAt) {
+            await i.followUp(unavailable);
+            return;
+          }
+          const park = visitPayload(ctx, targetId, id, grant, map, checked);
           if (!park) {
             await i.followUp({ content: 'Showcase sharing changed. Open a fresh visit.', flags: MessageFlags.Ephemeral });
             return;
