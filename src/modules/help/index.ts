@@ -33,6 +33,7 @@ export const HELP_TOPICS: Record<string, HelpTopic> = {
     '`/park claim-paddock` — claim a saved first-hatch paddock for free once a lot opens.',
     '`/park rename name:<text>` — rename your park.',
     '`/park motto [text]` — the line visitors see on your park card (up to 80 characters; leave blank to clear).',
+    '`/park tour [action]` — browse this server’s shared parks privately, share your own park here, or stop sharing here.',
     '`/park feature [dino]` — pick one dino to display on your park card; leave blank to clear.',
     '`/park alerts state:on|off` — DM warnings before a dino escapes, when income caps, and when another player duels your park. On by default.',
     '`/park landmark` — your park\'s prestige monument: a six-rung ladder from 5,000,000 to 160,000,000. Purely cosmetic, and the one place endgame cash has to go.',

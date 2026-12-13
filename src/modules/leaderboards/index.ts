@@ -214,7 +214,7 @@ export const leaderboardsModule: ModuleManifest = {
             return false;
           };
           if (!await eligible()) return;
-          const park = await visitPayload(ctx, targetId);
+          const park = await visitPayload(ctx, targetId, i.guildId);
           if (!park) { await i.followUp(unavailable); return; }
           if (!await eligible()) return;
           await i.followUp(park);
@@ -233,7 +233,7 @@ export const leaderboardsModule: ModuleManifest = {
         // must survive the click. Rendering a park runs a worker render, so the defer is
         // also what keeps this inside Discord's 3-second window.
         await i.deferReply();
-        await i.editReply((await visitPayload(ctx, targetId))!);
+        await i.editReply((await visitPayload(ctx, targetId, i.guildId))!);
       },
     },
   ],

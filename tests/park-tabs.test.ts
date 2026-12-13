@@ -23,11 +23,11 @@ describe('tab row', () => {
     ]);
   });
 
-  it('uses the vtab family when visiting', () => {
+  it('uses the directtab family when visiting', () => {
     const row = tabRow('target', 'park', true).toJSON();
     expect(row.components.map((c) => (c as { custom_id: string }).custom_id)).toEqual([
-      'park:vtab:target:park', 'park:vtab:target:animals',
-      'park:vtab:target:lots', 'park:vtab:target:prestige',
+      'park:directtab:target:park', 'park:directtab:target:animals',
+      'park:directtab:target:lots', 'park:directtab:target:prestige',
     ]);
   });
 
@@ -455,7 +455,7 @@ describe('visited park tabs', () => {
     const ctx = makeCtx();
     getOrCreateUser(ctx, 'u1', 'Reg');
     getOrCreateUser(ctx, 'u2', 'Other');
-    const b = fakeButton({ customId: 'park:vtab:u1:lots', user: 'u2' });
+    const b = fakeButton({ customId: 'park:directtab:u1:lots', user: 'u2' });
     await parkComp().execute(ctx, b.asInteraction() as never);
     expect(JSON.stringify(b.replies[0])).not.toContain('Not your park');
     expect((b.replies[0] as { embeds: Array<{ toJSON(): { title: string } }> })
@@ -467,7 +467,7 @@ describe('visited park tabs', () => {
     getOrCreateUser(ctx, 'u1', 'Reg');
     getOrCreateUser(ctx, 'u2', 'Other');
     for (const tab of ['park', 'animals', 'lots', 'prestige']) {
-      const b = fakeButton({ customId: `park:vtab:u1:${tab}`, user: 'u2' });
+      const b = fakeButton({ customId: `park:directtab:u1:${tab}`, user: 'u2' });
       await parkComp().execute(ctx, b.asInteraction() as never);
       const json = JSON.stringify(b.replies[0]);
       expect(json, tab).not.toContain('park:collect');
@@ -479,7 +479,7 @@ describe('visited park tabs', () => {
   it('answers a visit to a player with no park without acknowledging publicly', async () => {
     const ctx = makeCtx();
     getOrCreateUser(ctx, 'u2', 'Other');
-    const b = fakeButton({ customId: 'park:vtab:nobody:park', user: 'u2' });
+    const b = fakeButton({ customId: 'park:directtab:nobody:park', user: 'u2' });
     await parkComp().execute(ctx, b.asInteraction() as never);
     expect(JSON.stringify(b.replies[0])).toContain('no park yet');
     // The park:tour twin of this case (tests/visit.test.ts's 'answers ephemerally for a

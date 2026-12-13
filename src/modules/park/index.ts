@@ -8,9 +8,9 @@ import { incomeCapAt } from './income.js';
 import { feedAll, feedSkipReport } from '../care/service.js';
 import { settleEscapes } from './escapes.js';
 import { assignDino, unassignDino, decorateLot, listDinos, paddockCapacity, eligiblePaddocks, assignableDinosFor, PADDOCK_FULL, DINO_ESCAPED, AssignError, DietMismatchError, renameDino } from './dinos.js';
-import { dashboardPayload, animalsPayload, lotsPayload, prestigePayload, confirmPayload, assignSelectRow, buildDinoRow, buildDinoSelectRow, withParkImage, landmarkPayload, isParkTab, type ParkTab } from './embeds.js';
+import { dashboardPayload, animalsPayload, lotsPayload, prestigePayload, confirmPayload, assignSelectRow, buildDinoRow, buildDinoSelectRow, withParkImage, landmarkPayload, isParkTab, type ParkTab, type VisitMode } from './embeds.js';
 import { guestsPayload } from '../guests/embeds.js';
-import { visitPayload, nextParkRow } from './visit.js';
+import { visitPayload, nextParkRow, nextInRing, sharedPark, setTourSharing } from './visit.js';
 import { bumpLegacyBest, legacyRank } from './ranks.js';
 import { buildParkSnapshot } from './snapshot.js';
 import { renderPark } from '../../core/render/client.js';
@@ -37,7 +37,7 @@ import { attendanceOf } from './attendance.js';
 import { earnedTierCount } from '../daily/service.js';
 import { seasonBadges } from '../daily/season.js';
 import { lotSlots, nextLotSlot } from '../../data/progression.js';
-import type { AttachmentBuilder, ButtonInteraction, MessageComponentInteraction } from 'discord.js';
+import type { AttachmentBuilder, ButtonInteraction, ChatInputCommandInteraction, MessageComponentInteraction } from 'discord.js';
 
 const kindChoices = [...Object.keys(PADDOCKS), ...Object.keys(FACILITIES)]
   .map((k) => ({ name: k.replaceAll('_', ' '), value: k }));
@@ -234,6 +234,11 @@ export const parkModule: ModuleManifest = {
       data: new SlashCommandBuilder().setName('park').setDescription('Your park')
         .addSubcommand((s) => s.setName('view').setDescription('Park dashboard')
           .addUserOption((o) => o.setName('user').setDescription('View another player\'s park').setRequired(false)))
+        .addSubcommand(s => s.setName('tour').setDescription('Browse parks or choose whether to share yours in this server')
+          .addStringOption(o => o.setName('action').setDescription('Browse, share your park here, or stop sharing').addChoices(
+            { name: 'Browse parks', value: 'browse' }, { name: 'Share my park here', value: 'share' },
+            { name: 'Stop sharing here', value: 'unshare' },
+          )))
         .addSubcommand((s) => s.setName('rename').setDescription('Rename your park')
           .addStringOption((o) => o.setName('name').setDescription('New name').setRequired(true).setMaxLength(60)))
         .addSubcommand((s) => s.setName('alerts').setDescription('Turn proactive park alerts on or off')
@@ -246,6 +251,25 @@ export const parkModule: ModuleManifest = {
         .addSubcommand((s) => s.setName('feature').setDescription('Feature one dino on your park card')
           .addIntegerOption((o) => o.setName('dino').setDescription('Dino — type to search; leave blank to clear').setRequired(false).setAutocomplete(true))),
       async execute(ctx, i) {
+        if (i.options.getSubcommand() === 'tour') {
+          if (!i.guildId) { await i.reply({ content: 'Open /park tour in a server.', flags: MessageFlags.Ephemeral }); return; }
+          const action = i.options.getString('action') ?? 'browse';
+          if (action === 'browse') {
+            const first = nextInRing(ctx, i.guildId);
+            if (first) await openTourPark(ctx, i, i.guildId, first);
+            else await i.reply({ content: 'No rated parks are shared here yet. Choose “Share my park here” in /park tour to add yours.', flags: MessageFlags.Ephemeral });
+            return;
+          }
+          const park = ctx.db.select({ rating: schema.users.parkRating }).from(schema.users)
+            .where(eq(schema.users.discordId, i.user.id)).get();
+          if (!park) { await i.reply({ content: 'Open your own park with /park view first.', flags: MessageFlags.Ephemeral }); return; }
+          if (action !== 'share' && action !== 'unshare') { await i.reply({ content: 'Choose an action in /park tour.', flags: MessageFlags.Ephemeral }); return; }
+          setTourSharing(ctx, i.guildId, i.user.id, action === 'share');
+          const message = action === 'unshare' ? 'Your park is off this server’s tour.'
+            : park.rating > 0 ? 'Your park is on this server’s tour.' : 'Your park will appear on this server’s tour once it has a rating.';
+          await i.reply({ content: message, flags: MessageFlags.Ephemeral });
+          return;
+        }
         const targetUser = i.options.getSubcommand() === 'view' ? i.options.getUser('user') : null;
         if (targetUser && targetUser.id !== i.user.id) {
           // The existence check stays ahead of the defer: "no park yet" is an ephemeral
@@ -253,7 +277,7 @@ export const parkModule: ModuleManifest = {
           const targetRow = ctx.db.select().from(schema.users).where(eq(schema.users.discordId, targetUser.id)).get();
           if (!targetRow) { await i.reply({ content: 'That player has no park yet.', flags: MessageFlags.Ephemeral }); return; }
           await i.deferReply();
-          await i.editReply((await visitPayload(ctx, targetUser.id))!);
+          await i.editReply((await visitPayload(ctx, targetUser.id, i.guildId))!);
           return;
         }
         const user = getOrCreateUser(ctx, i.user.id, i.user.displayName);
@@ -787,29 +811,20 @@ export const parkModule: ModuleManifest = {
             return;
           }
           case 'tour': {
-            // NO owner check on purpose: a park visit is public and read-only, and `uid`
-            // here is the TARGET park, not an owner. Turning this into an ownership check
-            // would make Next park work only for the player whose park is on screen.
-            //
-            // The existence check stays AHEAD of the acknowledgement so "no park yet" can
-            // still be an ephemeral reply — the /park view user: ordering exactly.
-            const exists = ctx.db.select().from(schema.users)
-              .where(eq(schema.users.discordId, uid)).get();
-            if (!exists) { await i.reply({ content: 'That player has no park yet.', flags: MessageFlags.Ephemeral }); return; }
-            // Acknowledge BEFORE rendering: visitPayload awaits renderPark, whose own
-            // RENDER_TIMEOUT_MS is already 3000 — Discord's entire initial-response window —
-            // and renders serialize process-wide, so queue wait stacks on top of it. Rendering
-            // first meant a slow render lost the interaction to 10062 and the user saw "This
-            // interaction failed" with no park, which is also the one case visitPayload's
-            // render-failure degrade could never be delivered for.
-            //
-            // deferUpdate + editReply, never deferReply: a tour advances ONE message rather
-            // than accumulating a new one per hop.
-            await i.deferUpdate();
-            const payload = await visitPayload(ctx, uid);
-            // attachments: [] — the message being replaced carries the previous park's
-            // uploads, and this payload brings its own.
-            await i.editReply({ ...payload!, attachments: [] });
+            if (!i.guildId || uid !== i.guildId || parts.length !== 4) {
+              await i.reply({ content: 'Open /park tour in this server for current parks.', flags: MessageFlags.Ephemeral });
+              return;
+            }
+            await openTourPark(ctx, i, i.guildId, pageStr);
+            return;
+          }
+          case 'tourtab': {
+            const [, , guildId, target, tab] = parts;
+            if (parts.length !== 5 || guildId !== i.guildId || !isParkTab(tab) || !sharedPark(ctx, guildId, target)) {
+              await i.reply({ content: TOUR_UNAVAILABLE, flags: MessageFlags.Ephemeral });
+              return;
+            }
+            await renderTab(ctx, i, target, tab, { tourGuildId: guildId });
             return;
           }
           case 'landmark': {
@@ -973,6 +988,10 @@ export const parkModule: ModuleManifest = {
             return;
           }
           case 'vtab': {
+            await i.reply({ content: 'Open a fresh park visit or use /park tour in this server.', flags: MessageFlags.Ephemeral });
+            return;
+          }
+          case 'directtab': {
             // NO owner check, deliberately: `uid` here is the TARGET park, not an owner,
             // exactly like park:tour. An ownership check would make visiting work only for
             // the player whose park happens to be on screen.
@@ -1239,6 +1258,24 @@ export const parkModule: ModuleManifest = {
   ],
 };
 
+const TOUR_UNAVAILABLE = 'This park is no longer available on this server’s tour. Open /park tour to browse.';
+
+async function openTourPark(ctx: Ctx, i: ChatInputCommandInteraction | ButtonInteraction, guildId: string, target: string) {
+  if (!sharedPark(ctx, guildId, target)) {
+    await i.reply({ content: TOUR_UNAVAILABLE, flags: MessageFlags.Ephemeral });
+    return;
+  }
+  if (i.isButton() && i.message.flags?.has(MessageFlags.Ephemeral)) await i.deferUpdate();
+  else await i.deferReply({ flags: MessageFlags.Ephemeral });
+  const payload = sharedPark(ctx, guildId, target)
+    ? await visitPayload(ctx, target, guildId, { tourGuildId: guildId }) : null;
+  if (!payload || !sharedPark(ctx, guildId, target)) {
+    await i.editReply({ content: TOUR_UNAVAILABLE, embeds: [], components: [], attachments: [] });
+    return;
+  }
+  await i.editReply({ ...payload, content: '', attachments: [] });
+}
+
 /**
  * The Lots tab's view model, in one place. Both the tab click and park:goto:lots render
  * through it, so the buildable and upgradable filters cannot drift between two call sites —
@@ -1252,7 +1289,7 @@ export const parkModule: ModuleManifest = {
  * Takes the rows the caller already read: a tab switch pays for this render's SELECTs as it
  * is, and re-reading here would add two more to every click.
  */
-function lotsTab(user: User, lots: Lot[], visit: boolean) {
+function lotsTab(user: User, lots: Lot[], visit: VisitMode) {
   const owned = new Set(lots.map((l) => l.kind));
   const full = lots.length >= lotSlots(user.ratingHighWater);
   // Facilities are one per park; paddocks are duplicable — building more of one kind IS
@@ -1307,16 +1344,19 @@ function lotsTab(user: User, lots: Lot[], visit: boolean) {
  * button and strand the visitor unable to advance without re-running a command.
  */
 async function renderTab(
-  ctx: Ctx, i: ButtonInteraction, ownerId: string, tab: ParkTab, visit: boolean, content?: string,
+  ctx: Ctx, i: ButtonInteraction, ownerId: string, tab: ParkTab, visit: VisitMode, content?: string,
 ): Promise<void> {
   settleEscapes(ctx, ownerId);
   const user = ctx.db.select().from(schema.users)
     .where(eq(schema.users.discordId, ownerId)).get()!;
   const lots = ctx.db.select().from(schema.lots).where(eq(schema.lots.userId, ownerId)).all();
   const dinos = ctx.db.select().from(schema.dinos).where(eq(schema.dinos.userId, ownerId)).all();
-  const tourRow = visit ? nextParkRow(ctx, ownerId) : null;
+  const tourRow = visit ? nextParkRow(ctx, i.guildId, ownerId) : null;
   if (tab === 'park') {
     await i.deferUpdate();
+    const stillShared = () => typeof visit !== 'object' || !!sharedPark(ctx, visit.tourGuildId, ownerId);
+    const unavailable = { content: TOUR_UNAVAILABLE, embeds: [], components: [], attachments: [] };
+    if (!stillShared()) { await i.editReply(unavailable); return; }
     const { clockDinos } = toClockDinos(ctx, ownerId);
     const nowMs = ctx.now();
     const escaped = dinos.filter((d) => d.escapedAt !== null).length;
@@ -1332,6 +1372,7 @@ async function renderTab(
     if (tourRow) base.components.push(tourRow);
     let png: Buffer | undefined;
     try { png = await renderPark(buildParkSnapshot(ctx, ownerId)); } catch { png = undefined; }
+    if (!stillShared()) { await i.editReply(unavailable); return; }
     await i.editReply({ content: content ?? '', ...(png ? withParkImage(base, png) : base), attachments: [] });
     return;
   }

@@ -64,7 +64,11 @@ export async function routeInteraction(
       }
       return true;
     };
-    const updatePlayer = !privateOperation && canUpdatePlayer();
+    // Browsing or changing tour consent must not open a park or award daily progress.
+    const tourInteraction = isCommand
+      ? interaction.commandName === 'park' && interaction.options.getSubcommand(false) === 'tour'
+      : isButton && /^park:(tour|tourtab|vtab):/.test(interaction.customId);
+    const updatePlayer = !privateOperation && !tourInteraction && canUpdatePlayer();
     if (updatePlayer) {
       ctx.db.update(schema.users).set({ displayName: interaction.user.displayName })
         .where(eq(schema.users.discordId, interaction.user.id)).run();
