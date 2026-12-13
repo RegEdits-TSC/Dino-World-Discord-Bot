@@ -56,7 +56,7 @@ export const hubModule: ModuleManifest = {
             await i.reply({ content: EXPIRED_OPEN, flags: MessageFlags.Ephemeral });
             return;
           }
-        } else if (!currentHubRequest(ctx, uid, i.createdTimestamp, false)) {
+        } else if (action === 'refresh' && !currentHubRequest(ctx, uid, i.createdTimestamp, false)) {
           if (i.deferred) await i.followUp({ content: EXPIRED_OPEN, flags: MessageFlags.Ephemeral });
           else await i.reply({ content: EXPIRED_OPEN, flags: MessageFlags.Ephemeral });
           return;

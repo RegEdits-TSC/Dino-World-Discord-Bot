@@ -4,7 +4,7 @@ import { eq } from 'drizzle-orm';
 import { MessageFlags, type ButtonInteraction, type ChatInputCommandInteraction } from 'discord.js';
 import { makeCtx, fakeCommand, fakeButton } from './harness.js';
 import { schema } from '../src/core/db/index.js';
-import { getOrCreateUser } from '../src/modules/park/service.js';
+import { buildLot, getOrCreateUser } from '../src/modules/park/service.js';
 import { feedAll, feedDino, feedSkipReport, CareError } from '../src/modules/care/service.js';
 import { renameDino } from '../src/modules/park/dinos.js';
 import { careModule } from '../src/modules/care/index.js';
@@ -14,8 +14,8 @@ const H = 3_600_000;
 let ctx: ReturnType<typeof makeCtx>;
 let lotId: number;
 beforeEach(() => { ctx = makeCtx(); getOrCreateUser(ctx, 'u1', 'Reg');
-  ctx.economy.apply('u1', { cash: 100 }, 'fixture', ctx.now());
-  lotId = ctx.db.insert(schema.lots).values({ userId: 'u1', type: 'paddock', kind: 'herbivore_paddock', name: 'Pen' }).returning().get().id;
+  ctx.economy.apply('u1', { cash: 2000 }, 'fixture', ctx.now());
+  lotId = buildLot(ctx, 'u1', 'herbivore_paddock').id;
 });
 
 const clearFood = () =>

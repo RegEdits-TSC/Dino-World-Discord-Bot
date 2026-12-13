@@ -101,7 +101,8 @@ describe('Feed All park lifetime', () => {
       // Time passes while the outer transaction is still uncommitted.
       ctx.setNow(300);
     });
-    ctx.economy.apply('u1', { cash: 50000, foods: { ferns: 30 } }, 'seed', ctx.now());
+    // An arbitrary ledger writer may have sampled its clock before commit.
+    ctx.economy.apply('u1', { cash: 50000, foods: { ferns: 30 } }, 'seed', 100);
     addDino({ lotId: buildLot(ctx, 'u1', 'herbivore_paddock').id, hunger: 50 });
     const before = writes();
     const i = fakeCommand({ user: 'u1', name: 'feed', sub: 'all', createdTimestamp: 200 });
@@ -137,6 +138,22 @@ describe('Feed All park lifetime', () => {
     const i = fakeCommand({ user: 'u1', name: 'feed', sub: 'all', createdTimestamp: 200 });
     await routeInteraction(ctx, testRegistry, i.asInteraction(), dailyRouterHooks);
     expect(dinoRow(resident.id).hunger).toBe(100);
+  });
+
+  it('accepts a current Hub meal even when another park resets during acknowledgement', async () => {
+    getOrCreateUser(ctx, 'other', 'Other');
+    ctx.economy.apply('u1', { cash: 50000 }, 'seed', ctx.now());
+    const d = addDino({ lotId: buildLot(ctx, 'u1', 'herbivore_paddock').id, hunger: 50 });
+    const b = fakeButton({ user: 'u1', customId: `hub:feedall:u1:${parkControlKey(ctx, 'u1')}` });
+    const raw = b.asInteraction() as import('discord.js').ButtonInteraction;
+    const defer = raw.deferUpdate.bind(raw);
+    Object.assign(raw, { deferUpdate: async () => {
+      await defer();
+      adminReset(ctx, 'other', raw.createdTimestamp + 1);
+    } });
+    await routeInteraction(ctx, testRegistry, raw, dailyRouterHooks);
+    expect(dinoRow(d.id).hunger).toBe(100);
+    expect(replyText(b.replies[0])).toContain('Fed');
   });
 
   it('rejects a stored plan if its owner resets during confirmation', async () => {
@@ -562,7 +579,8 @@ describe('care module', () => {
   });
 
   it('/feed all feeds hungry dinos via the command, replying with a Care embed', async () => {
-    const lot = ctx.db.insert(schema.lots).values({ userId: 'u1', type: 'paddock', kind: 'herbivore_paddock', name: 'Pen' }).returning().get();
+    ctx.economy.apply('u1', { cash: 2000 }, 'fixture', ctx.now());
+    const lot = buildLot(ctx, 'u1', 'herbivore_paddock');
     const d = addDino({ lotId: lot.id, hunger: 50 });
     ctx.setNow(H);
     const i = fakeCommand({ name: 'feed', sub: 'all', user: 'u1' });

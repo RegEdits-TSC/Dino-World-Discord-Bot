@@ -19,7 +19,7 @@ import { modProduct } from '../../data/traits.js';
 import { track } from '../../core/stats.js';
 import { trackSeasonAction } from '../daily/season.js';
 import { eventMods } from '../../core/world.js';
-import { InsufficientFundsError } from '../../core/economy.js';
+import { FEED_BATCH_REASON, InsufficientFundsError } from '../../core/economy.js';
 import { parkControlKey, RESET_MARKER_REASON } from '../park/control-key.js';
 import { foodEmoji } from '../../core/emojis.js';
 
@@ -159,7 +159,8 @@ export function previewStoredMeals(ctx: Ctx, userId: string, includeStored = tru
 export const EXPIRED_MEALS = 'That meal request expired. Open /feed all again. No food spent.';
 
 // The creation/reset timestamp is sampled before commit. The first ledger
-// entry AFTER that operation is evidence that the park was already usable.
+// entry from a known writer sampling time under a subsequent lock proves the
+// park was already usable. Do not depend on arbitrary ledger timestamps.
 // With no such evidence, preview a park-bound meal and require confirmation.
 export function mealRequestState(ctx: Ctx, owner: string, issuedAt: number) {
   if (!Number.isSafeInteger(issuedAt)) return 'expired';
@@ -170,9 +171,11 @@ export function mealRequestState(ctx: Ctx, owner: string, issuedAt: number) {
     SELECT id, created_at_ms AS stamp FROM tx_log WHERE user_id = ? AND reason = ? ORDER BY id DESC LIMIT 1
   `).get(owner, RESET_MARKER_REASON);
   if (reset && reset.stamp >= issuedAt) return 'expired';
-  const first = ctx.db.$client.prepare<[string, number], { stamp: number }>(`
-    SELECT created_at_ms AS stamp FROM tx_log WHERE user_id = ? AND id > ? ORDER BY id LIMIT 1
-  `).get(owner, reset?.id ?? 0);
+  const first = ctx.db.$client.prepare<[string, number, string], { stamp: number }>(`
+    SELECT created_at_ms AS stamp FROM tx_log WHERE user_id = ? AND id > ?
+      AND (reason = ? OR reason GLOB 'build:*' OR reason GLOB 'shop-egg:*' OR reason GLOB 'expedition:*')
+    ORDER BY id LIMIT 1
+  `).get(owner, reset?.id ?? 0, FEED_BATCH_REASON);
   if (!first) return 'review';
   return first.stamp < issuedAt ? 'current' : 'expired';
 }
