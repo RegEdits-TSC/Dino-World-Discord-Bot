@@ -12,6 +12,7 @@ import { MYTHIC_UNLOCK_RATING } from '../src/data/progression.js';
 import { MYTHIC_SHARD_COST } from '../src/data/sell.js';
 import { getOrCreateUser } from '../src/modules/park/service.js';
 import { dailyRouterHooks } from '../src/modules/daily/hooks.js';
+import { parkControlKey } from '../src/modules/park/control-key.js';
 import { adminReset } from '../src/modules/admin/service.js';
 import { buyEgg, eggPriceAt } from '../src/modules/shop/service.js';
 
@@ -232,7 +233,13 @@ it('rolls back the wallet, inventory and receipt together when the purchase stat
   try {
     const original = getOrCreateUser(ctx, 'u1', 'Reg');
     const initialLedger = ctx.db.select().from(schema.txLog).all();
-    const quote = { messageId: 'retry-card', price: eggPriceAt('common', nowMs) };
+    const older = { messageId: 'retry-card', price: eggPriceAt('common', nowMs) };
+    // @ts-expect-error Old JavaScript callers can still omit the now-required park key.
+    expect(() => buyEgg(ctx, 'u1', 'common', older)).toThrow(/older quote has expired/);
+    expect(ctx.db.select().from(schema.users).get()?.cash).toBe(original.cash);
+    expect(ctx.db.select().from(schema.eggs).all()).toHaveLength(0);
+    expect(ctx.db.select().from(schema.txLog).all()).toEqual(initialLedger);
+    const quote = { ...older, park: parkControlKey(ctx, 'u1')! };
     ctx.db.$client.exec("CREATE TRIGGER fail_stat BEFORE INSERT ON user_stats BEGIN SELECT RAISE(ABORT, 'synthetic stat failure'); END");
     let cause: unknown;
     try { buyEgg(ctx, 'u1', 'common', quote); }
