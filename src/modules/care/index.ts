@@ -105,7 +105,10 @@ export const careModule: ModuleManifest = {
               if (!origin) throw new CareError('Meal request expired. Open your park with /hub first. No food spent.');
               const state = mealRequestState(ctx, owner, i.createdTimestamp);
               if (origin !== parkControlKey(ctx, owner) || state === 'expired') throw new CareError(EXPIRED_MEALS);
-              if (state === 'review') return { quote: previewStoredMeals(ctx, owner, !!includeStored) };
+              if (state === 'review') {
+                const quote = previewStoredMeals(ctx, owner, !!includeStored);
+                return { quote, neglected: hasNeglectedDino(ctx, owner) };
+              }
               settleEscapes(ctx, owner);
               if (includeStored) {
                 prepareAction?.();
@@ -116,6 +119,11 @@ export const careModule: ModuleManifest = {
             }, { behavior: 'immediate' });
             if (meal.quote) {
               const { quote } = meal;
+              if (!includeStored && !quote.fed) {
+                await i.editReply(carePayload(ctx, owner, quote.shortage
+                  || 'No hungry housed dinosaurs. To include stored dinosaurs, choose include_stored.', meal.neglected));
+                return;
+              }
               const button = new ButtonBuilder().setCustomId(`care:bulk:${i.user.id}:${quote.key}`)
                 .setLabel('Confirm meals').setStyle(ButtonStyle.Primary);
               await i.editReply({ content: `Meals for ${quote.fed - quote.stored} housed and ${quote.stored} stored dinosaurs. `
