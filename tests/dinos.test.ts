@@ -1,3 +1,4 @@
+import { shareId } from './leaderboard-guild.js';
 import { describe, it, expect, beforeEach } from 'vitest';
 import { MessageFlags, type ButtonInteraction } from 'discord.js';
 import { makeCtx, fakeCommand, fakeButton, replyText } from './harness.js';
@@ -196,7 +197,7 @@ describe('park visits', () => {
   it('/park view user:<other> shows the shared showcase with no Collect button', async () => {
     getOrCreateUser(ctx, 'other', 'Other');
     const parkCmd = parkModule.commands.find((c) => c.data.name === 'park')!;
-    ctx.db.insert(schema.parkTourShares).values({ guildId: 'g', userId: 'other', grantId: 'share' }).run();
+    ctx.db.insert(schema.parkTourShares).values({ guildId: 'g', userId: 'other', grantId: shareId() }).run();
     const i = fakeCommand({ name: 'park', sub: 'view', user: 'u1', guild: 'g', options: { user: 'other' } });
     await parkCmd.execute(ctx, i.asChatInput());
     const payload = i.replies[0] as { embeds: unknown[]; components?: unknown[] };

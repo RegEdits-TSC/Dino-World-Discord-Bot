@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { gatewayGuild } from './leaderboard-guild.js';
+import { gatewayGuild, shareId } from './leaderboard-guild.js';
 import { MessageFlags } from 'discord.js';
 import { schema } from '../src/core/db/index.js';
 import { routeInteraction } from '../src/core/router.js';
@@ -59,7 +59,7 @@ describe('server leaderboard consent', () => {
       ]);
       ctx.config.modules.park = true;
       expect(await board('A')).not.toContain('top:local:A:spectator');
-      ctx.db.insert(schema.parkTourShares).values({ guildId: 'A', userId: user, grantId: 'explicit' }).run();
+      ctx.db.insert(schema.parkTourShares).values({ guildId: 'A', userId: user, grantId: shareId() }).run();
       const joinedBoard = await board('A');
       const visit = joinedBoard.find(id => id === 'top:local:A:spectator')!;
       expect(visit).toBeTruthy();

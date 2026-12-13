@@ -276,7 +276,7 @@ export const parkModule: ModuleManifest = {
           setTourSharing(ctx, i.guildId, i.user.id, action === 'share' ? i.id : null);
           const message = action === 'unshare' ? 'Your park is closed to visits in this server.'
             : park.rating > 0 ? 'Your showcase is open for visits and on this server’s tour.' : 'Your showcase is open for visits here. It will join the tour once your park has a rating.';
-          const hint = action === 'share' ? ' Use /park showcase to post it publicly in this channel.' : '';
+          const hint = action === 'share' ? ' Use /park showcase to post it publicly in this channel. Leaving closes visits here. Share again if you rejoin.' : '';
           await i.reply({ content: message + hint, flags: MessageFlags.Ephemeral });
           return;
         }

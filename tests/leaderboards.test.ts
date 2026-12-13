@@ -1,3 +1,4 @@
+import { shareId } from './leaderboard-guild.js';
 import { describe, it, expect, beforeEach } from 'vitest';
 import { MessageFlags } from 'discord.js';
 import { eq } from 'drizzle-orm';
@@ -464,7 +465,7 @@ describe('/top visit buttons', () => {
   const board = async (n: number, withholdFirst = false) => {
     for (let k = 0; k < n; k++) {
       getOrCreateUser(ctx, `p${k}`, `P${k}`);
-      if (k || !withholdFirst) ctx.db.insert(schema.parkTourShares).values({ userId: `p${k}`, guildId: 'home', grantId: `g${k}` }).run();
+      if (k || !withholdFirst) ctx.db.insert(schema.parkTourShares).values({ userId: `p${k}`, guildId: 'home', grantId: shareId() }).run();
       ctx.db.update(schema.users).set({ cash: 1_000 - k, parkRating: 100 })
         .where(eq(schema.users.discordId, `p${k}`)).run();
     }
@@ -513,7 +514,7 @@ describe('top:visit', () => {
   it('renders that park as a new message, leaving the board intact', async () => {
     getOrCreateUser(ctx, 'a', 'A');
     ctx.db.update(schema.users).set({ parkRating: 300 }).where(eq(schema.users.discordId, 'a')).run();
-    ctx.db.insert(schema.parkTourShares).values({ userId: 'a', guildId: 'home', grantId: 'grant' }).run();
+    ctx.db.insert(schema.parkTourShares).values({ userId: 'a', guildId: 'home', grantId: shareId() }).run();
     const i = await click('top:global:home:a');
     // deferReply + editReply, never i.update: the leaderboard the button sits on must
     // survive the click.
@@ -523,11 +524,11 @@ describe('top:visit', () => {
 
   it('withholds an old global Visit after withdrawal, across servers, and with the park module disabled', async () => {
     getOrCreateUser(ctx, 'a', 'A');
-    ctx.db.insert(schema.parkTourShares).values({ userId: 'a', guildId: 'other', grantId: 'elsewhere' }).run();
+    ctx.db.insert(schema.parkTourShares).values({ userId: 'a', guildId: 'other', grantId: shareId() }).run();
     for (const id of ['top:global:other:a', 'top:global:home:a', 'top:global:a']) {
       expect((await click(id)).replies[0]).not.toHaveProperty('embeds');
     }
-    ctx.db.insert(schema.parkTourShares).values({ userId: 'a', guildId: 'home', grantId: 'local' }).run();
+    ctx.db.insert(schema.parkTourShares).values({ userId: 'a', guildId: 'home', grantId: shareId() }).run();
     ctx.config.modules.park = false;
     expect((await click('top:global:home:a')).replies[0]).not.toHaveProperty('embeds');
   });
@@ -551,7 +552,7 @@ describe('top:visit', () => {
   it('creates no user row for the clicker', async () => {
     getOrCreateUser(ctx, 'a', 'A');
     ctx.db.update(schema.users).set({ parkRating: 300 }).where(eq(schema.users.discordId, 'a')).run();
-    ctx.db.insert(schema.parkTourShares).values({ userId: 'a', guildId: 'home', grantId: 'shared' }).run();
+    ctx.db.insert(schema.parkTourShares).values({ userId: 'a', guildId: 'home', grantId: shareId() }).run();
     const visit = await click('top:global:home:a', 'stranger');
     expect(JSON.stringify(visit.replies)).toContain('Park grounds');
     expect(ctx.db.select().from(schema.users).where(eq(schema.users.discordId, 'stranger')).get())

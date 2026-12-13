@@ -1,5 +1,14 @@
 import { EventEmitter } from 'node:events';
-import type { Guild } from 'discord.js';
+import { SnowflakeUtil, type Guild } from 'discord.js';
+
+export function shareId(timestamp = Date.UTC(2026, 11, 1)) {
+  return SnowflakeUtil.generate({ timestamp }).toString();
+}
+
+export function memberGuild(id: string) {
+  return gatewayGuild(id, async ({ user }) =>
+    new Map(user.map(uid => [uid, { guild: { id }, joinedTimestamp: Date.UTC(2026, 0, 1) }])));
+}
 
 type Member = { guild: { id: string }; joinedTimestamp: number | null };
 type Request = { user: string[]; nonce: string };
