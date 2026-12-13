@@ -19,6 +19,23 @@ function execFile(db: InstanceType<typeof Database>, file: string): void {
   }
 }
 
+it('0043 preserves existing board progress and claim stamps for reading with the pre-0043 catalogue', () => {
+  const db = new Database(':memory:');
+  try {
+    for (const file of sqlFiles.filter(f => f < '0043')) execFile(db, file);
+    db.exec(`INSERT INTO users(discord_id,last_collect_at_ms,created_at_ms) VALUES ('p',1,1);
+      INSERT INTO daily_quests(user_id,day_key,slot,quest_id,baseline,target,claimed_at_ms) VALUES
+        ('p','1970-01-01',0,'collect_cash',125,987,NULL), ('p','1970-01-01',1,'incubate_2',5,2,1234),
+        ('p','1970-01-01',2,'unrecognized',0,2,NULL), ('p','1970-01-02',-1,'__protected_empty_board',0,0,NULL);`);
+    execFile(db, '0043_issued_daily_quests.sql');
+    expect(db.prepare(`SELECT quest_id, baseline, target, claimed_at_ms, issued_definition FROM daily_quests ORDER BY id`).raw().all()).toEqual([
+      ['collect_cash', 125, 987, null, null], ['incubate_2', 5, 2, 1234, null],
+      ['unrecognized', 0, 2, null, null], ['__protected_empty_board', 0, 0, null, null],
+    ]);
+    expect(db.prepare('SELECT COUNT(*) FROM tx_log').pluck().get()).toBe(0);
+  } finally { db.close(); }
+});
+
 it('0042 starts existing chest progress at the old personal best and keeps earned rewards', () => {
   const db = new Database(':memory:');
   try {

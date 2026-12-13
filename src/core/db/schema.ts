@@ -1,5 +1,6 @@
 import { sqliteTable, text, integer, real, primaryKey, check, uniqueIndex, index } from 'drizzle-orm/sqlite-core';
 import { sql } from 'drizzle-orm';
+import type { QuestDef } from '../../data/quests.js';
 import type { HabitatClock, HungerInterval } from '../clock.js';
 import { DUEL_START_RATING } from '../../data/battle/constants.js';
 
@@ -334,6 +335,7 @@ export const dailyQuests = sqliteTable('daily_quests', {
   dayKey: text('day_key').notNull(),
   slot: integer('slot').notNull(),
   questId: text('quest_id').notNull(),
+  issuedDefinition: text('issued_definition', { mode: 'json' }).$type<QuestDef>(),
   baseline: integer('baseline').notNull(),
   target: integer('target').notNull(),
   claimedAt: integer('claimed_at_ms'),

@@ -1,3 +1,4 @@
+import { QUESTS } from '../src/data/quests.js';
 import { describe, it, expect, vi } from 'vitest';
 import { SlashCommandBuilder, MessageFlags } from 'discord.js';
 import type { Interaction } from 'discord.js';
@@ -375,7 +376,7 @@ describe('router select branch', () => {
     ctx.setNow(SEASON_1);
     getOrCreateUser(ctx, 'u1', 'u1');
     const quest = ctx.db.insert(schema.dailyQuests)
-      .values({ userId: 'u1', dayKey: dayKeyUTC(ctx.now()), slot: 0, questId: 'hatch_1', baseline: 0, target: 1 })
+      .values({ userId: 'u1', dayKey: dayKeyUTC(ctx.now()), slot: 0, questId: 'hatch_1', issuedDefinition: QUESTS.find(q => q.id === 'hatch_1')!, baseline: 0, target: 1 })
       .returning().get();
     track(ctx, 'u1', 'eggs_hatched', 1);            // quest complete, never notified
     rollSeason(ctx, 'u1');
@@ -509,7 +510,7 @@ describe('router component guard', () => {
     ctx.setNow(SEASON_1);
     getOrCreateUser(ctx, 'u1', 'u1');
     const quest = ctx.db.insert(schema.dailyQuests)
-      .values({ userId: 'u1', dayKey: dayKeyUTC(ctx.now()), slot: 0, questId: 'hatch_1', baseline: 0, target: 1 })
+      .values({ userId: 'u1', dayKey: dayKeyUTC(ctx.now()), slot: 0, questId: 'hatch_1', issuedDefinition: QUESTS.find(q => q.id === 'hatch_1')!, baseline: 0, target: 1 })
       .returning().get();
     track(ctx, 'u1', 'eggs_hatched', 1);            // quest complete, never notified
     rollSeason(ctx, 'u1');

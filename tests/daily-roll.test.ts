@@ -5,16 +5,71 @@ import { schema } from '../src/core/db/index.js';
 import { getOrCreateUser } from '../src/modules/park/service.js';
 import { track } from '../src/core/stats.js';
 import { dayKeyUTC, DAY_MS } from '../src/core/clock.js';
-import { QUESTS, CHURN_STATS } from '../src/data/quests.js';
+import { QUESTS, CHURN_STATS, type QuestDef } from '../src/data/quests.js';
 import { RARITY } from '../src/data/rarity.js';
 import { TRADE_MIN_RATING } from '../src/data/trade.js';
-import { rollDailyQuests, questProgress, dailyEarningCapacity } from '../src/modules/daily/service.js';
+import { claimQuests, rollDailyQuests, questProgress, dailyEarningCapacity } from '../src/modules/daily/service.js';
 
 function makeCtx(options: Parameters<typeof makeTestCtx>[0]) {
   const ctx = makeTestCtx(options);
   Object.assign(ctx.config.modules, { park: true, care: true, expeditions: true, hatchery: true, battles: true, genelab: true });
   return ctx;
 }
+
+it.each(['retired', 'changed'])('honours an issued task when its definition is %s', (change) => {
+  const ctx = makeCtx({ nowMs: Date.UTC(2026, 11, 12, 1) });
+  ctx.config.modules = { hatchery: true };
+  const userId = 'quest-audit';
+  getOrCreateUser(ctx, userId, 'Test');
+  ctx.db.insert(schema.eggs).values({ userId, rarity: 'common', obtainedAt: ctx.now(), source: 'quest' }).run();
+  const original: QuestDef = { id: 'fixture-hatch', stat: 'eggs_hatched', requirement: 'hatchery', target: 1,
+    rewards: { cash: 400, food: { foodId: 'ferns', qty: 3 } }, description: 'Hatch the test egg.' };
+  const catalogue = QUESTS.splice(0, QUESTS.length, original);
+  try {
+    rollDailyQuests(ctx, userId);
+    const [issued] = questProgress(ctx, userId);
+    expect(issued.def).toEqual(original);
+    if (change === 'retired') QUESTS.length = 0;
+    else QUESTS[0] = { ...original, stat: 'dinos_sold', rewards: { cash: 1 }, description: 'Changed' };
+    track(ctx, userId, 'eggs_hatched', 1);
+    expect(questProgress(ctx, userId)[0]).toMatchObject({ complete: true, def: original });
+    expect(claimQuests(ctx, userId).rewards).toEqual({ cash: 400, shards: 0, foods: { ferns: 3 } });
+    expect(claimQuests(ctx, userId).claimed).toHaveLength(0);
+    ctx.setNow(ctx.now() + DAY_MS);
+    expect(questProgress(ctx, userId)).toEqual([]);
+  } finally {
+    QUESTS.splice(0, QUESTS.length, ...catalogue);
+    ctx.db.$client.close();
+  }
+});
+
+it('pays a known board issued by an old writer using the prior release terms', () => {
+  const ctx = makeCtx({ nowMs: DAY_MS });
+  const userId = 'upgrading';
+  getOrCreateUser(ctx, userId, 'Test');
+  // Pre-0043 INSERT column list, also used by old processes during a cutover.
+  ctx.db.$client.prepare(`INSERT INTO daily_quests(user_id, day_key, slot, quest_id, baseline, target)
+    VALUES (?, ?, 0, 'incubate_2', 5, 2)`).run(userId, dayKeyUTC(ctx.now()));
+  const live = QUESTS.splice(0);
+  try {
+    track(ctx, userId, 'eggs_incubated', 7);
+    const [view] = questProgress(ctx, userId);
+    expect(view).toMatchObject({ complete: true, def: { description: 'Incubate 2 eggs.' } });
+    view.def.rewards.food!.qty = 99;
+    const cash = () => getOrCreateUser(ctx, userId, 'Test').cash;
+    const ferns = () => ctx.economy.getFoodInventory(userId).ferns ?? 0;
+    const before = { cash: cash(), ferns: ferns() };
+    expect(claimQuests(ctx, userId).rewards).toEqual({ cash: 400, shards: 0, foods: { ferns: 3 } });
+    expect(claimQuests(ctx, userId).claimed).toHaveLength(0);
+    expect(cash()).toBe(before.cash + 400);
+    expect(ferns()).toBe(before.ferns + 3);
+    const ledger = ctx.db.select().from(schema.txLog).where(eq(schema.txLog.userId, userId)).all();
+    expect(ledger.filter(row => row.reason === 'quest:daily')).toHaveLength(2);
+  } finally {
+    QUESTS.push(...live);
+    ctx.db.$client.close();
+  }
+});
 
 type TestCtx = ReturnType<typeof makeCtx>;
 type QuestRow = typeof schema.dailyQuests.$inferSelect;
@@ -299,7 +354,7 @@ describe('rollDailyQuests: prior-day cleanup and idempotence', () => {
 });
 
 describe('questProgress', () => {
-  it('omits rows whose questId has no live def', () => {
+  it('omits historical rows without recoverable terms', () => {
     const ctx = makeCtx({ nowMs: 0 });
     getOrCreateUser(ctx, 'u1', 'U1');
     ctx.db.insert(schema.dailyQuests)

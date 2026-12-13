@@ -302,6 +302,13 @@
       "when": 1797127736293,
       "tag": "0042_cumulative_quest_chests",
       "breakpoints": true
+    },
+    {
+      "idx": 43,
+      "version": "6",
+      "when": 1797134134448,
+      "tag": "0043_issued_daily_quests",
+      "breakpoints": true
     }
   ]
 }
