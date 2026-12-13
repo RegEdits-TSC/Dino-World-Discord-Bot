@@ -1,5 +1,6 @@
 import { parkControlKey } from '../src/modules/park/control-key.js';
 import { describe, it, expect, vi } from 'vitest';
+import { dailyRouterHooks } from '../src/modules/daily/hooks.js';
 import { adminReset } from '../src/modules/admin/service.js';
 import { beginDeletion, resolveDeletion } from '../src/modules/account/service.js';
 import { MessageFlags } from 'discord.js';
@@ -129,6 +130,26 @@ const eggsOf = (c: ReturnType<typeof makeCtx>, id: string) =>
   c.db.select().from(schema.eggs).where(eq(schema.eggs.userId, id)).all();
 
 describe('the exp:claim update carries both follow-through controls', () => {
+  it('leaves the replacement park and its ready expedition untouched on an old click', async () => {
+    const ctx = ctxWithModules({}, 9 * DAY);
+    try {
+      seedDigger(ctx);
+      const original = digAndReturn(ctx);
+      adminReset(ctx, 'u1');
+      const ready = digAndReturn(ctx);
+      const stale = fakeButton({ customId: `exp:claim:u1:${original.id}`, user: 'u1' });
+      const hooks = { preDispatch: vi.fn(), postDispatch: vi.fn() };
+      const writes = () => ctx.db.$client.prepare('SELECT total_changes()').pluck().get();
+      const before = writes();
+      await routeInteraction(ctx, testRegistry, stale.asInteraction(), hooks);
+      expect(stale.replies[0]).toMatchObject({ flags: MessageFlags.Ephemeral, content: expect.stringContaining('out of date') });
+      expect(hooks.preDispatch).not.toHaveBeenCalled();
+      expect(hooks.postDispatch).not.toHaveBeenCalled();
+      expect(writes()).toBe(before);
+      expect(activeExpedition(ctx, 'u1')?.id).toBe(ready.id);
+    } finally { ctx.db.$client.close(); }
+  });
+
   it('mints Dig again AND Incubate for the egg it just found, and the Incubate id routes', async () => {
     // ctxWithModules, not a plain makeCtx: the Incubate mint is gated on
     // ctx.config.modules.hatchery and the harness default is `{}`, so a plain ctx would make
@@ -297,6 +318,32 @@ describe('Dig again — the confirm click', () => {
         }
       } finally { ctx.db.$client.close(); }
     });
+
+  it('draws the same quests before an Amber Ridge departure spends the last $1,000', async () => {
+    const depart = async (viaButton: boolean) => {
+      const ctx = makeCtx({ nowMs: 9 * DAY });
+      try {
+        Object.assign(ctx.config.modules, { daily: true, park: true, expeditions: true, hatchery: true, shop: true });
+        getOrCreateUser(ctx, 'u1', 'Reg');
+        ctx.db.update(schema.users).set({ cash: 1000, ratingHighWater: 300 }).run();
+        if (viaButton) {
+          const open = fakeButton({ customId: 'exp:again:u1:amber_ridge', user: 'u1' });
+          await routeInteraction(ctx, testRegistry, open.asInteraction(), dailyRouterHooks);
+          expect(ctx.db.select().from(schema.dailyQuests).all()).toHaveLength(0);
+          const click = fakeButton({ customId: mintedIds(open.replies[0])[0], user: 'u1' });
+          await routeInteraction(ctx, testRegistry, click.asInteraction(), dailyRouterHooks);
+        } else {
+          const start = fakeCommand({ name: 'expedition', sub: 'start', user: 'u1', options: { site: 'amber_ridge' } });
+          await routeInteraction(ctx, testRegistry, start.asInteraction(), dailyRouterHooks);
+        }
+        expect(cashOf(ctx, 'u1')).toBe(0);
+        const board = ctx.db.select().from(schema.dailyQuests).all();
+        expect(board.some(q => q.questId === 'expedition_2')).toBe(true);
+        return board;
+      } finally { ctx.db.$client.close(); }
+    };
+    expect(await depart(true)).toEqual(await depart(false));
+  });
 
   it('honors the displayed fee if the event changes while the purchase waits for its transaction', async () => {
     const ctx = makeCtx({ nowMs: 9 * DAY });

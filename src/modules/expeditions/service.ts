@@ -1,3 +1,4 @@
+import { InsufficientFundsError } from '../../core/economy.js';
 import { createHash } from 'node:crypto';
 import { and, eq, isNull } from 'drizzle-orm';
 import { schema } from '../../core/db/index.js';
@@ -22,9 +23,6 @@ export type Expedition = typeof schema.expeditions.$inferSelect;
 export type Egg = typeof schema.eggs.$inferSelect;
 export interface Loot { eggRarity: Rarity; cash: number; food: { foodId: FoodId; qty: number } }
 
-function highWater(ctx: Ctx, userId: string): number {
-  return ctx.db.select().from(schema.users).where(eq(schema.users.discordId, userId)).get()!.ratingHighWater;
-}
 export function listSites(hw: number): SiteDef[] {
   return Object.values(EXPEDITION_SITES).filter((s) => siteUnlocked(s.unlockRating, hw));
 }
@@ -119,7 +117,10 @@ export function startExpedition(ctx: Ctx, userId: string, siteId: string, guildI
     if (quote?.repeatKey !== undefined && repeatDigKey(ctx, userId) !== quote.repeatKey) {
       throw new ExpeditionError('This dig preview expired. Open a new preview or use `/expedition status`.');
     }
-    if (!siteUnlocked(site.unlockRating, highWater(ctx, userId))) throw new ExpeditionError('That site is not unlocked yet.');
+    const owner = ctx.db.select({ cash: schema.users.cash, rating: schema.users.ratingHighWater })
+      .from(schema.users).where(eq(schema.users.discordId, userId)).get();
+    if (!owner) throw new ExpeditionError('Open your park before starting a dig.');
+    if (!siteUnlocked(site.unlockRating, owner.rating)) throw new ExpeditionError('That site is not unlocked yet.');
     const now = ctx.now();
     // Duration and fee are captured HERE, at start — not re-derived at claim.
     // returnsAt is written to the row and drives the scheduler timer; an event
@@ -140,16 +141,21 @@ export function startExpedition(ctx: Ctx, userId: string, siteId: string, guildI
         .where(eq(schema.expeditions.userId, userId)).limit(1).get();
       if (previous) throw new ExpeditionError('Your first dig already started. Use `/expedition status` or open a new dig.');
     }
+    // Draw from the same pre-departure budget as /expedition start. Validate
+    // affordability here under the writer lock so a refusal never runs hooks.
+    if (owner.cash < fee) throw new InsufficientFundsError('cash', fee, owner.cash);
+    const progress = prepareAction?.(now);
+    progress?.preparePlayerProgress?.({ ...progress, now: () => now }, userId);
     ctx.economy.apply(userId, { cash: -fee }, `expedition:${siteId}`, now);
     const exp = ctx.db.insert(schema.expeditions).values({
       userId, siteId, departedAt: now, returnsAt, rewardTerms, loot: null, claimedAt: null,
     }).returning().get();
     ctx.scheduler.enqueue({ kind: 'expedition_return', userId, refId: exp.id, originGuildId: guildId, firesAt: returnsAt });
-    prepareAction?.(now);
     return exp;
   }, { behavior: 'immediate' });
 }
-export function claimExpedition(ctx: Ctx, userId: string, expectedExpeditionId?: number): { loot: Loot; site: SiteDef; egg: Egg; rewardTerms: ExpeditionRewardTerms; legacy: boolean } {
+export function claimExpedition(ctx: Ctx, userId: string, expectedExpeditionId?: number,
+  prepareAction?: (at?: number) => Ctx): { loot: Loot; site: SiteDef; egg: Egg; rewardTerms: ExpeditionRewardTerms; legacy: boolean } {
   return ctx.db.transaction(() => {
     const exp = activeExpedition(ctx, userId, expectedExpeditionId);
     if (!exp && expectedExpeditionId !== undefined) {
@@ -158,6 +164,8 @@ export function claimExpedition(ctx: Ctx, userId: string, expectedExpeditionId?:
     if (!exp) throw new ExpeditionError('You have no expedition to claim.');
     const now = ctx.now();
     if (exp.returnsAt > now) throw new ExpeditionError('Your expedition has not returned yet.');
+    // A stale button must neither refresh the player's board nor touch a replacement park.
+    const progress = prepareAction?.(now) ?? ctx;
     const site = EXPEDITION_SITES[exp.siteId];
     // In-flight trips from before migration 0038 retain their advertised claim-day terms.
     const mods = exp.rewardTerms ?? eventMods(now);
@@ -180,7 +188,7 @@ export function claimExpedition(ctx: Ctx, userId: string, expectedExpeditionId?:
     }).returning().get();
     ctx.db.update(schema.expeditions).set({ claimedAt: now, loot })
       .where(eq(schema.expeditions.id, exp.id)).run();
-    trackSeasonAction({ ...ctx, now: () => now }, userId, 'expeditions_claimed', 1, 'explore');
+    trackSeasonAction({ ...progress, now: () => now }, userId, 'expeditions_claimed', 1, 'explore');
     return { loot, site, egg, rewardTerms: mods, legacy: exp.rewardTerms === null };
   }, { behavior: 'immediate' });
 }

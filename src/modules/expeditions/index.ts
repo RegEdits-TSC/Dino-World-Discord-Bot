@@ -156,7 +156,6 @@ export const expeditionsModule: ModuleManifest = {
   components: [
     {
       prefix: 'exp',
-      canUpdatePlayer: (_ctx, i) => i.customId.startsWith(`exp:claim:${i.user.id}:`),
       async execute(ctx, i, prepareAction) {
         const parts = i.customId.split(':');
         const [, action, uid] = parts;
@@ -185,7 +184,7 @@ export const expeditionsModule: ModuleManifest = {
             return;
           }
           try {
-            const { loot, site, egg, rewardTerms, legacy } = claimExpedition(ctx, i.user.id, expeditionId);
+            const { loot, site, egg, rewardTerms, legacy } = claimExpedition(ctx, i.user.id, expeditionId, prepareAction);
             // ONE named local, PUSHED into, never assigned: spec §3 puts two controls on this
             // message and an assignment would silently delete whichever one it did not name.
             const rows: ActionRowBuilder<ButtonBuilder>[] = [];
