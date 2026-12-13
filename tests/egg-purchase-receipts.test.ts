@@ -123,11 +123,39 @@ describe('full-incubator shop warning', () => {
       const storage = click(button(first.replies[0]));
       await routeInteraction(ctx, testRegistry, storage.asInteraction(), dailyRouterHooks);
       expect((storage.replies[0] as Card).content).toContain('Bought **common** egg');
+      const legacy = click('shop:buy:u2:common:500');
+      await routeInteraction(ctx, testRegistry, legacy.asInteraction(), dailyRouterHooks);
+      expect((legacy.replies[0] as Card).content).toContain('already used');
       const delayed = click(firstId);
       await routeInteraction(ctx, testRegistry, delayed.asInteraction(), dailyRouterHooks);
       expect((delayed.replies[0] as Card).content).toContain('already used');
       expect(ctx.db.select().from(schema.users).where(eq(schema.users.discordId, 'u2')).get()?.cash).toBe(4500);
       expect(readStat(ctx, 'u2', 'shop_purchases')).toBe(1);
+    } finally { ctx.db.$client.close(); }
+  });
+
+  it('rejects both pending controls after reset before either is paid', async () => {
+    const ctx = park();
+    try {
+      const open = fakeButton({ customId: 'shop:again:u2:common', user: 'u2' });
+      await routeInteraction(ctx, testRegistry, open.asInteraction());
+      const id = (b: ReturnType<typeof fakeButton>) => (b.replies[0] as {
+        components: Array<{ toJSON(): { components: Array<{ custom_id: string }> } }>;
+      }).components[0].toJSON().components[0].custom_id;
+      const original = id(open);
+      const click = (customId: string) => fakeButton({ customId, user: 'u2', messageId: 'reset-price-card' });
+      ctx.db.update(schema.eggs).set({ incubationStartedAt: nowMs, hatchesAt: nowMs + 900000 })
+        .where(eq(schema.eggs.userId, 'u2')).run();
+      const converted = click(original);
+      await routeInteraction(ctx, testRegistry, converted.asInteraction());
+      adminReset(ctx, 'u2');
+      ctx.db.update(schema.users).set({ cash: 5000 }).where(eq(schema.users.discordId, 'u2')).run();
+      for (const customId of [original, id(converted), 'shop:buy:u2:common:500']) {
+        const stale = click(customId);
+        await routeInteraction(ctx, testRegistry, stale.asInteraction(), dailyRouterHooks);
+        expect(stale.replies[0]).toMatchObject({ content: expect.stringContaining('fresh quote'), flags: MessageFlags.Ephemeral });
+      }
+      expect(ctx.db.select().from(schema.users).where(eq(schema.users.discordId, 'u2')).get()?.cash).toBe(5000);
     } finally { ctx.db.$client.close(); }
   });
 

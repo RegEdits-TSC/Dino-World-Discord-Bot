@@ -707,9 +707,9 @@ const GRAPH: GraphRow[] = [
       expect(cashOf(ctx), 'opening the Buy another card charged the player').toBe(cashAtOpen);
       return {
         payload: b.replies[0],
-        required: [`shop:buy:${OWNER}:common:${price}`],
-        exactly: [`shop:buy:${OWNER}:common:${price}`],
-        follow: `shop:buy:${OWNER}:common:${price}`,
+        required: [`shop:buy:${OWNER}:common:${price}:${parkControlKey(ctx, OWNER)}`],
+        exactly: [`shop:buy:${OWNER}:common:${price}:${parkControlKey(ctx, OWNER)}`],
+        follow: `shop:buy:${OWNER}:common:${price}:${parkControlKey(ctx, OWNER)}`,
         async effect() {
           expect(cashOf(ctx), 'the confirmed purchase did not charge exactly the price it quoted')
             .toBe(cashAtOpen - price);
@@ -831,7 +831,7 @@ describe('a spend confirm refuses a price that moved under it', () => {
     const card = fakeButton({ customId: open, user: OWNER, componentIds: [open] });
     await routeInteraction(ctx, testRegistry, card.asInteraction());
     const minted = controlsOf(card.replies[0], open).map((c) => c.custom_id);
-    const stale = `shop:buy:${OWNER}:common:${quoted}`;
+    const stale = `shop:buy:${OWNER}:common:${quoted}:${parkControlKey(ctx, OWNER)}`;
     expect(minted, `the card did not quote ${quoted}`).toContain(stale);
 
     ctx.setNow(after * DAY_MS);
