@@ -1372,11 +1372,16 @@ rarity — hatches with its species rolled fresh, same as any other egg.
 | 1 | 45% |
 | 2 | 30% |
 
-Each inherited slot is drawn 70% of the time from the parents' own traits,
-pooled together, and 30% of the time from a completely fresh random pick —
-a mutation — always respecting the one-trait-per-domain rule. A bred egg
-legitimately inherits zero traits a quarter of the time; that's not a failed
-roll, it's just the 25% row above.
+Each unique parental trait enters a shared pool once. If both parents carry
+Crowd-Pleaser, it gets one entry. If one also carries Hardy, the two traits
+compete for the first slot. A two-slot egg can carry both because they belong
+to different domains.
+
+For each slot, the egg has a 70% chance to draw uniformly from eligible
+parental traits. The remaining 30% draws from the full eligible trait pool,
+which can also produce a parent's trait. If no parental trait is eligible,
+the game always uses the full eligible pool. Each pick excludes its domain
+from later slots. The 25% chance of a zero-trait egg applies to every pairing.
 
 **Provenance.** If either parent was originally received through a trade,
 the offspring carries that forward: the resulting egg, and the dino it

@@ -94,6 +94,7 @@ export const HELP_TOPICS: Record<string, HelpTopic> = {
     '`/breed start parent-a:<id> parent-b:<id>` — pair two dinos of the same rarity and diet, both in a paddock and well-fed. Shows cost and time, then confirm.',
     '`/breed status` — check your pairings; `/breed claim` — collect a finished one and reveal its egg.',
     'Bred eggs roll better trait odds than a wild hatch, and there\'s a small chance of a rarity upgrade (never past Legendary — breeding can never produce a Mythic).',
+    'Each distinct parental trait enters the inheritance pool once. Two parents with Crowd-Pleaser have the same chance to pass it on as one, if their other traits are the same.',
     `\`/splice dino:<id> slot:<1|2>\` — spend ${SPLICE_SHARD_COST} shards to re-roll one trait slot. The replacement is random and can be worse than what you had.`,
   ].join('\n') },
   daily: { title: 'Daily quests', art: { kind: 'banners', name: 'daily' }, body: [
