@@ -48,15 +48,18 @@ export const dailyRouterHooks: RouterHooks = {
     return { ...ctx, preparePlayerProgress };
   },
   postDispatch: async (ctx, i, source) => {
-    rollDailyQuests(ctx, i.user.id);
-    rollSeason(ctx, i.user.id);
-    // The badge stamp runs BEFORE the exemption returns below. Those exemptions suppress
-    // the daily-quest hint TEXT only, for a screen (/daily, /achievements, alert DMs) the
-    // player is already looking at — they say nothing about the season track. A player who
-    // crosses the capstone while dispatching one of those exempt commands must still have
-    // it recorded; moving this call after the returns would silently drop that stamp, caught
-    // only by tests/daily-hooks.test.ts's "still stamps the season badge ... hint-exempt" case.
-    stampSeasonBadge(ctx, i.user.id);
+    // For a receipt bound to a park, exclude resets by other connections
+    // between checking that identity and committing the progress writes.
+    const refresh = () => {
+      if (source.park && parkControlKey(ctx, i.user.id) !== source.park) return false;
+      rollDailyQuests(ctx, i.user.id);
+      rollSeason(ctx, i.user.id);
+      // Hint-exempt commands can still cross the badge threshold.
+      stampSeasonBadge(ctx, i.user.id);
+      return true;
+    };
+    const current = source.park ? ctx.db.transaction(refresh, { behavior: 'immediate' }) : refresh();
+    if (!current) return;
     // No hint about the screen the user is already looking at.
     if (source.command && EXEMPT_COMMANDS.has(source.command)) return;
     if (source.prefix && EXEMPT_PREFIXES.has(source.prefix)) return;
@@ -89,7 +92,7 @@ export const dailyRouterHooks: RouterHooks = {
     if (rungReady) lines.push('🎖️ Season reward ready — **/season** to claim!');
     const instance = () => parkControlKey(ctx, i.user.id);
     const origin = instance();
-    if (origin === undefined) return;
+    if (origin === undefined || (source.park && origin !== source.park)) return;
     await i.followUp({ content: lines.join('\n'), flags: MessageFlags.Ephemeral });
     // Stamped ONLY after the followUp above succeeds: an errored send must leave
     // the hint owed for the next command, never silently consumed. Same discipline as

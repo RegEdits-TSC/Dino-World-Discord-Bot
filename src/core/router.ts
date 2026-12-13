@@ -15,7 +15,7 @@ export interface RouterHooks {
   // i.followUp, all present on every member of this union.
   postDispatch?(
     ctx: Ctx, i: ChatInputCommandInteraction | ButtonInteraction | StringSelectMenuInteraction,
-    source: { command?: string; prefix?: string },
+    source: { command?: string; prefix?: string; park?: string },
   ): Promise<void>;
 }
 
@@ -208,7 +208,7 @@ export async function routeInteraction(
         ? { command: (interaction as ChatInputCommandInteraction).commandName }
         : { prefix: (interaction as ButtonInteraction | StringSelectMenuInteraction).customId.split(':')[0] };
       await hooks?.postDispatch?.(
-        ctx, interaction as ChatInputCommandInteraction | ButtonInteraction | StringSelectMenuInteraction, source);
+        ctx, interaction as ChatInputCommandInteraction | ButtonInteraction | StringSelectMenuInteraction, postPark ? { ...source, park: postPark } : source);
     } catch (err) {
       logger.warn(logOperation ? { operation: logOperation, stage: 'postDispatch' } : deliveryErrorFields(err), 'postDispatch hook failed');
     }

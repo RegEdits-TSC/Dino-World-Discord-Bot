@@ -532,6 +532,22 @@ describe('private guest purchase quotes', () => {
     expect(steps).toEqual(['pre', 'post']);
   });
 
+  it('ignores progress from a delayed receipt if the park changes before the daily writes', async () => {
+    rich();
+    const customId = confirmId(await preview());
+    const i = fakeButton({ user: 'u1', customId, ephemeral: true });
+    let afterReset: unknown;
+    await routeInteraction(ctx, testRegistry, i.asInteraction(), {
+      postDispatch: async (operation, interaction, source) => {
+        adminReset(ctx, 'u1');
+        afterReset = writes();
+        await dailyRouterHooks.postDispatch!(operation, interaction, source);
+      },
+    });
+    expect(afterReset).toBeDefined();
+    expect(writes()).toEqual(afterReset);
+  });
+
   it('rejects changed price, insufficient funds, and confirmations from before a reset', async () => {
     rich();
     const id = confirmId(await preview());
