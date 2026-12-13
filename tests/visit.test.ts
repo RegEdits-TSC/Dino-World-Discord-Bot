@@ -138,7 +138,7 @@ describe('private owner dashboard and deliberate showcase post', () => {
     for (const user of ['first', 'second']) {
       const next = fakeButton({ customId: button.custom_id, user, guild: 'g', ephemeral: false });
       await dispatch(next);
-      expect(next.deferOpts).toEqual([{ flags: MessageFlags.Ephemeral }]);
+      expect(next.deferOpts).toEqual([{ kind: 'reply', flags: MessageFlags.Ephemeral }]);
       expect(JSON.stringify(next.replies)).toContain('park:tour:g:b');
     }
     const elsewhere = fakeButton({ customId: button.custom_id, user: 'first', guild: 'other', ephemeral: false });
