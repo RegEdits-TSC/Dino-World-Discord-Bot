@@ -9,7 +9,7 @@ import { seasonFor, type Season } from '../../core/world.js';
 
 export interface SnapshotDino { speciesId: string; rarity: Rarity; escaped: boolean }
 export interface SnapshotLot {
-  id: number; type: 'paddock' | 'facility'; kind: string; name: string;
+  id?: number; type: 'paddock' | 'facility'; kind: string; name: string;
   level: number; decorCount: number; dinos: SnapshotDino[];
 }
 export interface ParkSnapshot {
@@ -68,7 +68,7 @@ export function buildParkSnapshot(ctx: Ctx, userId: string, audience: 'owner' | 
       ? { attractions: attractionRows.map((r) => ({ kind: r.kind, level: r.level })) }
       : {}),
     lots: lots.map((l) => ({
-      id: l.id, type: l.type, kind: l.kind, name: l.name, level: l.level,
+      ...(owner ? { id: l.id } : {}), type: l.type, kind: l.kind, name: l.name, level: l.level,
       decorCount: l.decor.length, dinos: byLot.get(l.id) ?? [],
     })),
   };

@@ -4,6 +4,7 @@ import { makeCtx } from './harness.js';
 import { fakeCommand } from './harness.js';
 import { getOrCreateUser } from '../src/modules/park/service.js';
 import { dashboardPayload, withParkImage } from '../src/modules/park/embeds.js';
+import { setTourSharing } from '../src/modules/park/visit.js';
 import { parkModule } from '../src/modules/park/index.js';
 
 let ctx: ReturnType<typeof makeCtx>;
@@ -44,7 +45,8 @@ describe('/park view', () => {
   it('viewing another park is read-only — one embed, no Collect button', async () => {
     getOrCreateUser(ctx, 'u1', 'U1');
     getOrCreateUser(ctx, 'other', 'Other');
-    const cmd = fakeCommand({ name: 'park', sub: 'view', user: 'u1', options: { user: 'other' } });
+    setTourSharing(ctx, 'g', 'other', 'explicit');
+    const cmd = fakeCommand({ name: 'park', sub: 'view', user: 'u1', guild: 'g', options: { user: 'other' } });
     await parkModule.commands[0].execute(ctx, cmd.asChatInput());
     const reply = cmd.replies[0] as { embeds: unknown[] };
     expect(reply.embeds).toHaveLength(1);

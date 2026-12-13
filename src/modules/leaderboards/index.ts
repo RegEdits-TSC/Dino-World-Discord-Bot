@@ -7,7 +7,7 @@ import { displayScores, type Metric, type Scope } from './service.js';
 import { assetImage, attach } from '../../core/images.js';
 import { emojiTag } from '../../core/emojis.js';
 import { currentMemberJoins } from './membership.js';
-import { openShowcase, showcaseGrant, SHOWCASE_UNAVAILABLE, visitPayload } from '../park/visit.js';
+import { openShowcase, renderShowcaseMap, showcaseGrant, SHOWCASE_UNAVAILABLE, visitPayload } from '../park/visit.js';
 import type { Ctx } from '../../core/context.js';
 
 // Never call emojiTag at module scope — the app-emoji map loads after the
@@ -226,10 +226,10 @@ export const leaderboardsModule: ModuleManifest = {
             return false;
           };
           if (!await eligible()) return;
-          const park = await visitPayload(ctx, targetId, i.guildId, grant);
-          if (!park) { await i.followUp(unavailable); return; }
+          const map = await renderShowcaseMap(ctx, targetId, i.guildId, grant);
           if (!await eligible()) return;
-          if (showcaseGrant(ctx, i.guildId, targetId) !== grant) {
+          const park = visitPayload(ctx, targetId, i.guildId, grant, map);
+          if (!park) {
             await i.followUp({ content: SHOWCASE_UNAVAILABLE, flags: MessageFlags.Ephemeral });
             return;
           }

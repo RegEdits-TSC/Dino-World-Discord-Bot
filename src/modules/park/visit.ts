@@ -1,5 +1,6 @@
 import { ActionRowBuilder, ButtonBuilder, ButtonStyle, EmbedBuilder, MessageFlags } from 'discord.js';
 import type { AttachmentBuilder, ButtonInteraction, ChatInputCommandInteraction } from 'discord.js';
+import { isDeepStrictEqual } from 'node:util';
 import { and, asc, desc, eq, gt, lt, ne, or } from 'drizzle-orm';
 import { schema } from '../../core/db/index.js';
 import type { Ctx } from '../../core/context.js';
@@ -7,7 +8,7 @@ import { withParkImage } from './embeds.js';
 import { featuredFor } from './showcase.js';
 import { attach, dinoImage } from '../../core/images.js';
 import { getSpecies } from '../../data/species/index.js';
-import { buildParkSnapshot } from './snapshot.js';
+import { buildParkSnapshot, type ParkSnapshot } from './snapshot.js';
 import { renderPark } from '../../core/render/client.js';
 
 export interface VisitPayload {
@@ -66,8 +67,16 @@ export function nextParkRow(ctx: Ctx, guildId: string | null, targetUserId: stri
 
 export const SHOWCASE_UNAVAILABLE = 'This park has no shared showcase in this server. Open /park tour to browse.';
 
-/** Build only the information the owner chose to show other players. */
-export async function visitPayload(ctx: Ctx, target: string, guildId: string, grant: string): Promise<VisitPayload | null> {
+export async function renderShowcaseMap(ctx: Ctx, target: string, guildId: string, grant: string) {
+  if (!grant || showcaseGrant(ctx, guildId, target) !== grant) return null;
+  const snapshot = buildParkSnapshot(ctx, target, 'showcase');
+  try { return { snapshot, png: await renderPark(snapshot) }; }
+  catch { return null; }
+}
+
+/** After the final Discord or renderer await, read the current grant and curated fields for delivery. */
+export function visitPayload(ctx: Ctx, target: string, guildId: string, grant: string,
+  map: { snapshot: ParkSnapshot; png: Buffer } | null): VisitPayload | null {
   if (!grant || showcaseGrant(ctx, guildId, target) !== grant) return null;
   const user = ctx.db.select({ discordId: parks.discordId, parkName: parks.parkName, motto: parks.motto,
     parkRating: parks.parkRating, featuredDinoId: parks.featuredDinoId }).from(parks).where(eq(parks.discordId, target)).get();
@@ -85,10 +94,7 @@ export async function visitPayload(ctx: Ctx, target: string, guildId: string, gr
   }
   const snapshot = buildParkSnapshot(ctx, target, 'showcase');
   embed.addFields({ name: 'Park grounds', value: `${snapshot.lots.length} built lots · ${snapshot.attractions?.length ?? 0} guest attractions` });
-  let map: Buffer | undefined;
-  try { map = await renderPark(snapshot); } catch { /* The text showcase also works without a map. */ }
-  if (showcaseGrant(ctx, guildId, target) !== grant) return null;
-  return map ? withParkImage(payload, map) : payload;
+  return map && isDeepStrictEqual(map.snapshot, snapshot) ? withParkImage(payload, map.png) : payload;
 }
 
 export async function openShowcase(ctx: Ctx, i: ChatInputCommandInteraction | ButtonInteraction, target: string, rated = false) {
@@ -98,7 +104,8 @@ export async function openShowcase(ctx: Ctx, i: ChatInputCommandInteraction | Bu
   if (!guildId || !grant) { await i.reply({ content: SHOWCASE_UNAVAILABLE, flags: MessageFlags.Ephemeral }); return; }
   if (i.isButton() && i.customId.startsWith('park:tour:') && i.message.flags?.has(MessageFlags.Ephemeral)) await i.deferUpdate();
   else await i.deferReply({ flags: MessageFlags.Ephemeral });
-  const payload = await visitPayload(ctx, target, guildId, grant);
+  const map = await renderShowcaseMap(ctx, target, guildId, grant);
+  const payload = visitPayload(ctx, target, guildId, grant, map);
   if (!payload || activeGrant() !== grant) {
     await i.editReply({ content: SHOWCASE_UNAVAILABLE, embeds: [], components: [], attachments: [] });
     return;

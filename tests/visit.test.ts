@@ -5,7 +5,7 @@ import { makeCtx, fakeButton, fakeCommand, testRegistry } from './harness.js';
 import { schema } from '../src/core/db/index.js';
 import { getOrCreateUser } from '../src/modules/park/service.js';
 import { setMotto, setFeaturedDino } from '../src/modules/park/showcase.js';
-import { setTourSharing, nextInRing, visitPayload, showcaseGrant } from '../src/modules/park/visit.js';
+import { setTourSharing, nextInRing, type VisitPayload } from '../src/modules/park/visit.js';
 import { routeInteraction } from '../src/core/router.js';
 import { dailyRouterHooks } from '../src/modules/daily/hooks.js';
 import * as renderer from '../src/core/render/client.js';
@@ -82,27 +82,55 @@ describe('server showcase', () => {
     expect(JSON.stringify((await named('a', 'g')).replies)).not.toContain('embeds');
   });
 
+  it('drops the old map, motto and featured portrait if the owner changes them while rendering', async () => {
+    player('a', 300); share('a'); setMotto(ctx, 'a', 'Withdrawn motto');
+    const d = ctx.db.insert(schema.dinos).values({userId: 'a', speciesId: 'triceratops', nickname: 'Withdrawn animal',
+      hunger: 100, lastFedAt: 0, hatchedAt: 0}).returning().get();
+    setFeaturedDino(ctx, 'a', d.id);
+    const render = vi.spyOn(renderer, 'renderPark').mockImplementationOnce(async () => {
+      setMotto(ctx, 'a', null);
+      setFeaturedDino(ctx, 'a', null);
+      ctx.db.update(schema.users).set({parkName: 'New name'}).where(eq(schema.users.discordId, 'a')).run();
+      return Buffer.from('old map');
+    });
+    try {
+      const card = (await named('a', 'g')).replies[0] as VisitPayload;
+      expect(JSON.stringify(card)).toContain('New name');
+      expect(JSON.stringify(card)).not.toContain('Withdrawn');
+      expect(card.files).toBeUndefined();
+    } finally { render.mockRestore(); }
+  });
+
   it('shows the named featured animal, motto, and layout and omits owner information from the text and rendered PNG', async () => {
     player('a', 300); share('a'); setMotto(ctx, 'a', 'Welcome to Willow Park');
-    const d = ctx.db.insert(schema.dinos).values({ userId: 'a', speciesId: 'triceratops', nickname: 'Willow',
+    const lot = ctx.db.insert(schema.lots).values({ userId: 'a', type: 'paddock', kind: 'herbivore_paddock', name: 'Meadow' }).returning().get();
+    const d = ctx.db.insert(schema.dinos).values({ userId: 'a', lotId: lot.id, speciesId: 'triceratops', nickname: 'Willow',
       hunger: 100, lastFedAt: 0, hatchedAt: 0 }).returning().get();
     setFeaturedDino(ctx, 'a', d.id);
     const ownerBefore = renderParkPng(buildParkSnapshot(ctx, 'a'));
-    const visitorBefore = renderParkPng(buildParkSnapshot(ctx, 'a', 'showcase'));
-    ctx.db.update(schema.users).set({ cash: 987654321 }).where(eq(schema.users.discordId, 'a')).run();
-    ctx.db.update(schema.dinos).set({ escapedAt: ctx.now() }).where(eq(schema.dinos.id, d.id)).run();
-    const snapshot = buildParkSnapshot(ctx, 'a', 'showcase');
-    expect(snapshot).toMatchObject({cash: null, dinoCount: 0, escapedCount: 0, lotCap: snapshot.lots.length});
-    expect(renderParkPng(snapshot).equals(visitorBefore)).toBe(true);
-    expect(renderParkPng(buildParkSnapshot(ctx, 'a')).equals(ownerBefore)).toBe(false);
-    const card = await visitPayload(ctx, 'a', 'g', showcaseGrant(ctx, 'g', 'a')!);
-    const embed = card!.embeds[0].toJSON();
-    expect(embed.description).toBe('Welcome to Willow Park');
-    expect(embed.fields!.map(f => f.name)).toEqual(['Park rating', 'Featured dinosaur', 'Park grounds']);
-    expect(embed.fields![1].value).toBe('Willow · Triceratops');
-    expect(card!.files?.map(f => f.name)).toContain('triceratops.webp');
-    expect(card!.components).toHaveLength(0);
-    expect(JSON.stringify(card)).not.toContain('987654321');
+    const render = vi.spyOn(renderer, 'renderPark').mockImplementation(async s => renderParkPng(s));
+    try {
+      const delivered = async () => (await named('a', 'g')).replies[0] as VisitPayload;
+      const image = (card: VisitPayload) => card.files!.find(file => file.name === 'park.png')!.attachment as Buffer;
+      const visitorBefore = image(await delivered());
+      ctx.db.update(schema.users).set({ cash: 987654321 }).where(eq(schema.users.discordId, 'a')).run();
+      ctx.db.update(schema.dinos).set({ escapedAt: ctx.now() }).where(eq(schema.dinos.id, d.id)).run();
+      const snapshot = buildParkSnapshot(ctx, 'a', 'showcase');
+      expect(snapshot).toMatchObject({cash: null, dinoCount: 0, escapedCount: 0, lotCap: snapshot.lots.length});
+      expect(snapshot.lots[0]).not.toHaveProperty('id');
+      expect(renderParkPng(buildParkSnapshot(ctx, 'a')).equals(ownerBefore)).toBe(false);
+      const card = await delivered();
+      expect(image(card).equals(visitorBefore)).toBe(true);
+      expect(render.mock.calls.at(-1)![0].lots[0]).toMatchObject({ dinos: [] });
+      expect(render.mock.calls.at(-1)![0].lots[0]).not.toHaveProperty('id');
+      const embed = card.embeds[0].toJSON();
+      expect(embed.description).toBe('Welcome to Willow Park');
+      expect(embed.fields!.map(f => f.name)).toEqual(['Park rating', 'Featured dinosaur', 'Park grounds']);
+      expect(embed.fields![1].value).toBe('Willow · Triceratops');
+      expect(card!.files?.map(f => f.name)).toContain('triceratops.webp');
+      expect(card!.components).toHaveLength(0);
+      expect(JSON.stringify(card)).not.toContain('987654321');
+    } finally { render.mockRestore(); }
   });
 });
 
@@ -173,9 +201,11 @@ describe('park:tour', () => {
       return Buffer.from('map');
     });
     try {
-      const card = await visitPayload(ctx, 'a', 'g', showcaseGrant(ctx, 'g', 'a')!);
+      const i = fakeCommand({ name: 'park', sub: 'view', user: 'viewer', guild: 'g', options: { user: { id: 'a' } } });
+      await routeInteraction(ctx, testRegistry, i.asInteraction(), dailyRouterHooks);
+      const card = i.replies[0];
       expect(render).toHaveBeenCalledOnce();
-      expect(JSON.stringify(card)).toContain('park:tour:g:a');
+      expect(JSON.stringify(card)).not.toContain('park:tour:g:a');
       expect(JSON.stringify(card)).not.toContain('retired-owner');
       expect(JSON.stringify((await click('park:tour:g:a')).replies)).toMatch(/no shared showcase|current shared showcase/);
     } finally { render.mockRestore(); }
