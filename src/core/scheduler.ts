@@ -15,6 +15,8 @@ export class Scheduler {
   private handlers = new Map<string, Handler>();
   private serial = new Set<string>();
   private running = new Set<string>();
+  private tickNumber = 0;
+  private failedSchedule = new Map<string, number>();
   // ids of timers attempted this process but NOT completed (running or failed handler);
   // prevents tight in-process retry. Successes are removed since the handledAt query filter already excludes them.
   private attempted = new Set<number>();
@@ -31,6 +33,7 @@ export class Scheduler {
   }
 
   async tick(now: number): Promise<number> {
+    const tick = ++this.tickNumber;
     const { timers } = schema;
     const isDue = and(isNull(timers.handledAt), lte(timers.firesAt, now));
     const due = this.db.select({ id: timers.id }).from(timers)
@@ -44,7 +47,7 @@ export class Scheduler {
       const t = this.db.select().from(timers).where(and(eq(timers.id, id), isDue)).get();
       if (!t) continue;
       const handler = this.handlers.get(t.kind);
-      if (!handler || this.running.has(t.kind)) continue;
+      if (!handler || this.running.has(t.kind) || tick <= (this.failedSchedule.get(t.kind) ?? 0)) continue;
       // A large care sweep may still be sending when its successor becomes
       // due. Keep the successor pending and let unrelated timers run.
       const serial = this.serial.has(t.kind);
@@ -60,6 +63,9 @@ export class Scheduler {
         fired++;
       } catch (err) {
         if (err instanceof SuccessorUnavailable) {
+          // Suppress every already-started tick, including older snapshots
+          // paused in another handler. A fresh tick can retry this kind.
+          this.failedSchedule.set(t.kind, this.tickNumber);
           this.attempted.delete(id);
           logger.error({ timerId: id, kind: t.kind }, 'could not schedule successor, retrying next tick');
           continue;

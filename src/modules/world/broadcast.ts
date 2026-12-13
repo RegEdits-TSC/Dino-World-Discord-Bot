@@ -16,6 +16,10 @@ const SENTINEL_USER = '0';
 
 function ensureTimer(ctx: Ctx, firesAt: number, boot: boolean): void {
   const timers = schema.timers;
+  // An armed job needs no writer lock at boot. Recheck under the lock only
+  // when a timer might be missing.
+  if (boot && ctx.db.select({ id: timers.id }).from(timers)
+    .where(and(eq(timers.kind, WORLD_TIMER), isNull(timers.handledAt))).limit(1).get()) return;
   ctx.db.transaction(() => {
     // At boot an overdue timer can deliver today's news. During dispatch, ensure the
     // successor exists even when other overdue timers are still being handled.
