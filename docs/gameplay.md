@@ -1064,7 +1064,7 @@ anything, and looking at someone else's park never creates a park for you.
 Reach one either through a **Visit** button on `/top` or with `/park view
 user:<player>`. Open `/park tour` to browse the rated parks that players have shared in this server. Browsing opens a private card. **Next park ▶** moves down the rating order and wraps to the first park. When there’s only one park, the tour ends there.
 
-Choose **Share my park here** in `/park tour` to add your park, or **Stop sharing here** to remove it. Sharing is separate from leaderboard enrollment. Each server has its own tour. Sharing lasts until you withdraw it or reset your park. If you leave a server, use **Stop sharing in all servers** from another server or a DM to clear your tour choices. Direct visits through a player’s handle or a leaderboard are still available independently.
+Choose **Share my park here** in `/park tour` to add your park, or **Stop sharing here** to remove it. Sharing is separate from leaderboard enrollment. Each server has its own tour. Sharing lasts until you withdraw it or reset your park. If you leave a server, use **Stop sharing in all servers** from another server to clear your tour choices. With global command registration, you can also do this from a bot DM. Direct visits through a player’s handle or a leaderboard are still available independently.
 
 ## 14. Notifications and alerts
 

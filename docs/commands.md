@@ -17,7 +17,7 @@ Run `/account delete` for a private review. Choose **Permanently delete my accou
 
 | Command | What it does | Notes |
 | --- | --- | --- |
-| `/park tour [action]` | Browse this server’s tour privately | Choose **Share my park here** to list your rated park, or **Stop sharing here** to remove it. Each server has its own opt-in. **Stop sharing in all servers** also works in DMs. |
+| `/park tour [action]` | Browse this server’s tour privately | Choose **Share my park here** to list your rated park, or **Stop sharing here** to remove it. Each server has its own opt-in. When commands are registered globally, **Stop sharing in all servers** is also available in bot DMs. |
 | `/park view` | Your park dashboard, across four tabs — Park, Animals, Lots, Prestige | Tab buttons switch the same message in place (nothing new gets posted); the tab you're on shows as a disabled button. The Park tab opens by default and renders a map of your lots, falling back to a text-only embed if the map can't render. The Lots tab offers **Build…**/**Upgrade…** dropdowns, priced per option, behind a confirm — see `/build`/`/upgrade` below. Add `user:` to visit another player's park: the same four tabs, read-only (no Collect, Feed all, Build/Upgrade, or other action buttons), with a **Next park ▶** button that survives tab switches to browse parks shared in this server |
 | `/park rename` | Rename your park | Up to 60 characters |
 | `/park alerts` | Turn proactive park alerts on or off | DM-only warnings before a dino escapes and when your park's income hits its cap. On by default; also turned off by the 🔕 Mute button on an alert itself |

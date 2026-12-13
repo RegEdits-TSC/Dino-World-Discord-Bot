@@ -134,7 +134,14 @@ describe('park:tour', () => {
     // Discord's whole initial-response window — and renders serialize process-wide, so a
     // slow one lost the i.update to 10062 and showed "This interaction failed" with no
     // park. fakeButton records deferUpdate and deferReply alike into deferOpts.
-    expect(i.deferOpts).toHaveLength(1);
+    expect(i.deferOpts).toEqual([{ kind: 'reply', flags: MessageFlags.Ephemeral }]);
+    const follow = fakeButton({ customId: 'park:tour:g:a', user: 'viewer', guild: 'g' });
+    const button = follow.asInteraction();
+    if (!button.isButton()) throw new Error('Expected button');
+    Object.assign(button.message, { flags: { has: (flag: number) => flag === MessageFlags.Ephemeral } });
+    await routeInteraction(ctx, testRegistry, button, dailyRouterHooks);
+    expect(follow.deferOpts).toEqual([{ kind: 'update' }]);
+    expect(JSON.stringify(follow.replies)).toContain('park:tourtab:g:b:animals');
     expect((i.replies[0] as { embeds?: unknown[] }).embeds).toHaveLength(1);
   });
 
