@@ -12,7 +12,7 @@ tables behind them (`src/data/quests.ts`, `src/data/achievements.ts`), their sui
 - Quest progress is DERIVED, never stored — a `daily_quests` row freezes `baseline` and `target`, and `questProgress` computes `clamp(current - baseline, 0, target)` at read time. §quest-progress-derived
 - `pickBoard` enforces three hard rules on up to three daily quests: no two slots share a stat, at most one churn-stat quest, at most one food-paying quest. §pickboard-three-hard-rules
 - The board is a deterministic `hashSeed`/`mulberry32` draw over `` `${userId}:${dayKey}` ``, never `ctx.rng()`, so concurrent first-interactions land on the same board and the unique `(userId, dayKey, slot)` constraint backstops the race. §quest-roll-deterministic
-- Streak chests pay on PERSONAL BESTS only, against the monotonic `questStreakBest`, so breaking and re-climbing a streak deliberately re-pays nothing. §streak-chests-personal-best-only
+- Award chests once per cumulative paid quest-day milestone. Keep the best streak as a separate record. §streak-chests-personal-best-only
 - The quest-complete hint is one combined `followUp` from `postDispatch` with exactly four exemptions — the last of them because `followUp` on an unreplied interaction throws. §quest-hint-exemptions
 
 ## track-inside-the-measured-write
@@ -56,11 +56,12 @@ and changing it silently rerolls every board in flight:
 
 ## streak-chests-personal-best-only
 
-Streak chests (`chestFor`, `src/data/quests.ts`) pay on **personal bests only**:
-`claimQuests` only grants one when the post-tick streak exceeds `questStreakBest`,
-which is monotonic — deliberately breaking and re-climbing a streak re-pays nothing
-until the old best is exceeded, and `nextChestAt` advertises the next milestone above
-`max(streak, best)` so the hub never suggests a replay is worth it.
+This rule previously tied chest payouts to the best streak. The owner revised it
+for DW-099. In the immediate claim transaction, insert the park and UTC day in
+`questChestDates`. Only a newly inserted date advances `questChestDays`. An
+empty board can protect a streak without advancing a chest. Park reset clears
+both the dates and the counter. On upgrade the previous best streak supplies the
+starting counter, and paid dates from the same park prevent repeat credit.
 
 ## quest-hint-exemptions
 

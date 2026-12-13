@@ -114,7 +114,7 @@ describe('claimQuests: empty claim writes nothing', () => {
     const before = userRow(ctx, 'u1');
     const result = claimQuests(ctx, 'u1');
     expect(result).toEqual({
-      claimed: [], rewards: { cash: 0, shards: 0, foods: {} }, chest: null, streak: 0, ticked: false,
+      claimed: [], rewards: { cash: 0, shards: 0, foods: {} }, chest: null, streak: 0, bestStreak: 0, claimDays: 0, ticked: false,
     });
 
     expect(txRows(ctx, 'u1')).toHaveLength(0);
@@ -177,14 +177,14 @@ describe('claimQuests: streak ticks', () => {
   });
 });
 
-describe('claimQuests: personal-best milestone chests', () => {
-  it('pays the streak-3 chest as a new personal best, logged as its own quest:chest tx_log row', () => {
+describe('claimQuests: cumulative milestone chests', () => {
+  it('pays the third paid-day chest, logged as its own quest:chest tx_log row', () => {
     const ctx = makeCtx({ nowMs: 0 });
     getOrCreateUser(ctx, 'u1', 'U1');
     let result!: ClaimResult;
     for (let day = 0; day < 3; day++) result = claimOneDay(ctx, 'u1', (day + 1) * DAY_MS);
     expect(result.streak).toBe(3);
-    expect(result.chest).toEqual({ cash: 1500, shards: 0, streak: 3 });
+    expect(result.chest).toEqual({ cash: 1500, shards: 0, claimDays: 3 });
 
     const chestTx = txRows(ctx, 'u1', 'quest:chest');
     expect(chestTx).toHaveLength(1);
@@ -193,22 +193,22 @@ describe('claimQuests: personal-best milestone chests', () => {
     expect(userRow(ctx, 'u1').questStreakBest).toBe(3);
   });
 
-  it('pays the streak-7 chest with +20 shards', () => {
+  it('pays the day-7 chest with +20 shards', () => {
     const ctx = makeCtx({ nowMs: 0 });
     getOrCreateUser(ctx, 'u1', 'U1');
     let result!: ClaimResult;
     for (let day = 0; day < 7; day++) result = claimOneDay(ctx, 'u1', (day + 1) * DAY_MS);
     expect(result.streak).toBe(7);
-    expect(result.chest).toEqual({ cash: 3000, shards: 20, streak: 7 });
+    expect(result.chest).toEqual({ cash: 3000, shards: 20, claimDays: 7 });
   });
 
-  it('pays the streak-14 chest as a rare egg (source quest, no species yet)', () => {
+  it('pays the day-14 chest as a rare egg (source quest, no species yet)', () => {
     const ctx = makeCtx({ nowMs: 0 });
     getOrCreateUser(ctx, 'u1', 'U1');
     let result!: ClaimResult;
     for (let day = 0; day < 14; day++) result = claimOneDay(ctx, 'u1', (day + 1) * DAY_MS);
     expect(result.streak).toBe(14);
-    expect(result.chest).toEqual({ cash: 2500, shards: 0, eggRarity: 'rare', streak: 14 });
+    expect(result.chest).toEqual({ cash: 2500, shards: 0, eggRarity: 'rare', claimDays: 14 });
 
     const egg = ctx.db.select().from(schema.eggs).where(eq(schema.eggs.userId, 'u1')).get()!;
     expect(egg.rarity).toBe('rare');
@@ -216,13 +216,13 @@ describe('claimQuests: personal-best milestone chests', () => {
     expect(egg.speciesId).toBeNull();
   });
 
-  it('pays the streak-30 chest as an epic egg plus 40 shards', () => {
+  it('pays the day-30 chest as an epic egg plus 40 shards', () => {
     const ctx = makeCtx({ nowMs: 0 });
     getOrCreateUser(ctx, 'u1', 'U1');
     let result!: ClaimResult;
     for (let day = 0; day < 30; day++) result = claimOneDay(ctx, 'u1', (day + 1) * DAY_MS);
     expect(result.streak).toBe(30);
-    expect(result.chest).toEqual({ cash: 0, shards: 40, eggRarity: 'epic', streak: 30 });
+    expect(result.chest).toEqual({ cash: 0, shards: 40, eggRarity: 'epic', claimDays: 30 });
 
     // Two eggs by now: the streak-14 rare milestone was also crossed en route to 30.
     const eggs = ctx.db.select().from(schema.eggs).where(eq(schema.eggs.userId, 'u1')).all();
@@ -233,24 +233,50 @@ describe('claimQuests: personal-best milestone chests', () => {
     expect(epicEgg.speciesId).toBeNull();
   });
 
-  it('never pays a chest for a milestone at or under the personal best, but best keeps rising', () => {
-    const ctx = makeCtx({ nowMs: 0 });
+  it('pays at seven paid days across a weekend while tracking a five-day personal best', () => {
+    const ctx = makeCtx();
     getOrCreateUser(ctx, 'u1', 'U1');
-    ctx.db.update(schema.users).set({ questStreakBest: 14 }).where(eq(schema.users.discordId, 'u1')).run();
+    const claims = [1, 2, 3, 4, 5, 8, 9].map(day => claimOneDay(ctx, 'u1', day * DAY_MS));
+    expect(claims.flatMap(c => c.chest ? [c.chest.claimDays] : [])).toEqual([3, 7]);
+    expect(userRow(ctx, 'u1')).toMatchObject({ questStreak: 2, questStreakBest: 5, questChestDays: 7 });
+  });
 
-    let result!: ClaimResult;
-    for (let day = 0; day < 3; day++) result = claimOneDay(ctx, 'u1', (day + 1) * DAY_MS);
-    expect(result.streak).toBe(3);
-    expect(result.chest).toBeNull(); // milestone, but 3 <= best 14
+  it('counts a UTC day only once across separate paid claims and a backward clock correction', () => {
+    const ctx = makeCtx();
+    getOrCreateUser(ctx, 'u1', 'U1');
+    claimOneDay(ctx, 'u1', DAY_MS);
+    claimOneDay(ctx, 'u1', 2 * DAY_MS);
+    for (const day of [1, 2]) {
+      ctx.setNow(day * DAY_MS);
+      seedQuest(ctx, 'u1', dayKeyUTC(ctx.now()), 1, 'feed_3', 3);
+      track(ctx, 'u1', 'dinos_fed', 3);
+      const claim = claimQuests(ctx, 'u1');
+      expect(claim.claimed).toHaveLength(1);
+      expect(claim.chest).toBeNull();
+    }
+    expect(claimOneDay(ctx, 'u1', 4 * DAY_MS).chest?.claimDays).toBe(3);
+    expect(claimOneDay(ctx, 'u1', 3 * DAY_MS).chest).toBeNull();
+    expect(userRow(ctx, 'u1').questChestDays).toBe(4);
+    expect(txRows(ctx, 'u1', 'quest:chest')).toHaveLength(1);
+  });
 
-    for (let day = 3; day < 14; day++) result = claimOneDay(ctx, 'u1', (day + 1) * DAY_MS);
-    expect(result.streak).toBe(14);
-    expect(result.chest).toBeNull(); // milestone, but 14 is not STRICTLY greater than best 14
-
-    result = claimOneDay(ctx, 'u1', 15 * DAY_MS);
-    expect(result.streak).toBe(15);
-    expect(result.chest).toBeNull(); // 15 exceeds best, but is not itself a milestone
-    expect(userRow(ctx, 'u1').questStreakBest).toBe(15);
+  it('rolls back the paid day and chest if the reward egg fails, then pays once on retry', () => {
+    const ctx = makeCtx({ nowMs: 20 * DAY_MS });
+    getOrCreateUser(ctx, 'u1', 'U1');
+    ctx.db.update(schema.users).set({ questChestDays: 13 }).run();
+    seedQuest(ctx, 'u1', dayKeyUTC(ctx.now()), 0, 'feed_3', 3);
+    track(ctx, 'u1', 'dinos_fed', 3);
+    const before = userRow(ctx, 'u1');
+    ctx.db.$client.exec("CREATE TRIGGER fail_chest BEFORE INSERT ON eggs BEGIN SELECT RAISE(ABORT,'fixture'); END;");
+    expect(() => claimQuests(ctx, 'u1')).toThrow(/fixture/);
+    expect(userRow(ctx, 'u1')).toEqual(before);
+    expect(txRows(ctx, 'u1')).toHaveLength(0);
+    expect(ctx.db.select().from(schema.questChestDates).all()).toHaveLength(0);
+    expect(ctx.db.select().from(schema.dailyQuests).get()?.claimedAt).toBeNull();
+    ctx.db.$client.exec('DROP TRIGGER fail_chest');
+    expect(claimQuests(ctx, 'u1').chest).toMatchObject({ claimDays: 14, eggRarity: 'rare' });
+    expect(claimQuests(ctx, 'u1').chest).toBeNull();
+    expect(ctx.db.select().from(schema.eggs).all()).toHaveLength(1);
   });
 
   it('claims and chests never touch shards_window_earned', () => {

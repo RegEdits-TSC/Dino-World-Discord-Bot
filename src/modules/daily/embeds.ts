@@ -43,7 +43,7 @@ export function hubPayload(ctx: Ctx, userId: string, protectedStreak = false): P
   const lines = questProgress(ctx, userId).map((v) => (v.complete || v.row.claimedAt !== null)
     ? `✅ ${v.def.description}`
     : `${emojiTag('dw_quest')} ${v.def.description} ${bar(v.progress, v.row.target)} ${v.progress}/${v.row.target}`);
-  const nextChest = nextChestAt(user.questStreak, user.questStreakBest);
+  const nextChest = nextChestAt(user.questChestDays);
   const embed = new EmbedBuilder().setColor(0xf1c40f)
     .setTitle('📅 Daily Quests')
     .setDescription(lines.length ? lines.join('\n') : protectedStreak
@@ -51,7 +51,7 @@ export function hubPayload(ctx: Ctx, userId: string, protectedStreak = false): P
       : 'No quests today. Check back at UTC midnight.')
     .addFields({
       name: `${emojiTag('dw_streak')} Streak: ${user.questStreak} day${user.questStreak === 1 ? '' : 's'}`,
-      value: `Next chest at day ${nextChest}.`,
+      value: `Next chest at ${nextChest} paid quest days.`,
     });
   const payload: Payload = {
     embeds: [embed],
@@ -77,7 +77,8 @@ export function claimPayload(result: ClaimResult, userId: string): Payload {
   const embed = new EmbedBuilder().setColor(0xf1c40f)
     .setTitle('📅 Quests claimed')
     .setDescription(lines.join('\n'))
-    .addFields({ name: 'Rewards', value: rewardParts.join(', ') });
+    .addFields({ name: 'Rewards', value: rewardParts.join(', ') })
+    .setFooter({ text: `Best streak: ${result.bestStreak} · Chest progress: ${result.claimDays}/${nextChestAt(result.claimDays)} paid quest days.` });
   if (result.chest) {
     const chestParts: string[] = [];
     if (result.chest.cash) chestParts.push(`${result.chest.cash.toLocaleString('en-US')} cash`);
@@ -85,7 +86,7 @@ export function claimPayload(result: ClaimResult, userId: string): Payload {
     if (result.chest.eggRarity) chestParts.push(`a ${result.chest.eggRarity} egg`);
     embed.addFields({
       name: 'Chest!',
-      value: `${emojiTag('dw_chest')} ${result.chest.streak}-day chest: ${chestParts.join(', ')}`,
+      value: `${emojiTag('dw_chest')} ${result.chest.claimDays}-day chest: ${chestParts.join(', ')}`,
     });
   }
   const payload: Payload = { embeds: [embed] };

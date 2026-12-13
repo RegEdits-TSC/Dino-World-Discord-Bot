@@ -47,12 +47,12 @@ describe('daily content gate', () => {
     expect(chestFor(240)!.shards).toBe(100);
     for (const n of [1, 2, 4, 13, 15, 29, 31, 45]) expect(chestFor(n)).toBeNull();
   });
-  it('nextChestAt skips milestones at or under the personal best', () => {
-    expect(nextChestAt(0, 0)).toBe(3);
-    expect(nextChestAt(5, 0)).toBe(7);
-    expect(nextChestAt(5, 14)).toBe(30);
-    expect(nextChestAt(31, 30)).toBe(60);
-    expect(nextChestAt(0, 200)).toBe(210);
+  it('nextChestAt finds the next milestone above total paid quest days', () => {
+    expect(nextChestAt(0)).toBe(3);
+    expect(nextChestAt(5)).toBe(7);
+    expect(nextChestAt(14)).toBe(30);
+    expect(nextChestAt(31)).toBe(60);
+    expect(nextChestAt(200)).toBe(210);
   });
   it('achievements: exactly 12 tracks, one per stat, ascending tiers', () => {
     expect(ACHIEVEMENTS).toHaveLength(12);

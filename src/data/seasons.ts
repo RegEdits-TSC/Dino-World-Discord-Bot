@@ -81,7 +81,7 @@ export const SEASON_RUNGS: readonly SeasonRung[] = [
   { points: 50, rewards: { cash: 3_000 } },
   { points: 125, rewards: { cash: 6_000, food: { foodId: 'royal_greens', qty: 20 } } },
   { points: 225, rewards: { cash: 8_000, shards: 15 } },          // exactly one splice
-  { points: 350, rewards: { cash: 10_000, eggRarity: 'rare' } },  // mirrors chestFor's streak-14
+  { points: 350, rewards: { cash: 10_000, eggRarity: 'rare' } },  // mirrors the 14-day quest chest
   { points: 475, rewards: { cash: 12_000, shards: 25 } },
   { points: 600, rewards: { cash: 12_000, food: { foodId: 'prime_steak', qty: 40 } } },
   { points: 700, rewards: { shards: 30, eggRarity: 'epic' } },    // matches chestFor's 30-day epic

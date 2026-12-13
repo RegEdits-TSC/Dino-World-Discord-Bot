@@ -1,5 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import { eq, and } from 'drizzle-orm';
+import { MessageFlags } from 'discord.js';
 import { makeCtx, fakeCommand, fakeButton, replyText } from './harness.js';
 import { schema } from '../src/core/db/index.js';
 import { dailyModule } from '../src/modules/daily/index.js';
@@ -10,7 +11,7 @@ import { QUESTS } from '../src/data/quests.js';
 import { ACHIEVEMENTS, TIER_REWARDS, TIER_NAMES } from '../src/data/achievements.js';
 
 type TestCtx = ReturnType<typeof makeCtx>;
-type EmbedJson = { description?: string; fields?: Array<{ name: string; value: string }> };
+type EmbedJson = { description?: string; footer?: { text: string }; fields?: Array<{ name: string; value: string }> };
 type EmbedPayload = { embeds: Array<{ toJSON(): EmbedJson }>; flags?: number; files?: Array<{ name?: string | null }> };
 type ButtonRow = { toJSON(): { components: Array<{ custom_id: string }> } };
 type PagedPayload = EmbedPayload & { components: ButtonRow[]; attachments?: unknown[] };
@@ -45,7 +46,7 @@ describe('/daily hub', () => {
     expect(embed.description!.split('\n')).toHaveLength(3);
     expect(embed.fields).toHaveLength(1);
     expect(embed.fields![0].name).toMatch(/Streak: 0 day/);
-    expect(embed.fields![0].value).toBe('Next chest at day 3.');
+    expect(embed.fields![0].value).toBe('Next chest at 3 paid quest days.');
     expect(payload.flags).toBeUndefined();
     expect(rowsFor(ctx, 'u1')).toHaveLength(3);
   });
@@ -137,9 +138,10 @@ describe('/daily claim button', () => {
     const btn = fakeButton({ customId: 'daily:claim:u1', user: 'u1' });
     await dailyBtn.execute(ctx, btn.asChatInput() as never);
     const payload = btn.replies[0] as EmbedPayload;
-    expect(payload.flags).toBeDefined();
+    expect((payload.flags ?? 0) & MessageFlags.Ephemeral).toBe(MessageFlags.Ephemeral);
     const embed = payload.embeds[0].toJSON();
     expect(embed.description).toContain(def.description);
+    expect(embed.footer?.text).toBe('Best streak: 1 · Chest progress: 1/3 paid quest days.');
     const rewardsField = embed.fields!.find((f) => f.name === 'Rewards')!;
     expect(rewardsField.value).toContain(def.rewards.cash.toLocaleString('en-US'));
 
@@ -150,7 +152,7 @@ describe('/daily claim button', () => {
     expect(txRows(ctx, 'u1', 'quest:daily').filter((r) => r.foodId === null)).toHaveLength(1);
   });
 
-  it('shows a chest line on the claim that crosses the 3-day streak milestone', async () => {
+  it('shows a chest line on the claim that crosses the third paid quest day', async () => {
     const ctx = makeCtx({ nowMs: 0 });
     ctx.config.modules.expeditions = true;
     let lastPayload: EmbedPayload | undefined;

@@ -36,6 +36,17 @@ describe('private account deletion', () => {
       expect(ctx.db.select().from(schema.txLog).where(eq(schema.txLog.userId, 'another')).all()).toEqual(before);
     } finally { ctx.db.$client.close(); }
   });
+  it('erases paid quest dates for the deleted park and preserves the other park’s date', () => {
+    const ctx = makeCtx();
+    try {
+      for (const userId of [actor, partner]) {
+        getOrCreateUser(ctx, userId, userId);
+        ctx.db.insert(schema.questChestDates).values({ userId, dayKey: '2026-01-01' }).run();
+      }
+      expect(resolveDeletion(ctx, actor, beginDeletion(ctx, actor)!, true)).toBe('deleted');
+      expect(ctx.db.select().from(schema.questChestDates).all()).toEqual([{ userId: partner, dayKey: '2026-01-01' }]);
+    } finally { ctx.db.$client.close(); }
+  });
   it('opens privately with gameplay disabled, binds the second step to its actor and never rolls quests', async () => {
     const ctx = makeCtx();
     const hooks = { preDispatch: vi.fn(), postDispatch: vi.fn() };

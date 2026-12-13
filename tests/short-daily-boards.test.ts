@@ -192,7 +192,7 @@ describe('short daily boards', () => {
   it.each([true, false])('only personally opened empty days bridge a six-day streak (second day opened: %s)', async secondOpen => {
     const ctx = park();
     try {
-      ctx.db.update(schema.users).set({ lastQuestClaimAt: 1000, questStreak: 6, questStreakBest: 6 }).run();
+      ctx.db.update(schema.users).set({ lastQuestClaimAt: 1000, questStreak: 6, questStreakBest: 6, questChestDays: 6 }).run();
       const first = await open(ctx);
       expect(first.embeds[0].description).toContain('streak is protected');
       await open(ctx);
@@ -209,7 +209,7 @@ describe('short daily boards', () => {
       track(ctx, owner, 'expeditions_claimed', 2);
       const paid = claimQuests(ctx, owner);
       expect(paid.streak).toBe(secondOpen ? 7 : 1);
-      expect(paid.chest?.streak ?? null).toBe(secondOpen ? 7 : null);
+      expect(paid.chest?.claimDays).toBe(7);
       expect(claimQuests(ctx, owner).claimed).toEqual([]);
     } finally { ctx.db.$client.close(); }
   });
@@ -222,7 +222,7 @@ describe('short daily boards', () => {
     try {
       second.db.$client.pragma('busy_timeout = 0');
       const before = getOrCreateUser(first, owner, owner);
-      first.db.update(schema.users).set({ lastQuestClaimAt: DAY_MS, questStreak: 6, questStreakBest: 6 }).run();
+      first.db.update(schema.users).set({ lastQuestClaimAt: DAY_MS, questStreak: 6, questStreakBest: 6, questChestDays: 6 }).run();
       first.db.insert(schema.dailyQuests).values({ userId: owner, dayKey: '1970-01-03', slot: 0,
         questId: 'feed_3', baseline: 0, target: 3 }).run();
       track(first, owner, 'dinos_fed', 3);
@@ -230,7 +230,7 @@ describe('short daily boards', () => {
         expect(() => claimQuests(second, owner)).toThrow(/database is locked/i);
         return first.now();
       } }, owner);
-      expect(claim.chest?.streak).toBe(7);
+      expect(claim.chest?.claimDays).toBe(7);
       expect(claimQuests(second, owner).claimed).toEqual([]);
       expect(first.db.select().from(schema.users).get()?.cash).toBe(before.cash + claim.rewards.cash + claim.chest!.cash);
       expect(first.db.select().from(schema.users).get()?.questStreak).toBe(7);
@@ -257,7 +257,7 @@ describe('short daily boards', () => {
   it('cannot revive a streak that lapsed before the first empty board', async () => {
     const ctx = park();
     try {
-      ctx.db.update(schema.users).set({ lastQuestClaimAt: 1000, questStreak: 6, questStreakBest: 6 }).run();
+      ctx.db.update(schema.users).set({ lastQuestClaimAt: 1000, questStreak: 6, questStreakBest: 6, questChestDays: 6 }).run();
       ctx.setNow(2 * DAY_MS + 1000);
       expect((await open(ctx)).embeds[0].description).not.toContain('protected');
       ctx.setNow(3 * DAY_MS + 1000);

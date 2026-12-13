@@ -33,6 +33,7 @@ export const users = sqliteTable('users', {
   energyUpdatedAt: integer('energy_updated_at_ms').notNull().default(0),
   questStreak: integer('quest_streak').notNull().default(0),
   questStreakBest: integer('quest_streak_best').notNull().default(0),
+  questChestDays: integer('quest_chest_days').notNull().default(0),
   lastQuestClaimAt: integer('last_quest_claim_at_ms').notNull().default(0),
   // Gates the three proactive alerts (escape, income cap, season ending) AND duel
   // results — the three completion notifications stay unconditional: those were asked
@@ -338,6 +339,11 @@ export const dailyQuests = sqliteTable('daily_quests', {
   claimedAt: integer('claimed_at_ms'),
   notifiedAt: integer('notified_at_ms'),
 }, (t) => [uniqueIndex('daily_quests_user_day_slot').on(t.userId, t.dayKey, t.slot)]);
+
+export const questChestDates = sqliteTable('quest_chest_dates', {
+  userId: text('user_id').notNull().references(() => users.discordId, { onDelete: 'cascade' }),
+  dayKey: text('day_key').notNull(),
+}, (t) => [primaryKey({ columns: [t.userId, t.dayKey] })]);
 
 export const achievementClaims = sqliteTable('achievement_claims', {
   userId: text('user_id').notNull().references(() => users.discordId),

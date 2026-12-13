@@ -154,8 +154,10 @@ export function questProgress(ctx: Ctx, userId: string): QuestView[] {
 export interface ClaimResult {
   claimed: QuestView[];
   rewards: { cash: number; shards: number; foods: Partial<Record<FoodId, number>> };
-  chest: (ChestDef & { streak: number }) | null;
+  chest: (ChestDef & { claimDays: number }) | null;
   streak: number;
+  bestStreak: number;
+  claimDays: number;
   ticked: boolean;
 }
 
@@ -171,7 +173,8 @@ export function claimQuests(ctx: Ctx, userId: string): ClaimResult {
       .filter((v) => v.row.dayKey === dayKey && v.row.claimedAt === null && v.complete);
     const user = ctx.db.select().from(schema.users).where(eq(schema.users.discordId, userId)).get()!;
     if (!claimable.length)
-      return { claimed: [], rewards: { cash: 0, shards: 0, foods: {} }, chest: null, streak: user.questStreak, ticked: false };
+      return { claimed: [], rewards: { cash: 0, shards: 0, foods: {} }, chest: null, streak: user.questStreak,
+        bestStreak: user.questStreakBest, claimDays: user.questChestDays, ticked: false };
 
     const rewards = { cash: 0, shards: 0, foods: {} as Partial<Record<FoodId, number>> };
     for (const v of claimable) {
@@ -189,9 +192,10 @@ export function claimQuests(ctx: Ctx, userId: string): ClaimResult {
     const ticked = lastKey !== dayKey;
     const streak = !ticked ? user.questStreak
       : lastKey === dayKeyUTC(now - DAY_MS) || protectedYesterday(ctx, userId, now) ? user.questStreak + 1 : 1;
-    // Chests pay on new personal bests only — this single comparison is what makes
-    // deliberately breaking a streak strictly worse than keeping it.
-    const chestDef = ticked && streak > user.questStreakBest ? chestFor(streak) : null;
+    const newChestDay = ctx.db.insert(schema.questChestDates).values({ userId, dayKey })
+      .onConflictDoNothing().run().changes === 1;
+    const claimDays = user.questChestDays + (newChestDay ? 1 : 0);
+    const chestDef = newChestDay ? chestFor(claimDays) : null;
 
     ctx.economy.apply(userId, rewards, 'quest:daily', now);
     for (const v of claimable) {
@@ -206,12 +210,14 @@ export function claimQuests(ctx: Ctx, userId: string): ClaimResult {
         }).run();
       }
     }
+    const bestStreak = Math.max(user.questStreakBest, streak);
     ctx.db.update(schema.users).set({
       questStreak: streak,
-      questStreakBest: Math.max(user.questStreakBest, streak),
+      questStreakBest: bestStreak,
+      questChestDays: claimDays,
       lastQuestClaimAt: now,
     }).where(eq(schema.users.discordId, userId)).run();
-    return { claimed: claimable, rewards, chest: chestDef ? { ...chestDef, streak } : null, streak, ticked };
+    return { claimed: claimable, rewards, chest: chestDef ? { ...chestDef, claimDays } : null, streak, bestStreak, claimDays, ticked };
   }, { behavior: 'immediate' });
 }
 
