@@ -1,5 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import { eq, and } from 'drizzle-orm';
+import { MessageFlags } from 'discord.js';
 import { makeCtx, fakeCommand, fakeButton, replyText } from './harness.js';
 import { schema } from '../src/core/db/index.js';
 import { dailyModule } from '../src/modules/daily/index.js';
@@ -137,7 +138,7 @@ describe('/daily claim button', () => {
     const btn = fakeButton({ customId: 'daily:claim:u1', user: 'u1' });
     await dailyBtn.execute(ctx, btn.asChatInput() as never);
     const payload = btn.replies[0] as EmbedPayload;
-    expect(payload.flags).toBeDefined();
+    expect((payload.flags ?? 0) & MessageFlags.Ephemeral).toBe(MessageFlags.Ephemeral);
     const embed = payload.embeds[0].toJSON();
     expect(embed.description).toContain(def.description);
     expect(embed.footer?.text).toBe('Best streak: 1 · Chest progress: 1/3 paid quest days.');
