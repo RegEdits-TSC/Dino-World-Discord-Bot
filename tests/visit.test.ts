@@ -1,7 +1,7 @@
 import { describe, it, expect, beforeEach, vi } from 'vitest';
 import { MessageFlags } from 'discord.js';
 import { eq } from 'drizzle-orm';
-import { makeCtx, fakeButton, fakeCommand, testRegistry } from './harness.js';
+import { makeCtx, fakeButton, fakeCommand, fakeSelect, testRegistry } from './harness.js';
 import { schema } from '../src/core/db/index.js';
 import { getOrCreateUser } from '../src/modules/park/service.js';
 import { setMotto, setFeaturedDino } from '../src/modules/park/showcase.js';
@@ -60,6 +60,86 @@ describe('server tour order and consent', () => {
     expect(await invoke('a', undefined, 'unshare_all')).toContain('off every server');
     expect(nextInRing(ctx, 'other')).toBeNull();
     expect(ctx.db.select().from(schema.users).all().map(row => row.discordId)).toEqual(['a']);
+  });
+});
+
+describe('private owner dashboard and deliberate showcase post', () => {
+  const dispatch = (i: ReturnType<typeof fakeCommand>) =>
+    routeInteraction(ctx, testRegistry, i.asInteraction(), dailyRouterHooks);
+
+  it('keeps both ways of opening your own dashboard private, even after sharing', async () => {
+    player('a', 300); share('a');
+    for (const explicitSelf of [false, true]) {
+      const view = fakeCommand({ name: 'park', sub: 'view', user: 'a', guild: 'g',
+        options: explicitSelf ? { user: { id: 'a' } } : {} });
+      await dispatch(view);
+      expect(view.deferOpts).toEqual([{ flags: MessageFlags.Ephemeral }]);
+      expect(JSON.stringify(view.replies[0])).toContain('park:collect');
+    }
+  });
+
+  it('refuses public dashboard controls and old quotes before any progress or balance changes', async () => {
+    player('a', 300);
+    const changes = () => ctx.db.$client.prepare('SELECT total_changes() AS n').get();
+    const before = changes();
+    const clicks = [
+      ...['tab:a:animals', 'tab:a:park', 'feedall:a', 'construct:a:visitor_center:0', 'upgyes:a:1:1', 'buildno:a', 'upgno:a']
+        .map(id => fakeButton({ customId: `park:${id}`, user: 'a', guild: 'g', ephemeral: false })),
+      fakeButton({ customId: 'park:collect', user: 'spectator', guild: 'g', ephemeral: false }),
+      ...['build', 'upgrade'].map(action => fakeSelect({ customId: `park:${action}:a`, values: ['1'],
+        user: 'a', guild: 'g', ephemeral: false })),
+    ];
+    for (const click of clicks) {
+      await dispatch(click);
+      expect(click.replies).toEqual([{ flags: MessageFlags.Ephemeral, content: expect.stringContaining('/park view') }]);
+      expect(click.deferOpts).toEqual([]);
+    }
+    expect(changes()).toEqual(before);
+  });
+
+  it('posts only the invoking owner’s local showcase, without pings or daily progress', async () => {
+    player('a', 300); share('a');
+    setMotto(ctx, 'a', 'Visit Willow Park');
+    const changes = () => ctx.db.$client.prepare('SELECT total_changes() AS n').get();
+    const before = changes();
+    for (const [user, guild] of [['a', undefined], ['a', 'other'], ['spectator', 'g']] as const) {
+      const denied = fakeCommand({ name: 'park', sub: 'showcase', user, guild });
+      await dispatch(denied);
+      expect(denied.deferOpts).toEqual([]);
+      expect(denied.replies[0]).toMatchObject({ flags: MessageFlags.Ephemeral });
+      expect(denied.replies[0]).not.toHaveProperty('embeds');
+    }
+    const render = vi.spyOn(renderer, 'renderPark').mockImplementationOnce(async snapshot => renderParkPng(snapshot));
+    try {
+      const posted = fakeCommand({ name: 'park', sub: 'showcase', user: 'a', guild: 'g' });
+      await dispatch(posted);
+      expect(posted.deferOpts).toEqual([{}]);
+      expect(posted.replies).toHaveLength(1);
+      expect(posted.replies[0]).toMatchObject({ allowedMentions: { parse: [] }, components: [] });
+      const card = posted.replies[0] as VisitPayload;
+      expect(card.embeds[0].toJSON()).toMatchObject({ description: 'Visit Willow Park',
+        footer: { text: expect.stringContaining('/park view') }, image: { url: 'attachment://park.png' } });
+      expect(card.embeds[0].toJSON().fields?.map(field => field.name)).toEqual(['Park rating', 'Park grounds']);
+      expect(render.mock.calls[0][0].cash).toBeNull();
+      expect(changes()).toEqual(before);
+    } finally { render.mockRestore(); }
+  });
+
+  it('removes the public placeholder if the original grant is withdrawn during rendering', async () => {
+    player('a', 300); share('a');
+    const render = vi.spyOn(renderer, 'renderPark').mockImplementationOnce(async () => {
+      setTourSharing(ctx, 'g', 'a', null);
+      share('a');
+      return Buffer.from('old map');
+    });
+    try {
+      const post = fakeCommand({ name: 'park', sub: 'showcase', user: 'a', guild: 'g' });
+      const remove = vi.fn();
+      Object.assign(post.asInteraction(), { deleteReply: remove });
+      await dispatch(post);
+      expect(remove).toHaveBeenCalledOnce();
+      expect(post.replies).toEqual([{ flags: MessageFlags.Ephemeral, content: expect.stringContaining('sharing changed') }]);
+    } finally { render.mockRestore(); }
   });
 });
 

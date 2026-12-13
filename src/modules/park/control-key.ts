@@ -1,5 +1,12 @@
 import { createHash } from 'node:crypto';
+import { MessageFlags, type MessageComponentInteraction } from 'discord.js';
 import type { Ctx } from '../../core/context.js';
+
+// Old public dashboards and their Lots confirmations can survive a deployment.
+export function retiredDashboardControl(i: MessageComponentInteraction): boolean {
+  return /^park:(tab|feedall|collect|build|upgrade|construct|upgyes|buildno|upgno)(:|$)/.test(i.customId)
+    && !i.message.flags?.has(MessageFlags.Ephemeral);
+}
 
 // A single anonymous reset/deletion time invalidates older in-flight Hub openings.
 export function recordParkRemoval(ctx: Ctx, issuedAt: number): void {

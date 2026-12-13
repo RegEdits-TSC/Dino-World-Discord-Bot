@@ -7,7 +7,7 @@ suites that cover them (`tests/park.test.ts`, `tests/park-tabs.test.ts`,
 
 ## Headlines
 
-- Handle `/park tour` before account creation so a spectator can browse and an owner can withdraw from a DM. For subcommands that use the owner’s park, add a dedicated `case`: before the switch existed a brand-new subcommand fell through unguarded to the dashboard and reported success for a command that did nothing — and it owes its `HELP_TOPICS.park.body` line in the same change, `§help-body-must-name-every-subcommand` in `docs/conventions/help-topics.md`. §park-subcommand-switch-with-default
+- Handle `/park tour` and `/park showcase` before account creation. Publishing requires the current owner’s active sharing grant for the interaction server. For subcommands that use the owner’s park, add a dedicated `case`: before the switch existed a brand-new subcommand fell through unguarded to the dashboard and reported success for a command that did nothing — and it owes its `HELP_TOPICS.park.body` line in the same change, `§help-body-must-name-every-subcommand` in `docs/conventions/help-topics.md`. §park-subcommand-switch-with-default
 - `/park`'s `autocomplete()` serves `feature`'s `dino` option, so `'park feature': ['dino']` has to stay in `tests/contract.test.ts`'s `AUTOCOMPLETE_OPTIONS` manifest — that file enforces the mapping bidirectionally. §park-feature-autocomplete-manifest
 - Owner tabs check the clicker. Visitor cards use the separate showcase builder, with current server consent. §park-tabs-two-customid-families
 - Every tab switch sends an explicit `attachments: []` — the Park tab carries no `files` key at all when `renderPark` fails, and without it the PREVIOUS tab's uploads survive as orphan attachment cards under the failed render's embed. §tab-switch-explicit-attachments
@@ -73,7 +73,7 @@ so `'park feature': ['dino']` lives in `tests/contract.test.ts`'s
 `/park view` renders one of four tabs — `park | animals | lots | prestige`
 (`ParkTab`, `src/modules/park/embeds.ts`) — swapped in place. `dashboardPayload` keeps
 its name and IS the Park tab; `animalsPayload`, `lotsPayload` and `prestigePayload` are
-the others. Owner tabs check `park:tab:<uid>:<tab>` against the clicker. Old `vtab`, `directtab` and `tourtab` controls ask for a fresh showcase. A showcase exposes only the server-scoped Next park control.
+the others. Owner tabs check `park:tab:<uid>:<tab>` against the clicker. Require the ephemeral flag before handling dashboard tabs, Collect, Feed All and Lots quotes or confirmations. Old `vtab`, `directtab` and `tourtab` controls ask for a fresh showcase. A showcase exposes only the server-scoped Next park control.
 
 ## tab-switch-explicit-attachments
 
