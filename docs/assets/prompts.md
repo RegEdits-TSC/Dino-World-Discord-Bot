@@ -2195,12 +2195,7 @@ battle thumbnail.
 **Override, never replacement.** `dinoImage(speciesId, archetype, diet)` tries
 `dinos/<speciesId>.webp` first and falls back to `dinos/<archetype>-<diet>.webp`,
 so a species with no file of its own keeps the shared archetype art and adding a
-species stays a data-only change. That sentence used to read "the other 44
-species keep the shared archetype art", which was true when these eight were the
-only per-species files in the repo and is not any more: the Species portraits
-section below shipped 43 of those 44, leaving `deinosuchus` the sole species
-still resolving to archetype art. The mechanism is what matters and has not
-changed — the count moves every time a portrait lands, so do not write one here. Deleting any one of these eight files restores that species'
+species stays a data-only change. Deleting any one of these eight files restores that species'
 archetype art with no code change and no error — the same null-degrade every
 family here relies on.
 
@@ -2559,9 +2554,7 @@ tagged and fitted at 24px; the two must not be confused or reused for each other
 
 ## Species portraits
 
-44 per-species portraits attempted and **43 shipped** — every species that shared
-archetype-only art before this pass, less `deinosuchus`, which is a deliberate
-gap documented below — one `dinos/<speciesId>.webp` each, 1024×1024 transparent, resolved
+The original batch shipped 43 portraits. A later approved Deinosuchus portrait completed the set. Each is a 1024×1024 transparent `dinos/<speciesId>.webp` file resolved
 by `dinoImage(speciesId, archetype, diet)` (`src/core/images.ts`) ahead of the
 shared `dinos/<archetype>-<diet>.webp` fallback. Same override-not-replacement
 guarantee as Hero species portraits above: deleting any one file here restores
@@ -2611,14 +2604,9 @@ actually shows, while naming the crop line gives the model something
 positive to satisfy.
 
 It sits immediately after the "no arms, no hands, no torso" sentence and
-before the no-glow sentence. `deinosuchus` (`bruiser-carnivore`) is the one
-species this batch could not clear and is the one deliberate gap in the 44:
-its first generation carried an unrelated duplicate-image ghosting artifact;
-its second, with the sentence above added, came back with a hand again; its
-third, with both an anti-hand and an explicit anti-ghosting sentence, came
-back worse — a blurred band across the bottom of the frame with a hand still
-visible inside it. It ships on the shared `dinos/bruiser-carnivore.webp`
-fallback rather than a fourth generation on one file.
+before the no-glow sentence.
+
+The original Deinosuchus attempts showed stray hands or ghosting along the lower edge. The approved replacement used the built-in image generator to revise a crocodilian sketch, with the Baryonyx and Mosasaurus portraits as style references. Regeneration prompt: preserve the broad, low muzzle, raised amber eyes, closed heavy jaws and ivory teeth. Simplify the scales into a few large dorsal plates, with dark teal upper skin, a pale sand jaw, tapered outlines and clean cel shading. Crop at the shoulder on a transparent background. Finish with the 31 px cutout fit.
 
 **CRITICAL FRAMING block**, for any species whose silhouette grows past the
 reference — used for 17 of the 44 rows below, wherever the Framing column is
@@ -2649,7 +2637,7 @@ species, coloring and framing.
 | giganotosaurus | dinos/giganotosaurus.webp | bruiser-carnivore | a Giganotosaurus | a boxy apex-predator skull with banded teeth showing at the lip line and heavy brow ridges, two-tone olive-green hide with dark charcoal-green mottling and a pale cream throat and jaw | — |
 | allosaurus | dinos/allosaurus.webp | bruiser-carnivore | an Allosaurus | a boxy skull with low twin bony ridges above the eyes and a deep S-curved neck, coarse pebbled hide in burnt-orange and rust with dark umber-brown striping and a pale cream throat | — |
 | ceratosaurus | dinos/ceratosaurus.webp | bruiser-carnivore | a Ceratosaurus | a single blade-like nasal horn above the snout, small bony ridges over the eyes, and a row of small bumpy osteoderms down the neck, teal-green hide with dark charcoal mottling and a pale yellow-cream underside | — |
-| deinosuchus | *(not shipped — see above)* | bruiser-carnivore | a Deinosuchus | a giant prehistoric crocodilian with a broad flat armor-plated snout, heavy overlapping bony scutes, small eyes set high on the head and massive conical teeth, swamp-green plated hide with dark olive-black banding and a pale khaki throat | — |
+| deinosuchus | dinos/deinosuchus.webp | bruiser-carnivore | a Deinosuchus | a giant prehistoric crocodilian with a broad flat armor-plated snout, heavy overlapping bony scutes, small eyes set high on the head and massive conical teeth, dark teal hide, a few large bronze dorsal plates, raised amber eyes and a pale sand jaw | — |
 | nanuqsaurus | dinos/nanuqsaurus.webp | bruiser-carnivore | a Nanuqsaurus | a small Arctic tyrannosaur with a compact deep skull, thick brow ridges and a short snout, white-and-frost-blue mottled hide with a pale icy gray-blue underside | — |
 | sinosaurus | dinos/sinosaurus.webp | bruiser-carnivore | a Sinosaurus | a mid-sized theropod head with a pair of thin bony crests running lengthwise along the top of the snout, a long narrow jaw with prominent teeth, an alert forward-set eye, and deep forest-green scales with a pale sage throat | — (regenerated with the CROP AT THE CHEST wording above — the plain no-arms clause did not clear its forelimb) |
 | spinosaurus | dinos/spinosaurus.webp | bruiser-carnivore | a Spinosaurus | a long crocodile-like snout lined with conical teeth and a tall sail of skin rising from the back of the neck and shoulders, sandy ochre-tan hide with a dark maroon-red sail membrane and a pale cream throat | the whole head, the full neck and the complete tall sail rising off the shoulders / top and left |
