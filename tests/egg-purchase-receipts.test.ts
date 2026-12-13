@@ -180,7 +180,52 @@ describe('full-incubator shop warning', () => {
   });
 });
 
+it('expires a keyed paid shop confirmation after reset even though its receipt survives', async () => {
+  const ctx = makeCtx({ nowMs });
+  try {
+    getOrCreateUser(ctx, 'u1', 'Reg');
+    ctx.db.update(schema.users).set({ cash: 5000 }).run();
+    const customId = await card(ctx, 'shop');
+    const click = () => fakeButton({ customId, user: 'u1', messageId: 'paid-shop' });
+    await routeInteraction(ctx, testRegistry, click().asInteraction());
+    adminReset(ctx, 'u1');
+    expect(ctx.db.select().from(schema.txLog).where(eq(schema.txLog.purchaseMessageId, 'paid-shop')).get()?.purchasedEggId)
+      .toBeGreaterThan(0);
+    const retry = click();
+    const writes = () => ctx.db.$client.prepare('SELECT total_changes()').pluck().get();
+    const before = writes();
+    await routeInteraction(ctx, testRegistry, retry.asInteraction(), dailyRouterHooks);
+    expect(retry.replies[0]).toMatchObject({ content: expect.stringContaining('earlier park'), flags: MessageFlags.Ephemeral });
+    expect(writes()).toBe(before);
+  } finally { ctx.db.$client.close(); }
+});
+
 describe('private Mythic orders', () => {
+  it('prepares and credits a purchase on its debit day across UTC midnight', async () => {
+    const ctx = makeCtx({ nowMs: nowMs - 1 });
+    try {
+      getOrCreateUser(ctx, 'u1', 'Reg');
+      ctx.config.modules.daily = true;
+      ctx.db.update(schema.users).set({ ratingHighWater: MYTHIC_UNLOCK_RATING, shards: 500 }).run();
+      const customId = await card(ctx, 'mythic');
+      const debit = ctx.economy.apply.bind(ctx.economy);
+      vi.spyOn(ctx.economy, 'apply').mockImplementationOnce((...args) => {
+        const id = debit(...args);
+        ctx.setNow(nowMs);
+        return id;
+      });
+      const b = fakeButton({ customId, user: 'u1' });
+      const post = vi.fn();
+      await routeInteraction(ctx, testRegistry, b.asInteraction(), { preDispatch: dailyRouterHooks.preDispatch, postDispatch: post });
+      expect(b.replyKinds).toEqual(['update']);
+      expect(ctx.db.select().from(schema.users).get()?.lastShopCreditDay).toBe(16);
+      const days = ctx.db.select().from(schema.dailyQuests).all().map(q => q.dayKey);
+      expect(new Set(days)).toEqual(new Set(['1970-01-17']));
+      expect(readStat(ctx, 'u1', 'shop_season_credits')).toBe(1);
+      expect(post.mock.calls[0][0].now()).toBe(nowMs);
+    } finally { ctx.db.$client.close(); }
+  });
+
   it('binds daily progress to the park charged even when the receipt arrives after reset', async () => {
     const ctx = makeCtx({ nowMs });
     try {

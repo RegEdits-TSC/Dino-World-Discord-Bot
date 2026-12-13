@@ -93,8 +93,12 @@ export async function routeInteraction(
     // they actually used so a delayed reply cannot award progress to its replacement.
     const bindPost = updatePlayer && hooks?.postDispatch && (cmd?.canUpdatePlayer || comp?.canUpdatePlayer);
     let postPark: string | undefined;
-    const prepareAction = () => {
+    const prepareAction = (at?: number) => {
+      const liveClock = ctx.now;
+      if (at !== undefined) ctx = { ...ctx, now: () => at };
       preparePlayer();
+      // Preparation and debit use one UTC day. After Discord replies, refresh at live time.
+      if (at !== undefined) ctx = { ...ctx, now: liveClock };
       postPark = parkControlKey(ctx, interaction.user.id);
       updatePlayer = true;
       return ctx;

@@ -103,7 +103,7 @@ export function sellDino(ctx: Ctx, userId: string, dinoId: number, expected?: Sa
 }
 
 export function buyMythicEgg(ctx: Ctx, userId: string, speciesId: string,
-  confirmation?: EggConfirmation, prepareAction?: () => Ctx): Egg {
+  confirmation?: EggConfirmation, prepareAction?: (at?: number) => Ctx): Egg {
   return purchaseEgg(ctx, userId, confirmation, now => {
     const user = ctx.db.select().from(schema.users).where(eq(schema.users.discordId, userId)).get()!;
     if (!mythicUnlocked(user.ratingHighWater)) throw new ShardError('Reach 8★ park rating to unlock Mythic purchases.');
@@ -112,7 +112,8 @@ export function buyMythicEgg(ctx: Ctx, userId: string, speciesId: string,
     if (confirmation && confirmation.price !== MYTHIC_SHARD_COST) throw new ShardError('The price changed. Open /mythic for the current price.');
     const chargeId = ctx.economy.apply(userId, { shards: -MYTHIC_SHARD_COST }, `mythic:${speciesId}`, now);
     // Prepare the board before inserting the egg or recording progress, only after payment succeeds.
-    const progress = prepareAction?.();
+    const progress = prepareAction?.(now);
+    // Retry the same baseline if the best-effort pre-dispatch hook could not establish it.
     progress?.preparePlayerProgress?.({ ...progress, now: () => now }, userId);
     return { rarity: 'mythic', speciesId, chargeId };
   });
