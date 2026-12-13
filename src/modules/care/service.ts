@@ -20,7 +20,7 @@ import { track } from '../../core/stats.js';
 import { trackSeasonAction } from '../daily/season.js';
 import { eventMods } from '../../core/world.js';
 import { InsufficientFundsError } from '../../core/economy.js';
-import { parkControlKey } from '../park/control-key.js';
+import { parkControlKey, RESET_MARKER_REASON } from '../park/control-key.js';
 import { foodEmoji } from '../../core/emojis.js';
 
 export class CareError extends Error {}
@@ -157,13 +157,31 @@ export function previewStoredMeals(ctx: Ctx, userId: string) {
 
 export const EXPIRED_MEALS = 'That meal request expired. Open /feed all again. No food spent.';
 
+// A slash command carries no park key. Reject commands issued while the
+// reset was queued or before the current account was created.
+export function mealIssuedForPark(ctx: Ctx, owner: string, issuedAt: number): boolean {
+  return Number.isSafeInteger(issuedAt) && !!ctx.db.$client.prepare(`
+    SELECT 1 FROM users WHERE discord_id = ? AND created_at_ms < ?
+      AND NOT EXISTS (SELECT 1 FROM tx_log WHERE user_id = users.discord_id
+                      AND reason = ? AND created_at_ms >= ?)
+  `).get(owner, issuedAt, RESET_MARKER_REASON, issuedAt);
+}
+
+// Read the issuing park and its replacement controls in one snapshot.
+// Keep the committed receipt even if the original account no longer exists.
+export function mealReceiptView<T>(ctx: Ctx, owner: string, park: string, render: () => T) {
+  return ctx.db.transaction(() =>
+    parkControlKey(ctx, owner) === park ? render() : { embeds: [], components: [] });
+}
+
 // The alert, Animals tab and Hub can outlive a reset. Hold the writer lock
 // from checking the card's park key through escape settlement and charging.
 export function feedFromCard(ctx: Ctx, userId: string, park: string | undefined, prepareAction?: () => Ctx, quote?: string) {
   return ctx.db.transaction(() => {
     if (!park || parkControlKey(ctx, userId) !== park) return;
     settleEscapes(ctx, userId);
-    return feedAll(ctx, userId, quote, prepareAction);
+    const meal = feedAll(ctx, userId, quote, prepareAction);
+    return { ...meal, report: feedSkipReport(ctx, userId, meal.skipped) };
   }, { behavior: 'immediate' });
 }
 

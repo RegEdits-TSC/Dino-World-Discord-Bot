@@ -5,7 +5,7 @@ import { schema } from '../../core/db/index.js';
 import { getOrCreateUser, buildLot, upgradeLot, upgradeCostFor, maxLevelFor, collectIncome, pendingIncome, LotLimitError, BuildQuoteError, UnknownKindError, DuplicateFacilityError, StaleLevelError, toClockDinos, needsAttentionCount, type User, type Lot } from './service.js';
 import { parkControlKey, retiredDashboardControl } from './control-key.js';
 import { incomeCapAt } from './income.js';
-import { EXPIRED_MEALS, feedFromCard, feedSkipReport } from '../care/service.js';
+import { EXPIRED_MEALS, feedFromCard, mealReceiptView } from '../care/service.js';
 import { settleEscapes } from './escapes.js';
 import { assignDino, unassignDino, decorateLot, listDinos, paddockCapacity, eligiblePaddocks, assignableDinosFor, PADDOCK_FULL, DINO_ESCAPED, AssignError, DietMismatchError, renameDino } from './dinos.js';
 import { dashboardPayload, animalsPayload, lotsPayload, prestigePayload, confirmPayload, assignSelectRow, buildDinoRow, buildDinoSelectRow, landmarkPayload, isParkTab, type ParkTab } from './embeds.js';
@@ -918,8 +918,7 @@ export const parkModule: ModuleManifest = {
             await i.deferUpdate();
             const meal = feedFromCard(ctx, i.user.id, parts[3], prepareAction);
             if (!meal) { await i.followUp({ content: EXPIRED_MEALS, flags: MessageFlags.Ephemeral }); return; }
-            const { fed, skipped } = meal;
-            const report = feedSkipReport(ctx, i.user.id, skipped);
+            const { fed, skipped, report } = meal;
             const head = fed.length === 0
               ? (skipped.length > 0 ? '🍖 Nothing could be fed.' : '🍖 Nothing to feed — no housed dinosaur needs a meal.')
               : `🍖 Fed **${fed.length}** ${fed.length === 1 ? 'dino' : 'dinos'}.`;
@@ -1238,10 +1237,7 @@ export const parkModule: ModuleManifest = {
           else await i.followUp({ content: EXPIRED_MEALS, flags: MessageFlags.Ephemeral });
           return;
         }
-        const { fed, skipped } = meal;
-        // The bare count stranded the player: feedSkipReport names each skipped dino and
-        // the food it is short of, so the next step is a purchase rather than a hunt.
-        const report = feedSkipReport(ctx, i.user.id, skipped);
+        const { fed, skipped, report } = meal;
         const head = fed.length === 0
           ? (skipped.length > 0
               ? '🍖 Nothing could be fed.'
@@ -1323,10 +1319,35 @@ function lotsTab(user: User, lots: Lot[]) {
 async function renderTab(
   ctx: Ctx, i: ButtonInteraction, ownerId: string, tab: ParkTab, content?: string,
 ): Promise<void> {
-  const park = tab === 'animals' ? parkControlKey(ctx, ownerId) : undefined;
-  // Feed All already settled escapes under the meal's lock. Rendering its
-  // receipt must not settle another park if a reset committed in between.
-  if (!i.customId.startsWith('park:feedall:')) settleEscapes(ctx, ownerId);
+  const receipt = i.customId.startsWith('park:feedall:');
+  if (!receipt) settleEscapes(ctx, ownerId);
+  if (tab === 'animals') {
+    const render = () => {
+      const { user, dinos, clockDinos } = toClockDinos(ctx, ownerId);
+      const nowMs = ctx.now();
+      const inv = ctx.economy.getFoodInventory(ownerId);
+      const foodLine = (Object.entries(inv) as Array<[FoodId, number]>)
+        .map(([id, q]) => `${foodEmoji(id)}${FOODS[id].name} ×${q}`).join(' · ') || 'none — /shop food';
+      return animalsPayload(user, dinos.length, {
+        park: parkControlKey(ctx, ownerId),
+        escaped: dinos.filter((d) => d.escapedAt !== null).length,
+        atRisk: clockDinos.filter((c) => {
+          if (c.escapedAt !== null) return false;
+          const e = escapeAt(c);
+          return e !== null && e - nowMs <= ESCAPE_WARN_MS;
+        }).length,
+        mismatch: clockDinos.filter((c) =>
+          c.paddock !== null && c.escapedAt === null && c.paddock.diet !== c.species.diet).length,
+        foodLine, featured: featuredFor(ctx, user),
+      });
+    };
+    const built = receipt ? mealReceiptView(ctx, ownerId, i.customId.split(':')[3], render)
+      : ctx.db.transaction(render);
+    const payload = { content: content ?? '', ...built, attachments: [] };
+    if (i.deferred) await i.editReply(payload);
+    else await i.update(payload);
+    return;
+  }
   const user = ctx.db.select().from(schema.users)
     .where(eq(schema.users.discordId, ownerId)).get()!;
   const lots = ctx.db.select().from(schema.lots).where(eq(schema.lots.userId, ownerId)).all();
@@ -1344,29 +1365,6 @@ async function renderTab(
     });
     const park = await withOwnerMap(ctx, ownerId, base);
     await i.editReply({ content: content ?? '', ...park, attachments: [] });
-    return;
-  }
-  if (tab === 'animals') {
-    const { clockDinos } = toClockDinos(ctx, ownerId);
-    const nowMs = ctx.now();
-    const inv = ctx.economy.getFoodInventory(ownerId);
-    const foodLine = (Object.entries(inv) as Array<[FoodId, number]>)
-      .map(([id, q]) => `${foodEmoji(id)}${FOODS[id].name} ×${q}`).join(' · ') || 'none — /shop food';
-    const built = animalsPayload(user, dinos.length, {
-      park,
-      escaped: dinos.filter((d) => d.escapedAt !== null).length,
-      atRisk: clockDinos.filter((c) => {
-        if (c.escapedAt !== null) return false;
-        const e = escapeAt(c);
-        return e !== null && e - nowMs <= ESCAPE_WARN_MS;
-      }).length,
-      mismatch: clockDinos.filter((c) =>
-        c.paddock !== null && c.escapedAt === null && c.paddock.diet !== c.species.diet).length,
-      foodLine, featured: featuredFor(ctx, user),
-    });
-    const payload = { content: content ?? '', ...built, attachments: [] };
-    if (i.deferred) await i.editReply(payload);
-    else await i.update(payload);
     return;
   }
   if (tab === 'lots') {

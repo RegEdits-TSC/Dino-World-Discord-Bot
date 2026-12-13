@@ -51,6 +51,47 @@ describe('Feed All park lifetime', () => {
     expect(writes()).toEqual(after);
   });
 
+  it('rejects a slash command created between the removal request and its application', async () => {
+    ctx.setNow(300);
+    adminReset(ctx, 'u1', 100);
+    const reject = async () => {
+      const i = fakeCommand({ user: 'u1', name: 'feed', sub: 'all', createdTimestamp: 200 });
+      const before = writes();
+      await routeInteraction(ctx, testRegistry, i.asInteraction(), dailyRouterHooks);
+      expect(replyText(i.replies[0])).toContain('expired');
+      expect(writes()).toEqual(before);
+    };
+    await reject();
+    resolveDeletion(ctx, 'u1', beginDeletion(ctx, 'u1')!, true, 100);
+    await reject();
+    getOrCreateUser(ctx, 'u1', 'Replacement');
+    await reject();
+  });
+
+  it.each(['hub', 'park'])('keeps a committed %s receipt free of another park’s controls', async prefix => {
+    ctx.economy.apply('u1', { cash: 50000 }, 'seed', ctx.now());
+    addDino({ lotId: buildLot(ctx, 'u1', 'herbivore_paddock').id, hunger: 50 });
+    const old = parkControlKey(ctx, 'u1');
+    const b = fakeButton({ user: 'u1', customId: `${prefix}:feedall:u1:${old}` });
+    const transaction = ctx.db.transaction.bind(ctx.db);
+    let after: unknown;
+    // Inject removal immediately after the outermost charge has committed.
+    Object.assign(ctx.db, { transaction: (...args: Parameters<typeof transaction>) => {
+      const result = transaction(...args);
+      if (!ctx.db.$client.inTransaction && result && typeof result === 'object' && 'fed' in result) {
+        if (prefix === 'hub') adminReset(ctx, 'u1');
+        else resolveDeletion(ctx, 'u1', beginDeletion(ctx, 'u1')!, true);
+        after = writes();
+      }
+      return result;
+    } });
+    await routeInteraction(ctx, testRegistry, b.asInteraction(), dailyRouterHooks);
+    expect(replyText(b.replies[0])).toContain('Fed');
+    expect(b.replies[0]).toMatchObject({ embeds: [], components: [] });
+    expect(parkControlKey(ctx, 'u1')).not.toBe(old);
+    expect(writes()).toEqual(after);
+  });
+
   it('rejects a stored plan if its owner resets during confirmation', async () => {
     addDino({ hunger: 50 });
     const plan = previewStoredMeals(ctx, 'u1');

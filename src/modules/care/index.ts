@@ -8,7 +8,7 @@ import { handleRescueList, openRescueList } from './rescue-list.js';
 import { parkControlKey } from '../park/control-key.js';
 import { currentHubRequest, getOrCreateUser } from '../park/service.js';
 import { settleEscapes } from '../park/escapes.js';
-import { feedDino, feedAll, feedFromCard, EXPIRED_MEALS, previewStoredMeals, feedSkipReport, rescueDino, feedCostFor, CareError } from './service.js';
+import { feedDino, feedAll, feedFromCard, mealIssuedForPark, EXPIRED_MEALS, previewStoredMeals, feedSkipReport, rescueDino, feedCostFor, CareError } from './service.js';
 import { InsufficientFundsError, shortfallLine } from '../../core/economy.js';
 import { currentHunger, hungerAgeMs } from '../../core/clock.js';
 import { getSpecies } from '../../data/species/index.js';
@@ -99,16 +99,16 @@ export const careModule: ModuleManifest = {
             const origin = parkControlKey(ctx, owner);
             await i.deferReply({ flags: MessageFlags.Ephemeral });
             const meal = ctx.db.transaction(() => {
-              if (origin !== parkControlKey(ctx, owner) || !currentHubRequest(ctx, owner, i.createdTimestamp, true)) {
-                throw new CareError(EXPIRED_MEALS);
-              }
-              getOrCreateUser(ctx, owner, i.user.displayName);
+              if (!origin) throw new CareError('Meal request expired. Open your park with /hub first. No food spent.');
+              if (origin !== parkControlKey(ctx, owner) || !currentHubRequest(ctx, owner, i.createdTimestamp, false)
+                  || !mealIssuedForPark(ctx, owner, i.createdTimestamp)) throw new CareError(EXPIRED_MEALS);
               settleEscapes(ctx, owner);
               if (includeStored) {
                 prepareAction?.();
                 return { quote: previewStoredMeals(ctx, owner) };
               }
-              return { result: feedAll(ctx, owner, undefined, prepareAction) };
+              const result = feedAll(ctx, owner, undefined, prepareAction);
+              return { result, report: feedSkipReport(ctx, owner, result.skipped) };
             }, { behavior: 'immediate' });
             if (meal.quote) {
               const { quote } = meal;
@@ -124,7 +124,7 @@ export const careModule: ModuleManifest = {
             const spentText = Object.entries(spent)
               .map(([id, q]) => `−${q} ${FOODS[id as FoodId].name}`).join(', ');
             const msg = fed.length ? `Fed ${fed.length} dino(s) (${spentText}).` : (skipped.length ? 'No housed meals could be served.' : 'No hungry housed dinosaurs. To include stored dinosaurs, choose include_stored.');
-            const report = feedSkipReport(ctx, i.user.id, skipped);
+            const { report } = meal;
             await i.editReply(carePayload(ctx, i.user.id, report ? `${msg}\n\n${report}` : msg));
           } else {
             getOrCreateUser(ctx, i.user.id, i.user.displayName);
@@ -245,7 +245,7 @@ export const careModule: ModuleManifest = {
             const result = feedFromCard(ctx, uid, origin, prepareAction, dinoIdRaw);
             if (!result) throw new CareError(EXPIRED_MEALS);
             const receipt = `Fed ${result.fed.length} dinosaurs. Food spent: ${foodAmounts(result.spent)}.`;
-            const skipped = feedSkipReport(ctx, uid, result.skipped);
+            const skipped = result.report;
             await i.editReply({ content: skipped ? `${receipt}\n\n${skipped}` : receipt, components: [] });
           } catch (err) {
             if (!(err instanceof CareError)) throw err;

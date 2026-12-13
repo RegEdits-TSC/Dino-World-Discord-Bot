@@ -48,7 +48,7 @@ Run `/account delete` for a private review. Choose **Permanently delete my accou
 | Command | What it does | Notes |
 | --- | --- | --- |
 | `/feed one` | Feed a single dino privately | Search by nickname, species or ID. Food must match the dino's diet |
-| `/feed all` | Privately feed hungry housed dinosaurs, hungriest first | Choose `include_stored` to review the extra cost and confirm. Only you see any shortages. |
+| `/feed all` | Privately feed hungry housed dinosaurs, hungriest first | Open your park first. Choose `include_stored` to review the extra cost and confirm. Only you see any shortages. |
 | `/rescue` | Choose escaped dinosaurs privately, review their total fee and confirm once | With the optional `dino` argument, immediately rescue that one dinosaur. Its private reply carries a **🍖 Feed it** button — a recaptured dino comes back hungry. Feeding spends food rather than cash, so that button takes effect on the first click, the same as **Feed all** on `/park view` |
 
 ## 🧬 Gene Lab
