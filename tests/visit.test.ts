@@ -83,8 +83,10 @@ describe('private owner dashboard and deliberate showcase post', () => {
     const changes = () => ctx.db.$client.prepare('SELECT total_changes() AS n').get();
     const before = changes();
     const clicks = [
-      ...['tab:a:animals', 'tab:a:park', 'feedall:a', 'construct:a:visitor_center:0', 'upgyes:a:1:1', 'buildno:a', 'upgno:a']
+      ...['tab:a:animals', 'tab:a:park', 'feedall:a', 'construct:a:visitor_center:0', 'upgyes:a:1:1', 'buildno:a', 'upgno:a',
+        'goto:roster:a', 'goto:landmark:a', 'goto:guests:a']
         .map(id => fakeButton({ customId: `park:${id}`, user: 'a', guild: 'g', ephemeral: false })),
+      fakeButton({ customId: 'hub:open:a', componentIds: ['park:collect', 'hub:open:a'], user: 'a', guild: 'g', ephemeral: false }),
       fakeButton({ customId: 'park:collect', user: 'spectator', guild: 'g', ephemeral: false }),
       ...['build', 'upgrade'].map(action => fakeSelect({ customId: `park:${action}:a`, values: ['1'],
         user: 'a', guild: 'g', ephemeral: false })),
@@ -123,6 +125,26 @@ describe('private owner dashboard and deliberate showcase post', () => {
       expect(render.mock.calls[0][0].cash).toBeNull();
       expect(changes()).toEqual(before);
     } finally { render.mockRestore(); }
+  });
+
+  it('opens the posted Next park button separately for each guest in the sharing server', async () => {
+    player('a', 300); share('a');
+    player('b', 200); share('b');
+    const post = fakeCommand({ name: 'park', sub: 'showcase', user: 'a', guild: 'g' });
+    await dispatch(post);
+    const card = post.replies[0] as VisitPayload;
+    const button = card.components[0].toJSON().components[0];
+    if (!('custom_id' in button)) throw new Error('Missing tour button');
+    for (const user of ['first', 'second']) {
+      const next = fakeButton({ customId: button.custom_id, user, guild: 'g', ephemeral: false });
+      await dispatch(next);
+      expect(next.deferOpts).toEqual([{ flags: MessageFlags.Ephemeral }]);
+      expect(JSON.stringify(next.replies)).toContain('park:tour:g:b');
+    }
+    const elsewhere = fakeButton({ customId: button.custom_id, user: 'first', guild: 'other', ephemeral: false });
+    await dispatch(elsewhere);
+    expect(elsewhere.replies[0]).not.toHaveProperty('embeds');
+    expect(ctx.db.select().from(schema.users).all()).toHaveLength(2);
   });
 
   it('removes the public placeholder if the original grant is withdrawn during rendering', async () => {

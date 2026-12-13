@@ -1,11 +1,16 @@
 import { createHash } from 'node:crypto';
-import { MessageFlags, type MessageComponentInteraction } from 'discord.js';
+import { ComponentType, MessageFlags, type MessageComponentInteraction } from 'discord.js';
 import type { Ctx } from '../../core/context.js';
 
 // Old public dashboards and their Lots confirmations can survive a deployment.
 export function retiredDashboardControl(i: MessageComponentInteraction): boolean {
-  return /^park:(tab|feedall|collect|build|upgrade|construct|upgyes|buildno|upgno)(:|$)/.test(i.customId)
-    && !i.message.flags?.has(MessageFlags.Ephemeral);
+  if (i.message?.flags?.has(MessageFlags.Ephemeral)) return false;
+  // The same Hub shortcut is also on care alerts. Only the dashboard pairs it with Collect.
+  if (i.customId.startsWith('hub:open:')) {
+    return i.message.components.some(row => row.type === ComponentType.ActionRow
+      && row.components.some(button => 'customId' in button && button.customId === 'park:collect'));
+  }
+  return /^park:(tab|feedall|collect|build|upgrade|construct|upgyes|buildno|upgno|goto:(roster|landmark|guests))(:|$)/.test(i.customId);
 }
 
 // A single anonymous reset/deletion time invalidates older in-flight Hub openings.
