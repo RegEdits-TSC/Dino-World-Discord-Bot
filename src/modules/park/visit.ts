@@ -18,13 +18,13 @@ export interface VisitPayload {
 const shares = schema.parkTourShares;
 const parks = schema.users;
 
-export function setTourSharing(ctx: Ctx, guildId: string, userId: string, share: boolean): void {
-  if (share) ctx.db.insert(shares).values({ guildId, userId }).onConflictDoNothing().run();
+export function setTourSharing(ctx: Ctx, guildId: string, userId: string, grantId: string | null): void {
+  if (grantId !== null) ctx.db.insert(shares).values({ guildId, userId, grantId }).onConflictDoNothing().run();
   else ctx.db.delete(shares).where(and(eq(shares.guildId, guildId), eq(shares.userId, userId))).run();
 }
 
 function sharedParks(ctx: Ctx) {
-  return ctx.db.select({ id: parks.discordId, rating: parks.parkRating }).from(shares)
+  return ctx.db.select({ id: parks.discordId, rating: parks.parkRating, grantId: shares.grantId }).from(shares)
     .innerJoin(parks, eq(parks.discordId, shares.userId));
 }
 
@@ -52,7 +52,7 @@ export function nextParkRow(ctx: Ctx, guildId: string | null, targetUserId: stri
   const next = nextInRing(ctx, guildId, targetUserId);
   if (!next) return null;
   return new ActionRowBuilder<ButtonBuilder>().addComponents(
-    new ButtonBuilder().setCustomId(`park:tour:${guildId}:${next}`)
+    new ButtonBuilder().setCustomId(`park:tour:${guildId}:${targetUserId}`)
       .setLabel('Next park ▶').setStyle(ButtonStyle.Secondary),
   );
 }

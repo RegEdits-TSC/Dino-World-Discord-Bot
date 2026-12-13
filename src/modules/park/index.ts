@@ -237,7 +237,7 @@ export const parkModule: ModuleManifest = {
         .addSubcommand(s => s.setName('tour').setDescription('Browse parks or choose whether to share yours in this server')
           .addStringOption(o => o.setName('action').setDescription('Browse, share your park here, or stop sharing').addChoices(
             { name: 'Browse parks', value: 'browse' }, { name: 'Share my park here', value: 'share' },
-            { name: 'Stop sharing here', value: 'unshare' },
+            { name: 'Stop sharing here', value: 'unshare' }, { name: 'Stop sharing in all servers', value: 'unshare_all' },
           )))
         .addSubcommand((s) => s.setName('rename').setDescription('Rename your park')
           .addStringOption((o) => o.setName('name').setDescription('New name').setRequired(true).setMaxLength(60)))
@@ -252,8 +252,13 @@ export const parkModule: ModuleManifest = {
           .addIntegerOption((o) => o.setName('dino').setDescription('Dino — type to search; leave blank to clear').setRequired(false).setAutocomplete(true))),
       async execute(ctx, i) {
         if (i.options.getSubcommand() === 'tour') {
-          if (!i.guildId) { await i.reply({ content: 'Open /park tour in a server.', flags: MessageFlags.Ephemeral }); return; }
           const action = i.options.getString('action') ?? 'browse';
+          if (action === 'unshare_all') {
+            ctx.db.delete(schema.parkTourShares).where(eq(schema.parkTourShares.userId, i.user.id)).run();
+            await i.reply({ content: 'Your park is off every server’s tour.', flags: MessageFlags.Ephemeral });
+            return;
+          }
+          if (!i.guildId) { await i.reply({ content: 'Open /park tour in a server.', flags: MessageFlags.Ephemeral }); return; }
           if (action === 'browse') {
             const first = nextInRing(ctx, i.guildId);
             if (first) await openTourPark(ctx, i, i.guildId, first);
@@ -264,7 +269,7 @@ export const parkModule: ModuleManifest = {
             .where(eq(schema.users.discordId, i.user.id)).get();
           if (!park) { await i.reply({ content: 'Open your own park with /park view first.', flags: MessageFlags.Ephemeral }); return; }
           if (action !== 'share' && action !== 'unshare') { await i.reply({ content: 'Choose an action in /park tour.', flags: MessageFlags.Ephemeral }); return; }
-          setTourSharing(ctx, i.guildId, i.user.id, action === 'share');
+          setTourSharing(ctx, i.guildId, i.user.id, action === 'share' ? i.id : null);
           const message = action === 'unshare' ? 'Your park is off this server’s tour.'
             : park.rating > 0 ? 'Your park is on this server’s tour.' : 'Your park will appear on this server’s tour once it has a rating.';
           await i.reply({ content: message, flags: MessageFlags.Ephemeral });
@@ -815,16 +820,19 @@ export const parkModule: ModuleManifest = {
               await i.reply({ content: 'Open /park tour in this server for current parks.', flags: MessageFlags.Ephemeral });
               return;
             }
-            await openTourPark(ctx, i, i.guildId, pageStr);
+            const next = nextInRing(ctx, i.guildId, pageStr);
+            if (!next) { await i.reply({ content: TOUR_UNAVAILABLE, flags: MessageFlags.Ephemeral }); return; }
+            await openTourPark(ctx, i, i.guildId, next);
             return;
           }
           case 'tourtab': {
             const [, , guildId, target, tab] = parts;
-            if (parts.length !== 5 || guildId !== i.guildId || !isParkTab(tab) || !sharedPark(ctx, guildId, target)) {
+            const grant = guildId === i.guildId && target ? sharedPark(ctx, guildId, target) : undefined;
+            if (parts.length !== 5 || !isParkTab(tab) || !grant) {
               await i.reply({ content: TOUR_UNAVAILABLE, flags: MessageFlags.Ephemeral });
               return;
             }
-            await renderTab(ctx, i, target, tab, { tourGuildId: guildId });
+            await renderTab(ctx, i, target, tab, { tourGuildId: guildId, grantId: grant.grantId });
             return;
           }
           case 'landmark': {
@@ -1261,15 +1269,17 @@ export const parkModule: ModuleManifest = {
 const TOUR_UNAVAILABLE = 'This park is no longer available on this server’s tour. Open /park tour to browse.';
 
 async function openTourPark(ctx: Ctx, i: ChatInputCommandInteraction | ButtonInteraction, guildId: string, target: string) {
-  if (!sharedPark(ctx, guildId, target)) {
+  const grant = sharedPark(ctx, guildId, target);
+  if (!grant) {
     await i.reply({ content: TOUR_UNAVAILABLE, flags: MessageFlags.Ephemeral });
     return;
   }
   if (i.isButton() && i.message.flags?.has(MessageFlags.Ephemeral)) await i.deferUpdate();
   else await i.deferReply({ flags: MessageFlags.Ephemeral });
-  const payload = sharedPark(ctx, guildId, target)
-    ? await visitPayload(ctx, target, guildId, { tourGuildId: guildId }) : null;
-  if (!payload || !sharedPark(ctx, guildId, target)) {
+  const stillShared = () => sharedPark(ctx, guildId, target)?.grantId === grant.grantId;
+  const payload = stillShared()
+    ? await visitPayload(ctx, target, guildId, { tourGuildId: guildId, grantId: grant.grantId }) : null;
+  if (!payload || !stillShared()) {
     await i.editReply({ content: TOUR_UNAVAILABLE, embeds: [], components: [], attachments: [] });
     return;
   }
@@ -1354,7 +1364,7 @@ async function renderTab(
   const tourRow = visit ? nextParkRow(ctx, i.guildId, ownerId) : null;
   if (tab === 'park') {
     await i.deferUpdate();
-    const stillShared = () => typeof visit !== 'object' || !!sharedPark(ctx, visit.tourGuildId, ownerId);
+    const stillShared = () => typeof visit !== 'object' || sharedPark(ctx, visit.tourGuildId, ownerId)?.grantId === visit.grantId;
     const unavailable = { content: TOUR_UNAVAILABLE, embeds: [], components: [], attachments: [] };
     if (!stillShared()) { await i.editReply(unavailable); return; }
     const { clockDinos } = toClockDinos(ctx, ownerId);

@@ -1,4 +1,5 @@
 CREATE TABLE `park_tour_shares` (
+	`grant_id` text NOT NULL,
 	`guild_id` text NOT NULL,
 	`user_id` text NOT NULL,
 	PRIMARY KEY(`guild_id`, `user_id`),

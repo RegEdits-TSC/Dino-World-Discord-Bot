@@ -122,7 +122,7 @@ describe('private account deletion', () => {
     ctx.db.insert(schema.tradeCreditPairs).values({ day: 0, firstUser: actor, secondUser: partner }).run();
     ctx.db.insert(schema.timers).values({ kind: 'example', userId: actor, refId: 4, firesAt: 8 }).run();
     ctx.db.insert(schema.alertsSent).values({ userId: actor, kind: 'trade', refId: 0, tier: '', firedForMs: 0, sentAt: 0 }).run();
-    ctx.db.insert(schema.parkTourShares).values({ userId: actor, guildId: 'guild' }).run();
+    ctx.db.insert(schema.parkTourShares).values({ userId: actor, guildId: 'guild', grantId: 'consent' }).run();
     ctx.db.insert(schema.leaderboardMembers).values({ userId: actor, guildId: 'guild' }).run();
     const animal = ctx.db.insert(schema.dinos).values({ userId: partner, viaTrade: true, speciesId: 'sample', lastFedAt: 0, hatchedAt: 0 }).returning().get();
     ctx.db.update(schema.trades).set({ offer: { ...empty, dinoIds: [animal.id] } }).where(eq(schema.trades.id, pending.id)).run();

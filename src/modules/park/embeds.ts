@@ -380,7 +380,7 @@ export function landmarkPayload(user: User, current: LandmarkDef | null, next: L
 }
 
 /** A scoped visit binds every tab to the server where the owner shared this park. */
-export type VisitMode = boolean | { tourGuildId: string };
+export type VisitMode = boolean | { tourGuildId: string; grantId: string };
 export type ParkTab = 'park' | 'animals' | 'lots' | 'prestige';
 
 // Order is display order AND the order tabRow mints buttons in; tests pin it.

@@ -313,6 +313,7 @@ export const leaderboardMembers = sqliteTable('leaderboard_members', {
 }, (t) => [primaryKey({ columns: [t.guildId, t.userId] })]);
 
 export const parkTourShares = sqliteTable('park_tour_shares', {
+  grantId: text('grant_id').notNull(),
   guildId: text('guild_id').notNull(),
   userId: text('user_id').notNull().references(() => users.discordId, { onDelete: 'cascade' }),
 }, (t) => [primaryKey({ columns: [t.guildId, t.userId] }), index('park_tour_shares_user').on(t.userId)]);

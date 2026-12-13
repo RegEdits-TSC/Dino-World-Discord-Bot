@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeEach } from 'vitest';
+import { describe, it, expect, beforeEach, vi } from 'vitest';
 import { MessageFlags } from 'discord.js';
 import { eq } from 'drizzle-orm';
 import { makeCtx, fakeButton, fakeCommand, testRegistry } from './harness.js';
@@ -8,6 +8,8 @@ import { setMotto, setFeaturedDino } from '../src/modules/park/showcase.js';
 import { setTourSharing, nextInRing, visitPayload } from '../src/modules/park/visit.js';
 import { routeInteraction } from '../src/core/router.js';
 import { dailyRouterHooks } from '../src/modules/daily/hooks.js';
+import * as renderer from '../src/core/render/client.js';
+import { adminReset } from '../src/modules/admin/service.js';
 import { parkModule } from '../src/modules/park/index.js';
 
 let ctx: ReturnType<typeof makeCtx>;
@@ -18,7 +20,8 @@ const player = (id: string, rating: number) => {
   ctx.db.update(schema.users).set({ parkRating: rating }).where(eq(schema.users.discordId, id)).run();
 };
 
-const share = (id: string, guild = 'g') => setTourSharing(ctx, guild, id, true);
+let grantNumber = 0;
+const share = (id: string, guild = 'g') => setTourSharing(ctx, guild, id, String(++grantNumber));
 
 describe('server tour order and consent', () => {
   it('starts empty and ranks only explicitly shared, positive-rated parks in the current server', () => {
@@ -31,7 +34,7 @@ describe('server tour order and consent', () => {
     expect(nextInRing(ctx, 'g', 'a')).toBe('b');
     expect(nextInRing(ctx, 'g', 'b')).toBe('c');
     expect(nextInRing(ctx, 'other-server', 'other')).toBeNull();
-    setTourSharing(ctx, 'g', 'c', false);
+    setTourSharing(ctx, 'g', 'c', null);
     expect(nextInRing(ctx, 'g', 'c')).toBe('a');
   });
 
@@ -51,6 +54,9 @@ describe('server tour order and consent', () => {
     await invoke('a', 'g', 'unshare');
     expect(nextInRing(ctx, 'g')).toBeNull();
     expect(nextInRing(ctx, 'other')).toBe('a');
+    // Withdrawal stays available even when the owner no longer has access to that guild.
+    expect(await invoke('a', undefined, 'unshare_all')).toContain('off every server');
+    expect(nextInRing(ctx, 'other')).toBeNull();
     expect(ctx.db.select().from(schema.users).all().map(row => row.discordId)).toEqual(['a']);
   });
 });
@@ -82,7 +88,8 @@ describe('visitPayload', () => {
   it('mints a Next park button for the next ring member', async () => {
     player('a', 300); player('b', 200); share('a'); share('b');
     const p = (await visitPayload(ctx, 'a', 'g'))!;
-    expect(JSON.stringify(p)).toContain('park:tour:g:b');
+    expect(JSON.stringify(p)).toContain('park:tour:g:a');
+    expect(JSON.stringify(p)).not.toContain('park:tour:g:b');
   });
 
   it('mints no Next park button when the ring is empty, but keeps the tab row', async () => {
@@ -139,31 +146,62 @@ describe('park:tour', () => {
       expect(JSON.stringify(i.replies)).not.toContain('embeds');
     }
     share('a');
-    const opened = await click('park:tour:g:a');
+    const opened = await click('park:tour:g:origin');
     expect(JSON.stringify(opened.replies)).toContain('park:tourtab:g:a:animals');
-    setTourSharing(ctx, 'g', 'a', false);
+    setTourSharing(ctx, 'g', 'a', null);
     const stale = await click('park:tourtab:g:a:animals');
     expect(JSON.stringify(stale.replies)).toContain('no longer available');
   });
 
   it('withholds a park withdrawn during the Discord acknowledgement', async () => {
     player('a', 300); share('a');
-    const click = fakeButton({ customId: 'park:tour:g:a', user: 'viewer', guild: 'g' });
+    const click = fakeButton({ customId: 'park:tour:g:origin', user: 'viewer', guild: 'g' });
     const i = click.asInteraction();
     if (!i.isButton()) throw new Error('Expected button');
     const defer = i.deferReply.bind(i);
     i.deferReply = ((opts: Parameters<typeof defer>[0]) => {
-      setTourSharing(ctx, 'g', 'a', false);
+      setTourSharing(ctx, 'g', 'a', null);
       return defer(opts);
     }) as typeof i.deferReply;
     await routeInteraction(ctx, testRegistry, i, dailyRouterHooks);
     expect(click.replies[0]).toMatchObject({ embeds: [], components: [], attachments: [] });
   });
 
+  it('keeps a withdrawn next owner out of a public visit while its map renders', async () => {
+    player('a', 300); player('retired-owner', 200); share('a'); share('retired-owner');
+    const render = vi.spyOn(renderer, 'renderPark').mockImplementationOnce(async () => {
+      setTourSharing(ctx, 'g', 'retired-owner', null);
+      return Buffer.from('map');
+    });
+    try {
+      const card = await visitPayload(ctx, 'a', 'g');
+      expect(render).toHaveBeenCalledOnce();
+      expect(JSON.stringify(card)).toContain('park:tour:g:a');
+      expect(JSON.stringify(card)).not.toContain('retired-owner');
+      expect(JSON.stringify((await click('park:tour:g:a')).replies)).toContain('no longer available');
+    } finally { render.mockRestore(); }
+  });
+
+  it.each(['park:tour:g:origin', 'park:tourtab:g:a:park'])('discards an old render after a reset and a new grant (%s)', async id => {
+    player('a', 300); share('a'); setMotto(ctx, 'a', 'Original park');
+    const render = vi.spyOn(renderer, 'renderPark').mockImplementationOnce(async () => {
+      adminReset(ctx, 'a');
+      player('a', 400); setMotto(ctx, 'a', 'Replacement park'); share('a');
+      return Buffer.from('old map');
+    });
+    try {
+      const result = await click(id);
+      expect(render).toHaveBeenCalledOnce();
+      expect(result.replies[0]).toMatchObject({ content: expect.stringContaining('no longer available'), embeds: [], attachments: [] });
+      expect(JSON.stringify(result.replies)).not.toContain('Original park');
+      expect(nextInRing(ctx, 'g')).toBe('a');
+    } finally { render.mockRestore(); }
+  });
+
   it('creates no user row for the clicker', async () => {
     player('a', 300);
     share('a');
-    const viewer = fakeButton({ customId: 'park:tour:g:a', user: 'stranger', guild: 'g' });
+    const viewer = fakeButton({ customId: 'park:tour:g:origin', user: 'stranger', guild: 'g' });
     await routeInteraction(ctx, testRegistry, viewer.asInteraction(), dailyRouterHooks);
     expect(JSON.stringify(viewer.replies)).toContain('park:tourtab:g:a:animals');
     // A public button must never mint an account for a passer-by. The router's own
@@ -223,7 +261,7 @@ describe('park:directtab animals tab', () => {
     // array, so the tourRow push is per-branch and any one branch can lose it on its own.
     for (const tab of ['park', 'animals', 'lots', 'prestige'] as const) {
       const i = await click(`park:directtab:a:${tab}`);
-      expect(JSON.stringify(i.replies[0]), tab).toContain('park:tour:g:b');
+      expect(JSON.stringify(i.replies[0]), tab).toContain('park:tour:g:a');
     }
   });
 });
