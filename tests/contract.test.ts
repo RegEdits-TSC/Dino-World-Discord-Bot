@@ -1,6 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import { ApplicationCommandOptionType } from 'discord.js';
 import { ModuleRegistry } from '../src/core/modules.js';
+import { mythicSpeciesChoices } from '../src/modules/shop/shards.js';
 import { ALL_MODULES } from '../src/core/module-list.js';
 
 const registry = new ModuleRegistry(ALL_MODULES, Object.fromEntries(ALL_MODULES.map((m) => [m.name, true])));
@@ -36,6 +37,8 @@ const AUTOCOMPLETE_OPTIONS: Record<string, string[]> = {
   'dex view': ['species'],
   'duel squad': ['dino1', 'dino2', 'dino3'],
 };
+
+if (mythicSpeciesChoices().length > 25) AUTOCOMPLETE_OPTIONS.mythic = ['species'];
 
 function collect(name: string, opts: OptJson[] | undefined, out: Map<string, boolean>): void {
   for (const o of opts ?? []) {
