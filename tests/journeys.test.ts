@@ -569,7 +569,9 @@ describe('journeys', () => {
     const build = await dispatch(ctx, guestsModule, 'guests', {
       name: 'guests', sub: 'build', user: 'p1', options: { attraction: 'picnic_lawn' },
     });
-    expect(replyText(build.replies[0]) || JSON.stringify(build.replies[0])).toBeTruthy();
+    expect(embedText(build.replies[0])).toContain('250,000 cash');
+    const quote = build.replies[0] as { components: Array<{ toJSON(): { components: Array<{ custom_id: string }> } }> };
+    await click(ctx, guestsModule, quote.components[0].toJSON().components[0].custom_id, 'p1');
     expect(ctx.db.select().from(schema.attractions).all()).toHaveLength(1);
     expect(readStat(ctx, 'p1', 'attractions_built')).toBe(1);
     // draw 6 at level 1 (ATTRACTIONS.picnic_lawn.draw[0]): attraction mult
