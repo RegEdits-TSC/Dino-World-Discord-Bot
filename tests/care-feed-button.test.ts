@@ -82,7 +82,7 @@ describe('care:feed — the care module\'s first component', () => {
     expect(b.replies).toHaveLength(1);
     // i.update, never i.reply. `replies` records both and both set `replied`, so this is the
     // only assertion that can tell them apart — and the difference is the whole one-shot
-    // control: an i.reply would leave the spent Feed it button standing on a public message.
+    // control: an i.reply would leave the spent Feed it button standing on the original message.
     expect(b.replyKinds).toEqual(['update']);
     // The whole rendered line, never a substring holding the number: a substring check on
     // '5' passes against a sentence quoting the wrong figure somewhere else in it.
@@ -97,7 +97,7 @@ describe('care:feed — the care module\'s first component', () => {
 
   it('a second click spends nothing — the dino is already full', async () => {
     // The double-click-before-the-repaint case. The fixture deliberately does NOT model the
-    // button being removed by the first update: on a public, durable message a stale control
+    // button being removed by the first update: on an older message a stale control
     // is still clickable, and idempotence is what has to hold, not the repaint.
     const d = await rescued();
     await click(`care:feed:u1:${d.id}`, 'u1');
@@ -107,7 +107,7 @@ describe('care:feed — the care module\'s first component', () => {
     expect(fernsHeld()).toBe(after);
   });
 
-  it('refuses a bystander clicking the public rescue reply', async () => {
+  it('refuses a bystander clicking another player’s rescue reply', async () => {
     const d = await rescued();
     const before = fernsHeld();
     const b = await click(`care:feed:u1:${d.id}`, 'u2');

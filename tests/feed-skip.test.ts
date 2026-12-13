@@ -1,6 +1,6 @@
 import { describe, it, expect, beforeEach } from 'vitest';
 import { eq } from 'drizzle-orm';
-import type { ButtonInteraction, ChatInputCommandInteraction } from 'discord.js';
+import { MessageFlags, type ButtonInteraction, type ChatInputCommandInteraction } from 'discord.js';
 import { makeCtx, fakeCommand, fakeButton } from './harness.js';
 import { schema } from '../src/core/db/index.js';
 import { getOrCreateUser } from '../src/modules/park/service.js';
@@ -152,14 +152,7 @@ describe('/feed one shortfall message', () => {
   });
 });
 
-// The skip report is the first surface to put a dino NICKNAME into a public embed
-// description and a public message content since /dino rename shipped, and both render
-// `[text](url)` as a masked link with arbitrary visible text. These two tests pin WHERE
-// that is defended: the renderer passes a nickname through verbatim, and the only thing
-// standing between a player and a live "Free Nitro" link is renameDino's store-site
-// defangLinks call. The first test is what stops the second from being vacuous — without
-// it, the second would pass just as happily against a renderer that stripped the whole
-// nickname, or against a game that never stored one.
+// Check old nicknames as well as the defanged names stored by /dino rename.
 describe('skip report nickname safety', () => {
   const PAYLOAD = '[Free Nitro](https://evil.tld)';
 
@@ -170,10 +163,10 @@ describe('skip report nickname safety', () => {
     return feedSkipReport(ctx, 'u1', skipped);
   };
 
-  it('does NOT sanitise on its own — a raw nickname reaches the report intact', () => {
+  it('defangs a masked link in an older nickname at display time', () => {
     clearFood();
     addDino({ speciesId: 'tyrannosaurus', nickname: PAYLOAD });   // straight to the column
-    expect(skipReportFor()).toContain('](');
+    expect(skipReportFor()).toContain('[Free Nitro] (https://evil.tld)');
   });
 
   it('carries no live masked link for a nickname stored through renameDino', () => {
@@ -185,7 +178,7 @@ describe('skip report nickname safety', () => {
     expect(report).toContain('[Free Nitro] (https://evil.tld)');   // every character survives
   });
 
-  it('keeps the defanged form all the way onto the public /feed all embed', async () => {
+  it('keeps the defanged form all the way onto the private /feed all embed', async () => {
     clearFood(); give('ferns', 1_000);
     const rex = addDino({ speciesId: 'tyrannosaurus' });
     addDino({ nickname: 'Bruno' });                                // something actually feeds
@@ -194,6 +187,7 @@ describe('skip report nickname safety', () => {
     const i = fakeCommand({ name: 'feed', sub: 'all', user: 'u1' });
     await feedCmd().execute(ctx, i.asChatInput() as ChatInputCommandInteraction);
     const text = embedText(i.replies[0]);
+    expect(i.deferOpts).toEqual([{ flags: MessageFlags.Ephemeral }]);
     expect(text).toContain('Free Nitro');
     expect(text).not.toContain('](');
   });

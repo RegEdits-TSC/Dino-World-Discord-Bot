@@ -1,4 +1,5 @@
-import { SlashCommandBuilder, MessageFlags, EmbedBuilder, ActionRowBuilder, ButtonBuilder, ButtonStyle } from 'discord.js';
+import { individualName } from '../../core/text.js';
+import { escapeMarkdown, SlashCommandBuilder, MessageFlags, EmbedBuilder, ActionRowBuilder, ButtonBuilder, ButtonStyle } from 'discord.js';
 import { eq } from 'drizzle-orm';
 import type { ModuleManifest } from '../../core/modules.js';
 import type { Rarity } from '../../data/types.js';
@@ -30,9 +31,10 @@ function saleCard(dinoId: number, userId: string, quote: Omit<ReturnType<typeof 
   const amount = minShards === maxShards ? String(maxShards) : `${minShards}–${maxShards}`;
   const shardText = `${amount} ${maxShards === 1 && minShards === 1 ? 'shard' : 'shards'}`;
   const row = new ActionRowBuilder<ButtonBuilder>().addComponents(
-    new ButtonBuilder().setCustomId(`sell:quoted:${dinoId}:${cashValue}:${minShards}:${maxShards}`)
+    new ButtonBuilder().setCustomId(`sell:quoted:${dinoId}:${cashValue}:${minShards}:${maxShards}:${quote.identity}`)
       .setEmoji(emojiTag('dw_cash')).setLabel('Confirm sale').setStyle(ButtonStyle.Danger));
   const embed = new EmbedBuilder().setColor(0xe67e22).setTitle(`${emojiTag('dw_cash')} Confirm sale`)
+    .addFields({ name: 'Dinosaur', value: escapeMarkdown(quote.name) })
     .setDescription(`Sell dino #${dinoId} for ${cashValue.toLocaleString('en-US')} cash + ${shardText}${quote.capReached ? ' (daily cap reached)' : ''}?`);
   const payload: { embeds: EmbedBuilder[]; components: ActionRowBuilder<ButtonBuilder>[]; files?: AttachmentBuilder[] } =
     { embeds: [embed], components: [row] };
@@ -264,32 +266,40 @@ export const shopModule: ModuleManifest = {
         const now = ctx.now();
         await respondRanked(i, dinos
           .map((d) => ({ d, species: getSpecies(d.speciesId) }))
-          .filter(({ d, species }) => matches(q, d.id, species.name, species.rarity))
+          .filter(({ d, species }) => matches(q, d.id, d.nickname, species.name, species.rarity))
           .map(({ d, species }) => {
             const sellable = species.rarity !== 'mythic' && !locks.dinos.has(d.id);   // mirrors shards.ts
+            const name = individualName(d.nickname, species.name);
             const label = !sellable
-              ? `🦖 #${d.id} ${species.name} — ${species.rarity === 'mythic' ? "MYTHIC, can't sell" : 'locked in a trade'}`
-              : `🦖 #${d.id} ${species.name} — ${sellCashAt(species.rarity, now).toLocaleString('en-US')} cash${d.viaTrade ? ', 0 shards (via trade)' : ''}`;
+              ? `🦖 #${d.id} ${name} — ${species.rarity === 'mythic' ? "MYTHIC, can't sell" : 'locked in a trade'}`
+              : `🦖 #${d.id} ${name} — ${sellCashAt(species.rarity, now).toLocaleString('en-US')} cash${d.viaTrade ? ', 0 shards (via trade)' : ''}`;
             return { value: d.id, label, valid: sellable };
           }));
       } },
   ],
   components: [
-    { prefix: 'sell', async execute(ctx, i) {
+    { prefix: 'sell', canUpdatePlayer: (_ctx, i) => i.message.flags?.has(MessageFlags.Ephemeral) === true,
+      async execute(ctx, i) {
         const [, action, idStr, ...terms] = i.customId.split(':');
         const dinoId = Number(idStr);
         if (action !== 'quoted' && action !== 'confirm') { await i.deferUpdate(); return; }
+        if (!i.message.flags?.has(MessageFlags.Ephemeral)) {
+          await i.reply({ content: 'Open /sell for a fresh private confirmation.', flags: MessageFlags.Ephemeral });
+          return;
+        }
         try {
-          // Cards from the previous release have no quote. Refresh without selling.
-          if (action === 'confirm') {
+          // Older cards did not bind the confirmation to the displayed animal.
+          if (action === 'confirm' || terms.length === 3) {
             const current = previewSell(ctx, i.user.id, dinoId);
             if (!current.sellable) throw new ShardError('That dino cannot be sold (Mythic or locked).');
-            await i.update({ ...saleCard(dinoId, i.user.id, current), content: 'Review the current payout before confirming.', attachments: [] });
+            await i.update({ ...saleCard(dinoId, i.user.id, current), content: 'Review the dinosaur and current payout before confirming.', attachments: [] });
             return;
           }
-          if (terms.length !== 3 || !terms.every(term => /^\d+$/.test(term))) { await i.deferUpdate(); return; }
-          const [cashValue, minShards, maxShards] = terms.map(Number);
-          const res = sellDino(ctx, i.user.id, dinoId, { cashValue, minShards, maxShards });
+          const identity = terms[3];
+          if (terms.length !== 4 || !/^[A-Za-z0-9_-]{22}$/.test(identity)
+              || !terms.slice(0, 3).every(term => /^\d+$/.test(term))) { await i.deferUpdate(); return; }
+          const [cashValue, minShards, maxShards] = terms.slice(0, 3).map(Number);
+          const res = sellDino(ctx, i.user.id, dinoId, { identity, cashValue, minShards, maxShards });
           const cap = res.capped ? ' (shard cap reached)' : '';
           await i.update({ content: `${emojiTag('dw_cash')} Sold for **${res.cash.toLocaleString('en-US')}** cash and **${res.shards}** ${res.shards === 1 ? 'shard' : 'shards'}${cap}.`,
             embeds: [], components: [], attachments: [] });

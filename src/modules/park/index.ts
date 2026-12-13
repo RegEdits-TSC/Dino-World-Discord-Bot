@@ -1224,8 +1224,9 @@ export const parkModule: ModuleManifest = {
           });
           return;
         }
-        // feedall
-        await i.deferUpdate();
+        // Keep channel reminders intact and give the owner a private receipt.
+        if (i.guildId) await i.deferReply({ flags: MessageFlags.Ephemeral });
+        else await i.deferUpdate();
         settleEscapes(ctx, i.user.id);
         const { fed, skipped } = feedAll(ctx, i.user.id);
         // The bare count stranded the player: feedSkipReport names each skipped dino and

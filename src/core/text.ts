@@ -18,3 +18,9 @@
 export function defangLinks(text: string): string {
   return text.replaceAll('](', '] (');
 }
+
+// A species alone cannot distinguish two named animals in a private picker.
+export function individualName(nickname: string | null, species: string): string {
+  const name = defangLinks(nickname?.replace(/\s+/g, ' ').trim() ?? '');
+  return name && name !== species ? `${name} (${species})` : species;
+}
