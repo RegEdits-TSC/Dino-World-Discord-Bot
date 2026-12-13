@@ -238,7 +238,7 @@ export function fakeAutocomplete(opts: {
 // Dashboard controls are minted on private messages. Supply ephemeral: false for old public cards.
 function messageFlags(opts: { customId: string; ephemeral?: boolean }) {
   const dashboard = /^park:(tab|feedall|collect|build|upgrade|construct|upgyes|buildno|upgno|goto:(roster|landmark|guests))(:|$)/.test(opts.customId);
-  return new MessageFlagsBitField((opts.ephemeral ?? (dashboard || /^(hub:(feedall|refresh)|guests:buy|mythic:buy|care:(feed|bulk)|sell:(confirm|quoted)):/.test(opts.customId))) ? MessageFlags.Ephemeral : 0);
+  return new MessageFlagsBitField((opts.ephemeral ?? (dashboard || /^(hub:(feedall|refresh)|guests:buy|shop:(buy|waitbuy)|mythic:buy|care:(feed|bulk)|sell:(confirm|quoted)):/.test(opts.customId))) ? MessageFlags.Ephemeral : 0);
 }
 
 export function fakeButton(opts: {

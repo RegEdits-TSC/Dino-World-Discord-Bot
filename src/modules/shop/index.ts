@@ -20,7 +20,6 @@ import { matches, respondRanked, emptyRow, capitalize } from '../../core/autocom
 import { assetImage, attach } from '../../core/images.js';
 import { RARITY_COLOR, incubateRow } from '../hatchery/embeds.js';
 import { fullIncubator } from '../hatchery/service.js';
-import { parkControlKey } from '../park/control-key.js';
 import { RARITY } from '../../data/rarity.js';
 import type { AttachmentBuilder } from 'discord.js';
 import { emojiTag, rarityEmoji, foodEmoji } from '../../core/emojis.js';
@@ -310,14 +309,8 @@ export const shopModule: ModuleManifest = {
           else throw e;
         }
       } },
-    { prefix: 'shop', canUpdatePlayer(ctx, i) {
-        const [, action, uid, , , park] = i.customId.split(':');
-        if (uid !== i.user.id) return false;
-        if (action === 'again') return !fullIncubator(ctx, uid);
-        if (action === 'buy' || action === 'waitbuy')
-          return !!park && park === parkControlKey(ctx, uid) && (action === 'waitbuy' || !fullIncubator(ctx, uid));
-        return false;
-      }, async execute(ctx, i) {
+    { prefix: 'shop', canUpdatePlayer: () => false,
+      async execute(ctx, i, prepareAction) {
         const parts = i.customId.split(':');
         const [, action, uid, rarityRaw] = parts;
         // Unknown action first, and it must acknowledge: a bare return paints "This
@@ -369,9 +362,13 @@ export const shopModule: ModuleManifest = {
         if ((!legacy && (parts.length !== 6 || !park)) || !/^\d+$/.test(parts[4]!) || !Number.isSafeInteger(quoted)) {
           await i.deferUpdate(); return;
         }
+        if (!i.message.flags?.has(MessageFlags.Ephemeral)) {
+          await i.reply({ content: 'This confirmation expired. Open /shop egg for a fresh quote.', flags: MessageFlags.Ephemeral });
+          return;
+        }
         // Legacy cards may still read a paid receipt. An empty key can never authorize a new purchase.
         try {
-          const egg = buyEgg(ctx, i.user.id, rarity, { messageId: i.message.id, price: quoted, park, storage });
+          const egg = buyEgg(ctx, i.user.id, rarity, { messageId: i.message.id, price: quoted, park, storage }, prepareAction);
           await deliverEggReceipt(i, egg.id, async () => {
             // One named local, pushed into. Cross-module mint: hatch:inc is handled in the
             // HATCHERY module and ModuleRegistry.findComponent searches only ENABLED modules

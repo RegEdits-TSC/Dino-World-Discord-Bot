@@ -180,6 +180,27 @@ describe('full-incubator shop warning', () => {
   });
 });
 
+it.each(['shop', 'mythic'] as const)('rejects %s when a reset intervenes just before the purchase lock', async kind => {
+  const ctx = makeCtx({ nowMs });
+  try {
+    getOrCreateUser(ctx, 'u1', 'Reg');
+    ctx.db.update(schema.users).set({ ratingHighWater: MYTHIC_UNLOCK_RATING, cash: 5000, shards: 2000 }).run();
+    const customId = await card(ctx, kind);
+    const b = fakeButton({ customId, user: 'u1' });
+    const click = b.asInteraction() as ButtonInteraction;
+    // The handler reads the message ID after router validation but before taking the lock.
+    const reset = vi.fn(() => { adminReset(ctx, 'u1'); return 'interrupted-order'; });
+    Object.defineProperty(click.message, 'id', { get: reset });
+    const hooks = { preDispatch: vi.fn(), postDispatch: vi.fn() };
+    await routeInteraction(ctx, testRegistry, click, hooks);
+    expect(reset).toHaveBeenCalledOnce();
+    expect(b.replies[0]).toMatchObject({ content: expect.stringContaining('earlier park'), flags: MessageFlags.Ephemeral });
+    expect(hooks.preDispatch).not.toHaveBeenCalled();
+    expect(hooks.postDispatch).not.toHaveBeenCalled();
+    expect(ctx.db.select().from(schema.eggs).all()).toHaveLength(0);
+  } finally { ctx.db.$client.close(); }
+});
+
 it('expires a keyed paid shop confirmation after reset even though its receipt survives', async () => {
   const ctx = makeCtx({ nowMs });
   try {

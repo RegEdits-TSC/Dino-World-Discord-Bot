@@ -146,7 +146,8 @@ export function previewShopEgg(ctx: Ctx, userId: string, rarity: Rarity) {
   return ctx.db.transaction(() => currentEggTerms(ctx, userId, rarity, ctx.now()));
 }
 
-export function buyEgg(ctx: Ctx, userId: string, rarity: Rarity, confirmation?: EggConfirmation & { storage?: boolean }): Egg {
+export function buyEgg(ctx: Ctx, userId: string, rarity: Rarity, confirmation?: EggConfirmation & { storage?: boolean },
+  prepareAction?: (at?: number) => Ctx): Egg {
   return purchaseEgg(ctx, userId, confirmation, now => {
     if (rarity === 'mythic') throw new ShopError('Mythic eggs are not sold in the shop.');
     const { price, park, full } = currentEggTerms(ctx, userId, rarity, now);
@@ -158,7 +159,7 @@ export function buyEgg(ctx: Ctx, userId: string, rarity: Rarity, confirmation?: 
     if (full && !confirmation?.storage) throw new FullIncubatorQuote(rarity, price, full.waiting, park);
     const chargeId = ctx.economy.apply(userId, { cash: -price }, `shop-egg:${rarity}`, now);
     return { rarity, speciesId: null, chargeId };
-  });
+  }, prepareAction);
 }
 
 // Ledger IDs order purchases even when the game clock is moved backwards.

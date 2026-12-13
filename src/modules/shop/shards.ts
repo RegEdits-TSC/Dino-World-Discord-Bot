@@ -111,12 +111,8 @@ export function buyMythicEgg(ctx: Ctx, userId: string, speciesId: string,
     if (species.rarity !== 'mythic') throw new ShardError('That is not a Mythic species.');
     if (confirmation && confirmation.price !== MYTHIC_SHARD_COST) throw new ShardError('The price changed. Open /mythic for the current price.');
     const chargeId = ctx.economy.apply(userId, { shards: -MYTHIC_SHARD_COST }, `mythic:${speciesId}`, now);
-    // Prepare the board before inserting the egg or recording progress, only after payment succeeds.
-    const progress = prepareAction?.(now);
-    // Retry the same baseline if the best-effort pre-dispatch hook could not establish it.
-    progress?.preparePlayerProgress?.({ ...progress, now: () => now }, userId);
     return { rarity: 'mythic', speciesId, chargeId };
-  });
+  }, prepareAction);
 }
 
 export function mythicSpeciesChoices(): Species[] { return speciesByRarity('mythic'); }

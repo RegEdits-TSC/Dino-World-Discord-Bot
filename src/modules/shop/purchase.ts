@@ -22,7 +22,7 @@ interface EggOrder {
 // A Discord reply has one stable message ID across clicks and restarts. Each new
 // confirmation gets its own message, even when two cards quote identical terms.
 export function purchaseEgg(ctx: Ctx, userId: string, confirmation: EggConfirmation | undefined,
-  chargeForOrder: (now: number) => EggOrder) {
+  chargeForOrder: (now: number) => EggOrder, prepareAction?: (at?: number) => Ctx) {
   return ctx.db.transaction(tx => {
     if (confirmation) {
       // Check before receipt lookup as well as charging. A reset can keep the old ledger.
@@ -42,6 +42,10 @@ export function purchaseEgg(ctx: Ctx, userId: string, confirmation: EggConfirmat
     }
     const now = ctx.now();
     const order = chargeForOrder(now);
+    // No hooks on refusals or replays. Establish the board after payment but
+    // before adding the egg or awarding credit, using the debit's UTC day.
+    const progress = prepareAction?.(now) ?? ctx;
+    if (prepareAction) progress.preparePlayerProgress?.({ ...progress, now: () => now }, userId);
     const egg = tx.insert(schema.eggs).values({
       userId, rarity: order.rarity, speciesId: order.speciesId, source: 'shop', obtainedAt: now,
     }).returning().get();
@@ -49,7 +53,7 @@ export function purchaseEgg(ctx: Ctx, userId: string, confirmation: EggConfirmat
       tx.update(schema.txLog).set({ purchaseMessageId: confirmation.messageId, purchasedEggId: egg.id })
         .where(eq(schema.txLog.id, order.chargeId)).run();
     }
-    recordDailyAction(ctx, userId, 'shop_purchases', now);
+    recordDailyAction(progress, userId, 'shop_purchases', now);
     return egg;
   }, { behavior: 'immediate' });
 }
