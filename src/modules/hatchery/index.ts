@@ -2,6 +2,7 @@ import { SlashCommandBuilder, MessageFlags, ActionRow, ActionRowBuilder, ButtonB
 import { eq, and } from 'drizzle-orm';
 import type { CommandDef, ModuleManifest } from '../../core/modules.js';
 import { schema } from '../../core/db/index.js';
+import { parkControlKey } from '../park/control-key.js';
 import { getOrCreateUser } from '../park/service.js';
 import { incubateEgg, hatchEgg, HatcheryError } from './service.js';
 import { MYTHIC_SHARD_COST } from '../../data/sell.js';
@@ -48,9 +49,12 @@ export function mythicCommand(choices: typeof mythicChoices): CommandDef {
         await i.reply({ content: 'Choose a Mythic species from /mythic.', flags: MessageFlags.Ephemeral });
         return;
       }
-      getOrCreateUser(ctx, i.user.id, i.user.displayName);
+      const park = ctx.db.transaction(() => {
+        getOrCreateUser(ctx, i.user.id, i.user.displayName);
+        return parkControlKey(ctx, i.user.id)!;
+      }, { behavior: 'immediate' });
       const row = new ActionRowBuilder<ButtonBuilder>().addComponents(
-        new ButtonBuilder().setCustomId(`mythic:buy:${i.user.id}:${speciesId}:${MYTHIC_SHARD_COST}`).setLabel(`🌟 Confirm — ${MYTHIC_SHARD_COST} shards`).setStyle(ButtonStyle.Danger),
+        new ButtonBuilder().setCustomId(`mythic:buy:${i.user.id}:${speciesId}:${MYTHIC_SHARD_COST}:${park}`).setLabel(`🌟 Confirm — ${MYTHIC_SHARD_COST} shards`).setStyle(ButtonStyle.Danger),
       );
       await i.reply({ content: `Spend **${MYTHIC_SHARD_COST} shards** on a Mythic **${species.name}** egg?`, components: [row], flags: MessageFlags.Ephemeral });
     },
@@ -227,18 +231,17 @@ export const hatcheryModule: ModuleManifest = {
           if (e instanceof HatcheryError) await i.reply({ content: e.message, flags: MessageFlags.Ephemeral }); else throw e;
         }
       } },
-    { prefix: 'mythic', async execute(ctx, i) {
+    { prefix: 'mythic', async execute(ctx, i, prepareAction) {
         const parts = i.customId.split(':');
-        const [, action, uid, speciesId, price] = parts;
-        if (action === 'confirm') {
+        const [, action, uid, speciesId, price, park] = parts;
+        if (action === 'confirm' || (action === 'buy' && (!park || !i.message.flags?.has(MessageFlags.Ephemeral)))) {
           await i.reply({ content: 'This older confirmation has expired. Open /mythic for a fresh quote.', flags: MessageFlags.Ephemeral });
           return;
         }
-        if (action !== 'buy' || parts.length !== 5 || !/^\d+$/.test(price) || !mythicChoices.some(s => s.value === speciesId)) { await i.deferUpdate(); return; }
+        if (action !== 'buy' || parts.length !== 6 || !/^\d+$/.test(price) || !mythicChoices.some(s => s.value === speciesId)) { await i.deferUpdate(); return; }
         if (uid !== i.user.id) { await i.reply({ content: 'That is not your purchase.', flags: MessageFlags.Ephemeral }); return; }
-        getOrCreateUser(ctx, i.user.id, i.user.displayName);
         try {
-          const egg = buyMythicEgg(ctx, uid, speciesId, { messageId: i.message.id, price: Number(price) });
+          const egg = buyMythicEgg(ctx, uid, speciesId, { messageId: i.message.id, price: Number(price), park }, prepareAction);
           await deliverEggReceipt(i, egg.id, () => i.update({
             // `/incubate egg:<id>`, never `/incubate <id>`: the option is NAMED, so the old
             // text was not valid Discord syntax.

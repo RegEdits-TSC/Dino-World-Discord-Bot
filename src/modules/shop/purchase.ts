@@ -1,10 +1,11 @@
 import { eq } from 'drizzle-orm';
 import type { Ctx } from '../../core/context.js';
 import { schema } from '../../core/db/index.js';
+import { parkControlKey } from '../park/control-key.js';
 import { recordDailyAction } from '../daily/action-credit.js';
 import type { Rarity } from '../../data/types.js';
 
-export interface EggConfirmation { messageId: string; price: number }
+export interface EggConfirmation { messageId: string; price: number; park: string }
 export class EggReceiptError extends Error {}
 export class UsedEggConfirmation extends EggReceiptError {
   constructor(readonly eggId: number) {
@@ -24,6 +25,10 @@ export function purchaseEgg(ctx: Ctx, userId: string, confirmation: EggConfirmat
   chargeForOrder: (now: number) => EggOrder) {
   return ctx.db.transaction(tx => {
     if (confirmation) {
+      // Check before receipt lookup as well as charging. A reset can keep the old ledger.
+      if (confirmation.park && confirmation.park !== parkControlKey(ctx, userId)) {
+        throw new EggReceiptError('That quote belongs to an earlier park. Open `/shop egg` or `/mythic` for a fresh quote.');
+      }
       if (!confirmation.messageId) throw new EggReceiptError('Open a fresh purchase confirmation.');
       const receipt = tx.select().from(schema.txLog)
         .where(eq(schema.txLog.purchaseMessageId, confirmation.messageId)).get();
@@ -32,6 +37,8 @@ export function purchaseEgg(ctx: Ctx, userId: string, confirmation: EggConfirmat
         if (receipt.purchasedEggId === null) throw new EggReceiptError('This purchase has already been recorded.');
         throw new UsedEggConfirmation(receipt.purchasedEggId);
       }
+      // Legacy shop cards may recover their own paid receipt, never place an order.
+      if (!confirmation.park) throw new EggReceiptError('This older quote has expired. Open /shop egg for a fresh quote.');
     }
     const now = ctx.now();
     const order = chargeForOrder(now);

@@ -13,6 +13,7 @@ import { MYTHIC_SHARD_COST } from '../src/data/sell.js';
 import { getOrCreateUser } from '../src/modules/park/service.js';
 import { dailyRouterHooks } from '../src/modules/daily/hooks.js';
 import { parkControlKey } from '../src/modules/park/control-key.js';
+import { beginDeletion, resolveDeletion } from '../src/modules/account/service.js';
 import { adminReset } from '../src/modules/admin/service.js';
 import { buyEgg, eggPriceAt } from '../src/modules/shop/service.js';
 
@@ -175,6 +176,60 @@ describe('full-incubator shop warning', () => {
       await routeInteraction(ctx, testRegistry, stale.asInteraction());
       expect(stale.replies[0]).toMatchObject({ content: expect.stringContaining('earlier park'), flags: MessageFlags.Ephemeral });
       expect(ctx.db.select().from(schema.txLog).where(eq(schema.txLog.reason, 'shop-egg:common')).all()).toHaveLength(0);
+    } finally { ctx.db.$client.close(); }
+  });
+});
+
+describe('private Mythic orders', () => {
+  it('binds daily progress to the park charged even when the receipt arrives after reset', async () => {
+    const ctx = makeCtx({ nowMs });
+    try {
+      getOrCreateUser(ctx, 'u1', 'Reg');
+      ctx.config.modules.daily = true;
+      ctx.db.update(schema.users).set({ ratingHighWater: MYTHIC_UNLOCK_RATING, shards: 2000 }).run();
+      const customId = await card(ctx, 'mythic');
+      const hooks = { preDispatch: dailyRouterHooks.preDispatch, postDispatch: vi.fn() };
+      const button = fakeButton({ customId, user: 'u1' });
+      let finish!: () => void;
+      const pending = new Promise<void>(resolve => { finish = resolve; });
+      vi.spyOn(button.asInteraction() as ButtonInteraction, 'update').mockImplementation(async () => {
+        await pending;
+        return {} as never;
+      });
+      const routed = routeInteraction(ctx, testRegistry, button.asInteraction(), hooks);
+      expect(readStat(ctx, 'u1', 'shop_season_credits')).toBe(1);
+      adminReset(ctx, 'u1');
+      finish();
+      await routed;
+      expect(hooks.postDispatch).not.toHaveBeenCalled();
+    } finally { ctx.db.$client.close(); }
+  });
+
+  it.each(['legacy', 'public', 'other player', 'reset', 'deleted', 'replacement'])('rejects %s before hooks or writes', async kind => {
+    const ctx = makeCtx({ nowMs });
+    try {
+      const owner = 'u1';
+      const open = () => {
+        getOrCreateUser(ctx, owner, 'Reg');
+        ctx.db.update(schema.users).set({ ratingHighWater: MYTHIC_UNLOCK_RATING, shards: 2000 }).run();
+      };
+      open();
+      const quote = await card(ctx, 'mythic');
+      if (kind === 'reset') { adminReset(ctx, owner); open(); }
+      if (kind === 'deleted' || kind === 'replacement') {
+        resolveDeletion(ctx, owner, beginDeletion(ctx, owner)!, true);
+        if (kind === 'replacement') open();
+      }
+      const customId = kind === 'legacy' ? 'mythic:buy:u1:indominus:500' : quote;
+      const click = fakeButton({ customId, user: kind === 'other player' ? 'u2' : owner, ephemeral: kind !== 'public' });
+      const writes = () => ctx.db.$client.prepare('SELECT total_changes()').pluck().get();
+      const before = writes();
+      const hooks = { preDispatch: vi.fn(), postDispatch: vi.fn() };
+      await routeInteraction(ctx, testRegistry, click.asInteraction(), hooks);
+      expect(click.replies[0]).toMatchObject({ flags: MessageFlags.Ephemeral, content: expect.stringMatching(/expired|earlier park|not your purchase/) });
+      expect(hooks.preDispatch).not.toHaveBeenCalled();
+      expect(hooks.postDispatch).not.toHaveBeenCalled();
+      expect(writes()).toBe(before);
     } finally { ctx.db.$client.close(); }
   });
 });
