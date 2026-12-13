@@ -93,6 +93,32 @@ describe('showcases after server departure', () => {
     expect(await dispatch(direct(), guild)).toContain('Park grounds');
   });
 
+  it('reaches the next batch when 25 higher-rated owners have unknown membership dates', async () => {
+    for (let n = 0; n < 25; n++) {
+      player(String(n), 500); share(String(n));
+    }
+    player('available', 300); share('available'); setMotto(ctx, 'available', 'Fern Hollow');
+    const guild = gatewayGuild('g', async ({ user }) => new Map(user
+      .map(id => [id, { guild: { id: 'g' }, joinedTimestamp: id === 'available' ? early : null }])));
+    const tour = fakeCommand({ name: 'park', sub: 'tour', user: 'visitor', guild: 'g' });
+    expect(await dispatch(tour, guild)).toContain('Fern Hollow');
+    expect(ctx.db.select().from(schema.parkTourShares).all()).toHaveLength(26);
+  });
+
+  it('reloads global scores after Discord verification so a removed player stays off the post', async () => {
+    player('retired', 500); share('retired');
+    ctx.config.modules.park = true;
+    const guild = gatewayGuild('g', async () => {
+      ctx.db.delete(schema.foodInventory).run();
+      ctx.db.delete(schema.users).where(eq(schema.users.discordId, 'retired')).run();
+      return new Map([['retired', { guild: { id: 'g' }, joinedTimestamp: early }]]);
+    });
+    const board = fakeCommand({ name: 'top', user: 'viewer', guild: 'g', options: { metric: 'rating', scope: 'global' } });
+    const result = await dispatch(board, guild);
+    expect(result).toContain('No players yet');
+    expect(result).not.toMatch(/retired/i);
+  });
+
   it('withholds visits on outage or unknown join date without erasing the grant', async () => {
     player('a', 500); share('a');
     const old = ctx.db.select().from(schema.parkTourShares).get();

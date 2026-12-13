@@ -114,6 +114,16 @@ export const leaderboardsModule: ModuleManifest = {
           } catch { unavailable = true; }
           if (unavailable) scores = [];
         }
+        if (scope === 'global' && i.guild && i.guild.id === i.guildId) {
+          const candidates = visitGrants(ctx, scores.slice(0, 10), i.guildId);
+          if (candidates.length) {
+            await i.deferReply();
+            try { verified = await currentMemberJoins(i.guild, candidates.map(g => g.userId), deadline); }
+            catch { /* Scores remain visible when Discord cannot verify Visit buttons. */ }
+            // An account can be renamed or deleted during the Discord lookup.
+            scores = displayScores(ctx, metric, scope, i.guildId, verified);
+          }
+        }
         const rows = scores.slice(0, 10);
         const body = rows.length
           ? rows.map((r, idx) => `**${idx + 1}.** ${r.displayName} — ${formatValue(metric, r.value)}`).join('\n')
@@ -127,13 +137,7 @@ export const leaderboardsModule: ModuleManifest = {
           const value = formatValue(metric, scores[myIndex].value);
           embed.setFooter({ text: multipleBatches ? `Your score: ${value} · outside the top 10` : `Your rank: #${myIndex + 1} — ${value}` });
         }
-        let grants = visitGrants(ctx, rows, i.guildId);
-        if (scope === 'global' && grants.length && i.guild && i.guild.id === i.guildId) {
-          await i.deferReply();
-          try { verified = await currentMemberJoins(i.guild, grants.map(g => g.userId), deadline); }
-          catch { /* Scores remain visible when Discord cannot verify Visit buttons. */ }
-          grants = visitGrants(ctx, rows, i.guildId);
-        }
+        const grants = visitGrants(ctx, rows, i.guildId);
         const shared = new Set(grants.filter(g => sharedSinceJoin(g.grantId, verified.get(g.userId))).map(g => g.userId));
         const visits = visitRow(rows, i.guildId, scope, shared);
         const payload: {

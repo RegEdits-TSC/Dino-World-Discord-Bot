@@ -70,29 +70,36 @@ async function verifyShares(ctx: Ctx, guild: Guild | null, guildId: string, cand
         eq(shares.grantId, row.grantId))).run();
     }
   }
-  if (!active.length && candidates.some(row => !absent.has(row.id) && !joins.has(row.id))) return null;
-  return active;
+  const unknown = candidates.some(row => !absent.has(row.id) && !joins.has(row.id));
+  return { active, unknown };
 }
 
 /** Walk this server's rated parks in rating order, then by owner ID. */
-function ringPage(ctx: Ctx, guildId: string, limit: number, afterUserId?: string) {
+function* ringPages(ctx: Ctx, guildId: string, limit: number, afterUserId?: string) {
   const current = afterUserId ? sharedPark(ctx, guildId, afterUserId) : undefined;
   const eligible = and(eq(shares.guildId, guildId), gt(parks.parkRating, 0),
     afterUserId ? ne(parks.discordId, afterUserId) : undefined);
-  const page = (count: number, filter?: ReturnType<typeof or>) => sharedParks(ctx).where(and(eligible, filter))
-    .orderBy(desc(parks.parkRating), asc(parks.discordId)).limit(count).all();
-  if (!current) return page(limit);
-  const next = page(limit, or(lt(parks.parkRating, current.rating),
-    and(eq(parks.parkRating, current.rating), gt(parks.discordId, current.id))));
-  if (next.length < limit) {
-    next.push(...page(limit - next.length, or(gt(parks.parkRating, current.rating),
-      and(eq(parks.parkRating, current.rating), lt(parks.discordId, current.id)))));
+  const after = (row: { rating: number; id: string }) => or(lt(parks.parkRating, row.rating),
+    and(eq(parks.parkRating, row.rating), gt(parks.discordId, row.id)));
+  const before = current && or(gt(parks.parkRating, current.rating),
+    and(eq(parks.parkRating, current.rating), lt(parks.discordId, current.id)));
+  // Resume by the last row's values, even when the previous page was pruned.
+  for (const interval of current ? [after(current), before] : [undefined]) {
+    let cursor: ReturnType<typeof after>;
+    while (true) {
+      const rows = sharedParks(ctx).where(and(eligible, interval, cursor))
+        .orderBy(desc(parks.parkRating), asc(parks.discordId)).limit(limit).all();
+      if (!rows.length) break;
+      yield rows;
+      if (rows.length < limit) break;
+      cursor = after(rows[rows.length - 1]);
+    }
   }
-  return next;
 }
 
 export function nextInRing(ctx: Ctx, guildId: string, afterUserId?: string): string | null {
-  return ringPage(ctx, guildId, 1, afterUserId)[0]?.id ?? null;
+  for (const page of ringPages(ctx, guildId, 1, afterUserId)) return page[0].id;
+  return null;
 }
 
 export function nextParkRow(ctx: Ctx, guildId: string | null, targetUserId: string): ActionRowBuilder<ButtonBuilder> | null {
@@ -152,11 +159,11 @@ export async function postShowcase(ctx: Ctx, i: ChatInputCommandInteraction) {
   }
   await i.deferReply();
   const map = await renderShowcaseMap(ctx, i.user.id, guildId, grant);
-  const active = await verifyShares(ctx, i.guild, guildId, [{ id: i.user.id, grantId: grant }], performance.now() + 10_000);
-  const payload = active?.length && visitPayload(ctx, i.user.id, guildId, grant, map);
+  const checked = await verifyShares(ctx, i.guild, guildId, [{ id: i.user.id, grantId: grant }], performance.now() + 10_000);
+  const payload = checked?.active.length && visitPayload(ctx, i.user.id, guildId, grant, map);
   if (!payload) {
     await i.deleteReply();
-    await i.followUp({ content: active === null ? VERIFY_RETRY : 'Showcase sharing changed. Choose Share my park here in /park tour before posting.', flags: MessageFlags.Ephemeral });
+    await i.followUp({ content: !checked || checked.unknown ? VERIFY_RETRY : 'Showcase sharing changed. Choose Share my park here in /park tour before posting.', flags: MessageFlags.Ephemeral });
     return;
   }
   payload.embeds[0].setFooter({ text: 'Dino World · Open /park view to start your own park.' });
@@ -173,22 +180,28 @@ export async function openShowcase(ctx: Ctx, i: ChatInputCommandInteraction | Bu
   const deadline = performance.now() + 10_000;
   let owner: Grant = { id: target, grantId: grant };
   if (rated) {
-    // Skip departed owners in a bounded batch, without making the visitor click
-    // through every expired listing or ever returning them to their starting park.
     const origin = i.isButton() ? i.customId.split(':')[3] : undefined;
-    const page = ringPage(ctx, guildId, 25, origin);
-    if (page[0]?.id !== target || page[0].grantId !== grant) { await closed(); return; }
-    const eligible = await verifyShares(ctx, i.guild, guildId, page, deadline);
-    if (!eligible?.length) {
-      await closed(eligible === null ? VERIFY_RETRY : SHOWCASE_UNAVAILABLE);
-      return;
+    // Do not follow a replacement grant created during acknowledgement.
+    if (showcaseGrant(ctx, guildId, target) !== grant) { await closed(); return; }
+    let found: Grant | undefined;
+    let unknown = false;
+    for (const page of ringPages(ctx, guildId, 25, origin)) {
+      const checked = await verifyShares(ctx, i.guild, guildId, page, deadline);
+      if (!checked) { await closed(VERIFY_RETRY); return; }
+      unknown ||= checked.unknown;
+      found = checked.active[0];
+      if (found) break;
     }
-    owner = eligible[0];
+    if (!found) { await closed(unknown ? VERIFY_RETRY : SHOWCASE_UNAVAILABLE); return; }
+    owner = found;
   }
 
   const map = await renderShowcaseMap(ctx, owner.id, guildId, owner.grantId);
-  const active = await verifyShares(ctx, i.guild, guildId, [owner], deadline);
-  if (!active?.length) { await closed(active === null ? VERIFY_RETRY : SHOWCASE_UNAVAILABLE); return; }
+  const checked = await verifyShares(ctx, i.guild, guildId, [owner], deadline);
+  if (!checked?.active.length) {
+    await closed(!checked || checked.unknown ? VERIFY_RETRY : SHOWCASE_UNAVAILABLE);
+    return;
+  }
   const payload = visitPayload(ctx, owner.id, guildId, owner.grantId, map);
   if (!payload || (rated && !sharedPark(ctx, guildId, owner.id))) { await closed(); return; }
   await i.editReply({ ...payload, content: '', attachments: [] });
