@@ -43,6 +43,31 @@ function seedPendingTrade(c: ReturnType<typeof makeCtx>): { tradeId: number; din
   return { tradeId: t.id, dinoId: d.id };
 }
 
+it('refuses empty offers before hooks, enrollment, expiry, rate limits or DM reservation', async () => {
+  const changes = () => ctx.db.$client.prepare('SELECT total_changes()').pluck().get();
+  const before = changes();
+  expect(() => createTrade(ctx, 'a', 'b', empty, empty)).toThrow('Give or request');
+  const blanks: Record<string, string | number>[] = [{}, { 'give-cash': 0, 'want-eggs': ' , ' }];
+  for (const user of ['a', 'new']) {
+    for (const fields of blanks) {
+      const i = fakeCommand({ name: 'trade', sub: 'offer', user, guild: 'g', options: { user: 'b', ...fields } });
+      await routeInteraction(ctx, testRegistry, i.asInteraction(), dailyRouterHooks);
+      expect(i.replies[0]).toMatchObject({ flags: MessageFlags.Ephemeral });
+      expect(replyText(i.replies[0])).toContain('Give or request');
+      expect(changes()).toEqual(before);
+    }
+  }
+  expect(ctx.notifications).toHaveLength(0);
+  const gift = fakeCommand({ name: 'trade', sub: 'offer', user: 'a', guild: 'g', options: { user: 'b', 'give-cash': 1 } });
+  await routeInteraction(ctx, testRegistry, gift.asInteraction(), dailyRouterHooks);
+  expect(ctx.notifications).toHaveLength(1);
+  expect(ctx.db.select().from(schema.trades).all()).toHaveLength(1);
+  const request = fakeCommand({ name: 'trade', sub: 'offer', user: 'a', guild: 'g', options: { user: 'b', 'want-cash': 1 } });
+  await routeInteraction(ctx, testRegistry, request.asInteraction(), dailyRouterHooks);
+  expect(ctx.notifications).toHaveLength(1);
+  expect(ctx.db.select().from(schema.trades).all()).toHaveLength(2);
+});
+
 it('rejects a transfer if an escape became due while the offer was open', () => {
   const hour = 3_600_000;
   ctx.setNow(38 * hour);
@@ -246,7 +271,10 @@ describe('acceptTrade', () => {
 
   it.each(['empty', 'disabled', 'failed'])('skips new progression rows for a %s acceptance', mode => {
     ctx.config.modules.daily = mode !== 'disabled';
-    const trade = createTrade(ctx, 'a', 'b', { ...empty, cash: mode === 'empty' ? 0 : 1 }, empty);
+    // Only a pending offer from an earlier release can now be empty.
+    const trade = mode === 'empty'
+      ? ctx.db.insert(schema.trades).values({ fromUser: 'a', toUser: 'b', offer: empty, request: empty, createdAt: ctx.now() }).returning().get()
+      : createTrade(ctx, 'a', 'b', { ...empty, cash: 1 }, empty);
     if (mode === 'failed') {
       ctx.db.$client.exec("CREATE TRIGGER fail_credit BEFORE INSERT ON user_stats BEGIN SELECT RAISE(ABORT, 'test rollback'); END;");
       expect(() => acceptTrade(ctx, 'b', trade.id)).toThrow();
