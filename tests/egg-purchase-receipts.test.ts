@@ -205,7 +205,7 @@ describe('private Mythic orders', () => {
     } finally { ctx.db.$client.close(); }
   });
 
-  it.each(['legacy', 'public', 'other player', 'reset', 'deleted', 'replacement'])('rejects %s before hooks or writes', async kind => {
+  it.each(['legacy', 'public', 'other player', 'shortfall', 'reset', 'paid reset', 'deleted', 'replacement'])('rejects %s before hooks or writes', async kind => {
     const ctx = makeCtx({ nowMs });
     try {
       const owner = 'u1';
@@ -215,18 +215,29 @@ describe('private Mythic orders', () => {
       };
       open();
       const quote = await card(ctx, 'mythic');
-      if (kind === 'reset') { adminReset(ctx, owner); open(); }
+      const messageId = 'private-order';
+      if (kind === 'shortfall') ctx.db.update(schema.users).set({ shards: 499 }).run();
+      if (kind === 'paid reset') {
+        const first = fakeButton({ customId: quote, user: owner, messageId });
+        await routeInteraction(ctx, testRegistry, first.asInteraction());
+        expect(first.replyKinds).toEqual(['update']);
+      }
+      if (kind === 'reset' || kind === 'paid reset') { adminReset(ctx, owner); open(); }
+      if (kind === 'paid reset') {
+        expect(ctx.db.select().from(schema.txLog).where(eq(schema.txLog.purchaseMessageId, messageId)).get()?.purchasedEggId)
+          .toBeGreaterThan(0);
+      }
       if (kind === 'deleted' || kind === 'replacement') {
         resolveDeletion(ctx, owner, beginDeletion(ctx, owner)!, true);
         if (kind === 'replacement') open();
       }
       const customId = kind === 'legacy' ? 'mythic:buy:u1:indominus:500' : quote;
-      const click = fakeButton({ customId, user: kind === 'other player' ? 'u2' : owner, ephemeral: kind !== 'public' });
+      const click = fakeButton({ customId, messageId, user: kind === 'other player' ? 'u2' : owner, ephemeral: kind !== 'public' });
       const writes = () => ctx.db.$client.prepare('SELECT total_changes()').pluck().get();
       const before = writes();
       const hooks = { preDispatch: vi.fn(), postDispatch: vi.fn() };
       await routeInteraction(ctx, testRegistry, click.asInteraction(), hooks);
-      expect(click.replies[0]).toMatchObject({ flags: MessageFlags.Ephemeral, content: expect.stringMatching(/expired|earlier park|not your purchase/) });
+      expect(click.replies[0]).toMatchObject({ flags: MessageFlags.Ephemeral, content: expect.stringMatching(/expired|earlier park|not your purchase|Not enough shards/) });
       expect(hooks.preDispatch).not.toHaveBeenCalled();
       expect(hooks.postDispatch).not.toHaveBeenCalled();
       expect(writes()).toBe(before);
