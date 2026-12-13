@@ -317,6 +317,23 @@ describe('sell confirm button', () => {
     expect(replyText(await clickSale(saleButtonId(updated)))).toContain('Sold');
   });
 
+  it('refreshes the displayed species after a catalog rename without selling', async () => {
+    const { getSpecies } = await import('../src/data/species/index.js');
+    const d = addDino('triceratops');
+    const id = saleButtonId(await openSale(ctx, d.id));
+    const species = getSpecies(d.speciesId);
+    const name = species.name;
+    try {
+      species.name = 'New display name';
+      const card = await clickSale(id);
+      expect(JSON.stringify(card)).toContain('New display name');
+      expect(saleButtonId(card)).not.toBe(id);
+      expect(ctx.db.select().from(schema.dinos).where(eq(schema.dinos.id, d.id)).get()).toBeDefined();
+    } finally {
+      species.name = name;
+    }
+  });
+
   it('reconfirms when only the upper shard estimate falls', async () => {
     const dino = addDino('tyrannosaurus');
     const card = await openSale(ctx, dino.id);

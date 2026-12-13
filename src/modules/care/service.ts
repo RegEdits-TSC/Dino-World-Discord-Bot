@@ -1,3 +1,4 @@
+import { escapeMarkdown } from 'discord.js';
 import { defangLinks, individualName } from '../../core/text.js';
 import { createHash } from 'node:crypto';
 import { and, eq, inArray, isNotNull } from 'drizzle-orm';
@@ -210,7 +211,7 @@ export function feedSkipReport(ctx: Ctx, userId: string, skipped: FeedSkip[]): s
     const need = group.reduce((sum, s) => sum + s.cost, 0);
     lines.push(`${foodEmoji(stock.food.id)}**${diet[0].toUpperCase()}${diet.slice(1)}**`
       + ` — need **${need}**, you have ${stockPhrase(stock, diet)}`);
-    const named = group.slice(0, SKIP_NAMES_SHOWN).map((s) => `#${s.id} ${defangLinks(s.name)} (${s.cost})`);
+    const named = group.slice(0, SKIP_NAMES_SHOWN).map((s) => `#${s.id} ${escapeMarkdown(defangLinks(s.name))} (${s.cost})`);
     const rest = group.length - named.length;
     lines.push(`└ ${named.join(' · ')}${rest > 0 ? ` · +${rest} more` : ''}`);
   }

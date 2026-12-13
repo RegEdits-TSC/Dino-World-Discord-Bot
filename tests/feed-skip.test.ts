@@ -169,6 +169,14 @@ describe('skip report nickname safety', () => {
     expect(skipReportFor()).toContain('[Free Nitro] (https://evil.tld)');
   });
 
+  it('keeps spoiler characters in a nickname visible without changing the shortage formatting', () => {
+    clearFood();
+    addDino({ speciesId: 'tyrannosaurus', nickname: '||Fern||' });
+    const report = skipReportFor();
+    expect(report).toContain('\\|\\|Fern\\|\\|');
+    expect(report).toContain('**1 skipped');
+  });
+
   it('carries no live masked link for a nickname stored through renameDino', () => {
     clearFood();
     const rex = addDino({ speciesId: 'tyrannosaurus' });

@@ -63,7 +63,7 @@ function saleState(ctx: Ctx, userId: string, dinoId: number, now: number) {
   const [lo, hi] = RARITY[species.rarity].sellShards;
   const quote = {
     identity: createHash('sha256').update(JSON.stringify([
-      userId, parkControlKey(ctx, userId), dinoId, dino.speciesId, dino.nickname,
+      userId, parkControlKey(ctx, userId), dinoId, dino.speciesId, dino.nickname, species.name,
     ])).digest('base64url').slice(0, 22),
     name: individualName(dino.nickname, species.name),
     minShards: dino.viaTrade ? 0 : Math.min(lo, remaining),
