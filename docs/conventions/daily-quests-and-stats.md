@@ -32,7 +32,7 @@ the transaction that mints the thing it counts: `§record-species-seen-write-sit
 Quest progress is **derived, never stored**: a `daily_quests` row freezes
 `baseline` (the counter's value at roll time) and `target`; `questProgress`
 (`src/modules/daily/service.ts`) computes `clamp(current - baseline, 0, target)` at
-read time. Nothing
+read time. The roll also stores the issued quest definition. The board, completion hint and claim use its description, stat and rewards until UTC reset. Migration 0043 reconstructs known older definitions from the release catalogue. Unknown historical IDs and empty-board markers have no payable terms. Nothing
 sweeps, nothing drifts, and a missing `user_stats` row reads 0 at both baseline and
 progress. The principle, and the other features built the same way, are at
 `§escrow-derived-never-stored` in `docs/conventions/escrow-and-item-moves.md`.

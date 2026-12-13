@@ -365,7 +365,7 @@ describe('hubView — the CLAIM section', () => {
   const seedQuest = (dayKey: string, slot: number, questId: string, target: number) => {
     const def = QUESTS.find((q) => q.id === questId)!;
     const baseline = readStat(ctx, 'u1', def.stat);
-    ctx.db.insert(schema.dailyQuests).values({ userId: 'u1', dayKey, slot, questId, baseline, target }).run();
+    ctx.db.insert(schema.dailyQuests).values({ userId: 'u1', dayKey, slot, questId, issuedDefinition: def, baseline, target }).run();
     return def;
   };
 
@@ -788,7 +788,7 @@ describe('hubView — the capped-income deadline rides on the row with the butto
     }).run();
     const def = QUESTS.find((q) => q.id === 'feed_3')!;
     ctx.db.insert(schema.dailyQuests).values({
-      userId: 'u1', dayKey: dayKeyUTC(now), slot: 0, questId: def.id,
+      userId: 'u1', dayKey: dayKeyUTC(now), slot: 0, questId: def.id, issuedDefinition: def,
       baseline: readStat(ctx, 'u1', def.stat), target: 3,
     }).run();
     track(ctx, 'u1', def.stat, 3);
@@ -843,7 +843,7 @@ describe('hubView — every cross-module control is gated on its owning module',
   const seedDailyQuest = () => {
     const def = QUESTS.find((q) => q.id === 'feed_3')!;
     ctx.db.insert(schema.dailyQuests).values({
-      userId: 'u1', dayKey: dayKeyUTC(ctx.now()), slot: 0, questId: def.id,
+      userId: 'u1', dayKey: dayKeyUTC(ctx.now()), slot: 0, questId: def.id, issuedDefinition: def,
       baseline: readStat(ctx, 'u1', def.stat), target: 3,
     }).run();
     track(ctx, 'u1', def.stat, 3);

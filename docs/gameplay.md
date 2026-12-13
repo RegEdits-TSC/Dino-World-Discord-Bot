@@ -1428,6 +1428,8 @@ shards depending on the roll, typically around 12–16 shards, and quest
 shards are never subject to `/sell`'s 60-shard daily cap (see Selling dinos,
 above) — they're on top of it.
 
+Your board keeps its original goals and rewards until the UTC reset, even if a game update changes tomorrow’s quests.
+
 The hub shows a checkmark for each finished quest and a progress bar for the
 rest. Press **Claim** to bank every finished quest at once in one ephemeral
 reply — nothing is paid out until you press it, and quests left unclaimed

@@ -3,7 +3,7 @@ import { schema } from '../../core/db/index.js';
 import type { Ctx } from '../../core/context.js';
 import { dayKeyUTC, DAY_MS } from '../../core/clock.js';
 import { readStat, readStats, type StatId } from '../../core/stats.js';
-import { QUESTS, CHURN_STATS, chestFor, type QuestDef, type ChestDef } from '../../data/quests.js';
+import { CHURN_STATS, chestFor, type QuestDef, type ChestDef } from '../../data/quests.js';
 import { ACHIEVEMENTS, TIER_REWARDS, type AchievementTrack } from '../../data/achievements.js';
 import { mulberry32, hashSeed, shuffle } from '../../core/rolls.js';
 import { capHours } from '../park/service.js';
@@ -121,7 +121,7 @@ export function rollDailyQuests(ctx: Ctx, userId: string): boolean {
     board.forEach((def, slot) => {
       const target = def.target === 'half-day-income' ? incomeTarget : def.target;
       ctx.db.insert(schema.dailyQuests)
-        .values({ userId, dayKey, slot, questId: def.id, baseline: readStat(ctx, userId, def.stat), target })
+        .values({ userId, dayKey, slot, questId: def.id, issuedDefinition: def, baseline: readStat(ctx, userId, def.stat), target })
         .onConflictDoNothing().run();
     });
     return true;
@@ -132,9 +132,7 @@ export interface QuestView {
   row: typeof schema.dailyQuests.$inferSelect; def: QuestDef; progress: number; complete: boolean;
 }
 
-// Rows whose questId has no live def (a deploy removed it while rolled rows still
-// reference it) are OMITTED here — never crash, never pay. Batches with readStats
-// (one query for every stat this user has), never a per-quest readStat.
+// Empty-board markers and unrecognized pre-migration rows have no issued terms.
 export function questProgress(ctx: Ctx, userId: string): QuestView[] {
   const dayKey = dayKeyUTC(ctx.now());
   const rows = ctx.db.select().from(schema.dailyQuests)
@@ -142,7 +140,7 @@ export function questProgress(ctx: Ctx, userId: string): QuestView[] {
   const stats = readStats(ctx, userId);
   const out: QuestView[] = [];
   for (const row of rows) {
-    const def = QUESTS.find((q) => q.id === row.questId);
+    const def = row.issuedDefinition;
     if (!def) continue;
     const current = stats[def.stat] ?? 0;
     const progress = Math.max(0, Math.min(row.target, current - row.baseline));

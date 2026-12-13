@@ -87,7 +87,7 @@ describe('/daily hub', () => {
     expect(files[0].name).toBe('daily-v3.webp');
   });
 
-  it('falls back to placeholder text instead of throwing when every rolled quest\'s def has been retired', async () => {
+  it('falls back to placeholder text instead of throwing when every legacy row lacks recoverable terms', async () => {
     const ctx = makeCtx({ nowMs: 0 });
     getOrCreateUser(ctx, 'u1', 'u1');
     const dayKey = dayKeyUTC(ctx.now());

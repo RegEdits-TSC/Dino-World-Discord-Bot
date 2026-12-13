@@ -18,7 +18,7 @@ function seedQuest(
 ) {
   const def = QUESTS.find((q) => q.id === questId)!;
   const baseline = readStat(ctx, userId, def.stat);
-  ctx.db.insert(schema.dailyQuests).values({ userId, dayKey, slot, questId, baseline, target }).run();
+  ctx.db.insert(schema.dailyQuests).values({ userId, dayKey, slot, questId, issuedDefinition: def, baseline, target }).run();
   return def;
 }
 
@@ -289,7 +289,7 @@ describe('claimQuests: cumulative milestone chests', () => {
 });
 
 describe('claimQuests: unknown quest defs', () => {
-  it('skips a row whose questId has no live def and pays nothing for it, leaving it forever unclaimed', () => {
+  it('skips a legacy row without recoverable terms and pays only the known quest', () => {
     const ctx = makeCtx({ nowMs: 0 });
     getOrCreateUser(ctx, 'u1', 'U1');
     const dayKey = dayKeyUTC(0);

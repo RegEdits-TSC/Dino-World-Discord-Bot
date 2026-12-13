@@ -1,3 +1,4 @@
+import { QUESTS } from '../src/data/quests.js';
 import { describe, expect, it } from 'vitest';
 import { eq } from 'drizzle-orm';
 import { DAY_MS, escapeAt } from '../src/core/clock.js';
@@ -224,7 +225,7 @@ describe('short daily boards', () => {
       const before = getOrCreateUser(first, owner, owner);
       first.db.update(schema.users).set({ lastQuestClaimAt: DAY_MS, questStreak: 6, questStreakBest: 6, questChestDays: 6 }).run();
       first.db.insert(schema.dailyQuests).values({ userId: owner, dayKey: '1970-01-03', slot: 0,
-        questId: 'feed_3', baseline: 0, target: 3 }).run();
+        questId: 'feed_3', issuedDefinition: QUESTS.find(q => q.id === 'feed_3')!, baseline: 0, target: 3 }).run();
       track(first, owner, 'dinos_fed', 3);
       const claim = claimQuests({ ...first, now: () => {
         expect(() => claimQuests(second, owner)).toThrow(/database is locked/i);

@@ -1,3 +1,4 @@
+import { QUESTS } from '../src/data/quests.js';
 import { adminReset } from '../src/modules/admin/service.js';
 import { describe, it, expect, vi } from 'vitest';
 import { SlashCommandBuilder } from 'discord.js';
@@ -538,7 +539,7 @@ describe('dailyRouterHooks', () => {
     const uid = 'claimed-user';
     ctx.db.insert(schema.users).values({ discordId: uid, lastCollectAt: 0, createdAt: 0 }).run();
     ctx.db.insert(schema.dailyQuests).values({
-      userId: uid, dayKey: dayKeyUTC(ctx.now()), slot: 0, questId: 'hatch_1',
+      userId: uid, dayKey: dayKeyUTC(ctx.now()), slot: 0, questId: 'hatch_1', issuedDefinition: QUESTS.find(q => q.id === 'hatch_1')!,
       baseline: 0, target: 1, claimedAt: ctx.now(),
     }).run();
     const registry = regWith([playCmd]);

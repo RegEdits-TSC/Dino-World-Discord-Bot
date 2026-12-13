@@ -8,13 +8,39 @@ import { dayKeyUTC, DAY_MS } from '../src/core/clock.js';
 import { QUESTS, CHURN_STATS } from '../src/data/quests.js';
 import { RARITY } from '../src/data/rarity.js';
 import { TRADE_MIN_RATING } from '../src/data/trade.js';
-import { rollDailyQuests, questProgress, dailyEarningCapacity } from '../src/modules/daily/service.js';
+import { claimQuests, rollDailyQuests, questProgress, dailyEarningCapacity } from '../src/modules/daily/service.js';
 
 function makeCtx(options: Parameters<typeof makeTestCtx>[0]) {
   const ctx = makeTestCtx(options);
   Object.assign(ctx.config.modules, { park: true, care: true, expeditions: true, hatchery: true, battles: true, genelab: true });
   return ctx;
 }
+
+it.each(['retired', 'changed'])('preserves the issued task, progress counter and payout after its definition is %s', (change) => {
+  const ctx = makeCtx({ nowMs: Date.UTC(2026, 11, 12, 1) });
+  ctx.config.modules = { expeditions: true, hatchery: true, shop: true };
+  const userId = 'quest-audit';
+  getOrCreateUser(ctx, userId, 'Test');
+  rollDailyQuests(ctx, userId);
+  const issued = questProgress(ctx, userId).find(q => q.def.id === 'incubate_2')!;
+  const index = QUESTS.findIndex(q => q.id === issued.def.id);
+  const original = QUESTS[index];
+  try {
+    if (change === 'retired') QUESTS.splice(index, 1);
+    else QUESTS[index] = { ...original, stat: 'dinos_sold', rewards: { cash: 1 }, description: 'Changed' };
+    track(ctx, userId, 'eggs_incubated', 2);
+    const ready = questProgress(ctx, userId).find(q => q.row.id === issued.row.id);
+    expect(ready).toMatchObject({ complete: true, def: { description: 'Incubate 2 eggs.' } });
+    expect(claimQuests(ctx, userId).rewards).toEqual({ cash: 400, shards: 0, foods: { ferns: 3 } });
+    expect(claimQuests(ctx, userId).claimed).toHaveLength(0);
+    ctx.setNow(ctx.now() + DAY_MS);
+    expect(questProgress(ctx, userId)).toEqual([]);
+  } finally {
+    if (change === 'retired') QUESTS.splice(index, 0, original);
+    else QUESTS[index] = original;
+    ctx.db.$client.close();
+  }
+});
 
 type TestCtx = ReturnType<typeof makeCtx>;
 type QuestRow = typeof schema.dailyQuests.$inferSelect;
@@ -299,7 +325,7 @@ describe('rollDailyQuests: prior-day cleanup and idempotence', () => {
 });
 
 describe('questProgress', () => {
-  it('omits rows whose questId has no live def', () => {
+  it('omits historical rows without recoverable terms', () => {
     const ctx = makeCtx({ nowMs: 0 });
     getOrCreateUser(ctx, 'u1', 'U1');
     ctx.db.insert(schema.dailyQuests)
