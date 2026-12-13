@@ -1475,7 +1475,7 @@ bronze, silver, gold, platinum — that pay once and stay paid:
 | Breeder (breedings claimed) | 1 | 5 | 25 | 100 |
 | Gene Splicer (splices done) | 1 | 10 | 50 | 200 |
 | Dealmaker (dinos sold) | 5 | 25 | 100 | 300 |
-| Park Architect (lots built) | 3 | 5 | 8 | 10 |
+| Park Architect | 3 paid builds | 5 paid builds | 8 paid builds | 10 paid builds or 10 occupied lots |
 
 Every track pays the same rewards at a given tier, regardless of which stat
 it's tracking:

@@ -26,16 +26,18 @@ function tierGlyphs(claimedTiers: Set<number>): string {
   return TIER_GLYPHS.filter((_, tier) => claimedTiers.has(tier)).join('');
 }
 
-// The bar/fraction track RAW STAT PROGRESS toward the next tier the value hasn't
+// The bar and fraction show progress toward the next tier the player hasn't
 // crossed yet — independent of claim status, so a crossed-but-unclaimed tier still
 // reads as "MAXED"/full rather than looking stuck behind a lower threshold. The medal
 // glyphs are the separate, permanent record of what's actually been claimed.
 function trackLine(v: TrackView): string {
   const glyphs = tierGlyphs(v.claimedTiers);
-  const nextTier = v.def.tiers.findIndex((threshold) => v.value < threshold);
+  const nextTier = v.def.tiers.findIndex((threshold, tier) => v.tierProgress[tier] < threshold);
   if (nextTier === -1) return `${glyphs} MAXED`.trim();
   const nextThreshold = v.def.tiers[nextTier];
-  return `${glyphs} ${bar(v.value, nextThreshold)} ${v.value}/${nextThreshold}`.trim();
+  const progress = v.tierProgress[nextTier];
+  const hint = v.def.id === 'lots_built' && nextTier === 3 ? ` · Fill ${nextThreshold} lots or complete ${nextThreshold} paid builds` : '';
+  return `${glyphs} ${bar(progress, nextThreshold)} ${progress}/${nextThreshold}${hint}`.trim();
 }
 
 export function hubPayload(ctx: Ctx, userId: string, protectedStreak = false): Payload {
