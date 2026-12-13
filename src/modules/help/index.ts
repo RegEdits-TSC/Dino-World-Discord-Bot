@@ -1,10 +1,8 @@
-import { SlashCommandBuilder, EmbedBuilder, type AttachmentBuilder } from 'discord.js';
+import { SlashCommandBuilder, EmbedBuilder, MessageFlags, type AttachmentBuilder } from 'discord.js';
 import type { Ctx } from '../../core/context.js';
 import type { ModuleManifest } from '../../core/modules.js';
 import { assetImage, attach } from '../../core/images.js';
-import { renderPark } from '../../core/render/client.js';
-import { buildParkSnapshot } from '../park/snapshot.js';
-import { withParkImage } from '../park/embeds.js';
+import { withOwnerMap } from '../park/owner-map.js';
 import { SPLICE_SHARD_COST } from '../../data/breeding.js';
 
 // Art is a LAZY descriptor, never a built ImageRef: assetImage returns a fresh
@@ -149,10 +147,8 @@ export const helpModule: ModuleManifest = {
             // failure (including "this reader has no park row yet"). HELP_TOPICS.park
             // declares no `art`, so there is nothing for attach() to have put on this
             // payload before withParkImage appends park.png to it.
-            await i.deferReply();
-            let png: Buffer | undefined;
-            try { png = await renderPark(buildParkSnapshot(ctx, i.user.id)); } catch { png = undefined; }
-            await i.editReply(png ? withParkImage(payload, png) : payload);
+            await i.deferReply({ flags: MessageFlags.Ephemeral });
+            await i.editReply(await withOwnerMap(ctx, i.user.id, payload));
             return;
           }
           await i.reply(payload);

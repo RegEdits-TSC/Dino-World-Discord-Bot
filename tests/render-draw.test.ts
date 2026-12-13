@@ -192,6 +192,16 @@ describe('renderParkPng', () => {
     },
   };
 
+  it.each(['dry', 'cold'] as const)('keeps the Build label legible over %s ground', async season => {
+    // The open third tile is centered at (727, 159). White on header green is 10.1:1.
+    const at = await sampler(renderParkPng({ ...sample, season }, seasonalArt));
+    expect(at(667, 159)).toEqual([35, 74, 30]);
+    expect(at(787, 159)).toEqual([35, 74, 30]);
+    // Sample across the glyphs without pinning a particular font rasterization.
+    const line = Array.from({ length: 100 }, (_, dx) => at(677 + dx, 159));
+    expect(line.some(pixel => pixel.every(channel => channel > 245))).toBe(true);
+  });
+
   it('draws the season\'s own ground raster when snapshot.season names one', async () => {
     const wet = await sampler(renderParkPng({ ...sample, season: 'wet' }, seasonalArt));
     const dry = await sampler(renderParkPng({ ...sample, season: 'dry' }, seasonalArt));

@@ -3,6 +3,10 @@ import { schema } from '../../core/db/index.js';
 import type { Ctx } from '../../core/context.js';
 import type { Rarity } from '../../data/types.js';
 import { getSpecies } from '../../data/species/index.js';
+import { landmarkFor } from '../../data/landmarks.js';
+import { attractionFor } from '../../data/attractions.js';
+import { PADDOCKS } from '../../data/paddocks.js';
+import { FACILITIES } from '../../data/facilities.js';
 import { lotSlots } from '../../data/progression.js';
 import { settleEscapes } from './escapes.js';
 import { seasonFor, type Season } from '../../core/world.js';
@@ -33,6 +37,24 @@ export interface ParkSnapshot {
   // crosses a postMessage worker boundary and must stay structuredClone-able.
   attractions?: Array<{ kind: string; level: number }>;
   lots: SnapshotLot[];
+}
+
+// Follow the map's reading order. Use catalog names so the same text is safe in a
+// visitor's embed. Cash, roster, IDs and care status belong to the private dashboard.
+export function describeGrounds(snapshot: ParkSnapshot): string {
+  const cells = snapshot.lots.map(lot => {
+    const name = PADDOCKS[lot.kind]?.name ?? FACILITIES[lot.kind]?.name ?? lot.type;
+    return `${name} level ${lot.level}`;
+  });
+  if (snapshot.lots.length < snapshot.lotCap) cells.push('Open lot — use /build');
+  const monument = landmarkFor(snapshot.landmarkTier ?? 0);
+  if (monument) cells.push(monument.name);
+  for (const { kind, level } of snapshot.attractions ?? []) {
+    cells.push(`${attractionFor(kind)?.name ?? 'Guest attraction'} level ${level}`);
+  }
+  const grounds = cells.length ? cells.join('. ') + '.' : 'No structures yet.';
+  // Leave space in the 1,024-character embed field for the counts above the map.
+  return grounds.length <= 900 ? grounds : grounds.slice(0, 899) + '…';
 }
 
 // Read-only park state for the renderer. Settles escapes first (Plan 3 rule),

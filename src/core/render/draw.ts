@@ -147,8 +147,13 @@ function drawTile(c: SKRSContext2D, lot: SnapshotLot, x: number, y: number, art:
 function drawBuildSlot(c: SKRSContext2D, x: number, y: number): void {
   c.setLineDash([8, 6]); c.lineWidth = 2; c.strokeStyle = '#9fb8a0';
   rrect(c, x, y, TILE_W, TILE_H, 12); c.stroke(); c.setLineDash([]);
-  c.font = `16px "${SANS}"`; c.fillStyle = '#d6ead6'; c.textAlign = 'center';
-  c.fillText('+  /build', x + TILE_W / 2, y + TILE_H / 2 + 5); c.textAlign = 'left';
+  // An opaque backing keeps the command legible over every season's ground art.
+  const cx = x + TILE_W / 2, cy = y + TILE_H / 2;
+  c.fillStyle = '#234a1e';
+  rrect(c, cx - 72, cy - 23, 144, 46, 8);
+  c.fill();
+  c.font = `24px "${SANS}"`; c.fillStyle = '#ffffff'; c.textAlign = 'center';
+  c.fillText('+  /build', cx, cy + 8); c.textAlign = 'left';
 }
 
 // The prestige monument. Drawn as one extra grid cell AFTER the build slot so every

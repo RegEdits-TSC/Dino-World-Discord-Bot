@@ -223,6 +223,12 @@ describe('server showcase', () => {
       expect(renderParkPng(buildParkSnapshot(ctx, 'a')).equals(ownerBefore)).toBe(false);
       const card = await delivered();
       expect(image(card).equals(visitorBefore)).toBe(true);
+      const description = card.files!.find(file => file.name === 'park.png')!.description;
+      expect(description).toBe('Herbivore Paddock level 1.');
+      render.mockRejectedValueOnce(new Error('unavailable'));
+      const textOnly = (await delivered()).embeds[0].toJSON();
+      expect(textOnly.image).toBeUndefined();
+      expect(textOnly.fields!.find(field => field.name === 'Park grounds')!.value).toContain(description);
       expect(render.mock.calls.at(-1)![0].lots[0]).toMatchObject({ dinos: [] });
       expect(render.mock.calls.at(-1)![0].lots[0]).not.toHaveProperty('id');
       const embed = card.embeds[0].toJSON();

@@ -328,10 +328,11 @@ export function prestigePayload(
 //
 // Keep the featured portrait when the shared showcase also attaches its park map.
 export function withParkImage<T extends { embeds: EmbedBuilder[]; files?: AttachmentBuilder[] }>(
-  payload: T, png: Buffer,
+  payload: T, png: Buffer, description: string,
 ): T & { files: AttachmentBuilder[] } {
   payload.embeds[0].setImage('attachment://park.png');
-  return { ...payload, files: [...(payload.files ?? []), new AttachmentBuilder(png, { name: 'park.png' })] };
+  const image = new AttachmentBuilder(png, { name: 'park.png', description });
+  return { ...payload, files: [...(payload.files ?? []), image] };
 }
 
 // No setEmoji here on purpose: rarityEmoji and friends return '' with no emoji map

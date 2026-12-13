@@ -14,7 +14,8 @@ describe('withParkImage', () => {
   it('attaches park.png and points the embed image at it', () => {
     const u = getOrCreateUser(ctx, 'a', 'A');
     const base = dashboardPayload(u, 0);
-    const out = withParkImage(base, Buffer.from([1, 2, 3]));
+    const out = withParkImage(base, Buffer.from([1, 2, 3]), 'Open lot — use /build.');
+    expect(out.files[0].description).toContain('/build');
     expect(out.files).toHaveLength(1);
     expect(out.embeds[0].data.image?.url).toBe('attachment://park.png');
     expect(out.components).toBe(base.components);   // Collect button preserved
@@ -27,7 +28,7 @@ describe('withParkImage', () => {
     const u = getOrCreateUser(ctx, 'a', 'A');
     const base = dashboardPayload(u, 0);
     const existing = new AttachmentBuilder(Buffer.from([9]), { name: 'tank-herbivore.webp' });
-    const out = withParkImage({ ...base, files: [existing] }, Buffer.from([1, 2, 3]));
+    const out = withParkImage({ ...base, files: [existing] }, Buffer.from([1, 2, 3]), 'Herbivore Paddock level 1.');
     // Call order is upload order — several tests across the suite pin files by name.
     expect(out.files.map((f) => f.name)).toEqual(['tank-herbivore.webp', 'park.png']);
   });
