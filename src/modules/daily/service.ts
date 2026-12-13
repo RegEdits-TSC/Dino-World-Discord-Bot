@@ -141,7 +141,7 @@ export function questProgress(ctx: Ctx, userId: string): QuestView[] {
   const stats = readStats(ctx, userId);
   const out: QuestView[] = [];
   for (const row of rows) {
-    const def = row.issuedDefinition ?? legacyQuestTerms.get(row.questId);
+    const def = row.issuedDefinition ?? legacyQuestTerms(row.questId);
     if (!def) continue;
     const current = stats[def.stat] ?? 0;
     const progress = Math.max(0, Math.min(row.target, current - row.baseline));

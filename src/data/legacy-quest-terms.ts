@@ -90,4 +90,9 @@ const priorRelease: QuestDef[] = [
   },
 ];
 
-export const legacyQuestTerms = new Map(priorRelease.map(def => [def.id, def]));
+const byId = new Map(priorRelease.map(def => [def.id, def]));
+
+export function legacyQuestTerms(id: string): QuestDef | undefined {
+  const def = byId.get(id);
+  return def && structuredClone(def);
+}

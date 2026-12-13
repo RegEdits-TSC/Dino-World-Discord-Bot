@@ -53,9 +53,18 @@ it('pays a known board issued by an old writer using the prior release terms', (
   const live = QUESTS.splice(0);
   try {
     track(ctx, userId, 'eggs_incubated', 7);
-    expect(questProgress(ctx, userId)[0]).toMatchObject({ complete: true, def: { description: 'Incubate 2 eggs.' } });
+    const [view] = questProgress(ctx, userId);
+    expect(view).toMatchObject({ complete: true, def: { description: 'Incubate 2 eggs.' } });
+    view.def.rewards.food!.qty = 99;
+    const cash = () => getOrCreateUser(ctx, userId, 'Test').cash;
+    const ferns = () => ctx.economy.getFoodInventory(userId).ferns ?? 0;
+    const before = { cash: cash(), ferns: ferns() };
     expect(claimQuests(ctx, userId).rewards).toEqual({ cash: 400, shards: 0, foods: { ferns: 3 } });
     expect(claimQuests(ctx, userId).claimed).toHaveLength(0);
+    expect(cash()).toBe(before.cash + 400);
+    expect(ferns()).toBe(before.ferns + 3);
+    const ledger = ctx.db.select().from(schema.txLog).where(eq(schema.txLog.userId, userId)).all();
+    expect(ledger.filter(row => row.reason === 'quest:daily')).toHaveLength(2);
   } finally {
     QUESTS.push(...live);
     ctx.db.$client.close();
