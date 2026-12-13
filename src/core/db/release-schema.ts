@@ -28,10 +28,12 @@ export function releaseHistory(db: Database.Database) {
 }
 
 // The schema and journal can be intact even if a recovered file lost its published prize data.
-export function verifyOpeningSeasonRewards(db: Database.Database): void {
-  const stored = db.prepare('SELECT rungs FROM season_reward_ladders WHERE first_season = 0').pluck().get();
-  if (typeof stored !== 'string' || !isDeepStrictEqual(JSON.parse(stored), SEASON_RUNGS)) {
-    throw new Error('Missing or incompatible opening season reward ladder.');
+export function verifySeasonRewardSchedule(db: Database.Database): void {
+  // Release 0044 publishes one ladder. An extra row could supersede valid opening terms.
+  const rows = db.prepare('SELECT first_season, rungs FROM season_reward_ladders ORDER BY first_season LIMIT 2').all() as
+    Array<{ first_season: number; rungs: string }>;
+  if (rows.length !== 1 || rows[0].first_season !== 0 || !isDeepStrictEqual(JSON.parse(rows[0].rungs), SEASON_RUNGS)) {
+    throw new Error('Missing or incompatible published season reward schedule.');
   }
 }
 
@@ -68,6 +70,6 @@ export function verifyReleaseSchema(db: Database.Database, history: ReturnType<t
         }
       }
     }
-    if (required.some(object => object.name === 'season_reward_ladders')) verifyOpeningSeasonRewards(db);
+    if (required.some(object => object.name === 'season_reward_ladders')) verifySeasonRewardSchedule(db);
   } finally { reference.close(); }
 }
