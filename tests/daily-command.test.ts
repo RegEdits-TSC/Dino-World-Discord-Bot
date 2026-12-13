@@ -10,7 +10,7 @@ import { QUESTS } from '../src/data/quests.js';
 import { ACHIEVEMENTS, TIER_REWARDS, TIER_NAMES } from '../src/data/achievements.js';
 
 type TestCtx = ReturnType<typeof makeCtx>;
-type EmbedJson = { description?: string; fields?: Array<{ name: string; value: string }> };
+type EmbedJson = { description?: string; footer?: { text: string }; fields?: Array<{ name: string; value: string }> };
 type EmbedPayload = { embeds: Array<{ toJSON(): EmbedJson }>; flags?: number; files?: Array<{ name?: string | null }> };
 type ButtonRow = { toJSON(): { components: Array<{ custom_id: string }> } };
 type PagedPayload = EmbedPayload & { components: ButtonRow[]; attachments?: unknown[] };
@@ -45,7 +45,7 @@ describe('/daily hub', () => {
     expect(embed.description!.split('\n')).toHaveLength(3);
     expect(embed.fields).toHaveLength(1);
     expect(embed.fields![0].name).toMatch(/Streak: 0 day/);
-    expect(embed.fields![0].value).toBe('Personal best: 0 · Chest progress: 0/3 paid quest days.');
+    expect(embed.fields![0].value).toBe('Next chest at 3 paid quest days.');
     expect(payload.flags).toBeUndefined();
     expect(rowsFor(ctx, 'u1')).toHaveLength(3);
   });
@@ -140,6 +140,7 @@ describe('/daily claim button', () => {
     expect(payload.flags).toBeDefined();
     const embed = payload.embeds[0].toJSON();
     expect(embed.description).toContain(def.description);
+    expect(embed.footer?.text).toBe('Best streak: 1 · Chest progress: 1/3 paid quest days.');
     const rewardsField = embed.fields!.find((f) => f.name === 'Rewards')!;
     expect(rewardsField.value).toContain(def.rewards.cash.toLocaleString('en-US'));
 

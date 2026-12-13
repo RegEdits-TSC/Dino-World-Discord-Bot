@@ -114,7 +114,7 @@ describe('claimQuests: empty claim writes nothing', () => {
     const before = userRow(ctx, 'u1');
     const result = claimQuests(ctx, 'u1');
     expect(result).toEqual({
-      claimed: [], rewards: { cash: 0, shards: 0, foods: {} }, chest: null, streak: 0, ticked: false,
+      claimed: [], rewards: { cash: 0, shards: 0, foods: {} }, chest: null, streak: 0, bestStreak: 0, claimDays: 0, ticked: false,
     });
 
     expect(txRows(ctx, 'u1')).toHaveLength(0);

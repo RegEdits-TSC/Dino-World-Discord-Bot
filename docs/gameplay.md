@@ -1433,7 +1433,7 @@ Your first paid quest claim each UTC day earns one day toward your next chest.
 You can take days off and pick up where you left off. Extra claims on the same
 day still pay their quest rewards.
 
-Your current streak and personal best show consecutive quest days. Opening a
+Your board shows your current streak and next chest milestone. Your private claim receipt shows your best streak and exact chest progress. Opening a
 board with zero playable quests can protect your streak for that day. Only a
 paid claim advances the chest counter.
 

@@ -156,6 +156,8 @@ export interface ClaimResult {
   rewards: { cash: number; shards: number; foods: Partial<Record<FoodId, number>> };
   chest: (ChestDef & { claimDays: number }) | null;
   streak: number;
+  bestStreak: number;
+  claimDays: number;
   ticked: boolean;
 }
 
@@ -171,7 +173,8 @@ export function claimQuests(ctx: Ctx, userId: string): ClaimResult {
       .filter((v) => v.row.dayKey === dayKey && v.row.claimedAt === null && v.complete);
     const user = ctx.db.select().from(schema.users).where(eq(schema.users.discordId, userId)).get()!;
     if (!claimable.length)
-      return { claimed: [], rewards: { cash: 0, shards: 0, foods: {} }, chest: null, streak: user.questStreak, ticked: false };
+      return { claimed: [], rewards: { cash: 0, shards: 0, foods: {} }, chest: null, streak: user.questStreak,
+        bestStreak: user.questStreakBest, claimDays: user.questChestDays, ticked: false };
 
     const rewards = { cash: 0, shards: 0, foods: {} as Partial<Record<FoodId, number>> };
     for (const v of claimable) {
@@ -207,13 +210,14 @@ export function claimQuests(ctx: Ctx, userId: string): ClaimResult {
         }).run();
       }
     }
+    const bestStreak = Math.max(user.questStreakBest, streak);
     ctx.db.update(schema.users).set({
       questStreak: streak,
-      questStreakBest: Math.max(user.questStreakBest, streak),
+      questStreakBest: bestStreak,
       questChestDays: claimDays,
       lastQuestClaimAt: now,
     }).where(eq(schema.users.discordId, userId)).run();
-    return { claimed: claimable, rewards, chest: chestDef ? { ...chestDef, claimDays } : null, streak, ticked };
+    return { claimed: claimable, rewards, chest: chestDef ? { ...chestDef, claimDays } : null, streak, bestStreak, claimDays, ticked };
   }, { behavior: 'immediate' });
 }
 

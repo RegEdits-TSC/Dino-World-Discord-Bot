@@ -51,7 +51,7 @@ export function hubPayload(ctx: Ctx, userId: string, protectedStreak = false): P
       : 'No quests today. Check back at UTC midnight.')
     .addFields({
       name: `${emojiTag('dw_streak')} Streak: ${user.questStreak} day${user.questStreak === 1 ? '' : 's'}`,
-      value: `Personal best: ${user.questStreakBest} · Chest progress: ${user.questChestDays}/${nextChest} paid quest days.`,
+      value: `Next chest at ${nextChest} paid quest days.`,
     });
   const payload: Payload = {
     embeds: [embed],
@@ -77,7 +77,8 @@ export function claimPayload(result: ClaimResult, userId: string): Payload {
   const embed = new EmbedBuilder().setColor(0xf1c40f)
     .setTitle('📅 Quests claimed')
     .setDescription(lines.join('\n'))
-    .addFields({ name: 'Rewards', value: rewardParts.join(', ') });
+    .addFields({ name: 'Rewards', value: rewardParts.join(', ') })
+    .setFooter({ text: `Best streak: ${result.bestStreak} · Chest progress: ${result.claimDays}/${nextChestAt(result.claimDays)} paid quest days.` });
   if (result.chest) {
     const chestParts: string[] = [];
     if (result.chest.cash) chestParts.push(`${result.chest.cash.toLocaleString('en-US')} cash`);

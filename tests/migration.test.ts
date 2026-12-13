@@ -32,7 +32,7 @@ it('0042 starts existing chest progress at the old personal best and keeps earne
         ('returning','quest:daily',777600001);
       INSERT INTO daily_quests(user_id,day_key,slot,quest_id,baseline,target,claimed_at_ms)
         VALUES ('returning','1970-01-09',0,'feed_3',0,3,691200001),
-               ('returning','1970-01-09',1,'hatch_1',0,1,NULL),
+               ('returning','1970-01-12',1,'hatch_1',0,1,NULL),
                ('returning','1970-01-11',0,'feed_3',0,3,864000001);`);
     execFile(db, '0042_cumulative_quest_chests.sql');
     expect(db.prepare('SELECT quest_streak, quest_streak_best, quest_chest_days FROM users ORDER BY discord_id').raw().all())
