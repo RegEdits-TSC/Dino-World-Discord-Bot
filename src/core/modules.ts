@@ -5,7 +5,7 @@ import type { Ctx } from './context.js';
 
 export interface CommandDef {
   data: SlashCommandBuilder | SlashCommandSubcommandsOnlyBuilder | SlashCommandOptionsOnlyBuilder;
-  execute(ctx: Ctx, i: ChatInputCommandInteraction): Promise<void>;
+  execute(ctx: Ctx, i: ChatInputCommandInteraction, prepareAction?: () => Ctx): Promise<void>;
   // False lets a stale command reply without changing the player's name or progress.
   canUpdatePlayer?(ctx: Ctx, i: ChatInputCommandInteraction): boolean;
   // Providers only respond(); they never reply, defer, or create user rows.
@@ -13,8 +13,8 @@ export interface CommandDef {
 }
 export interface ComponentDef {
   prefix: string;
-  // Purchases may run player updates inside the transaction after validating the terms.
-  execute(ctx: Ctx, i: ButtonInteraction, recordPurchase?: () => void): Promise<void>;
+  // Park-bound actions prepare progress only inside the validated transaction.
+  execute(ctx: Ctx, i: ButtonInteraction, prepareAction?: () => Ctx): Promise<void>;
   canUpdatePlayer?(ctx: Ctx, i: ButtonInteraction): boolean;
 }
 /**

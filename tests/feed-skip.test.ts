@@ -1,3 +1,4 @@
+import { parkControlKey } from '../src/modules/park/control-key.js';
 import { describe, it, expect, beforeEach } from 'vitest';
 import { eq } from 'drizzle-orm';
 import { MessageFlags, type ButtonInteraction, type ChatInputCommandInteraction } from 'discord.js';
@@ -123,7 +124,7 @@ describe('alert Feed all button surface', () => {
     addDino({ nickname: 'Bruno' });
     addDino({ speciesId: 'tyrannosaurus', nickname: 'Rexy' });
     ctx.setNow(H);
-    const b = fakeButton({ customId: 'alert:feedall:u1', user: 'u1' });
+    const b = fakeButton({ customId: `alert:feedall:u1:${parkControlKey(ctx, 'u1')}`, user: 'u1' });
     await alertComp().execute(ctx, b.asInteraction() as unknown as ButtonInteraction);
     const text = embedText(b.replies[0]);
     expect(text).toContain('Rexy');

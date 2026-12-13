@@ -1,3 +1,6 @@
+import { beginDeletion, resolveDeletion } from '../src/modules/account/service.js';
+import { adminReset } from '../src/modules/admin/service.js';
+import { parkControlKey } from '../src/modules/park/control-key.js';
 import { describe, it, expect, beforeEach } from 'vitest';
 import type { EmbedBuilder } from 'discord.js';
 import { MessageFlags } from 'discord.js';
@@ -22,6 +25,79 @@ const addDino = (over: Record<string, unknown> = {}) =>
   ctx.db.insert(schema.dinos).values({ userId: 'u1', speciesId: 'triceratops', hunger: 100, lastFedAt: 0, hatchedAt: 0, ...over }).returning().get();
 const food = () => ctx.economy.getFoodInventory('u1').ferns ?? 0;
 const dinoRow = (id: number) => ctx.db.select().from(schema.dinos).where(eq(schema.dinos.id, id)).get()!;
+
+describe('Feed All park lifetime', () => {
+  const writes = () => ctx.db.$client.prepare('SELECT total_changes()').pluck().get();
+
+  it.each([false, true])('does not recreate an account deleted during acknowledgement (stored %s)', async stored => {
+    const i = fakeCommand({ name: 'feed', sub: 'all', user: 'u1', options: { include_stored: stored } });
+    const raw = i.asChatInput();
+    const defer = raw.deferReply.bind(raw);
+    let after: unknown;
+    Object.assign(raw, { deferReply: async () => {
+      await defer({ flags: MessageFlags.Ephemeral });
+      const token = beginDeletion(ctx, 'u1')!;
+      expect(resolveDeletion(ctx, 'u1', token, true, raw.createdTimestamp + 1)).toBe('deleted');
+      after = writes();
+    } });
+    await routeInteraction(ctx, testRegistry, raw, dailyRouterHooks);
+    expect(replyText(i.replies[0])).toContain('expired');
+    expect(parkControlKey(ctx, 'u1')).toBeUndefined();
+    expect(writes()).toEqual(after);
+    // The very same request delivered after deletion is still expired.
+    const replay = fakeCommand({ name: 'feed', sub: 'all', user: 'u1', createdTimestamp: raw.createdTimestamp });
+    await routeInteraction(ctx, testRegistry, replay.asInteraction(), dailyRouterHooks);
+    expect(replyText(replay.replies[0])).toContain('expired');
+    expect(writes()).toEqual(after);
+  });
+
+  it('rejects a stored plan if its owner resets during confirmation', async () => {
+    addDino({ hunger: 50 });
+    const plan = previewStoredMeals(ctx, 'u1');
+    const b = fakeButton({ user: 'u1', customId: `care:bulk:u1:${plan.key}` });
+    const raw = b.asInteraction() as import('discord.js').ButtonInteraction;
+    const defer = raw.deferUpdate.bind(raw);
+    let after: unknown;
+    Object.assign(raw, { deferUpdate: async () => {
+      await defer();
+      adminReset(ctx, 'u1');
+      addDino({ hunger: 50 });
+      after = writes();
+    } });
+    await routeInteraction(ctx, testRegistry, raw, dailyRouterHooks);
+    expect(replyText(b.replies[0])).toContain('expired');
+    expect(writes()).toEqual(after);
+  });
+
+  it.each(['alert', 'hub', 'park'])('refuses stale and unbound %s cards before player updates', async prefix => {
+    const old = parkControlKey(ctx, 'u1');
+    const cmd = `${prefix}:feedall:u1`;
+    const first = fakeButton({ user: 'u1', customId: `${cmd}:${old}` });
+    const raw = first.asInteraction() as import('discord.js').ButtonInteraction;
+    const defer = raw.deferUpdate.bind(raw);
+    let after: unknown;
+    Object.assign(raw, { deferUpdate: async () => {
+      await defer();
+      adminReset(ctx, 'u1');
+      ctx.economy.apply('u1', { cash: 50000, foods: { ferns: 30 } }, 'seed', ctx.now());
+      addDino({ lotId: buildLot(ctx, 'u1', 'herbivore_paddock').id, hunger: 50 });
+      after = writes();
+    } });
+    await routeInteraction(ctx, testRegistry, raw, dailyRouterHooks);
+    expect(replyText(first.replies[0])).toContain('expired');
+    expect(writes()).toEqual(after);
+    for (const customId of [cmd, `${cmd}:${old}`]) {
+      const stale = fakeButton({ user: 'u1', customId });
+      await routeInteraction(ctx, testRegistry, stale.asInteraction(), dailyRouterHooks);
+      expect(replyText(stale.replies[0])).toContain('expired');
+      expect(writes()).toEqual(after);
+    }
+    const current = fakeButton({ user: 'u1', customId: `${cmd}:${parkControlKey(ctx, 'u1')}` });
+    const before = food();
+    await routeInteraction(ctx, testRegistry, current.asInteraction(), dailyRouterHooks);
+    expect(food()).toBe(before - 5);
+  });
+});
 
 describe('feedDino', () => {
   it('refills hunger to 100, charges feed cost, stamps lastFedAt', () => {
@@ -454,11 +530,11 @@ describe('care module', () => {
     expect(writes()).toEqual(before);
     getOrCreateUser(ctx, 'other', 'Other');
     const beforeOther = writes();
-    const other = fakeButton({ user: 'other', guild: 'g', customId: 'alert:feedall:u1' });
+    const other = fakeButton({ user: 'other', guild: 'g', customId: `alert:feedall:u1:${parkControlKey(ctx, 'u1')}` });
     await routeInteraction(ctx, testRegistry, other.asInteraction(), dailyRouterHooks);
     expect(other.replies[0]).toMatchObject({ flags: MessageFlags.Ephemeral });
     expect(writes()).toEqual(beforeOther);
-    const reminder = fakeButton({ user: 'u1', guild: 'g', ephemeral: false, customId: 'alert:feedall:u1' });
+    const reminder = fakeButton({ user: 'u1', guild: 'g', ephemeral: false, customId: `alert:feedall:u1:${parkControlKey(ctx, 'u1')}` });
     await routeInteraction(ctx, testRegistry, reminder.asInteraction());
     expect(reminder.deferOpts).toEqual([{ kind: 'reply', flags: MessageFlags.Ephemeral }]);
   });

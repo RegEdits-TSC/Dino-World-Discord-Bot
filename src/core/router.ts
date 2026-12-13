@@ -54,7 +54,10 @@ export async function routeInteraction(
   const rescueAction = isCommand ? interaction.commandName === 'rescue' : interaction.customId.startsWith('rescuelist:');
   const privateOperation = accountAction ? 'account.delete' : isClockTool ? 'admin.fast-forward' : undefined;
   const guestPurchase = isButton && interaction.customId.startsWith('guests:buy:');
-  const logOperation = guestPurchase ? 'guests.buy' : rescueAction ? 'care.rescue'
+  const bulkFeed = (isCommand && interaction.commandName === 'feed' && interaction.options.getSubcommand(false) === 'all')
+    || (isButton && /^(care:bulk|(hub|park|alert):feedall)(:|$)/.test(interaction.customId));
+  const transactional = guestPurchase || bulkFeed;
+  const logOperation = bulkFeed ? 'care.feed' : guestPurchase ? 'guests.buy' : rescueAction ? 'care.rescue'
     : isButton && interaction.customId.startsWith('care:') ? 'care.feed'
     : isButton && interaction.customId.startsWith('sell:') ? 'shop.sell' : privateOperation;
   try {
@@ -73,7 +76,7 @@ export async function routeInteraction(
     const tourInteraction = parkSub === 'tour' || parkSub === 'showcase' || (visitTarget && visitTarget.id !== interaction.user.id)
       || (isButton && /^(park:(tour|tourtab|directtab|vtab)|top:(local|global|visit)):/.test(interaction.customId));
     const retired = (isButton || isSelect) && retiredDashboardControl(interaction);
-    let updatePlayer = !privateOperation && !tourInteraction && !retired && !guestPurchase && canUpdatePlayer();
+    let updatePlayer = !privateOperation && !tourInteraction && !retired && !transactional && canUpdatePlayer();
     const preparePlayer = () => {
       ctx.db.update(schema.users).set({ displayName: interaction.user.displayName })
         .where(eq(schema.users.discordId, interaction.user.id)).run();
@@ -89,6 +92,12 @@ export async function routeInteraction(
     // they actually used so a delayed reply cannot award progress to its replacement.
     const bindPost = updatePlayer && hooks?.postDispatch && (cmd?.canUpdatePlayer || comp?.canUpdatePlayer);
     let postPark: string | undefined;
+    const prepareAction = () => {
+      preparePlayer();
+      postPark = parkControlKey(ctx, interaction.user.id);
+      updatePlayer = true;
+      return ctx;
+    };
     const waitForReply = (response: Promise<void>) => {
       if (bindPost) {
         try {
@@ -102,7 +111,8 @@ export async function routeInteraction(
     if (isCommand) {
       if (cmd) {
         operation = cmd.data.name;
-        await waitForReply(cmd.execute(ctx, interaction as ChatInputCommandInteraction));
+        if (bulkFeed) await cmd.execute(ctx, interaction, prepareAction);
+        else await waitForReply(cmd.execute(ctx, interaction as ChatInputCommandInteraction));
       }
     } else if (isSelect) {
       const sel = registry.findSelect((interaction as StringSelectMenuInteraction).customId);
@@ -192,20 +202,13 @@ export async function routeInteraction(
           // hintedRung stamps for a message nobody asked for.
           return;
         }
-        if (guestPurchase) {
-          // Only a valid charge reaches this callback. The display name and
-          // progress updates share its transaction and park identity.
-          await comp.execute(ctx, b, () => {
-            preparePlayer();
-            postPark = parkControlKey(ctx, b.user.id);
-            updatePlayer = true;
-          });
-        } else await waitForReply(comp.execute(ctx, b));
+        if (transactional) await comp.execute(ctx, b, prepareAction);
+        else await waitForReply(comp.execute(ctx, b));
       }
     }
     if (!updatePlayer) return;
     try {
-      if ((bindPost || guestPurchase) && (!postPark || postPark !== parkControlKey(ctx, interaction.user.id))) return;
+      if ((bindPost || transactional) && (!postPark || postPark !== parkControlKey(ctx, interaction.user.id))) return;
       const source = isCommand
         ? { command: (interaction as ChatInputCommandInteraction).commandName }
         : { prefix: (interaction as ButtonInteraction | StringSelectMenuInteraction).customId.split(':')[0] };

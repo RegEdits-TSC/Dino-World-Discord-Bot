@@ -9,6 +9,7 @@ import { FOODS, foodsForDiet, type FoodDef, type FoodId } from '../../data/foods
 import { RARITY } from '../../data/rarity.js';
 import { getSpecies } from '../../data/species/index.js';
 import { currentHunger, escapeMoment, paddockFit } from '../../core/clock.js';
+import { settleEscapes } from '../park/escapes.js';
 import { toClockDinos } from '../park/service.js';
 import { withIncomeChange } from '../park/income.js';
 import { recomputeRating } from '../park/rating.js';
@@ -154,16 +155,29 @@ export function previewStoredMeals(ctx: Ctx, userId: string) {
     shortage: plan.meals.length ? '' : feedSkipReport(ctx, userId, plan.skipped) };
 }
 
-export function feedAll(context: Ctx, userId: string, storedQuote?: string) {
+export const EXPIRED_MEALS = 'That meal request expired. Open /feed all again. No food spent.';
+
+// The alert, Animals tab and Hub can outlive a reset. Hold the writer lock
+// from checking the card's park key through escape settlement and charging.
+export function feedFromCard(ctx: Ctx, userId: string, park: string | undefined, prepareAction?: () => Ctx, quote?: string) {
+  return ctx.db.transaction(() => {
+    if (!park || parkControlKey(ctx, userId) !== park) return;
+    settleEscapes(ctx, userId);
+    return feedAll(ctx, userId, quote, prepareAction);
+  }, { behavior: 'immediate' });
+}
+
+export function feedAll(context: Ctx, userId: string, storedQuote?: string, prepareAction?: () => Ctx) {
   return withIncomeChange(context, [userId], now => {
     const ctx = { ...context, now: () => now };
     const plan = planBulkFeed(ctx, userId, storedQuote !== undefined, now);
     if (storedQuote !== undefined && storedQuote !== mealKey(ctx, userId, plan)) {
       throw new CareError('This meal plan has changed. Run /feed all with include_stored again for current costs. No food spent.');
     }
+    const progress = prepareAction?.();
     if (plan.meals.length) {
       const stored = plan.meals.filter(meal => meal.stored).length;
-      trackSeasonAction(ctx, userId, 'dinos_fed', plan.meals.length, stored < plan.meals.length ? 'feed' : undefined);
+      trackSeasonAction(progress ? { ...progress, now: ctx.now } : ctx, userId, 'dinos_fed', plan.meals.length, stored < plan.meals.length ? 'feed' : undefined);
       ctx.economy.chargeFeedBatch(userId, { housed: plan.meals.length - stored, stored, foods: plan.spent }, now);
       const byFullness = new Map<number, number[]>();
       for (const meal of plan.meals) {

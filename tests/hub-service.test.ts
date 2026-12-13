@@ -264,7 +264,7 @@ describe('hubView — the NEEDS YOU section', () => {
     // lossAtMs is an absolute instant; rankSignals compares it against other absolute
     // instants. A duration here sorts as though the dino escaped in 1970.
     expect(row.lossAtMs).toBe(expectedEscapeInstantFor(dino));
-    expect(row.control!.customId).toBe('hub:feedall:u1');
+    expect(row.control!.customId).toBe(`hub:feedall:u1:${parkControlKey(ctx, 'u1')}`);
   });
 
   it('reports income that has hit its cap, with a deadline already in the past', () => {
@@ -917,6 +917,6 @@ describe('hubView — every cross-module control is gated on its owning module',
     seedAtRiskDino();
     const row = hubView(ctx, 'u1').find((s) => s.id === 'dinos-at-risk')!;
     expect(row.control!.customId, "hub:feedall was gated on somebody else's flag")
-      .toBe('hub:feedall:u1');
+      .toBe(`hub:feedall:u1:${parkControlKey(ctx, 'u1')}`);
   });
 });

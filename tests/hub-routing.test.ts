@@ -1,3 +1,4 @@
+import { parkControlKey } from '../src/modules/park/control-key.js';
 import { describe, it, expect, beforeEach, vi } from 'vitest';
 import { MessageFlags } from 'discord.js';
 import { eq } from 'drizzle-orm';
@@ -150,7 +151,7 @@ describe('the hub component', () => {
 describe('hub:feedall — the one proxy', () => {
   it('feeds, then UPDATES with the hub card (never the Animals tab), naming how many were fed', async () => {
     const dino = seedHungryDino();
-    const b = fakeButton({ customId: 'hub:feedall:u1', user: 'u1' });
+    const b = fakeButton({ customId: `hub:feedall:u1:${parkControlKey(ctx, 'u1')}`, user: 'u1' });
     await routeInteraction(ctx, testRegistry, b.asInteraction());
     expect(b.deferOpts).toEqual([{ kind: 'update' }]);
     expect(b.replyKinds, 'hub:feedall must edit the acknowledged message').toEqual(['editReply']);
@@ -169,7 +170,7 @@ describe('hub:feedall — the one proxy', () => {
   it('with no food in stock, the content carries feedSkipReport\'s text, not a bare success line', async () => {
     seedHungryDino();
     ctx.db.delete(schema.foodInventory).run();
-    const b = fakeButton({ customId: 'hub:feedall:u1', user: 'u1' });
+    const b = fakeButton({ customId: `hub:feedall:u1:${parkControlKey(ctx, 'u1')}`, user: 'u1' });
     await routeInteraction(ctx, testRegistry, b.asInteraction());
     const content = (b.replies[0] as { content?: string }).content ?? '';
     expect(content, 'the bare "nothing needed feeding" line, with no skip report appended').not.toBe('Nothing needed feeding.');
@@ -178,7 +179,7 @@ describe('hub:feedall — the one proxy', () => {
   });
 
   it('refuses a click by someone who is not the owner, exactly as hub:refresh does', async () => {
-    const b = fakeButton({ customId: 'hub:feedall:u1', user: 'intruder' });
+    const b = fakeButton({ customId: `hub:feedall:u1:${parkControlKey(ctx, 'u1')}`, user: 'intruder' });
     await routeInteraction(ctx, testRegistry, b.asInteraction());
     expect(b.replyKinds ?? []).not.toContain('update');
     // Same length guard as the hub:refresh refusal above, and for the same reason.
@@ -188,11 +189,11 @@ describe('hub:feedall — the one proxy', () => {
 
   it('clicking twice in a row does not throw and does not double-charge', async () => {
     seedHungryDino();
-    const first = fakeButton({ customId: 'hub:feedall:u1', user: 'u1' });
+    const first = fakeButton({ customId: `hub:feedall:u1:${parkControlKey(ctx, 'u1')}`, user: 'u1' });
     await routeInteraction(ctx, testRegistry, first.asInteraction());
     const afterFirst = ctx.economy.getFoodInventory('u1');
 
-    const second = fakeButton({ customId: 'hub:feedall:u1', user: 'u1' });
+    const second = fakeButton({ customId: `hub:feedall:u1:${parkControlKey(ctx, 'u1')}`, user: 'u1' });
     await expect(routeInteraction(ctx, testRegistry, second.asInteraction())).resolves.not.toThrow();
     const afterSecond = ctx.economy.getFoodInventory('u1');
     expect(afterSecond, 'the second click spent food a fully-fed dino no longer needed').toEqual(afterFirst);
@@ -200,7 +201,7 @@ describe('hub:feedall — the one proxy', () => {
 
   it('the re-rendered card reflects the feed — an at-risk row it showed pre-feed must not survive into it', async () => {
     seedAtRiskDino();
-    const b = fakeButton({ customId: 'hub:feedall:u1', user: 'u1' });
+    const b = fakeButton({ customId: `hub:feedall:u1:${parkControlKey(ctx, 'u1')}`, user: 'u1' });
     await routeInteraction(ctx, testRegistry, b.asInteraction());
     const payload = b.replies[0] as { embeds?: Array<{ data: { fields?: Array<{ name: string; value: string }> } }> };
     const fieldText = (payload.embeds?.[0]?.data.fields ?? []).map((f) => f.value).join('\n');

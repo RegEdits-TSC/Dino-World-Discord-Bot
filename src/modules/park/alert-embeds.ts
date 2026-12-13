@@ -20,7 +20,7 @@ function fmtRemaining(ms: number): string {
  */
 export function alertPayload(
   userId: string, escapes: EscapeAlert[], income: IncomeCapAlert | null,
-  season: SeasonEndAlert | null, now: number, hub: boolean,
+  season: SeasonEndAlert | null, now: number, hub: boolean, park: string,
 ): (Exclude<NotifyPayload, string> & { embeds: EmbedBuilder[]; components: ActionRowBuilder<ButtonBuilder>[] }) | null {
   // An alert with no conditions is not an empty alert, it is no alert. Returning null here
   // means no caller can coerce this function into building `setDescription('')`, which
@@ -85,7 +85,7 @@ export function alertPayload(
 
   const row = new ActionRowBuilder<ButtonBuilder>();
   if (escapes.length > 0) {
-    row.addComponents(new ButtonBuilder().setCustomId(`alert:feedall:${userId}`)
+    row.addComponents(new ButtonBuilder().setCustomId(`alert:feedall:${userId}:${park}`)
       .setLabel('🍖 Feed all').setStyle(ButtonStyle.Primary));
   }
   if (income) {

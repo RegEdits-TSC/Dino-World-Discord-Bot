@@ -8,6 +8,7 @@ import { type Sender, sendCareDm } from '../../core/notify.js';
 import { toClockDinos } from './service.js';
 import { escapeAlertsFor, incomeCapAlertFor, seasonEndAlertFor } from './alert-detect.js';
 import { alreadySent, reserveCareDm, finishCareDm, pruneAlertRecords, type CareAlertKey } from './alert-record.js';
+import { parkControlKey } from './control-key.js';
 import { alertPayload } from './alert-embeds.js';
 import { seasonView } from '../daily/season.js';
 
@@ -62,7 +63,7 @@ function prepareCareMessage(ctx: Ctx, userId: string) {
 
     if (escapes.length === 0 && !income && !season) return null;
 
-    const payload = alertPayload(userId, escapes, income, season, now, ctx.config.modules.hub);
+    const payload = alertPayload(userId, escapes, income, season, now, ctx.config.modules.hub, parkControlKey(ctx, userId)!);
     if (!payload) return null;
 
     const keys: CareAlertKey[] = escapes.map(e => ({
