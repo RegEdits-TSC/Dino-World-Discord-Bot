@@ -1189,6 +1189,10 @@ export const parkModule: ModuleManifest = {
     },
     {
       prefix: 'alert',
+      canUpdatePlayer(_ctx, i) {
+        const [, action, owner] = i.customId.split(':');
+        return owner === i.user.id && ['feedall', 'collect', 'mute'].includes(action);
+      },
       async execute(ctx, i) {
         const [, action, uid] = i.customId.split(':');
         // deferUpdate BEFORE the owner check, copying daily/ach: a customId shape from an

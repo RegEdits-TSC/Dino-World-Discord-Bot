@@ -452,6 +452,12 @@ describe('care module', () => {
       expect(JSON.stringify(b.replies)).not.toContain('Willow');
     }
     expect(writes()).toEqual(before);
+    getOrCreateUser(ctx, 'other', 'Other');
+    const beforeOther = writes();
+    const other = fakeButton({ user: 'other', guild: 'g', customId: 'alert:feedall:u1' });
+    await routeInteraction(ctx, testRegistry, other.asInteraction(), dailyRouterHooks);
+    expect(other.replies[0]).toMatchObject({ flags: MessageFlags.Ephemeral });
+    expect(writes()).toEqual(beforeOther);
     const reminder = fakeButton({ user: 'u1', guild: 'g', ephemeral: false, customId: 'alert:feedall:u1' });
     await routeInteraction(ctx, testRegistry, reminder.asInteraction());
     expect(reminder.deferOpts).toEqual([{ kind: 'reply', flags: MessageFlags.Ephemeral }]);
