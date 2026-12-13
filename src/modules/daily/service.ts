@@ -8,6 +8,7 @@ import { ACHIEVEMENTS, TIER_REWARDS, type AchievementTrack } from '../../data/ac
 import { mulberry32, hashSeed, shuffle } from '../../core/rolls.js';
 import { capHours } from '../park/service.js';
 import { RARITY } from '../../data/rarity.js';
+import { legacyQuestTerms } from '../../data/legacy-quest-terms.js';
 import { dailyQuestPool } from './quest-pool.js';
 import { getSpecies } from '../../data/species/index.js';
 import { modProduct } from '../../data/traits.js';
@@ -140,7 +141,7 @@ export function questProgress(ctx: Ctx, userId: string): QuestView[] {
   const stats = readStats(ctx, userId);
   const out: QuestView[] = [];
   for (const row of rows) {
-    const def = row.issuedDefinition;
+    const def = row.issuedDefinition ?? legacyQuestTerms.get(row.questId);
     if (!def) continue;
     const current = stats[def.stat] ?? 0;
     const progress = Math.max(0, Math.min(row.target, current - row.baseline));

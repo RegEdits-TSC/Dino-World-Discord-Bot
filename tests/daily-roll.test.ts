@@ -5,7 +5,7 @@ import { schema } from '../src/core/db/index.js';
 import { getOrCreateUser } from '../src/modules/park/service.js';
 import { track } from '../src/core/stats.js';
 import { dayKeyUTC, DAY_MS } from '../src/core/clock.js';
-import { QUESTS, CHURN_STATS } from '../src/data/quests.js';
+import { QUESTS, CHURN_STATS, type QuestDef } from '../src/data/quests.js';
 import { RARITY } from '../src/data/rarity.js';
 import { TRADE_MIN_RATING } from '../src/data/trade.js';
 import { claimQuests, rollDailyQuests, questProgress, dailyEarningCapacity } from '../src/modules/daily/service.js';
@@ -16,28 +16,48 @@ function makeCtx(options: Parameters<typeof makeTestCtx>[0]) {
   return ctx;
 }
 
-it.each(['retired', 'changed'])('preserves the issued task, progress counter and payout after its definition is %s', (change) => {
+it.each(['retired', 'changed'])('honours an issued task when its definition is %s', (change) => {
   const ctx = makeCtx({ nowMs: Date.UTC(2026, 11, 12, 1) });
-  ctx.config.modules = { expeditions: true, hatchery: true, shop: true };
+  ctx.config.modules = { hatchery: true };
   const userId = 'quest-audit';
   getOrCreateUser(ctx, userId, 'Test');
-  rollDailyQuests(ctx, userId);
-  const issued = questProgress(ctx, userId).find(q => q.def.id === 'incubate_2')!;
-  const index = QUESTS.findIndex(q => q.id === issued.def.id);
-  const original = QUESTS[index];
+  ctx.db.insert(schema.eggs).values({ userId, rarity: 'common', obtainedAt: ctx.now(), source: 'quest' }).run();
+  const original: QuestDef = { id: 'fixture-hatch', stat: 'eggs_hatched', requirement: 'hatchery', target: 1,
+    rewards: { cash: 400, food: { foodId: 'ferns', qty: 3 } }, description: 'Hatch the test egg.' };
+  const catalogue = QUESTS.splice(0, QUESTS.length, original);
   try {
-    if (change === 'retired') QUESTS.splice(index, 1);
-    else QUESTS[index] = { ...original, stat: 'dinos_sold', rewards: { cash: 1 }, description: 'Changed' };
-    track(ctx, userId, 'eggs_incubated', 2);
-    const ready = questProgress(ctx, userId).find(q => q.row.id === issued.row.id);
-    expect(ready).toMatchObject({ complete: true, def: { description: 'Incubate 2 eggs.' } });
+    rollDailyQuests(ctx, userId);
+    const [issued] = questProgress(ctx, userId);
+    expect(issued.def).toEqual(original);
+    if (change === 'retired') QUESTS.length = 0;
+    else QUESTS[0] = { ...original, stat: 'dinos_sold', rewards: { cash: 1 }, description: 'Changed' };
+    track(ctx, userId, 'eggs_hatched', 1);
+    expect(questProgress(ctx, userId)[0]).toMatchObject({ complete: true, def: original });
     expect(claimQuests(ctx, userId).rewards).toEqual({ cash: 400, shards: 0, foods: { ferns: 3 } });
     expect(claimQuests(ctx, userId).claimed).toHaveLength(0);
     ctx.setNow(ctx.now() + DAY_MS);
     expect(questProgress(ctx, userId)).toEqual([]);
   } finally {
-    if (change === 'retired') QUESTS.splice(index, 0, original);
-    else QUESTS[index] = original;
+    QUESTS.splice(0, QUESTS.length, ...catalogue);
+    ctx.db.$client.close();
+  }
+});
+
+it('pays a known board issued by an old writer using the prior release terms', () => {
+  const ctx = makeCtx({ nowMs: DAY_MS });
+  const userId = 'upgrading';
+  getOrCreateUser(ctx, userId, 'Test');
+  // Pre-0043 INSERT column list, also used by old processes during a cutover.
+  ctx.db.$client.prepare(`INSERT INTO daily_quests(user_id, day_key, slot, quest_id, baseline, target)
+    VALUES (?, ?, 0, 'incubate_2', 5, 2)`).run(userId, dayKeyUTC(ctx.now()));
+  const live = QUESTS.splice(0);
+  try {
+    track(ctx, userId, 'eggs_incubated', 7);
+    expect(questProgress(ctx, userId)[0]).toMatchObject({ complete: true, def: { description: 'Incubate 2 eggs.' } });
+    expect(claimQuests(ctx, userId).rewards).toEqual({ cash: 400, shards: 0, foods: { ferns: 3 } });
+    expect(claimQuests(ctx, userId).claimed).toHaveLength(0);
+  } finally {
+    QUESTS.push(...live);
     ctx.db.$client.close();
   }
 });
