@@ -208,9 +208,6 @@ export function adminReset(ctx: Ctx, targetId: string, issuedAt = ctx.now()): vo
     // written in THIS transaction, not after it: a rolled-back reset must leave no marker,
     // the same guarantee every other row this function deletes or rewrites already gets.
     recordParkRemoval(ctx, issuedAt);
-    ctx.db.insert(schema.txLog).values({
-      userId: targetId, cashDelta: 0, shardsDelta: 0, reason: RESET_MARKER_REASON, createdAt: ctx.now(),
-    }).run();
     // Deleting the trade rows below IS the unlock, including for the counterparty: escrow is
     // derived from pending trades (src/core/locks.ts), never stored on the dino/egg. When
     // targetId is the recipient (toUser) the offer belongs to a different player, and their
@@ -298,6 +295,11 @@ export function adminReset(ctx: Ctx, targetId: string, issuedAt = ctx.now()): vo
     for (const [foodId, qty] of Object.entries(STARTER_FOOD)) {
       ctx.db.insert(schema.foodInventory).values({ userId: targetId, foodId, qty }).run();
     }
+    // Stamp the applied reset after the last rebuild write. The interaction
+    // may have been queued long before the transaction ran.
+    ctx.db.insert(schema.txLog).values({
+      userId: targetId, cashDelta: 0, shardsDelta: 0, reason: RESET_MARKER_REASON, createdAt: ctx.now(),
+    }).run();
   });
 }
 

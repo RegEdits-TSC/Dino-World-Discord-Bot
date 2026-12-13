@@ -619,7 +619,7 @@ describe('router component guard — every live component surface still routes',
         // true: matches alert-sweep.ts's real ctx.config.modules.hub caller. 'hub' is now
         // in PREFIXES above, so this sweep covers the hub control on the alert DM too,
         // rather than only tolerating it.
-        true,
+        true, 'fixture',
       )!.components)],
       ['/top board', componentsOf(topRows)],
     ];

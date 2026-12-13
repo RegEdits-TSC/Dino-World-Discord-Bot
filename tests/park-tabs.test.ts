@@ -1,3 +1,4 @@
+import { parkControlKey } from '../src/modules/park/control-key.js';
 import { describe, it, expect } from 'vitest';
 import { MessageFlags } from 'discord.js';
 import { eq } from 'drizzle-orm';
@@ -371,7 +372,7 @@ describe('tab action buttons', () => {
   it('feeds and stays on the Animals tab rather than collapsing the card', async () => {
     const ctx = makeCtx();
     getOrCreateUser(ctx, 'u1', 'Reg');
-    const b = fakeButton({ customId: 'park:feedall:u1', user: 'u1' });
+    const b = fakeButton({ customId: `park:feedall:u1:${parkControlKey(ctx, 'u1')}`, user: 'u1' });
     await parkComp().execute(ctx, b.asInteraction() as never);
     const sent = b.replies[0] as { content: string; embeds: Array<{ toJSON(): { title: string } }> };
     expect(sent.content).toContain('🍖');
@@ -389,7 +390,7 @@ describe('tab action buttons', () => {
     for (const tab of ['park', 'animals', 'lots', 'prestige'] as const) {
       const ctx = makeCtx();
       getOrCreateUser(ctx, 'u1', 'Reg');
-      const feed = fakeButton({ customId: 'park:feedall:u1', user: 'u1' });
+      const feed = fakeButton({ customId: `park:feedall:u1:${parkControlKey(ctx, 'u1')}`, user: 'u1' });
       await parkComp().execute(ctx, feed.asInteraction() as never);
       expect((feed.replies[0] as { content: string }).content, tab).toContain('🍖');
       // A second, independent click — discord.js's MessagePayload drops an OMITTED
@@ -429,7 +430,7 @@ describe('tab action buttons', () => {
     const ctx = makeCtx();
     getOrCreateUser(ctx, 'u1', 'Reg');
     getOrCreateUser(ctx, 'u2', 'Other');
-    const b = fakeButton({ customId: 'park:feedall:u1', user: 'u2' });
+    const b = fakeButton({ customId: `park:feedall:u1:${parkControlKey(ctx, 'u1')}`, user: 'u2' });
     await parkComp().execute(ctx, b.asInteraction() as never);
     expect(JSON.stringify(b.replies[0])).toContain('Not your park');
   });

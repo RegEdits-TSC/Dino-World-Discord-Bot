@@ -9,6 +9,7 @@ import { FOODS, foodsForDiet, type FoodDef, type FoodId } from '../../data/foods
 import { RARITY } from '../../data/rarity.js';
 import { getSpecies } from '../../data/species/index.js';
 import { currentHunger, escapeMoment, paddockFit } from '../../core/clock.js';
+import { settleEscapes } from '../park/escapes.js';
 import { toClockDinos } from '../park/service.js';
 import { withIncomeChange } from '../park/income.js';
 import { recomputeRating } from '../park/rating.js';
@@ -18,8 +19,8 @@ import { modProduct } from '../../data/traits.js';
 import { track } from '../../core/stats.js';
 import { trackSeasonAction } from '../daily/season.js';
 import { eventMods } from '../../core/world.js';
-import { InsufficientFundsError } from '../../core/economy.js';
-import { parkControlKey } from '../park/control-key.js';
+import { FEED_BATCH_REASON, InsufficientFundsError } from '../../core/economy.js';
+import { parkControlKey, RESET_MARKER_REASON } from '../park/control-key.js';
 import { foodEmoji } from '../../core/emojis.js';
 
 export class CareError extends Error {}
@@ -147,23 +148,68 @@ function mealKey(ctx: Ctx, userId: string, plan: ReturnType<typeof planBulkFeed>
   return createHash('sha256').update(JSON.stringify([parkControlKey(ctx, userId), terms, plan.skipped.length])).digest('base64url').slice(0, 22);
 }
 
-export function previewStoredMeals(ctx: Ctx, userId: string) {
-  const plan = planBulkFeed(ctx, userId, true, ctx.now());
-  return { key: mealKey(ctx, userId, plan), total: plan.spent, extra: plan.extra,
+export function previewStoredMeals(ctx: Ctx, userId: string, includeStored = true) {
+  const plan = planBulkFeed(ctx, userId, includeStored, ctx.now());
+  const key = (includeStored ? '' : 'h.') + mealKey(ctx, userId, plan);
+  return { key, total: plan.spent, extra: plan.extra,
     fed: plan.meals.length, stored: plan.meals.filter(m => m.stored).length, skipped: plan.skipped.length,
     shortage: plan.meals.length ? '' : feedSkipReport(ctx, userId, plan.skipped) };
 }
 
-export function feedAll(context: Ctx, userId: string, storedQuote?: string) {
+export const EXPIRED_MEALS = 'That meal request expired. Open /feed all again. No food spent.';
+
+// The creation/reset timestamp is sampled before commit. The first ledger
+// entry from a known writer sampling time under a subsequent lock proves the
+// park was already usable. Do not depend on arbitrary ledger timestamps.
+// With no such evidence, preview a park-bound meal and require confirmation.
+export function mealRequestState(ctx: Ctx, owner: string, issuedAt: number) {
+  if (!Number.isSafeInteger(issuedAt)) return 'expired';
+  const account = ctx.db.select({ created: schema.users.createdAt, opened: schema.users.hubOpenedAt })
+    .from(schema.users).where(eq(schema.users.discordId, owner)).get();
+  if (!account || account.created >= issuedAt || (account.opened !== null && account.opened >= issuedAt)) return 'expired';
+  const reset = ctx.db.$client.prepare<[string, string], { id: number; stamp: number }>(`
+    SELECT id, created_at_ms AS stamp FROM tx_log WHERE user_id = ? AND reason = ? ORDER BY id DESC LIMIT 1
+  `).get(owner, RESET_MARKER_REASON);
+  if (reset && reset.stamp >= issuedAt) return 'expired';
+  const first = ctx.db.$client.prepare<[string, number, string], { stamp: number }>(`
+    SELECT created_at_ms AS stamp FROM tx_log WHERE user_id = ? AND id > ?
+      AND (reason = ? OR reason GLOB 'build:*' OR reason GLOB 'shop-egg:*' OR reason GLOB 'expedition:*')
+    ORDER BY id LIMIT 1
+  `).get(owner, reset?.id ?? 0, FEED_BATCH_REASON);
+  if (!first) return 'review';
+  return first.stamp < issuedAt ? 'current' : 'expired';
+}
+
+// Read the issuing park and its replacement controls in one snapshot.
+// Keep the committed receipt even if the original account no longer exists.
+export function mealReceiptView<T>(ctx: Ctx, owner: string, park: string, render: () => T) {
+  return ctx.db.transaction(() =>
+    parkControlKey(ctx, owner) === park ? render() : { embeds: [], components: [] });
+}
+
+// The alert, Animals tab and Hub can outlive a reset. Hold the writer lock
+// from checking the card's park key through escape settlement and charging.
+export function feedFromCard(ctx: Ctx, userId: string, park: string | undefined, prepareAction?: () => Ctx, quote?: string) {
+  return ctx.db.transaction(() => {
+    if (!park || parkControlKey(ctx, userId) !== park) return;
+    settleEscapes(ctx, userId);
+    const meal = feedAll(ctx, userId, quote, prepareAction);
+    return { ...meal, report: feedSkipReport(ctx, userId, meal.skipped) };
+  }, { behavior: 'immediate' });
+}
+
+export function feedAll(context: Ctx, userId: string, storedQuote?: string, prepareAction?: () => Ctx) {
   return withIncomeChange(context, [userId], now => {
     const ctx = { ...context, now: () => now };
-    const plan = planBulkFeed(ctx, userId, storedQuote !== undefined, now);
-    if (storedQuote !== undefined && storedQuote !== mealKey(ctx, userId, plan)) {
-      throw new CareError('This meal plan has changed. Run /feed all with include_stored again for current costs. No food spent.');
+    const housed = storedQuote?.startsWith('h.');
+    const plan = planBulkFeed(ctx, userId, storedQuote !== undefined && !housed, now);
+    if (storedQuote !== undefined && (housed ? storedQuote.slice(2) : storedQuote) !== mealKey(ctx, userId, plan)) {
+      throw new CareError('This meal plan has changed. Open /feed all again for current costs. No food spent.');
     }
+    const progress = prepareAction?.();
     if (plan.meals.length) {
       const stored = plan.meals.filter(meal => meal.stored).length;
-      trackSeasonAction(ctx, userId, 'dinos_fed', plan.meals.length, stored < plan.meals.length ? 'feed' : undefined);
+      trackSeasonAction(progress ? { ...progress, now: ctx.now } : ctx, userId, 'dinos_fed', plan.meals.length, stored < plan.meals.length ? 'feed' : undefined);
       ctx.economy.chargeFeedBatch(userId, { housed: plan.meals.length - stored, stored, foods: plan.spent }, now);
       const byFullness = new Map<number, number[]>();
       for (const meal of plan.meals) {

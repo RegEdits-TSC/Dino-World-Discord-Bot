@@ -1,3 +1,4 @@
+import { parkControlKey } from '../src/modules/park/control-key.js';
 import { describe, it, expect } from 'vitest';
 import { eq } from 'drizzle-orm';
 import type { ButtonInteraction } from 'discord.js';
@@ -53,7 +54,7 @@ describe('alert buttons', () => {
     ctx.db.insert(schema.dinos).values({
       userId: 'u1', lotId: lot.id, speciesId: 'triceratops', hunger: 10, lastFedAt: 0, hatchedAt: 0,
     }).run();
-    const b = fakeButton({ customId: 'alert:feedall:u1', user: 'u1' });
+    const b = fakeButton({ customId: `alert:feedall:u1:${parkControlKey(ctx, 'u1')}`, user: 'u1' });
     await alertComp().execute(ctx, b.asInteraction() as unknown as ButtonInteraction);
     expect(JSON.stringify(b.replies[0]).toLowerCase()).toMatch(/food|fed 0|nothing/);
     const p = b.replies[0] as { attachments?: unknown[] };

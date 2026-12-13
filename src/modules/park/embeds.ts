@@ -94,7 +94,7 @@ export function dashboardPayload(
 export function animalsPayload(
   user: User, dinoCount: number,
   opts: { escaped?: number; atRisk?: number; mismatch?: number; foodLine?: string;
-          featured?: Featured | null; visit?: boolean } = {},
+          featured?: Featured | null; visit?: boolean; park?: string } = {},
 ) {
   const embed = new EmbedBuilder()
     .setTitle(`🦕 ${user.parkName} — Animals`)
@@ -130,7 +130,7 @@ export function animalsPayload(
   // message, never this one.
   if (!opts.visit) {
     components.push(new ActionRowBuilder<ButtonBuilder>().addComponents(
-      new ButtonBuilder().setCustomId(`park:feedall:${user.discordId}`)
+      new ButtonBuilder().setCustomId(`park:feedall:${user.discordId}:${opts.park ?? 'expired'}`)
         .setLabel('🍖 Feed all').setStyle(ButtonStyle.Success),
       new ButtonBuilder().setCustomId(`park:goto:roster:${user.discordId}`)
         .setLabel('📋 Full roster').setStyle(ButtonStyle.Secondary),

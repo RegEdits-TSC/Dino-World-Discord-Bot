@@ -3,7 +3,7 @@ import type { ModuleManifest } from '../../core/modules.js';
 import { retiredDashboardControl } from '../park/control-key.js';
 import { currentHubRequest, openParkFromHub } from '../park/service.js';
 import { settleEscapes } from '../park/escapes.js';
-import { feedAll, feedSkipReport } from '../care/service.js';
+import { EXPIRED_MEALS, feedFromCard, mealReceiptView } from '../care/service.js';
 import { hubView } from './service.js';
 import { hubCardPayload } from './embeds.js';
 
@@ -38,7 +38,7 @@ export const hubModule: ModuleManifest = {
         return owner === i.user.id && ['open', 'refresh', 'feedall'].includes(action)
           && currentHubRequest(ctx, owner, i.createdTimestamp, action === 'open');
       },
-      async execute(ctx, i) {
+      async execute(ctx, i, prepareAction) {
         if (retiredDashboardControl(i)) {
           await i.reply({ content: 'Open /park view for a fresh private dashboard.', flags: MessageFlags.Ephemeral });
           return;
@@ -56,26 +56,27 @@ export const hubModule: ModuleManifest = {
             await i.reply({ content: EXPIRED_OPEN, flags: MessageFlags.Ephemeral });
             return;
           }
-        } else if (!currentHubRequest(ctx, uid, i.createdTimestamp, false)) {
+        } else if (action === 'refresh' && !currentHubRequest(ctx, uid, i.createdTimestamp, false)) {
           if (i.deferred) await i.followUp({ content: EXPIRED_OPEN, flags: MessageFlags.Ephemeral });
           else await i.reply({ content: EXPIRED_OPEN, flags: MessageFlags.Ephemeral });
           return;
         }
-        settleEscapes(ctx, i.user.id);
         if (action === 'feedall') {
-          const { fed, skipped } = feedAll(ctx, i.user.id);
-          const report = feedSkipReport(ctx, i.user.id, skipped);
+          const meal = feedFromCard(ctx, uid, i.customId.split(':')[3], prepareAction);
+          if (!meal) { await i.followUp({ content: EXPIRED_MEALS, flags: MessageFlags.Ephemeral }); return; }
+          const { fed, skipped, report } = meal;
           const msg = fed.length ? `🍖 Fed ${fed.length} dino(s).` : (skipped.length ? 'No housed meals could be served.' : 'No hungry housed dinosaurs.');
           // hubView is called AFTER the feed so the card reflects it — re-rendering from a
           // view read before the write would show the pre-feed state under a line saying
           // the feed happened.
           await i.editReply({
             content: report ? `${msg}\n\n${report}` : msg,
-            ...hubCardPayload(hubView(ctx, i.user.id), i.user.id),
+            ...mealReceiptView(ctx, uid, i.customId.split(':')[3], () => hubCardPayload(hubView(ctx, uid), uid)),
             attachments: [],
           });
           return;
         }
+        settleEscapes(ctx, i.user.id);
         const payload = hubCardPayload(hubView(ctx, i.user.id), i.user.id);
         if (action === 'open') {
           // A REPLY, never an update: this id is minted on the park card and on the alert

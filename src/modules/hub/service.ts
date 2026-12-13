@@ -47,6 +47,7 @@ import type { HubSignal } from './types.js';
  * own ids and need no gate.
  */
 export function hubView(ctx: Ctx, userId: string): HubSignal[] {
+  const park = parkControlKey(ctx, userId);
   const now = ctx.now();
   const locks = locksFor(ctx, userId);
   const eggs = ctx.db.select().from(schema.eggs).where(eq(schema.eggs.userId, userId)).all();
@@ -236,7 +237,7 @@ export function hubView(ctx: Ctx, userId: string): HubSignal[] {
       // No control with an empty larder: Feed all with nothing to feed with is a button that
       // can only fail. The food-empty row below says what to do instead.
       ...(hasFood
-        ? { control: { customId: `hub:feedall:${userId}`, label: '🍖 Feed all', style: ButtonStyle.Primary } }
+        ? { control: { customId: `hub:feedall:${userId}:${park}`, label: '🍖 Feed all', style: ButtonStyle.Primary } }
         : {}),
     });
   }
@@ -368,7 +369,7 @@ export function hubView(ctx: Ctx, userId: string): HubSignal[] {
         ...(ctx.config.modules.daily
           ? {
             control: {
-              customId: `season:claim:${userId}:${season.index}:${parkControlKey(ctx, userId)}`,
+              customId: `season:claim:${userId}:${season.index}:${park}`,
               label: '🎖️ Claim season',
               style: ButtonStyle.Success,
             },
