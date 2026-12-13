@@ -64,7 +64,7 @@ Run `/account delete` for a private review. Choose **Permanently delete my accou
 
 | Command | What it does | Notes |
 | --- | --- | --- |
-| `/expedition start` | Send a dig crew out to a site | Autocomplete: site. Also offered as a **🧭 Dig again** button on the `/expedition claim` reply, which quotes the fee and departure rewards before charging |
+| `/expedition start` | Send a dig crew out to a site | Autocomplete: site. Also offered as a **🧭 Dig again** button on the `/expedition claim` reply, which privately quotes the fee and departure rewards before charging. Starting a trip or resetting the park expires other pending confirmations |
 | `/expedition status` | Check how long your active expedition has left | |
 | `/expedition claim` | Collect the rewards from a returned expedition | Reply shows the cash multiplier and egg rarity shift used for that trip, and carries an **🥚 Incubate** button for the egg you just found plus a **🧭 Dig again** button for the same site. Dig again quotes today's fee and asks you to confirm before it charges |
 
@@ -143,7 +143,7 @@ Run `/account delete` for a private review. Choose **Permanently delete my accou
 
 | Command | What it does | Notes |
 | --- | --- | --- |
-| `/hub` | What to do right now — everything ready to claim, everything that needs you, what's still cooking, and what you're working toward, on one ephemeral card | Rows you can act on get a button where one exists (crack an egg, claim a dig, feed a hungry paddock, and more). They share a single row of buttons, so when more rows compete than fit, the ones you stand to lose something by ignoring come first; some rows are a heads-up with no button at all, and point at the command instead. A 🔄 Refresh button repaints the card after you use one. Also reachable via a **🧭 What now?** button on your park card and on park alert DMs |
+| `/hub` | What to do right now — everything ready to claim, everything that needs you, what's still cooking, and what you're working toward, on one ephemeral card | Rows you can act on get a button where one exists (crack an egg, claim a dig, feed a hungry paddock, and more). They share a single row of buttons, so when more rows compete than fit, the ones you stand to lose something by ignoring come first; some rows are a heads-up with no button at all, and point at the command instead. Use 🔄 Refresh to update the card. After claiming a dig or cracking an egg here, **Back to Hub** shows your remaining actions in the same private message. Also reachable via a **🧭 What now?** button on your park card and on park alert DMs |
 | `/top` | Leaderboards by rating, cash, collection, legacy standing, battle stars, duel rating, season points, or attendance | In a server, choose **Join server rankings** to list your park or **Leave server rankings** to withdraw from future boards there. Leaving Discord hides your park from future rankings in that server. If you return, click Join again. Players who joined before migration 0026 also need to click Join again in each server. Global scope shows parks across the game. Up to five **Visit** buttons open ranked parks |
 | `/help` | How to play, across **thirteen** topics | Run with no topic for a first-ten-minutes walkthrough. `/help topic:park` opens privately and includes your own map if you have a park. |
 

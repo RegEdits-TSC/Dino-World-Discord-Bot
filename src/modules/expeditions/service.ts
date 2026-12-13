@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { and, eq, isNull } from 'drizzle-orm';
 import { schema } from '../../core/db/index.js';
 import type { Ctx } from '../../core/context.js';
@@ -89,19 +90,36 @@ export function rewardQuote(terms: ExpeditionRewardTerms): string {
   return `${terms.expeditionCash},${terms.expeditionOddsShift}`;
 }
 
+// A new departure retires all older offers. Claimed expedition rows survive
+// until reset or deletion, both of which also change the park key.
+export function repeatDigKey(ctx: Ctx, userId: string): string | undefined {
+  const park = parkControlKey(ctx, userId);
+  if (!park) return;
+  const last = ctx.db.$client.prepare('SELECT MAX(id) FROM expeditions WHERE user_id = ?').pluck().get(userId);
+  return createHash('sha256').update(JSON.stringify([park, last])).digest('base64url').slice(0, 22);
+}
+
 interface ExpeditionQuote {
+  repeatKey?: string;
   fee: number;
   rewards: string;
   duration?: number;
   firstParkKey?: string;
 }
 
-export function startExpedition(ctx: Ctx, userId: string, siteId: string, guildId: string | null, quote?: ExpeditionQuote): Expedition {
+export function startExpedition(ctx: Ctx, userId: string, siteId: string, guildId: string | null, quote?: ExpeditionQuote,
+  prepareAction?: (at?: number) => Ctx): Expedition {
   const site = EXPEDITION_SITES[siteId];
   if (!Object.hasOwn(EXPEDITION_SITES, siteId)) throw new ExpeditionError('Unknown site.');
   return ctx.db.transaction(() => {
-    if (!siteUnlocked(site.unlockRating, highWater(ctx, userId))) throw new ExpeditionError('That site is not unlocked yet.');
     if (activeExpedition(ctx, userId)) throw new ExpeditionError('You already have an expedition out — claim it first.');
+    if (quote?.firstParkKey !== undefined && parkControlKey(ctx, userId) !== quote.firstParkKey) {
+      throw new ExpeditionError('Your park changed. Open a new expedition preview.');
+    }
+    if (quote?.repeatKey !== undefined && repeatDigKey(ctx, userId) !== quote.repeatKey) {
+      throw new ExpeditionError('This dig preview expired. Open a new preview or use `/expedition status`.');
+    }
+    if (!siteUnlocked(site.unlockRating, highWater(ctx, userId))) throw new ExpeditionError('That site is not unlocked yet.');
     const now = ctx.now();
     // Duration and fee are captured HERE, at start — not re-derived at claim.
     // returnsAt is written to the row and drives the scheduler timer; an event
@@ -118,7 +136,6 @@ export function startExpedition(ctx: Ctx, userId: string, siteId: string, guildI
     }
     if (quote?.duration !== undefined && returnsAt - now !== quote.duration) throw new ExpeditionError('The trip time changed. Reopen the expedition preview.');
     if (quote?.firstParkKey !== undefined) {
-      if (parkControlKey(ctx, userId) !== quote.firstParkKey) throw new ExpeditionError('Your park changed. Open a new expedition preview.');
       const previous = ctx.db.select({ id: schema.expeditions.id }).from(schema.expeditions)
         .where(eq(schema.expeditions.userId, userId)).limit(1).get();
       if (previous) throw new ExpeditionError('Your first dig already started. Use `/expedition status` or open a new dig.');
@@ -128,6 +145,7 @@ export function startExpedition(ctx: Ctx, userId: string, siteId: string, guildI
       userId, siteId, departedAt: now, returnsAt, rewardTerms, loot: null, claimedAt: null,
     }).returning().get();
     ctx.scheduler.enqueue({ kind: 'expedition_return', userId, refId: exp.id, originGuildId: guildId, firesAt: returnsAt });
+    prepareAction?.(now);
     return exp;
   }, { behavior: 'immediate' });
 }

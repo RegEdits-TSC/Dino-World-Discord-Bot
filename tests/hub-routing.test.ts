@@ -1,6 +1,7 @@
 import { parkControlKey } from '../src/modules/park/control-key.js';
 import { describe, it, expect, beforeEach, vi } from 'vitest';
-import { MessageFlags } from 'discord.js';
+import { hubReturnRows } from '../src/modules/hub/embeds.js';
+import { ActionRow, MessageFlags, type ButtonInteraction, type MessageActionRowComponent } from 'discord.js';
 import { eq } from 'drizzle-orm';
 import { makeCtx, fakeButton, fakeCommand, testRegistry } from './harness.js';
 import { routeInteraction } from '../src/core/router.js';
@@ -11,6 +12,69 @@ import { hungerAt, drainMsFor, escapeAt, ESCAPE_WARN_MS } from '../src/core/cloc
 
 let ctx: ReturnType<typeof makeCtx>;
 beforeEach(() => { ctx = makeCtx({ nowMs: 1_000_000 }); getOrCreateUser(ctx, 'u1', 'U1'); });
+
+describe('Hub discovery cards', () => {
+  const uid = 'u1';
+  const refresh = `hub:refresh:${uid}`;
+  function buttons(payload: unknown) {
+    type Button = { custom_id: string; label: string };
+    const rows = (payload as { components: { toJSON(): { components: Button[] } }[] }).components;
+    return rows.flatMap(row => row.toJSON().components);
+  }
+
+  it('returns in place after a real expedition claim and hatch, preserving the next action', async () => {
+    Object.assign(ctx.config.modules, { hub: true, expeditions: true, hatchery: true, park: true });
+    const hub = async () => {
+      const cmd = fakeCommand({ name: 'hub', user: uid });
+      await routeInteraction(ctx, testRegistry, cmd.asInteraction());
+      expect(cmd.replies[0]).toMatchObject({ flags: MessageFlags.Ephemeral });
+      return buttons(cmd.replies[0]);
+    };
+    const click = async (card: ReturnType<typeof buttons>, prefix: string) => {
+      const componentIds = card.map(b => b.custom_id);
+      const b = fakeButton({ customId: componentIds.find(id => id.startsWith(prefix))!,
+        user: uid, componentIds, ephemeral: true });
+      await routeInteraction(ctx, testRegistry, b.asInteraction());
+      expect(b.replyKinds).toEqual(['update']);
+      return b.replies[0];
+    };
+    const back = async (reply: unknown) => {
+      expect(buttons(reply)).toContainEqual(expect.objectContaining({ custom_id: refresh, label: 'Back to Hub' }));
+      const home = await click(buttons(reply), refresh);
+      expect(home).toMatchObject({ attachments: [], content: '' });
+      expect(buttons(home).find(b => b.custom_id === refresh)?.label).toContain('Refresh');
+      return buttons(home);
+    };
+    await routeInteraction(ctx, testRegistry, fakeCommand({
+      name: 'expedition', sub: 'start', user: uid, options: { site: 'coastal_dig' },
+    }).asInteraction());
+    ctx.setNow(ctx.db.select().from(schema.expeditions).get()!.returnsAt);
+    const claim = await click(await hub(), 'exp:claim:');
+    expect(buttons(claim).map(b => b.custom_id)).toContain(`exp:again:${uid}:coastal_dig`);
+    const egg = ctx.db.select().from(schema.eggs).get()!;
+    expect(buttons(claim).map(b => b.custom_id)).toContain(`hatch:inc:${uid}:${egg.id}`);
+    // Incubate round-trips Discord's actual message rows and removes only the spent control.
+    const inc = fakeButton({ customId: `hatch:inc:${uid}:${egg.id}`, user: uid, ephemeral: true });
+    const RealRow = ActionRow as unknown as new (data: unknown) => ActionRow<MessageActionRowComponent>;
+    const rows = (claim as { components: { toJSON(): unknown }[] }).components;
+    Object.assign((inc.asInteraction() as ButtonInteraction).message, { components: rows.map(row => new RealRow(row.toJSON())) });
+    await routeInteraction(ctx, testRegistry, inc.asInteraction());
+    expect(inc.replyKinds).toEqual(['update']);
+    expect((await back(inc.replies[0])).map(b => b.custom_id)).not.toContainEqual(expect.stringMatching(/^exp:claim:/));
+    ctx.setNow(ctx.db.select().from(schema.eggs).get()!.hatchesAt!);
+    const reveal = await click(await hub(), 'hatch:crack:');
+    expect(reveal).toMatchObject({ content: '' });
+    expect(buttons(reveal).some(b => b.custom_id.startsWith('park:assign:'))).toBe(true);
+    expect((await back(reveal)).map(b => b.custom_id)).not.toContain(`hatch:crack:${egg.id}`);
+  });
+
+  it.each(['public', 'wrong owner', 'disabled', 'ordinary'])('omits the return control for %s cards', kind => {
+    const customId = 'hatch:crack:1';
+    const ids = kind === 'ordinary' ? [customId] : [customId, kind === 'wrong owner' ? 'hub:refresh:u2' : refresh];
+    const b = fakeButton({ customId, user: uid, componentIds: ids, ephemeral: kind !== 'public' });
+    expect(hubReturnRows(b.asInteraction() as ButtonInteraction, kind !== 'disabled')).toEqual([]);
+  });
+});
 
 // Mirrors tests/hub-service.test.ts's own seedHungryDino in shape (paddocked dino, fully
 // fresh, then time pushed forward so hunger drains), but NOT in the elapsed time it uses.

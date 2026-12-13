@@ -1,4 +1,4 @@
-import { EmbedBuilder, ActionRowBuilder, ButtonBuilder, ButtonStyle } from 'discord.js';
+import { ComponentType, MessageFlags, type ButtonInteraction, EmbedBuilder, ActionRowBuilder, ButtonBuilder, ButtonStyle } from 'discord.js';
 import type { AttachmentBuilder } from 'discord.js';
 import { rankSignals } from './rank.js';
 import type { HubSignal, HubSection } from './types.js';
@@ -18,6 +18,18 @@ const SECTIONS: Array<{ key: HubSection; title: string }> = [
   { key: 'waiting', title: 'Waiting on' },
   { key: 'goals', title: 'Working toward' },
 ];
+
+// Claim and Crack replace the whole card. Keep the owner's existing private
+// navigation without adding management controls to public discovery cards.
+export function hubReturnRows(i: ButtonInteraction, enabled: boolean) {
+  const id = `hub:refresh:${i.user.id}`;
+  if (!enabled || !i.message?.flags?.has(MessageFlags.Ephemeral)
+    || !i.message.components.some(row => row.type === ComponentType.ActionRow
+      && row.components.some(c => 'customId' in c && c.customId === id))) return [];
+  return [new ActionRowBuilder<ButtonBuilder>().addComponents(
+    new ButtonBuilder().setCustomId(id).setLabel('Back to Hub').setStyle(ButtonStyle.Secondary),
+  )];
+}
 
 export function hubCardPayload(signals: HubSignal[], userId: string): Payload {
   const embed = new EmbedBuilder()
