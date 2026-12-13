@@ -28,15 +28,19 @@ it('0042 starts existing chest progress at the old personal best and keeps earne
       VALUES ('returning',1,1,2,14,604800001), ('fresh',1,1,0,0,0);
       INSERT INTO tx_log(user_id,reason,created_at_ms) VALUES
         ('returning','quest:daily',1),('returning','admin:reset',2),
-        ('returning','quest:daily',691200001),('returning','quest:daily',691200002);
+        ('returning','quest:daily',691200001),('returning','quest:daily',691200002),
+        ('returning','quest:daily',777600001);
       INSERT INTO daily_quests(user_id,day_key,slot,quest_id,baseline,target,claimed_at_ms)
         VALUES ('returning','1970-01-09',0,'feed_3',0,3,691200001),
-               ('returning','1970-01-09',1,'hatch_1',0,1,NULL);`);
+               ('returning','1970-01-09',1,'hatch_1',0,1,NULL),
+               ('returning','1970-01-11',0,'feed_3',0,3,864000001);`);
     execFile(db, '0042_cumulative_quest_chests.sql');
     expect(db.prepare('SELECT quest_streak, quest_streak_best, quest_chest_days FROM users ORDER BY discord_id').raw().all())
       .toEqual([[0, 0, 0], [2, 14, 14]]);
-    expect(db.prepare('SELECT user_id, day_key FROM quest_chest_dates').raw().all()).toEqual([['returning', '1970-01-09']]);
-    expect(db.prepare('SELECT COUNT(*) FROM tx_log').pluck().get()).toBe(4);
+    expect(db.prepare('SELECT user_id, day_key FROM quest_chest_dates ORDER BY day_key').raw().all()).toEqual([
+      ['returning', '1970-01-09'], ['returning', '1970-01-10'], ['returning', '1970-01-11'],
+    ]);
+    expect(db.prepare('SELECT COUNT(*) FROM tx_log').pluck().get()).toBe(5);
   } finally { db.close(); }
 });
 
