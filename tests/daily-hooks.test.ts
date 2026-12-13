@@ -39,7 +39,7 @@ function regWith(commands: CommandDef[], components: ComponentDef[] = []): Modul
 // pre/post-roll timing tests below are the only two that need the real roll.
 function seedRow(ctx: ReturnType<typeof makeCtx>, userId: string, slot: number, questId: string, baseline: number, target: number) {
   return ctx.db.insert(schema.dailyQuests)
-    .values({ userId, dayKey: dayKeyUTC(ctx.now()), slot, questId, baseline, target })
+    .values({ userId, dayKey: dayKeyUTC(ctx.now()), slot, questId, issuedDefinition: QUESTS.find(q => q.id === questId)!, baseline, target })
     .returning().get();
 }
 
