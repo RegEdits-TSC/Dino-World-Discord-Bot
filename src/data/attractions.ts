@@ -65,5 +65,5 @@ export const MAX_ATTRACTION_LEVEL = 3;
 
 /** The def for a kind, or null for an unknown or retired slug — never a throw. */
 export function attractionFor(kind: string): AttractionDef | null {
-  return ATTRACTIONS[kind] ?? null;
+  return Object.hasOwn(ATTRACTIONS, kind) ? ATTRACTIONS[kind] : null;
 }
