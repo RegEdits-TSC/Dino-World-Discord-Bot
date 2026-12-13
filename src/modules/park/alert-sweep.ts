@@ -1,9 +1,9 @@
 import { createHash } from 'node:crypto';
-import { and, eq, isNull, ne } from 'drizzle-orm';
+import { and, eq, gt, isNull, ne } from 'drizzle-orm';
 import { schema } from '../../core/db/index.js';
 import { logger } from '../../core/logger.js';
 import type { Ctx } from '../../core/context.js';
-import type { Timer } from '../../core/scheduler.js';
+import { SuccessorUnavailable, type Timer } from '../../core/scheduler.js';
 import { type Sender, sendCareDm } from '../../core/notify.js';
 import { toClockDinos } from './service.js';
 import { escapeAlertsFor, incomeCapAlertFor, seasonEndAlertFor } from './alert-detect.js';
@@ -21,22 +21,28 @@ export const SWEEP_MS = 15 * 60_000;
 // sentinel would let one player's reset kill alerts for every server.
 const SENTINEL_USER = '0';
 
-/** Seed the first timer. Idempotent: `timers` has NO unique index, so an unguarded
- *  boot-time enqueue accumulates duplicate rows and, with them, duplicate sweeps. */
+// Boot preserves an overdue timer. During a sweep only a *future* row
+// counts as the successor, even if several old rows are being handled.
+function ensureSweep(ctx: Ctx, now: number, currentId?: number): void {
+  const timers = schema.timers;
+  ctx.db.transaction(() => {
+    const pending = ctx.db.select({ id: timers.id }).from(timers).where(and(
+      eq(timers.kind, ALERT_TIMER), isNull(timers.handledAt), currentId === undefined ? undefined : and(ne(timers.id, currentId), gt(timers.firesAt, now)),
+    )).limit(1).get();
+    if (!pending) ctx.scheduler.enqueue({
+      kind: ALERT_TIMER, userId: SENTINEL_USER, refId: 0,
+      originGuildId: null, firesAt: now + SWEEP_MS,
+    });
+  }, { behavior: 'immediate' });
+}
+
 export function armAlertSweep(ctx: Ctx): void {
-  if (!ctx.config.modules.park) return;
-  const pending = ctx.db.select().from(schema.timers)
-    .where(and(eq(schema.timers.kind, ALERT_TIMER), isNull(schema.timers.handledAt))).all();
-  if (pending.length > 0) return;
-  ctx.scheduler.enqueue({
-    kind: ALERT_TIMER, userId: SENTINEL_USER, refId: 0,
-    originGuildId: null, firesAt: ctx.now() + SWEEP_MS,
-  });
+  if (ctx.config.modules.park) ensureSweep(ctx, ctx.now());
 }
 
 export function registerCareSweep(ctx: Ctx, sender: Sender): void {
   // A disabled process must leave any pending row available to an enabled process.
-  if (ctx.config.modules.park) ctx.scheduler.register(ALERT_TIMER, alertSweepHandler(sender, ctx));
+  if (ctx.config.modules.park) ctx.scheduler.register(ALERT_TIMER, alertSweepHandler(sender, ctx), { serial: true });
 }
 
 function prepareCareMessage(ctx: Ctx, userId: string) {
@@ -82,14 +88,11 @@ export function alertSweepHandler(sender: Sender, ctx: Ctx) {
     if (!ctx.config.modules.park) return;
     const sweepStart = ctx.now();
 
-    // Re-evaluate the live condition before reserving each player's private message.
-    //
-    // Guarded like the per-user work and the prune below: a thrown SELECT (SQLITE_BUSY is
-    // realistic under contention) must not propagate. scheduler.ts:28 already added this
-    // timer's id to `attempted` before the handler ran, and the due-snapshot filter
-    // (scheduler.ts:25) excludes anything in `attempted` for the rest of the process — an
-    // uncaught throw here would leave alerts dead until restart. Skipping this sweep's
-    // fan-out and still reaching the re-arm below turns that into "one late sweep" instead.
+    // Ensure the next check before any sends. A failed scheduling write is
+    // safe to retry because no player or delivery record has been touched.
+    try { ensureSweep(ctx, sweepStart, t.id); }
+    catch { throw new SuccessorUnavailable(); }
+
     let targets: Array<typeof schema.users.$inferSelect> = [];
     try {
       targets = ctx.db.select().from(schema.users)
@@ -99,11 +102,7 @@ export function alertSweepHandler(sender: Sender, ctx: Ctx) {
     }
 
     for (const u of targets) {
-      // Individually caught, like world/broadcast.ts's fan-out: Scheduler.tick writes
-      // handledAt only after the handler RESOLVES and parks a thrower in `attempted` for
-      // the life of the process, so one bad user would otherwise abort the sweep AND
-      // block the re-arm below. getSpecies throws on an unknown species id and
-      // toClockDinos calls it per dino — that is the realistic thrower.
+      // One bad species or player record must not abort the rest of the sweep.
       try {
         const message = prepareCareMessage(ctx, u.discordId);
         if (!message) continue;
@@ -140,27 +139,7 @@ export function alertSweepHandler(sender: Sender, ctx: Ctx) {
       }
     }
 
-    // Both of these are in their own try: world/broadcast.ts leaves its re-arm unguarded,
-    // and here that is the difference between "one late sweep" and "alerts are dead until
-    // the process restarts" — scheduler.ts parks a throwing handler in `attempted` behind
-    // a single logger.error and never retries it this process.
     try { pruneAlertRecords(ctx); }
     catch (err) { logger.warn({ err }, 'alert record prune failed'); }
-
-    try {
-      // Re-arm LAST and unconditionally, but excluding this timer's own row. Without the
-      // exclusion two processes racing the same due row both re-arm, leaving 2 pending;
-      // next sweep each re-arms again, and growth is 2^n. With it, a duplicate pair
-      // converges back to one on the next fire.
-      const others = ctx.db.select().from(schema.timers)
-        .where(and(eq(schema.timers.kind, ALERT_TIMER), isNull(schema.timers.handledAt),
-                   ne(schema.timers.id, t.id))).all();
-      if (others.length === 0) {
-        ctx.scheduler.enqueue({
-          kind: ALERT_TIMER, userId: SENTINEL_USER, refId: 0,
-          originGuildId: null, firesAt: sweepStart + SWEEP_MS,
-        });
-      }
-    } catch (err) { logger.error({ err }, 'alert sweep re-arm failed'); }
   };
 }

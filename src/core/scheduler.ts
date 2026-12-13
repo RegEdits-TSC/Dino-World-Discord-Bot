@@ -6,14 +6,25 @@ import { logger } from './logger.js';
 export type Timer = typeof schema.timers.$inferSelect;
 type Handler = (t: Timer) => Promise<void>;
 
+// Only recurring handlers that have not attempted a send may request another
+// turn on the normal scheduler tick. Delivery and acknowledgement failures keep
+// the existing conservative retry policy.
+export class SuccessorUnavailable extends Error {}
+
 export class Scheduler {
   private handlers = new Map<string, Handler>();
+  private serial = new Set<string>();
+  private running = new Set<string>();
   // ids of timers attempted this process but NOT completed (running or failed handler);
   // prevents tight in-process retry. Successes are removed since the handledAt query filter already excludes them.
   private attempted = new Set<number>();
   constructor(private db: Db) {}
 
-  register(kind: string, handler: Handler): void { this.handlers.set(kind, handler); }
+  register(kind: string, handler: Handler, options?: { serial?: boolean }): void {
+    this.handlers.set(kind, handler);
+    if (options?.serial) this.serial.add(kind);
+    else this.serial.delete(kind);
+  }
 
   enqueue(t: { kind: string; userId: string; refId: number; originGuildId: string | null; firesAt: number }): void {
     this.db.insert(schema.timers).values(t).run();
@@ -33,7 +44,11 @@ export class Scheduler {
       const t = this.db.select().from(timers).where(and(eq(timers.id, id), isDue)).get();
       if (!t) continue;
       const handler = this.handlers.get(t.kind);
-      if (!handler) continue;
+      if (!handler || this.running.has(t.kind)) continue;
+      // A large care sweep may still be sending when its successor becomes
+      // due. Keep the successor pending and let unrelated timers run.
+      const serial = this.serial.has(t.kind);
+      if (serial) this.running.add(t.kind);
       this.attempted.add(id);
       try {
         await handler(t);
@@ -44,8 +59,15 @@ export class Scheduler {
         this.attempted.delete(t.id);
         fired++;
       } catch (err) {
+        if (err instanceof SuccessorUnavailable) {
+          this.attempted.delete(id);
+          logger.error({ timerId: id, kind: t.kind }, 'could not schedule successor, retrying next tick');
+          continue;
+        }
         const details = ACTIVITY_KINDS.some(kind => kind === t.kind) ? {} : { err };
         logger.error({ ...details, timerId: t.id, kind: t.kind }, 'timer failed');
+      } finally {
+        if (serial) this.running.delete(t.kind);
       }
     }
     return fired;

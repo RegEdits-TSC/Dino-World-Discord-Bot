@@ -23,6 +23,26 @@ function fakeSender() {
 }
 
 describe('the world broadcast', () => {
+  it('recovers a blocked successor on the next tick without reclaiming a delivery', async () => {
+    const ctx = makeCtx({ nowMs: 5 * DAY });
+    const sender = fakeSender();
+    ctx.db.insert(schema.guildSettings).values({ guildId: 'g1', notifyChannelId: 'c1', worldBroadcast: true }).run();
+    ctx.scheduler.register(WORLD_TIMER, worldBroadcastHandler(sender, ctx));
+    armWorldBroadcast(ctx);
+    ctx.setNow(6 * DAY);
+    ctx.db.$client.exec("CREATE TRIGGER unavailable BEFORE INSERT ON timers BEGIN SELECT RAISE(ABORT, 'simulated'); END");
+    for (let n = 0; n < 2; n++) {
+      expect(await ctx.scheduler.tick(ctx.now())).toBe(0);
+      expect(sender.channel).toHaveLength(0);
+      ctx.setNow(ctx.now() + 30000);
+    }
+    ctx.db.$client.exec('DROP TRIGGER unavailable');
+    expect(await ctx.scheduler.tick(ctx.now())).toBe(1);
+    expect(await ctx.scheduler.tick(ctx.now())).toBe(0);
+    expect(sender.channel).toHaveLength(1);
+    expect(ctx.db.select().from(schema.timers).all().filter(row => row.handledAt === null).map(row => row.firesAt)).toEqual([7 * DAY]);
+  });
+
   it('posts only to guilds that opted in AND have a channel', async () => {
     const ctx = makeCtx({ nowMs: 5 * DAY });
     ctx.db.insert(schema.guildSettings).values([

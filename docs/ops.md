@@ -660,6 +660,8 @@ If the count is positive, keep the snapshot-aware claim handler available so tho
 
 ## Daily world news after an upgrade or restore
 
+The care sweep and daily world broadcast schedule their next run before attempting delivery. If SQLite cannot schedule it, the current timer stays pending and retries on the next scheduler tick, normally 30 seconds later. Repeated scheduling errors warrant checking free space and database availability. This retry applies only to scheduling failures before sending. Keep uncertain delivery records intact.
+
 Stop old workers before applying migration 0028. A due legacy world-news timer may have posted to some servers before a shutdown. If that timer is still due, or an earlier broadcast finished today, the migration reserves the current UTC day for every existing server, including those that changed their opt-in or channel. The next day resumes normally. Members can use `/world` throughout.
 
 A restored database can predate a post that Discord already accepted. When that day’s delivery is uncertain, keep world broadcasts offline until the next UTC day or reconcile the affected servers’ day markers before restarting. Keep guild opt-ins and channel choices intact.
