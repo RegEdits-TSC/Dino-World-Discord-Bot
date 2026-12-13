@@ -167,11 +167,8 @@ export const hatcheryModule: ModuleManifest = {
         if (action !== 'crack') { await i.deferUpdate(); return; }
         const idStr = a2;
         try {
-          const { species, dinoId, traits, starterLot, reservedPaddock } = hatchEgg(ctx, i.user.id, Number(idStr));
-          const payload = revealPayload(species, Number(idStr));
-          // Traits field appended after revealPayload's Diet/Biome/Income/hr fields —
-          // added here rather than inside revealPayload so the two attach() calls
-          // there (crack image, archetype thumbnail) stay untouched.
+          const { species, dinoId, traits, firstDiscovery, starterLot, reservedPaddock } = hatchEgg(ctx, i.user.id, Number(idStr));
+          const payload = revealPayload(species, Number(idStr), firstDiscovery);
           payload.embeds[0].addFields({ name: '🧬 Traits', value: traitLines(traits), inline: false });
           // CROSS-MODULE mint, so it is gated on park being enabled: ModuleRegistry resolves
           // a component's handler only among ENABLED modules (src/core/modules.ts), and a

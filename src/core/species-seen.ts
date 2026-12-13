@@ -9,12 +9,12 @@ import type { Ctx } from './context.js';
  * it and one reads it.
  *
  * Every call site sits inside the transaction that mints or transfers the dino — a
- * rolled-back hatch or trade must not leave a credit behind.
+ * rolled-back hatch or trade must not leave a credit behind. Returns true only for a new Dex entry.
  */
-export function recordSpeciesSeen(ctx: Ctx, userId: string, speciesId: string): void {
-  ctx.db.insert(schema.speciesSeen)
+export function recordSpeciesSeen(ctx: Ctx, userId: string, speciesId: string): boolean {
+  return ctx.db.insert(schema.speciesSeen)
     .values({ userId, speciesId, firstAt: ctx.now() })
-    .onConflictDoNothing().run();
+    .onConflictDoNothing().run().changes === 1;
 }
 
 /**

@@ -48,11 +48,11 @@ export function preHatchPayload(rarity: string, eggId: number) {
 // eggId seeds the crack art, so the shell that bursts is a face of the egg the
 // player was looking at a second earlier. It is NOT the hatched dino's id: the
 // egg is what cracks, and hatchEgg does not return the egg id anyway.
-export function revealPayload(species: Species, eggId: number) {
+export function revealPayload(species: Species, eggId: number, firstDiscovery = false) {
   const stats = RARITY[species.rarity];
   const embed = new EmbedBuilder().setColor(RARITY_COLOR[species.rarity] ?? 0x95a5a6)
     .setTitle(`✨ ${rarityEmoji(species.rarity)}${species.rarity.toUpperCase()} — ${species.name}!`)
-    .setDescription(species.flavor)
+    .setDescription(firstDiscovery ? `**New Dex entry**\n${species.flavor}` : species.flavor)
     .addFields(
       { name: 'Diet', value: species.diet, inline: true },
       { name: 'Biome', value: species.biomeTags.join(', '), inline: true },
@@ -64,16 +64,16 @@ export function revealPayload(species: Species, eggId: number) {
   // attachments is always empty: discord.js's InteractionUpdateOptions#attachments takes
   // existing-attachment descriptors to keep (Attachment | MessageEditAttachmentData), not
   // AttachmentBuilder — an empty tuple both satisfies that type and, passed to i.update(),
-  // drops the pre-hatch egg upload so only the crack (via `files`) survives on the message.
+  // drops the pre-hatch egg upload and attaches the reveal artwork for this egg.
   const payload: {
     embeds: EmbedBuilder[]; components: ActionRowBuilder<ButtonBuilder>[];
     files: AttachmentBuilder[]; attachments: never[];
   } = { embeds: [embed], components: [], files: [], attachments: [] };
-  attach(embed, payload, 'image', assetImage('hatch', `${species.rarity}-crack`, String(eggId)));
-  // Two files on one payload, each degrading independently: the crack is the
-  // "your egg burst open" beat, the species (or archetype) thumb is what came out of it.
-  // attach appends, so neither call can clobber the other's file.
-  attach(embed, payload, 'thumbnail', dinoImage(species.id, species.archetype, species.diet));
+  const portrait = dinoImage(species.id, species.archetype, species.diet);
+  const featurePortrait = firstDiscovery && portrait !== null;
+  const crack = assetImage('hatch', `${species.rarity}-crack`, String(eggId));
+  attach(embed, payload, featurePortrait ? 'thumbnail' : 'image', crack);
+  attach(embed, payload, featurePortrait ? 'image' : 'thumbnail', portrait);
   return payload;
 }
 

@@ -325,6 +325,16 @@ describe('hatchery visuals', () => {
     expect(embed.thumbnail).toBeUndefined();
     expect(p.files.map((f) => f.name)).toEqual(['rare-crack.webp']);
   });
+  it.each([true, false])('keeps the discovery readable with no portrait (shell available: %s)', (hasShell) => {
+    vi.mocked(dinoImage).mockReturnValueOnce(null);
+    if (!hasShell) vi.mocked(assetImage).mockReturnValueOnce(null);
+    const p = revealPayload(getSpecies('velociraptor'), 7, true);
+    const embed = p.embeds[0].toJSON();
+    expect(embed.description).toContain('New Dex entry');
+    expect(embed.image?.url).toBe(hasShell ? 'attachment://rare-crack.webp' : undefined);
+    expect(embed.thumbnail).toBeUndefined();
+    expect(p.files.map((f) => f.name)).toEqual(hasShell ? ['rare-crack.webp'] : []);
+  });
   it('revealPayload leaves the footer to its caller', () => {
     // This used to assert the footer read 'Next: /dino assign — unassigned dinos earn
     // nothing.' That decision moved to the hatch:crack handler, which is the only place that
