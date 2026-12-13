@@ -41,7 +41,7 @@ const SIDE_EFFECTS = Object.assign(Object.create(null) as Record<string, string>
   collect: 'the collection window is already spent, so the player cannot collect that stretch of income again',
   'expedition-loot': 'the expedition stays claimed, its egg remains, and its food is a separate ledger row',
   battle: 'the stage clear, its stars, the dinos’ experience and any boss egg stay',
-  quest: 'the quest board, streak chest or achievement stays claimed',
+  quest: 'the quest board, quest chest or achievement stays claimed',
   season: 'the season rungs stay claimed',
   milestone: 'the attendance milestone stays claimed',
   trade: 'the items already changed hands, and the other player’s side is its own ledger row',

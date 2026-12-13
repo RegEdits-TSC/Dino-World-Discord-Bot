@@ -45,7 +45,7 @@ describe('/daily hub', () => {
     expect(embed.description!.split('\n')).toHaveLength(3);
     expect(embed.fields).toHaveLength(1);
     expect(embed.fields![0].name).toMatch(/Streak: 0 day/);
-    expect(embed.fields![0].value).toBe('Next chest at day 3.');
+    expect(embed.fields![0].value).toBe('Personal best: 0 · Chest progress: 0/3 paid quest days.');
     expect(payload.flags).toBeUndefined();
     expect(rowsFor(ctx, 'u1')).toHaveLength(3);
   });
@@ -150,7 +150,7 @@ describe('/daily claim button', () => {
     expect(txRows(ctx, 'u1', 'quest:daily').filter((r) => r.foodId === null)).toHaveLength(1);
   });
 
-  it('shows a chest line on the claim that crosses the 3-day streak milestone', async () => {
+  it('shows a chest line on the claim that crosses the third paid quest day', async () => {
     const ctx = makeCtx({ nowMs: 0 });
     ctx.config.modules.expeditions = true;
     let lastPayload: EmbedPayload | undefined;

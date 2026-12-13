@@ -232,6 +232,7 @@ export function adminReset(ctx: Ctx, targetId: string, issuedAt = ctx.now()): vo
     // stray daily_quests/user_stats/achievement_claims row would otherwise survive a
     // reset and resurface against a "fresh" account.
     ctx.db.delete(schema.userStats).where(eq(schema.userStats.userId, targetId)).run();
+    ctx.db.delete(schema.questChestDates).where(eq(schema.questChestDates.userId, targetId)).run();
     ctx.db.delete(schema.dailyQuests).where(eq(schema.dailyQuests.userId, targetId)).run();
     ctx.db.delete(schema.achievementClaims).where(eq(schema.achievementClaims.userId, targetId)).run();
     // Same rule again, and it bites harder here: these tables span EVERY season, not just
@@ -278,7 +279,7 @@ export function adminReset(ctx: Ctx, targetId: string, issuedAt = ctx.now()): vo
       shardsWindowStart: 0, shardsWindowEarned: 0, lastCollectAt: ctx.now(), lastShopCreditDay: null, lastCollectionCreditDay: null,
       pendingParkCash: 0, incomeSettledAt: null, incomeWindowStart: null, legacyIncomeUntil: null,
       energy: ENERGY_CAP, energyUpdatedAt: ctx.now(),
-      questStreak: 0, questStreakBest: 0, lastQuestClaimAt: 0, landmarkTier: 0,
+      questStreak: 0, questStreakBest: 0, questChestDays: 0, lastQuestClaimAt: 0, landmarkTier: 0,
       motto: '', featuredDinoId: null,
       duelRating: DUEL_START_RATING, duelSquad: [],
       attendanceHighWater: 0,

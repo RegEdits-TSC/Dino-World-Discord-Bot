@@ -1429,12 +1429,15 @@ finished yet, Claim simply tells you so and changes nothing.
 
 ### Streak and chests
 
-Claiming ticks your streak once per day: your first claim of a new UTC day
-either continues yesterday's streak (+1) or, if you missed a day, resets it
-to 1 — there's no grace day. A second claim on the same day never ticks it
-again.
+Your first paid quest claim each UTC day earns one day toward your next chest.
+You can take days off and pick up where you left off. Extra claims on the same
+day still pay their quest rewards.
 
-| Streak (days) | Chest |
+Your current streak and personal best show consecutive quest days. Opening a
+board with zero playable quests can protect your streak for that day. Only a
+paid claim advances the chest counter.
+
+| Total paid quest days | Chest |
 | --- | --- |
 | 3 | 1,500 cash |
 | 7 | 3,000 cash + 20 shards |
@@ -1444,12 +1447,8 @@ again.
 | 90 | epic egg + 60 shards |
 | every further 30 | epic egg + 10 more shards, capped at 100 |
 
-**Chests pay on personal bests only.** Reaching a milestone you've already
-banked a chest for — even by deliberately breaking your streak and building
-it back up — pays nothing; only a streak longer than your best-ever pays a
-new chest. That makes breaking a streak on purpose strictly worse than
-keeping it, and the hub's "next chest" line always reflects your best, not
-your current streak, so it never tells you a replay is worth it.
+When an existing park upgrades, its chest counter starts at its previous
+personal-best streak. The next paid quest day advances it from there.
 
 ### Achievements
 

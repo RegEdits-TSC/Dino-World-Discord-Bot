@@ -295,6 +295,13 @@
       "when": 1797107981874,
       "tag": "0041_keeper_season_badge",
       "breakpoints": true
+    },
+    {
+      "idx": 42,
+      "version": "6",
+      "when": 1797127736293,
+      "tag": "0042_cumulative_quest_chests",
+      "breakpoints": true
     }
   ]
 }

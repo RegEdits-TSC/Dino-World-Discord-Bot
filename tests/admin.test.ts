@@ -654,8 +654,10 @@ describe('adminReset + daily loop', () => {
     ctx.db.insert(schema.achievementClaims)
       .values({ userId: 'p', trackId: 'dinos_fed', tier: 0, claimedAt: ctx.now() }).run();
     ctx.db.update(schema.users)
-      .set({ questStreak: 5, questStreakBest: 14, lastQuestClaimAt: 12_345 })
+      .set({ questStreak: 5, questStreakBest: 14, questChestDays: 20, lastQuestClaimAt: 12_345 })
       .where(eq(schema.users.discordId, 'p')).run();
+
+    ctx.db.insert(schema.questChestDates).values([{ userId: 'p', dayKey }, { userId: 'other', dayKey }]).run();
 
     // Same fixtures for a second user, to prove reset never crosses accounts.
     ctx.db.insert(schema.userStats).values({ userId: 'other', stat: 'dinos_fed', value: 9 }).run();
@@ -675,6 +677,9 @@ describe('adminReset + daily loop', () => {
     const p = ctx.db.select().from(schema.users).where(eq(schema.users.discordId, 'p')).get()!;
     expect(p.questStreak).toBe(0);
     expect(p.questStreakBest).toBe(0);
+    expect(p.questChestDays).toBe(0);
+    expect(ctx.db.select().from(schema.questChestDates).where(eq(schema.questChestDates.userId, p.discordId)).all()).toHaveLength(0);
+    expect(ctx.db.select().from(schema.questChestDates).where(eq(schema.questChestDates.userId, 'other')).all()).toHaveLength(1);
     expect(p.lastQuestClaimAt).toBe(0);
 
     // Other user's rows and streak columns are provably untouched.

@@ -107,28 +107,20 @@ export const QUESTS: QuestDef[] = [
 
 export interface ChestDef { cash: number; shards: number; eggRarity?: 'rare' | 'epic' }
 
-// Streak milestones: 3/7/14 are fixed one-time-shaped rewards, then every 30
+// Paid quest days: 3/7/14 are fixed one-time-shaped rewards, then every 30
 // days pays an escalating shard chest capped at 100 so the tail never spirals.
-export function chestFor(streak: number): ChestDef | null {
-  if (streak === 3) return { cash: 1500, shards: 0 };
-  if (streak === 7) return { cash: 3000, shards: 20 };
-  if (streak === 14) return { cash: 2500, shards: 0, eggRarity: 'rare' };
-  if (streak >= 30 && streak % 30 === 0) {
-    return { cash: 0, shards: Math.min(100, 40 + 10 * (streak / 30 - 1)), eggRarity: 'epic' };
+export function chestFor(claimDays: number): ChestDef | null {
+  if (claimDays === 3) return { cash: 1500, shards: 0 };
+  if (claimDays === 7) return { cash: 3000, shards: 20 };
+  if (claimDays === 14) return { cash: 2500, shards: 0, eggRarity: 'rare' };
+  if (claimDays >= 30 && claimDays % 30 === 0) {
+    return { cash: 0, shards: Math.min(100, 40 + 10 * (claimDays / 30 - 1)), eggRarity: 'epic' };
   }
   return null;
 }
 
 const FIXED_MILESTONES = [3, 7, 14];
 
-// Chests are personal-best-only: a milestone at or under `best` can never pay
-// again, so it must never be advertised as the "next chest" either — that
-// would tell the player breaking their streak to re-earn it is worthwhile,
-// when replaying it strictly wastes days versus never having broken it.
-export function nextChestAt(streak: number, best: number): number {
-  const floor = Math.max(streak, best);
-  for (const m of FIXED_MILESTONES) if (m > floor) return m;
-  let n = 30;
-  while (n <= floor) n += 30;
-  return n;
+export function nextChestAt(claimDays: number): number {
+  return FIXED_MILESTONES.find(day => day > claimDays) ?? (Math.floor(claimDays / 30) + 1) * 30;
 }

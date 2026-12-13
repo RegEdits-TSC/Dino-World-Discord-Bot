@@ -19,6 +19,27 @@ function execFile(db: InstanceType<typeof Database>, file: string): void {
   }
 }
 
+it('0042 starts existing chest progress at the old personal best and keeps earned rewards', () => {
+  const db = new Database(':memory:');
+  try {
+    for (const file of sqlFiles.filter(f => f < '0042')) execFile(db, file);
+    // The streak clock was shifted to day 7 after a payment on day 8.
+    db.exec(`INSERT INTO users(discord_id,last_collect_at_ms,created_at_ms,quest_streak,quest_streak_best,last_quest_claim_at_ms)
+      VALUES ('returning',1,1,2,14,604800001), ('fresh',1,1,0,0,0);
+      INSERT INTO tx_log(user_id,reason,created_at_ms) VALUES
+        ('returning','quest:daily',1),('returning','admin:reset',2),
+        ('returning','quest:daily',691200001),('returning','quest:daily',691200002);
+      INSERT INTO daily_quests(user_id,day_key,slot,quest_id,baseline,target,claimed_at_ms)
+        VALUES ('returning','1970-01-09',0,'feed_3',0,3,691200001),
+               ('returning','1970-01-09',1,'hatch_1',0,1,NULL);`);
+    execFile(db, '0042_cumulative_quest_chests.sql');
+    expect(db.prepare('SELECT quest_streak, quest_streak_best, quest_chest_days FROM users ORDER BY discord_id').raw().all())
+      .toEqual([[0, 0, 0], [2, 14, 14]]);
+    expect(db.prepare('SELECT user_id, day_key FROM quest_chest_dates').raw().all()).toEqual([['returning', '1970-01-09']]);
+    expect(db.prepare('SELECT COUNT(*) FROM tx_log').pluck().get()).toBe(4);
+  } finally { db.close(); }
+});
+
 it.each([[690, 690, 694], [693, 690, 694], [694, 690, 695], [700, 690, 701], [693, 694, 695]])(
   '0041 applied during season %i with recorded season %i schedules season %i and preserves earned rewards', (installed, recorded, first) => {
     const db = new Database(':memory:');

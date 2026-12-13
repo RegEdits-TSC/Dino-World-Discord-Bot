@@ -66,7 +66,7 @@ export function resolveDeletion(ctx: Ctx, userId: string, token: string, confirm
       schema.alertsSent, schema.speciesSeen, schema.seasonClaims, schema.seasonProgress, schema.attractions,
       schema.attendanceClaims, schema.userGuilds, schema.txLog, schema.timers] as const;
     for (const table of owned) tx.delete(table).where(eq(table.userId, userId)).run();
-    // Foreign keys cascade to personal duel results, leaderboard consent and daily trade pairs.
+    // Foreign keys cascade to quest chest dates, personal duel results, leaderboard consent and daily trade pairs.
     tx.delete(schema.users).where(eq(schema.users.discordId, userId)).run();
     return 'deleted';
   }, { behavior: 'immediate' });

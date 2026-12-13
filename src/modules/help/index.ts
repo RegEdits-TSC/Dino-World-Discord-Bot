@@ -99,8 +99,8 @@ export const HELP_TOPICS: Record<string, HelpTopic> = {
   daily: { title: 'Daily quests', art: { kind: 'banners', name: 'daily' }, body: [
     '`/daily` — see today\'s available quests and claim completed ones. Open an empty board to protect your streak.',
     'Quests reset every day at UTC midnight; anything left unclaimed is forfeited, not carried over.',
-    'Claiming on consecutive days builds a streak — milestones at 3, 7, 14 days, then every 30 days after, pay a bonus chest of cash, shards, or an egg.',
-    'Breaking your streak resets it to 1. Chests only ever pay once, the first time a streak passes a new personal-best milestone.',
+    'Earn a chest after 3, 7 and 14 paid quest days, then every 30. Your first paid claim each UTC day counts. Days off keep your chest progress.',
+    'Your current streak and personal best track consecutive quest days.',
     '`/achievements` — lifetime progress across 12 tracks, each with 4 tiers (bronze/silver/gold/platinum) paying cash and shards as you cross them.',
     '`/season` — the current 30-day season track: points from nine capped sources, eight reward rungs, and a Claim button. Crossing the 800-point capstone earns a permanent badge on your park card; unclaimed rungs forfeit at rollover, the badge never does.',
   ].join('\n') },
