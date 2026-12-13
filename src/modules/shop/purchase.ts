@@ -1,4 +1,5 @@
-import { eq } from 'drizzle-orm';
+import { and, eq, gt } from 'drizzle-orm';
+import { dayKeyUTC } from '../../core/clock.js';
 import type { Ctx } from '../../core/context.js';
 import { schema } from '../../core/db/index.js';
 import { parkControlKey } from '../park/control-key.js';
@@ -41,6 +42,13 @@ export function purchaseEgg(ctx: Ctx, userId: string, confirmation: EggConfirmat
       if (!confirmation.park) throw new EggReceiptError('This older quote has expired. Open /shop egg for a fresh quote.');
     }
     const now = ctx.now();
+    // On a worker whose clock moved backwards, a newer board cannot be
+    // replaced. Do not debit a confirmation whose progress would be backdated.
+    if (confirmation && ctx.config.modules.daily && tx.select({ id: schema.dailyQuests.id })
+      .from(schema.dailyQuests).where(and(eq(schema.dailyQuests.userId, userId),
+        gt(schema.dailyQuests.dayKey, dayKeyUTC(now)))).get()) {
+      throw new EggReceiptError('The game clock is behind your quest board. No charge. Try again later.');
+    }
     const order = chargeForOrder(now);
     // No hooks on refusals or replays. Establish the board after payment but
     // before adding the egg or awarding credit, using the debit's UTC day.

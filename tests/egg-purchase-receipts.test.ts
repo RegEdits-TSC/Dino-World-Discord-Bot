@@ -201,6 +201,25 @@ it.each(['shop', 'mythic'] as const)('rejects %s when a reset intervenes just be
   } finally { ctx.db.$client.close(); }
 });
 
+it.each(['shop', 'mythic'] as const)('never backdates a confirmed %s order after clock rollback', async kind => {
+  const ctx = makeCtx({ nowMs });
+  try {
+    getOrCreateUser(ctx, 'u1', 'Reg');
+    ctx.config.modules.daily = true;
+    ctx.db.update(schema.users).set({ ratingHighWater: MYTHIC_UNLOCK_RATING, cash: 5000, shards: 2000 }).run();
+    const customId = await card(ctx, kind);
+    dailyRouterHooks.preDispatch!(ctx, 'u1');
+    ctx.setNow(nowMs - 1);
+    const writes = () => ctx.db.$client.prepare('SELECT total_changes()').pluck().get();
+    const before = writes();
+    const b = fakeButton({ customId, user: 'u1' });
+    await routeInteraction(ctx, testRegistry, b.asInteraction(), dailyRouterHooks);
+    expect(b.replies[0]).toMatchObject({ flags: MessageFlags.Ephemeral, content: expect.stringContaining('No charge') });
+    expect(writes()).toBe(before);
+    expect(ctx.db.select().from(schema.users).get()?.lastShopCreditDay).toBeNull();
+  } finally { ctx.db.$client.close(); }
+});
+
 it('expires a keyed paid shop confirmation after reset even though its receipt survives', async () => {
   const ctx = makeCtx({ nowMs });
   try {
