@@ -1,5 +1,6 @@
 import { sqliteTable, text, integer, real, primaryKey, check, uniqueIndex, index } from 'drizzle-orm/sqlite-core';
 import { sql } from 'drizzle-orm';
+import type { SeasonRung } from '../../data/seasons.js';
 import type { QuestDef } from '../../data/quests.js';
 import type { HabitatClock, HungerInterval } from '../clock.js';
 import { DUEL_START_RATING } from '../../data/battle/constants.js';
@@ -407,6 +408,12 @@ export const duels = sqliteTable('duels', {
 //
 // Never derive points for a PAST season — user_stats keeps growing after a season ends,
 // so a delta against an old baseline climbs forever. A past row's meaning is badgeAt.
+// Global content releases, keyed by the first absolute UTC season using each ladder.
+export const seasonRewardLadders = sqliteTable('season_reward_ladders', {
+  firstSeason: integer('first_season').primaryKey(),
+  rungs: text('rungs', { mode: 'json' }).$type<SeasonRung[]>().notNull(),
+});
+
 export const keeperRelease = sqliteTable('keeper_release', {
   id: integer('id').primaryKey(),
   firstSeason: integer('first_season').notNull(),

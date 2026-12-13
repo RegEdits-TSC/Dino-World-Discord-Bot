@@ -69,7 +69,8 @@ export interface SeasonRung {
 }
 
 /**
- * Eight rungs. The 30-day pacing model is exercised in tests/season-balance.test.ts.
+ * Published opening ladder, retained as the balance-model baseline. Live boards read
+ * their dated ladder from SQLite. Migration 0044 preserves these exact opening terms.
  *
  * Totals: 60,000 cash (1.32x a month of daily quests) and 110 shards (24% of the quest
  * shard line). Cash high, shards low, on purpose.
@@ -88,7 +89,7 @@ export const SEASON_RUNGS: readonly SeasonRung[] = [
   { points: 800, rewards: { cash: 9_000, shards: 40 } },
 ];
 
-export const SEASON_CAPSTONE = SEASON_RUNGS[SEASON_RUNGS.length - 1].points;
+export const SEASON_CAPSTONE = 800;
 
 /** Belt-and-braces above the natural 197 maximum (52 species + 105 stars + 40 rating). */
 export const HEAD_START_CAP = 200;

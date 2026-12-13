@@ -19,6 +19,21 @@ function execFile(db: InstanceType<typeof Database>, file: string): void {
   }
 }
 
+it('0044 attaches the opening ladder to existing seasons without changing claim positions or balances', () => {
+  const db = new Database(':memory:');
+  try {
+    for (const file of sqlFiles.filter(f => f < '0044')) execFile(db, file);
+    db.exec(`INSERT INTO users(discord_id,last_collect_at_ms,created_at_ms,cash) VALUES ('p',1,1,12345);
+      INSERT INTO season_progress(user_id,season_index,created_at_ms) VALUES ('p',690,1);
+      INSERT INTO season_claims(user_id,season_index,rung,claimed_at_ms) VALUES ('p',690,0,5);`);
+    execFile(db, '0044_season_reward_ladders.sql');
+    expect(db.prepare('SELECT first_season, json_array_length(rungs), json_extract(rungs,\'\$[0].rewards.cash\') FROM season_reward_ladders').raw().all()).toEqual([[0, 8, 3000]]);
+    expect(db.prepare('SELECT season_index,rung,claimed_at_ms FROM season_claims').raw().all()).toEqual([[690, 0, 5]]);
+    expect(db.prepare('SELECT cash FROM users').pluck().get()).toBe(12345);
+    expect(db.prepare('SELECT COUNT(*) FROM tx_log').pluck().get()).toBe(0);
+  } finally { db.close(); }
+});
+
 it('0043 preserves existing board progress and claim stamps for reading with the pre-0043 catalogue', () => {
   const db = new Database(':memory:');
   try {

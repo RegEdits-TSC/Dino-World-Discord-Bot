@@ -639,6 +639,12 @@ Keep the migrated ledger and its `guard_feed_batch_refund` trigger intact. Older
 
 Stop old writers before applying migration 0029. It records qualifying pairs from the current and previous UTC days’ surviving accepted trades and preserves all earned rewards. If a pre-upgrade park reset removed a current-day trade, that pair's earlier transfer cannot be reconstructed from the trade table. For a populated game with incomplete history, pause trades across a UTC day boundary and run the migration before opening trading for the new day. A fresh game starts with no pair marks. Progress resets after upgrade preserve the daily allowance. Qualifying acceptances prune marks older than yesterday.
 
+## Season reward changes
+
+Migration 0044 records the published prize ladder from season index zero. Each park uses the most recent ladder effective at or before its absolute UTC season index. List positions identify existing claims. Keep the original migration intact.
+
+Publish revised rewards at a future boundary after both the current UTC season and the newest season already played in this database. A late installation must move the change to its next eligible boundary. If several releases arrive together, consolidate changes scheduled for the same future boundary into the latest approved terms. Check both boards on a disposable copy. Use a schedule-aware build for rollback. A binary predating 0044 cannot read these terms and normal startup rejects a newer migration history.
+
 ## Expedition rewards across upgrade and rollback
 
 Migration 0038 adds a nullable reward snapshot. Trips already underway keep their original collection-day rule. Each new trip saves its departure cash multiplier and egg rarity shift when the dispatch fee is charged. Run a single bot version during the switch. Players can reopen an old confirmation card for a fresh quote. Older slash-command suggestions contain only a site ID, the same value a player can type directly. A submission in that format starts a currently unlocked site at its current terms, including a previously locked choice submitted after the player unlocks it. To get a checked quote across the upgrade, select the site again in Discord’s command picker.
