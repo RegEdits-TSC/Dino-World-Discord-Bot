@@ -3,7 +3,7 @@ import { eq } from 'drizzle-orm';
 import type { ModuleManifest } from '../../core/modules.js';
 import type { Rarity } from '../../data/types.js';
 import { getOrCreateUser } from '../park/service.js';
-import { dailyEggOffers, buyEgg, buyFood, foodOrderRejection, lastFoodReceipt, eggPriceAt, foodPriceAt, todaysDeal, roundCharge, notInRotation, ShopError } from './service.js';
+import { dailyEggOffers, buyEgg, buyFood, foodOrderRejection, lastFoodReceipt, eggPriceAt, foodPriceAt, previewShopEgg, FullIncubatorQuote, todaysDeal, roundCharge, ShopError } from './service.js';
 import { deliverEggReceipt, deliverReceipt } from './receipt.js';
 import { EggReceiptError, UsedEggConfirmation } from './purchase.js';
 import { eventMods } from '../../core/world.js';
@@ -18,6 +18,8 @@ import { InsufficientFundsError, shortfallLine } from '../../core/economy.js';
 import { matches, respondRanked, emptyRow, capitalize } from '../../core/autocomplete.js';
 import { assetImage, attach } from '../../core/images.js';
 import { RARITY_COLOR, incubateRow } from '../hatchery/embeds.js';
+import { fullIncubator } from '../hatchery/service.js';
+import { parkControlKey } from '../park/control-key.js';
 import { RARITY } from '../../data/rarity.js';
 import type { AttachmentBuilder } from 'discord.js';
 import { emojiTag, rarityEmoji, foodEmoji } from '../../core/emojis.js';
@@ -56,6 +58,17 @@ export function buyAnotherRow(userId: string, rarity: Rarity): ActionRowBuilder<
       .setLabel('🥚 Buy another').setStyle(ButtonStyle.Primary));
 }
 
+function fullEggCard(userId: string, quote: FullIncubatorQuote) {
+  const price = quote.price.toLocaleString('en-US');
+  const row = new ActionRowBuilder<ButtonBuilder>().addComponents(
+    new ButtonBuilder().setCustomId(`shop:waitbuy:${userId}:${quote.rarity}:${quote.price}:${quote.park}`)
+      .setLabel(`Buy — ${price} cash`).setStyle(ButtonStyle.Primary));
+  return {
+    content: `All incubator slots are occupied. Eggs already waiting: **${quote.waiting}**.\nBuy a **${quote.rarity}** egg for **${price}** cash to keep in storage? Dismiss this message to cancel.`,
+    components: [row], flags: MessageFlags.Ephemeral as const,
+  };
+}
+
 // Single source of truth for /shop view's header key list: exported so
 // tests/world-module.test.ts's per-key anyModRelevant tests exercise this
 // exact array, not a duplicated literal that could silently drift from it.
@@ -73,7 +86,9 @@ export const shopModule: ModuleManifest = {
           .addStringOption((o) => o.setName('item').setDescription('Food — type to search').setRequired(true).setAutocomplete(true))
           .addIntegerOption((o) => o.setName('units').setDescription('How many').setRequired(true).setMinValue(1))),
       canUpdatePlayer(ctx, i) {
-        return i.options.getSubcommand() !== 'food' || !foodOrderRejection(ctx, i.user.id, i.createdTimestamp);
+        const sub = i.options.getSubcommand();
+        if (sub === 'egg') return !fullIncubator(ctx, i.user.id);
+        return sub !== 'food' || !foodOrderRejection(ctx, i.user.id, i.createdTimestamp);
       },
       async execute(ctx, i) {
         const sub = i.options.getSubcommand();
@@ -139,10 +154,8 @@ export const shopModule: ModuleManifest = {
             attach(embed, payload, 'image', assetImage('banners', 'shop_food_market', i.user.id));
             await i.reply(payload);
           } else if (sub === 'egg') {
-            const user = getOrCreateUser(ctx, i.user.id, i.user.displayName);
+            getOrCreateUser(ctx, i.user.id, i.user.displayName);
             const rarity = i.options.getString('rarity', true) as Rarity;
-            const offers = dailyEggOffers(user.ratingHighWater, ctx.now());
-            if (!offers.includes(rarity)) { await i.reply({ content: notInRotation(rarity), flags: MessageFlags.Ephemeral }); return; }
             const egg = buyEgg(ctx, i.user.id, rarity);
             const eggEmbed = new EmbedBuilder().setColor(RARITY_COLOR[egg.rarity] ?? 0x95a5a6)
               .setTitle(`🥚 Bought a ${rarityEmoji(egg.rarity)}${egg.rarity} egg (#${egg.id})`)
@@ -188,7 +201,8 @@ export const shopModule: ModuleManifest = {
             });
           }
         } catch (e) {
-          if (e instanceof ShopError) await i.reply({ content: e.message, flags: MessageFlags.Ephemeral });
+          if (e instanceof FullIncubatorQuote) await i.reply(fullEggCard(i.user.id, e));
+          else if (e instanceof ShopError) await i.reply({ content: e.message, flags: MessageFlags.Ephemeral });
           else if (e instanceof InsufficientFundsError) {
             // `sub` is 'egg' or 'food' here — 'view' performs no charge and cannot reach this
             // branch. getFood throws on an unknown id, which buyFood's own ShopError has
@@ -286,7 +300,14 @@ export const shopModule: ModuleManifest = {
           else throw e;
         }
       } },
-    { prefix: 'shop', async execute(ctx, i) {
+    { prefix: 'shop', canUpdatePlayer(ctx, i) {
+        const [, action, uid, , , park] = i.customId.split(':');
+        if (uid !== i.user.id) return false;
+        if (action === 'again') return !fullIncubator(ctx, uid);
+        if (action === 'buy' || action === 'waitbuy')
+          return !!park && park === parkControlKey(ctx, uid) && (action === 'waitbuy' || !fullIncubator(ctx, uid));
+        return false;
+      }, async execute(ctx, i) {
         const parts = i.customId.split(':');
         const [, action, uid, rarityRaw] = parts;
         // Unknown action first, and it must acknowledge: a bare return paints "This
@@ -296,7 +317,7 @@ export const shopModule: ModuleManifest = {
           await i.reply({ content: 'This older confirmation has expired. Use Buy another for a fresh quote.', flags: MessageFlags.Ephemeral });
           return;
         }
-        if (action !== 'again' && action !== 'buy') { await i.deferUpdate(); return; }
+        if (action !== 'again' && action !== 'buy' && action !== 'waitbuy') { await i.deferUpdate(); return; }
         // buyEgg resolves against the CALLER, so without this a bystander clicking the public
         // /shop egg reply would buy THEMSELVES an egg rather than be refused.
         if (i.user.id !== uid) {
@@ -308,16 +329,21 @@ export const shopModule: ModuleManifest = {
         // a rendered sentence, and what lets buyEgg below take a real Rarity with no cast.
         const rarity = eggRarityChoices.map((c) => c.value).find((r) => r === rarityRaw);
         if (!rarity) { await i.deferUpdate(); return; }
-        const user = getOrCreateUser(ctx, i.user.id, i.user.displayName);
         if (action === 'again') {
-          const now = ctx.now();
-          if (!dailyEggOffers(user.ratingHighWater, now).includes(rarity)) {
-            await i.reply({ content: notInRotation(rarity), flags: MessageFlags.Ephemeral });
+          let terms: ReturnType<typeof previewShopEgg>;
+          try { terms = previewShopEgg(ctx, i.user.id, rarity); }
+          catch (error) {
+            if (!(error instanceof ShopError)) throw error;
+            await i.reply({ content: error.message, flags: MessageFlags.Ephemeral });
             return;
           }
-          const price = eggPriceAt(rarity, now);
+          const { price, park, full } = terms;
+          if (full) {
+            await i.reply(fullEggCard(i.user.id, new FullIncubatorQuote(rarity, price, full.waiting, park)));
+            return;
+          }
           const row = new ActionRowBuilder<ButtonBuilder>().addComponents(
-            new ButtonBuilder().setCustomId(`shop:buy:${i.user.id}:${rarity}:${price}`)
+            new ButtonBuilder().setCustomId(`shop:buy:${i.user.id}:${rarity}:${price}:${park}`)
               .setLabel(`Buy — ${price.toLocaleString('en-US')} cash`).setStyle(ButtonStyle.Success));
           await i.reply({
             content: `Buy another **${rarity}** egg for **${price.toLocaleString('en-US')}** cash?`,
@@ -327,26 +353,40 @@ export const shopModule: ModuleManifest = {
           return;
         }
         const quoted = Number(parts[4]);
-        if (parts.length !== 5 || !/^\d+$/.test(parts[4]!) || !Number.isSafeInteger(quoted)) { await i.deferUpdate(); return; }
+        const storage = action === 'waitbuy';
+        const legacy = action === 'buy' && parts.length === 5;
+        const park = parts[5] ?? '';
+        if ((!legacy && (parts.length !== 6 || !park)) || !/^\d+$/.test(parts[4]!) || !Number.isSafeInteger(quoted)) {
+          await i.deferUpdate(); return;
+        }
+        // Legacy cards may still read a paid receipt. An empty key can never authorize a new purchase.
         try {
-          const egg = buyEgg(ctx, i.user.id, rarity, { messageId: i.message.id, price: quoted });
+          const egg = buyEgg(ctx, i.user.id, rarity, { messageId: i.message.id, price: quoted, park, storage });
           await deliverEggReceipt(i, egg.id, async () => {
             // One named local, pushed into. Cross-module mint: hatch:inc is handled in the
             // HATCHERY module and ModuleRegistry.findComponent searches only ENABLED modules
             // (src/core/modules.ts), so with "hatchery": false this button would answer nothing.
             const rows: ActionRowBuilder<ButtonBuilder>[] = [];
-            if (ctx.config.modules.hatchery) rows.push(incubateRow(i.user.id, egg.id));
+            const showIncubate = ctx.config.modules.hatchery && (!storage || !fullIncubator(ctx, i.user.id));
+            if (showIncubate) rows.push(incubateRow(i.user.id, egg.id));
             await i.update({
               // `/incubate egg:<id>`, never `/incubate <id>`: the option is NAMED
               // (o.setName('egg') in src/modules/hatchery/index.ts). The sentence names only the
               // TYPED path — "below" would be a lie in exactly the configuration the gate above
               // exists for, and nothing would catch it.
-              content: `🥚 Bought another **${egg.rarity}** egg (#${egg.id}) for **${quoted.toLocaleString('en-US')}** cash. Incubate it with \`/incubate egg:${egg.id}\`.`,
+              content: storage ? `Bought **${egg.rarity}** egg #${egg.id} for **${quoted.toLocaleString('en-US')}** cash. ${ctx.config.modules.hatchery ? 'Find it in \`/eggs\`.' : 'Your egg is in storage.'}`
+                : `🥚 Bought another **${egg.rarity}** egg (#${egg.id}) for **${quoted.toLocaleString('en-US')}** cash. Incubate it with \`/incubate egg:${egg.id}\`.`,
               embeds: [], components: rows, attachments: [],
             });
           });
         } catch (e) {
           if (e instanceof UsedEggConfirmation) await deliverEggReceipt(i, e.eggId, () => i.reply({ content: e.message, flags: MessageFlags.Ephemeral }));
+          else if (e instanceof FullIncubatorQuote) {
+            // This price card is already private. Keep its message ID so a delayed
+            // click and the storage confirmation still share one purchase receipt.
+            const { content, components } = fullEggCard(i.user.id, e);
+            await i.update({ content, components });
+          }
           else if (e instanceof ShopError || e instanceof EggReceiptError) await i.reply({ content: e.message, flags: MessageFlags.Ephemeral });
           else if (e instanceof InsufficientFundsError) {
             await i.reply({

@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, expect, it } from 'vitest';
 import { makeCtx, newFoodOrder } from './harness.js';
 import { schema } from '../src/core/db/index.js';
+import { parkControlKey } from '../src/modules/park/control-key.js';
 import { buildLot, collectIncome, openParkFromHub } from '../src/modules/park/service.js';
 import { buyEgg, buyFood, eggPriceAt } from '../src/modules/shop/service.js';
 import { seasonPoints } from '../src/modules/daily/season.js';
@@ -28,7 +29,7 @@ it('awards the same shopping point for ten ferns bought together or separately',
 });
 
 it('shares credit across food and eggs, skips receipt retries and opens at UTC midnight', () => {
-  const card = { messageId: 'egg-card', price: eggPriceAt('common', ctx.now()) };
+  const card = { messageId: 'egg-card', park: parkControlKey(ctx, 'bulk')!, price: eggPriceAt('common', ctx.now()) };
   buyEgg(ctx, 'bulk', 'common', card);
   buyFood(ctx, 'bulk', 'ferns', 1, newFoodOrder(ctx));
   buyFood(ctx, 'split', 'ferns', 1, newFoodOrder(ctx));

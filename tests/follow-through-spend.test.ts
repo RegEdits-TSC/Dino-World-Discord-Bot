@@ -1,3 +1,4 @@
+import { parkControlKey } from '../src/modules/park/control-key.js';
 import { describe, it, expect } from 'vitest';
 import { MessageFlags } from 'discord.js';
 import { eq } from 'drizzle-orm';
@@ -449,8 +450,8 @@ describe('Buy another — the confirm card', () => {
 
     expect(open.deferOpts).toHaveLength(0);
     expect((open.replies[0] as { flags?: number }).flags).toBe(MessageFlags.Ephemeral);
-    expect(mintedIds(open.replies[0])).toContain('shop:buy:u1:common:500');
-    expect(labelOf(open.replies[0], 'shop:buy:u1:common:500')).toBe('Buy — 500 cash');
+    expect(mintedIds(open.replies[0])).toContain(`shop:buy:u1:common:500:${parkControlKey(ctx, 'u1')}`);
+    expect(labelOf(open.replies[0], `shop:buy:u1:common:500:${parkControlKey(ctx, 'u1')}`)).toBe('Buy — 500 cash');
     // The card's own sentence, whole — never a substring around the number.
     expect(replyText(open.replies[0])).toBe('Buy another **common** egg for **500** cash?');
     // Nothing is spent by OPENING the card — read before the click, compared after it.
@@ -463,8 +464,8 @@ describe('Buy another — the confirm card', () => {
     getOrCreateUser(ctx, 'u1', 'Reg');
     const b = fakeButton({ customId: 'shop:again:u1:common', user: 'u1' });
     await routeInteraction(ctx, testRegistry, b.asInteraction());
-    expect(mintedIds(b.replies[0])).toContain('shop:buy:u1:common:625');
-    expect(labelOf(b.replies[0], 'shop:buy:u1:common:625')).toBe('Buy — 625 cash');
+    expect(mintedIds(b.replies[0])).toContain(`shop:buy:u1:common:625:${parkControlKey(ctx, 'u1')}`);
+    expect(labelOf(b.replies[0], `shop:buy:u1:common:625:${parkControlKey(ctx, 'u1')}`)).toBe('Buy — 625 cash');
     expect(replyText(b.replies[0])).toBe('Buy another **common** egg for **625** cash?');
   });
 
@@ -530,7 +531,7 @@ describe('Buy another — the confirm click', () => {
     getOrCreateUser(ctx, 'u1', 'Reg');
     ctx.economy.apply('u1', { cash: 50_000 }, 'seed', ctx.now());
     const confirmId = await openCard(ctx, 'common');
-    expect(confirmId).toBe('shop:buy:u1:common:500');
+    expect(confirmId).toBe(`shop:buy:u1:common:500:${parkControlKey(ctx, 'u1')}`);
 
     ctx.setNow(18 * DAY);
     const before = cashOf(ctx, 'u1');
@@ -558,7 +559,7 @@ describe('Buy another — the confirm click', () => {
     expect(eggPriceAt('rare', DAY)).toBe(8000);
 
     const confirmId = await openCard(ctx, 'rare');
-    expect(confirmId).toBe('shop:buy:u1:rare:8000');
+    expect(confirmId).toBe(`shop:buy:u1:rare:8000:${parkControlKey(ctx, 'u1')}`);
 
     ctx.setNow(DAY);
     const before = cashOf(ctx, 'u1');

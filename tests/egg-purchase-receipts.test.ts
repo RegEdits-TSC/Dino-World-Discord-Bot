@@ -11,6 +11,9 @@ import { readStat } from '../src/core/stats.js';
 import { MYTHIC_UNLOCK_RATING } from '../src/data/progression.js';
 import { MYTHIC_SHARD_COST } from '../src/data/sell.js';
 import { getOrCreateUser } from '../src/modules/park/service.js';
+import { dailyRouterHooks } from '../src/modules/daily/hooks.js';
+import { parkControlKey } from '../src/modules/park/control-key.js';
+import { adminReset } from '../src/modules/admin/service.js';
 import { buyEgg, eggPriceAt } from '../src/modules/shop/service.js';
 
 const nowMs = 17 * 86_400_000;
@@ -24,6 +27,157 @@ async function card(ctx: TestCtx, kind: 'shop' | 'mythic') {
   const payload = opener.replies[0] as { components: Array<{ toJSON(): { components: Array<{ custom_id: string }> } }> };
   return payload.components[0].toJSON().components[0].custom_id;
 }
+
+describe('full-incubator shop warning', () => {
+  function park() {
+    const ctx = makeCtx({ nowMs });
+    ctx.config.modules.hatchery = true;
+    for (const id of ['u1', 'u2']) getOrCreateUser(ctx, id, id);
+    ctx.db.update(schema.users).set({ cash: 5000 }).run();
+    const egg = { userId: 'u1', rarity: 'common', source: 'admin', obtainedAt: 0 } as const;
+    ctx.db.insert(schema.eggs).values([
+      { ...egg, incubationStartedAt: 0, hatchesAt: nowMs }, egg, egg, { ...egg, userId: 'u2' },
+    ]).run();
+    return ctx;
+  }
+
+  async function order(ctx: TestCtx, user = 'u1') {
+    const cmd = fakeCommand({ name: 'shop', sub: 'egg', user, options: { rarity: 'common' } });
+    await routeInteraction(ctx, testRegistry, cmd.asInteraction());
+    return cmd.replies[0] as { flags?: number; content: string; components: Array<{ toJSON(): { components: Array<{ custom_id: string }> } }> };
+  }
+
+  it('leaves both full-incubator previews read-only with normal daily dispatch hooks', async () => {
+    const ctx = park();
+    try {
+      ctx.config.modules.daily = true;
+      ctx.db.update(schema.users).set({ displayName: 'Original name' }).run();
+      for (const open of [
+        fakeCommand({ name: 'shop', sub: 'egg', user: 'u1', options: { rarity: 'common' } }),
+        fakeButton({ customId: 'shop:again:u1:common', user: 'u1' }),
+      ]) {
+        const changes = () => ctx.db.$client.prepare('SELECT total_changes()').pluck().get();
+        const before = changes();
+        await routeInteraction(ctx, testRegistry, open.asInteraction(), dailyRouterHooks);
+        expect(open.replies[0]).toMatchObject({ flags: MessageFlags.Ephemeral,
+          content: expect.stringContaining('Eggs already waiting: **2**') });
+        expect((open.replies[0] as { content: string }).content).toContain('**500** cash');
+        expect(changes()).toBe(before);
+      }
+    } finally { ctx.db.$client.close(); }
+  });
+
+  it('privately quotes the real price and own waiting stock without spending, then pays once', async () => {
+    const ctx = park();
+    try {
+      const quote = await order(ctx);
+      expect(quote.flags).toBe(MessageFlags.Ephemeral);
+      expect(quote.content).toContain('Eggs already waiting: **2**');
+      expect(quote.content).toContain('**500** cash');
+      expect(quote.content).toContain('Dismiss this message to cancel');
+      expect(ctx.db.select().from(schema.txLog).all()).toHaveLength(0);
+      expect(ctx.db.select().from(schema.eggs).all()).toHaveLength(4);
+      expect(readStat(ctx, 'u1', 'shop_purchases')).toBe(0);
+      const customId = quote.components[0].toJSON().components[0].custom_id;
+      const wrong = fakeButton({ customId, user: 'u2' });
+      await routeInteraction(ctx, testRegistry, wrong.asInteraction());
+      expect(wrong.replies[0]).toMatchObject({ content: 'That is not your purchase.', flags: MessageFlags.Ephemeral });
+      const clicks = [1, 2].map(() => fakeButton({ customId, user: 'u1', messageId: 'full-card' }));
+      await Promise.all(clicks.map(b => routeInteraction(ctx, testRegistry, b.asInteraction())));
+      expect(clicks[0].replies[0]).toMatchObject({ content: expect.stringContaining('Find it in `/eggs`'), components: [] });
+      expect(clicks[1].replies[0]).toMatchObject({ content: expect.stringContaining('already used'), flags: MessageFlags.Ephemeral });
+      expect(ctx.db.select().from(schema.users).where(eq(schema.users.discordId, 'u1')).get()?.cash).toBe(4500);
+      expect(ctx.db.select().from(schema.eggs).all()).toHaveLength(5);
+      expect(readStat(ctx, 'u1', 'shop_purchases')).toBe(1);
+    } finally { ctx.db.$client.close(); }
+  });
+
+  it('keeps the first purchase one step with a free slot, including a lab upgrade', async () => {
+    const ctx = park();
+    try {
+      expect((await order(ctx, 'u2')).flags).toBeUndefined();
+      ctx.db.insert(schema.lots).values({ userId: 'u1', type: 'facility', kind: 'hatchery_lab', name: 'Lab', level: 2 }).run();
+      expect((await order(ctx)).flags).toBeUndefined();
+      expect(ctx.db.select().from(schema.users).all().map(p => p.cash)).toEqual([4500, 4500]);
+    } finally { ctx.db.$client.close(); }
+  });
+
+  it('re-quotes the same private order if the last slot fills before Buy another is confirmed', async () => {
+    const ctx = park();
+    try {
+      ctx.config.modules.daily = true;
+      const ordinary = fakeButton({ customId: 'shop:again:u2:common', user: 'u2' });
+      await routeInteraction(ctx, testRegistry, ordinary.asInteraction(), dailyRouterHooks);
+      type Card = { content: string; components: Array<{ toJSON(): { components: Array<{ custom_id: string }> } }> };
+      const button = (reply: unknown) => (reply as Card).components[0].toJSON().components[0].custom_id;
+      const firstId = button(ordinary.replies[0]);
+      ctx.db.update(schema.eggs).set({ incubationStartedAt: nowMs, hatchesAt: nowMs + 900000 })
+        .where(eq(schema.eggs.userId, 'u2')).run();
+      const click = (customId: string) => fakeButton({ customId, user: 'u2', messageId: 'same-price-card' });
+      const first = click(firstId);
+      const changes = () => ctx.db.$client.prepare('SELECT total_changes()').pluck().get();
+      const before = changes();
+      await routeInteraction(ctx, testRegistry, first.asInteraction(), dailyRouterHooks);
+      expect(first.replyKinds).toEqual(['update']);
+      expect((first.replies[0] as Card).content).toContain('Eggs already waiting: **0**');
+      expect(changes()).toBe(before);
+      const storage = click(button(first.replies[0]));
+      await routeInteraction(ctx, testRegistry, storage.asInteraction(), dailyRouterHooks);
+      expect((storage.replies[0] as Card).content).toContain('Bought **common** egg');
+      const legacy = click('shop:buy:u2:common:500');
+      await routeInteraction(ctx, testRegistry, legacy.asInteraction(), dailyRouterHooks);
+      expect((legacy.replies[0] as Card).content).toContain('already used');
+      const delayed = click(firstId);
+      await routeInteraction(ctx, testRegistry, delayed.asInteraction(), dailyRouterHooks);
+      expect((delayed.replies[0] as Card).content).toContain('already used');
+      expect(ctx.db.select().from(schema.users).where(eq(schema.users.discordId, 'u2')).get()?.cash).toBe(4500);
+      expect(readStat(ctx, 'u2', 'shop_purchases')).toBe(1);
+    } finally { ctx.db.$client.close(); }
+  });
+
+  it('rejects both pending controls after reset before either is paid', async () => {
+    const ctx = park();
+    try {
+      const open = fakeButton({ customId: 'shop:again:u2:common', user: 'u2' });
+      await routeInteraction(ctx, testRegistry, open.asInteraction());
+      const id = (b: ReturnType<typeof fakeButton>) => (b.replies[0] as {
+        components: Array<{ toJSON(): { components: Array<{ custom_id: string }> } }>;
+      }).components[0].toJSON().components[0].custom_id;
+      const original = id(open);
+      const click = (customId: string) => fakeButton({ customId, user: 'u2', messageId: 'reset-price-card' });
+      ctx.db.update(schema.eggs).set({ incubationStartedAt: nowMs, hatchesAt: nowMs + 900000 })
+        .where(eq(schema.eggs.userId, 'u2')).run();
+      const converted = click(original);
+      await routeInteraction(ctx, testRegistry, converted.asInteraction());
+      adminReset(ctx, 'u2');
+      ctx.db.update(schema.users).set({ cash: 5000 }).where(eq(schema.users.discordId, 'u2')).run();
+      for (const customId of [original, id(converted), 'shop:buy:u2:common:500']) {
+        const stale = click(customId);
+        await routeInteraction(ctx, testRegistry, stale.asInteraction(), dailyRouterHooks);
+        expect(stale.replies[0]).toMatchObject({ content: expect.stringContaining('fresh quote'), flags: MessageFlags.Ephemeral });
+      }
+      expect(ctx.db.select().from(schema.users).where(eq(schema.users.discordId, 'u2')).get()?.cash).toBe(5000);
+    } finally { ctx.db.$client.close(); }
+  });
+
+  it('rechecks the quote after a price change or park reset', async () => {
+    const ctx = park();
+    try {
+      const quote = await order(ctx);
+      const customId = quote.components[0].toJSON().components[0].custom_id;
+      ctx.setNow(nowMs + 86_400_000);
+      const changed = fakeButton({ customId, user: 'u1' });
+      await routeInteraction(ctx, testRegistry, changed.asInteraction());
+      expect(changed.replies[0]).toMatchObject({ content: expect.stringContaining('625 cash now'), flags: MessageFlags.Ephemeral });
+      expect(ctx.db.select().from(schema.txLog).all()).toHaveLength(0);
+      adminReset(ctx, 'u1');
+      const stale = fakeButton({ customId, user: 'u1' });
+      await routeInteraction(ctx, testRegistry, stale.asInteraction());
+      expect(stale.replies[0]).toMatchObject({ content: expect.stringContaining('earlier park'), flags: MessageFlags.Ephemeral });
+      expect(ctx.db.select().from(schema.txLog).where(eq(schema.txLog.reason, 'shop-egg:common')).all()).toHaveLength(0);
+    } finally { ctx.db.$client.close(); }
+  });
+});
 
 describe.each(['shop', 'mythic'] as const)('%s durable egg purchase', kind => {
   it('records one confirmed sale across simultaneous clicks, a failed Discord update and a restart', async () => {
@@ -79,7 +233,13 @@ it('rolls back the wallet, inventory and receipt together when the purchase stat
   try {
     const original = getOrCreateUser(ctx, 'u1', 'Reg');
     const initialLedger = ctx.db.select().from(schema.txLog).all();
-    const quote = { messageId: 'retry-card', price: eggPriceAt('common', nowMs) };
+    const older = { messageId: 'retry-card', price: eggPriceAt('common', nowMs) };
+    // @ts-expect-error Old JavaScript callers can still omit the now-required park key.
+    expect(() => buyEgg(ctx, 'u1', 'common', older)).toThrow(/older quote has expired/);
+    expect(ctx.db.select().from(schema.users).get()?.cash).toBe(original.cash);
+    expect(ctx.db.select().from(schema.eggs).all()).toHaveLength(0);
+    expect(ctx.db.select().from(schema.txLog).all()).toEqual(initialLedger);
+    const quote = { ...older, park: parkControlKey(ctx, 'u1')! };
     ctx.db.$client.exec("CREATE TRIGGER fail_stat BEFORE INSERT ON user_stats BEGIN SELECT RAISE(ABORT, 'synthetic stat failure'); END");
     let cause: unknown;
     try { buyEgg(ctx, 'u1', 'common', quote); }
