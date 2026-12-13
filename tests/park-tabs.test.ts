@@ -450,41 +450,16 @@ describe('tab action buttons', () => {
   });
 });
 
-describe('visited park tabs', () => {
-  it('lets anyone drive a visited card — the id is a target, not an owner', async () => {
+describe('retired visitor management tabs', () => {
+  it('opens no dashboard from an old visitor card even if the viewer owns a park', async () => {
     const ctx = makeCtx();
     getOrCreateUser(ctx, 'u1', 'Reg');
     getOrCreateUser(ctx, 'u2', 'Other');
-    const b = fakeButton({ customId: 'park:directtab:u1:lots', user: 'u2' });
-    await parkComp().execute(ctx, b.asInteraction() as never);
-    expect(JSON.stringify(b.replies[0])).not.toContain('Not your park');
-    expect((b.replies[0] as { embeds: Array<{ toJSON(): { title: string } }> })
-      .embeds[0].toJSON().title).toContain('Lots');
-  });
-
-  it('never mints a Collect or Feed all button on a visited card', async () => {
-    const ctx = makeCtx();
-    getOrCreateUser(ctx, 'u1', 'Reg');
-    getOrCreateUser(ctx, 'u2', 'Other');
-    for (const tab of ['park', 'animals', 'lots', 'prestige']) {
-      const b = fakeButton({ customId: `park:directtab:u1:${tab}`, user: 'u2' });
+    for (const id of ['park:directtab:u1:lots', 'park:tourtab:home:u1:animals', 'park:vtab:u1:prestige']) {
+      const b = fakeButton({ customId: id, user: 'u2', guild: 'home' });
       await parkComp().execute(ctx, b.asInteraction() as never);
-      const json = JSON.stringify(b.replies[0]);
-      expect(json, tab).not.toContain('park:collect');
-      expect(json, tab).not.toContain('park:feedall');
-      expect(json, tab).not.toContain('park:goto:');
+      expect(b.replies[0]).toMatchObject({ flags: MessageFlags.Ephemeral, content: expect.stringContaining('shared showcase') });
+      expect(b.replies[0]).not.toHaveProperty('embeds');
     }
-  });
-
-  it('answers a visit to a player with no park without acknowledging publicly', async () => {
-    const ctx = makeCtx();
-    getOrCreateUser(ctx, 'u2', 'Other');
-    const b = fakeButton({ customId: 'park:directtab:nobody:park', user: 'u2' });
-    await parkComp().execute(ctx, b.asInteraction() as never);
-    expect(JSON.stringify(b.replies[0])).toContain('no park yet');
-    // The park:tour twin of this case (tests/visit.test.ts's 'answers ephemerally for a
-    // target with no park') asserts both the content and the flag; this one only checked
-    // the content.
-    expect((b.replies[0] as { flags?: number }).flags).toBe(MessageFlags.Ephemeral);
   });
 });

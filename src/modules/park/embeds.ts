@@ -35,7 +35,7 @@ export const PARK_HEADER_KEYS = ['income'] as const;
 export function dashboardPayload(
   user: User, pending: number,
   opts: { attention?: number; capped?: boolean; now?: number; motto?: string;
-          dinoCount?: number; visit?: VisitMode; hub?: boolean } = {},
+          dinoCount?: number; visit?: boolean; hub?: boolean } = {},
 ) {
   const attention = opts.attention ?? 0;
   const dinoValue = attention > 0
@@ -94,7 +94,7 @@ export function dashboardPayload(
 export function animalsPayload(
   user: User, dinoCount: number,
   opts: { escaped?: number; atRisk?: number; mismatch?: number; foodLine?: string;
-          featured?: Featured | null; visit?: VisitMode } = {},
+          featured?: Featured | null; visit?: boolean } = {},
 ) {
   const embed = new EmbedBuilder()
     .setTitle(`🦕 ${user.parkName} — Animals`)
@@ -160,7 +160,7 @@ export function animalsPayload(
  */
 export function lotsPayload(
   user: User, lots: Lot[], slots: number,
-  opts: { visit?: VisitMode;
+  opts: { visit?: boolean;
           buildable?: Array<{ kind: string; name: string; cost: number }>;
           upgradable?: Array<{ lotId: number; name: string; level: number; cost: number }> } = {},
 ) {
@@ -273,7 +273,7 @@ export function prestigePayload(
   user: User,
   opts: { attendance?: number; earnedTiers?: number; legacyRank?: LegacyTier | null;
           seasonBadges?: { count: number; latest: number | null }; landmark?: LandmarkDef | null;
-          visit?: VisitMode } = {},
+          visit?: boolean } = {},
 ) {
   const embed = new EmbedBuilder()
     .setTitle(`🏛️ ${user.parkName} — Prestige`)
@@ -326,14 +326,7 @@ export function prestigePayload(
 // Set a rendered PNG as the embed's image and attach it. Mutates the (freshly built)
 // embed in place and preserves components (e.g. the Collect button).
 //
-// APPENDS to `files` rather than assigning. Every call site hands this a dashboardPayload-
-// derived payload — the Park tab, at all three of its call sites: /park view's own execute,
-// renderTab's park branch, and visitPayload — and dashboardPayload itself attaches nothing
-// today (the featured dino's thumbnail moved to the Animals tab, via animalsPayload's own
-// attach() calls), so `files` is always undefined going in. Kept as an append rather than an
-// assignment anyway: a hand assignment would silently drop any upload a future Park-tab
-// feature adds, the same class of defect that shipped three attachment bugs in round 2 (see
-// the repo CLAUDE.md note). park.png goes last, so call order stays upload order.
+// Keep the featured portrait when the shared showcase also attaches its park map.
 export function withParkImage<T extends { embeds: EmbedBuilder[]; files?: AttachmentBuilder[] }>(
   payload: T, png: Buffer,
 ): T & { files: AttachmentBuilder[] } {
@@ -379,8 +372,6 @@ export function landmarkPayload(user: User, current: LandmarkDef | null, next: L
   return payload;
 }
 
-/** A scoped visit binds every tab to the server where the owner shared this park. */
-export type VisitMode = boolean | { tourGuildId: string; grantId: string };
 export type ParkTab = 'park' | 'animals' | 'lots' | 'prestige';
 
 // Order is display order AND the order tabRow mints buttons in; tests pin it.
@@ -409,8 +400,8 @@ export function isParkTab(s: string): s is ParkTab {
  * Unicode glyphs in the label, never emojiTag/setEmoji: the app-emoji map returns '' when
  * unloaded and setEmoji throws on that rather than degrading.
  */
-export function tabRow(id: string, active: ParkTab, visit: VisitMode = false): ActionRowBuilder<ButtonBuilder> {
-  const action = typeof visit === 'object' ? `tourtab:${visit.tourGuildId}` : visit ? 'directtab' : 'tab';
+export function tabRow(id: string, active: ParkTab, visit = false): ActionRowBuilder<ButtonBuilder> {
+  const action = visit ? 'directtab' : 'tab';
   return new ActionRowBuilder<ButtonBuilder>().addComponents(
     ...PARK_TABS.map((t) => new ButtonBuilder()
       .setCustomId(`park:${action}:${id}:${t}`)

@@ -240,11 +240,13 @@ export function renderParkPng(snap: ParkSnapshot, art: ParkArt = EMPTY_ART): Buf
   c.font = `24px "${SANS}"`; c.fillText(trunc(c, snap.parkName, dims.width * 0.42), PAD, 40);
   let sx = dims.width * 0.46;
   sx = iconValue(c, sx, 40, '⭐', (snap.parkRating / 100).toFixed(1), 22) + 18;
-  const cashIcon = hudCashIcon();
-  sx = (cashIcon
-    ? iconImageValue(c, sx, 40, cashIcon, snap.cash.toLocaleString(), 22)
-    : iconValue(c, sx, 40, '💰', snap.cash.toLocaleString(), 22)) + 18;
-  iconValue(c, sx, 40, '🦕', dinoStatText(snap.dinoCount, snap.escapedCount), 22);
+  if (snap.cash !== null) {
+    const cashIcon = hudCashIcon();
+    sx = (cashIcon
+      ? iconImageValue(c, sx, 40, cashIcon, snap.cash.toLocaleString(), 22)
+      : iconValue(c, sx, 40, '💰', snap.cash.toLocaleString(), 22)) + 18;
+    iconValue(c, sx, 40, '🦕', dinoStatText(snap.dinoCount, snap.escapedCount), 22);
+  }
 
   for (let idx = 0; idx < snap.lots.length; idx++) {
     const col = idx % COLS, row = Math.floor(idx / COLS);

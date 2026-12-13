@@ -1,13 +1,14 @@
-import { ActionRowBuilder, ButtonBuilder, ButtonStyle } from 'discord.js';
-import type { AttachmentBuilder, EmbedBuilder } from 'discord.js';
+import { ActionRowBuilder, ButtonBuilder, ButtonStyle, EmbedBuilder, MessageFlags } from 'discord.js';
+import type { AttachmentBuilder, ButtonInteraction, ChatInputCommandInteraction } from 'discord.js';
 import { and, asc, desc, eq, gt, lt, ne, or } from 'drizzle-orm';
 import { schema } from '../../core/db/index.js';
 import type { Ctx } from '../../core/context.js';
-import { settleEscapes } from './escapes.js';
-import { dashboardPayload, withParkImage, type VisitMode } from './embeds.js';
+import { withParkImage } from './embeds.js';
+import { featuredFor } from './showcase.js';
+import { attach, dinoImage } from '../../core/images.js';
+import { getSpecies } from '../../data/species/index.js';
 import { buildParkSnapshot } from './snapshot.js';
 import { renderPark } from '../../core/render/client.js';
-import { toClockDinos, needsAttentionCount } from './service.js';
 
 export interface VisitPayload {
   embeds: EmbedBuilder[];
@@ -21,6 +22,12 @@ const parks = schema.users;
 export function setTourSharing(ctx: Ctx, guildId: string, userId: string, grantId: string | null): void {
   if (grantId !== null) ctx.db.insert(shares).values({ guildId, userId, grantId }).onConflictDoNothing().run();
   else ctx.db.delete(shares).where(and(eq(shares.guildId, guildId), eq(shares.userId, userId))).run();
+}
+
+export function showcaseGrant(ctx: Ctx, guildId: string | null, userId: string): string | undefined {
+  if (!guildId) return;
+  return ctx.db.select({ id: shares.grantId }).from(shares)
+    .where(and(eq(shares.guildId, guildId), eq(shares.userId, userId))).get()?.id;
 }
 
 function sharedParks(ctx: Ctx) {
@@ -57,48 +64,44 @@ export function nextParkRow(ctx: Ctx, guildId: string | null, targetUserId: stri
   );
 }
 
-/**
- * Somebody else's park, read-only — the Park tab, rendered with `visit: true`. Null when
- * they have no park row at all.
- *
- * Renders via dashboardPayload directly rather than hand-building a payload, because
- * `visit: true` already resolves both things that must happen here: it suppresses
- * park:collect at the source (that button carries no user id, so a viewer clicking it
- * would collect the CLICKER's income from a message about another player) while still
- * minting the tab row under the `park:directtab:<targetUserId>:<tab>` family, so a visitor can
- * navigate to the other three tabs. The old hand-built `components: []` dropped both —
- * correctly for Collect, silently wrong for the tab row.
- *
- * Settles the TARGET's escapes, which is what makes the rendered park accurate. It writes
- * nothing for the viewer — no getOrCreateUser, no row minted for a passer-by.
- */
-export async function visitPayload(ctx: Ctx, targetUserId: string, guildId: string | null = null, visit: VisitMode = true): Promise<VisitPayload | null> {
-  const exists = ctx.db.select().from(schema.users)
-    .where(eq(schema.users.discordId, targetUserId)).get();
-  if (!exists) return null;
-  settleEscapes(ctx, targetUserId);
-  const { clockDinos, user, dinos } = toClockDinos(ctx, targetUserId);
-  const nowMs = ctx.now();
-  const escaped = dinos.filter((d) => d.escapedAt !== null).length;
-  // needsAttentionCount is the SAME shared computation renderTab's Park tab (and /park
-  // view's own execute path) use — see its doc comment in service.ts — not a second copy,
-  // so a visited card's attention marker reads the same number whether it was reached via
-  // park:tour or park:directtab:<target>:park. They disagreed before this (this function
-  // counted escaped dinos only), which is the same two-copies-drifting defect class this
-  // repo already paid a fix round for once elsewhere.
-  const attention = escaped + needsAttentionCount(clockDinos, nowMs);
-  const built = dashboardPayload(user, 0, {
-    motto: user.motto, now: nowMs, dinoCount: dinos.length,
-    attention, visit,
-  });
-  // components come straight from the builder now: `visit: true` suppresses park:collect
-  // at the source rather than filtering it out here, and the tab row must survive so a
-  // visitor can navigate. The old hand-built `components: []` would strip both.
-  const payload: VisitPayload = { embeds: built.embeds, components: built.components };
-  if (built.files) payload.files = built.files;
-  const next = nextParkRow(ctx, guildId, targetUserId);
-  if (next) payload.components.push(next);
-  let png: Buffer | undefined;
-  try { png = await renderPark(buildParkSnapshot(ctx, targetUserId)); } catch { png = undefined; }
-  return png ? withParkImage(payload, png) : payload;
+export const SHOWCASE_UNAVAILABLE = 'This park has no shared showcase in this server. Open /park tour to browse.';
+
+/** Build only the information the owner chose to show other players. */
+export async function visitPayload(ctx: Ctx, target: string, guildId: string, grant: string): Promise<VisitPayload | null> {
+  if (!grant || showcaseGrant(ctx, guildId, target) !== grant) return null;
+  const user = ctx.db.select({ discordId: parks.discordId, parkName: parks.parkName, motto: parks.motto,
+    parkRating: parks.parkRating, featuredDinoId: parks.featuredDinoId }).from(parks).where(eq(parks.discordId, target)).get();
+  if (!user) return null;
+  const embed = new EmbedBuilder().setColor(0x3ba55c).setTitle(`🏞️ ${user.parkName}`)
+    .addFields({ name: 'Park rating', value: (user.parkRating / 100).toFixed(1), inline: true });
+  if (user.motto) embed.setDescription(user.motto);
+  const next = nextParkRow(ctx, guildId, target);
+  const payload: VisitPayload = { embeds: [embed], components: next ? [next] : [] };
+  const featured = featuredFor(ctx, user);
+  if (featured) {
+    const species = getSpecies(featured.speciesId);
+    embed.addFields({ name: 'Featured dinosaur', value: featured.name === species.name ? species.name : `${featured.name} · ${species.name}` });
+    attach(embed, payload, 'thumbnail', dinoImage(species.id, species.archetype, species.diet));
+  }
+  const snapshot = buildParkSnapshot(ctx, target, 'showcase');
+  embed.addFields({ name: 'Park grounds', value: `${snapshot.lots.length} built lots · ${snapshot.attractions?.length ?? 0} guest attractions` });
+  let map: Buffer | undefined;
+  try { map = await renderPark(snapshot); } catch { /* The text showcase also works without a map. */ }
+  if (showcaseGrant(ctx, guildId, target) !== grant) return null;
+  return map ? withParkImage(payload, map) : payload;
+}
+
+export async function openShowcase(ctx: Ctx, i: ChatInputCommandInteraction | ButtonInteraction, target: string, rated = false) {
+  const guildId = i.guildId;
+  const activeGrant = () => guildId && (rated ? sharedPark(ctx, guildId, target)?.grantId : showcaseGrant(ctx, guildId, target));
+  const grant = activeGrant();
+  if (!guildId || !grant) { await i.reply({ content: SHOWCASE_UNAVAILABLE, flags: MessageFlags.Ephemeral }); return; }
+  if (i.isButton() && i.customId.startsWith('park:tour:') && i.message.flags?.has(MessageFlags.Ephemeral)) await i.deferUpdate();
+  else await i.deferReply({ flags: MessageFlags.Ephemeral });
+  const payload = await visitPayload(ctx, target, guildId, grant);
+  if (!payload || activeGrant() !== grant) {
+    await i.editReply({ content: SHOWCASE_UNAVAILABLE, embeds: [], components: [], attachments: [] });
+    return;
+  }
+  await i.editReply({ ...payload, content: '', attachments: [] });
 }

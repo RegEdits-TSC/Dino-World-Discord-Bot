@@ -8,9 +8,9 @@ import { incomeCapAt } from './income.js';
 import { feedAll, feedSkipReport } from '../care/service.js';
 import { settleEscapes } from './escapes.js';
 import { assignDino, unassignDino, decorateLot, listDinos, paddockCapacity, eligiblePaddocks, assignableDinosFor, PADDOCK_FULL, DINO_ESCAPED, AssignError, DietMismatchError, renameDino } from './dinos.js';
-import { dashboardPayload, animalsPayload, lotsPayload, prestigePayload, confirmPayload, assignSelectRow, buildDinoRow, buildDinoSelectRow, withParkImage, landmarkPayload, isParkTab, type ParkTab, type VisitMode } from './embeds.js';
+import { dashboardPayload, animalsPayload, lotsPayload, prestigePayload, confirmPayload, assignSelectRow, buildDinoRow, buildDinoSelectRow, withParkImage, landmarkPayload, isParkTab, type ParkTab } from './embeds.js';
 import { guestsPayload } from '../guests/embeds.js';
-import { visitPayload, nextParkRow, nextInRing, sharedPark, setTourSharing } from './visit.js';
+import { openShowcase, SHOWCASE_UNAVAILABLE, nextInRing, setTourSharing } from './visit.js';
 import { bumpLegacyBest, legacyRank } from './ranks.js';
 import { buildParkSnapshot } from './snapshot.js';
 import { renderPark } from '../../core/render/client.js';
@@ -37,7 +37,7 @@ import { attendanceOf } from './attendance.js';
 import { earnedTierCount } from '../daily/service.js';
 import { seasonBadges } from '../daily/season.js';
 import { lotSlots, nextLotSlot } from '../../data/progression.js';
-import type { AttachmentBuilder, ButtonInteraction, ChatInputCommandInteraction, MessageComponentInteraction } from 'discord.js';
+import type { AttachmentBuilder, ButtonInteraction, MessageComponentInteraction } from 'discord.js';
 
 const kindChoices = [...Object.keys(PADDOCKS), ...Object.keys(FACILITIES)]
   .map((k) => ({ name: k.replaceAll('_', ' '), value: k }));
@@ -261,7 +261,7 @@ export const parkModule: ModuleManifest = {
           if (!i.guildId) { await i.reply({ content: 'Open /park tour in a server.', flags: MessageFlags.Ephemeral }); return; }
           if (action === 'browse') {
             const first = nextInRing(ctx, i.guildId);
-            if (first) await openTourPark(ctx, i, i.guildId, first);
+            if (first) await openShowcase(ctx, i, first, true);
             else await i.reply({ content: 'No rated parks are shared here yet. Choose “Share my park here” in /park tour to add yours.', flags: MessageFlags.Ephemeral });
             return;
           }
@@ -270,19 +270,14 @@ export const parkModule: ModuleManifest = {
           if (!park) { await i.reply({ content: 'Open your own park with /park view first.', flags: MessageFlags.Ephemeral }); return; }
           if (action !== 'share' && action !== 'unshare') { await i.reply({ content: 'Choose an action in /park tour.', flags: MessageFlags.Ephemeral }); return; }
           setTourSharing(ctx, i.guildId, i.user.id, action === 'share' ? i.id : null);
-          const message = action === 'unshare' ? 'Your park is off this server’s tour.'
-            : park.rating > 0 ? 'Your park is on this server’s tour.' : 'Your park will appear on this server’s tour once it has a rating.';
+          const message = action === 'unshare' ? 'Your park is closed to visits in this server.'
+            : park.rating > 0 ? 'Your showcase is open for visits and on this server’s tour.' : 'Your showcase is open for visits here. It will join the tour once your park has a rating.';
           await i.reply({ content: message, flags: MessageFlags.Ephemeral });
           return;
         }
         const targetUser = i.options.getSubcommand() === 'view' ? i.options.getUser('user') : null;
         if (targetUser && targetUser.id !== i.user.id) {
-          // The existence check stays ahead of the defer: "no park yet" is an ephemeral
-          // reply, and deferReply would commit this interaction to a public one.
-          const targetRow = ctx.db.select().from(schema.users).where(eq(schema.users.discordId, targetUser.id)).get();
-          if (!targetRow) { await i.reply({ content: 'That player has no park yet.', flags: MessageFlags.Ephemeral }); return; }
-          await i.deferReply();
-          await i.editReply((await visitPayload(ctx, targetUser.id, i.guildId))!);
+          await openShowcase(ctx, i, targetUser.id);
           return;
         }
         const user = getOrCreateUser(ctx, i.user.id, i.user.displayName);
@@ -821,18 +816,8 @@ export const parkModule: ModuleManifest = {
               return;
             }
             const next = nextInRing(ctx, i.guildId, pageStr);
-            if (!next) { await i.reply({ content: TOUR_UNAVAILABLE, flags: MessageFlags.Ephemeral }); return; }
-            await openTourPark(ctx, i, i.guildId, next);
-            return;
-          }
-          case 'tourtab': {
-            const [, , guildId, target, tab] = parts;
-            const grant = guildId === i.guildId && target ? sharedPark(ctx, guildId, target) : undefined;
-            if (parts.length !== 5 || !isParkTab(tab) || !grant) {
-              await i.reply({ content: TOUR_UNAVAILABLE, flags: MessageFlags.Ephemeral });
-              return;
-            }
-            await renderTab(ctx, i, target, tab, { tourGuildId: guildId, grantId: grant.grantId });
+            if (!next) { await i.reply({ content: SHOWCASE_UNAVAILABLE, flags: MessageFlags.Ephemeral }); return; }
+            await openShowcase(ctx, i, next, true);
             return;
           }
           case 'landmark': {
@@ -910,7 +895,7 @@ export const parkModule: ModuleManifest = {
             // unrecognised name is absorbed silently rather than falling through to a
             // default screen, which would report success for a tab nobody implemented.
             if (!isParkTab(tab)) { await i.deferUpdate(); return; }
-            await renderTab(ctx, i, i.user.id, tab, false);
+            await renderTab(ctx, i, i.user.id, tab);
             return;
           }
           case 'feedall': {
@@ -930,7 +915,7 @@ export const parkModule: ModuleManifest = {
             // Re-renders the Animals tab beneath the result line rather than collapsing to
             // a bare confirmation: alert:feedall collapses because an alert DM has nothing
             // to return to, but this card is the screen the player is standing on.
-            await renderTab(ctx, i, i.user.id, 'animals', false, report ? `${head}\n\n${report}` : head);
+            await renderTab(ctx, i, i.user.id, 'animals', report ? `${head}\n\n${report}` : head);
             return;
           }
           case 'goto': {
@@ -975,7 +960,7 @@ export const parkModule: ModuleManifest = {
               // build screen.
               const ownLots = ctx.db.select().from(schema.lots)
                 .where(eq(schema.lots.userId, i.user.id)).all();
-              const built = lotsTab(fresh, ownLots, false);
+              const built = lotsTab(fresh, ownLots);
               // Unlike landmarkPayload/guestsPayload/dinoListPayload, lotsPayload appends a
               // tab row on EVERY call, so this one has to be stripped rather than merely not
               // added. A decision, not an oversight: a tab click on this ephemeral would
@@ -995,25 +980,10 @@ export const parkModule: ModuleManifest = {
             await i.deferUpdate();
             return;
           }
-          case 'vtab': {
-            await i.reply({ content: 'Open a fresh park visit or use /park tour in this server.', flags: MessageFlags.Ephemeral });
-            return;
-          }
+          case 'tourtab':
+          case 'vtab':
           case 'directtab': {
-            // NO owner check, deliberately: `uid` here is the TARGET park, not an owner,
-            // exactly like park:tour. An ownership check would make visiting work only for
-            // the player whose park happens to be on screen.
-            const tab = parts[3];
-            if (!isParkTab(tab)) { await i.deferUpdate(); return; }
-            // The existence check stays AHEAD of any acknowledgement so "no park yet" can
-            // still be ephemeral — the /park view user: ordering exactly.
-            const exists = ctx.db.select().from(schema.users)
-              .where(eq(schema.users.discordId, uid)).get();
-            if (!exists) {
-              await i.reply({ content: 'That player has no park yet.', flags: MessageFlags.Ephemeral });
-              return;
-            }
-            await renderTab(ctx, i, uid, tab, true);
+            await i.reply({ content: 'Open /park view user or /park tour for a current shared showcase.', flags: MessageFlags.Ephemeral });
             return;
           }
           case 'builddino': {
@@ -1076,7 +1046,7 @@ export const parkModule: ModuleManifest = {
               await i.reply({ content: 'This park is no longer available.', flags: MessageFlags.Ephemeral });
               return;
             }
-            await renderTab(ctx, i, i.user.id, 'lots', false);
+            await renderTab(ctx, i, i.user.id, 'lots');
             return;
           }
           case 'starteryes':
@@ -1107,7 +1077,7 @@ export const parkModule: ModuleManifest = {
             }
             try {
               const lot = buildLot(ctx, i.user.id, kind, { quote: { count, price, parkKey: parts[6] } });
-              await renderTab(ctx, i, i.user.id, 'lots', false, `🏗️ Built **${lot.name}** (lot #${lot.id}).`);
+              await renderTab(ctx, i, i.user.id, 'lots', `🏗️ Built **${lot.name}** (lot #${lot.id}).`);
               // The Lots tab's Build… dropdown is the path /park view actively pushes players
               // toward, so this confirm owes the same follow-through the /build slash reply
               // mints. It cannot ride on the tab: renderTab builds AND sends that whole
@@ -1176,7 +1146,7 @@ export const parkModule: ModuleManifest = {
               // upgradeLot compare a value against itself, so its StaleLevelError could
               // never fire — two layers over ONE anchor, not one layer applied twice.
               const upgraded = upgradeLot(ctx, i.user.id, lotId, expected);
-              await renderTab(ctx, i, i.user.id, 'lots', false, `⬆️ **${upgraded.name}** is now level ${upgraded.level}.`);
+              await renderTab(ctx, i, i.user.id, 'lots', `⬆️ **${upgraded.name}** is now level ${upgraded.level}.`);
             } catch (e) {
               // Mapped for the UPGRADE menu: LotLimitError means "already max level" here,
               // where the build handler reads the same class as "slot cap".
@@ -1266,26 +1236,6 @@ export const parkModule: ModuleManifest = {
   ],
 };
 
-const TOUR_UNAVAILABLE = 'This park is no longer available on this server’s tour. Open /park tour to browse.';
-
-async function openTourPark(ctx: Ctx, i: ChatInputCommandInteraction | ButtonInteraction, guildId: string, target: string) {
-  const grant = sharedPark(ctx, guildId, target);
-  if (!grant) {
-    await i.reply({ content: TOUR_UNAVAILABLE, flags: MessageFlags.Ephemeral });
-    return;
-  }
-  if (i.isButton() && i.message.flags?.has(MessageFlags.Ephemeral)) await i.deferUpdate();
-  else await i.deferReply({ flags: MessageFlags.Ephemeral });
-  const stillShared = () => sharedPark(ctx, guildId, target)?.grantId === grant.grantId;
-  const payload = stillShared()
-    ? await visitPayload(ctx, target, guildId, { tourGuildId: guildId, grantId: grant.grantId }) : null;
-  if (!payload || !stillShared()) {
-    await i.editReply({ content: TOUR_UNAVAILABLE, embeds: [], components: [], attachments: [] });
-    return;
-  }
-  await i.editReply({ ...payload, content: '', attachments: [] });
-}
-
 /**
  * The Lots tab's view model, in one place. Both the tab click and park:goto:lots render
  * through it, so the buildable and upgradable filters cannot drift between two call sites —
@@ -1299,7 +1249,7 @@ async function openTourPark(ctx: Ctx, i: ChatInputCommandInteraction | ButtonInt
  * Takes the rows the caller already read: a tab switch pays for this render's SELECTs as it
  * is, and re-reading here would add two more to every click.
  */
-function lotsTab(user: User, lots: Lot[], visit: VisitMode) {
+function lotsTab(user: User, lots: Lot[]) {
   const owned = new Set(lots.map((l) => l.kind));
   const full = lots.length >= lotSlots(user.ratingHighWater);
   // Facilities are one per park; paddocks are duplicable — building more of one kind IS
@@ -1314,7 +1264,7 @@ function lotsTab(user: User, lots: Lot[], visit: VisitMode) {
   const upgradable = lots
     .filter((l) => l.level < maxLevelFor(l.kind))
     .map((l) => ({ lotId: l.id, name: l.name, level: l.level, cost: upgradeCostFor(l.kind, l.level) }));
-  return lotsPayload(user, lots, lotSlots(user.ratingHighWater), { visit, buildable, upgradable });
+  return lotsPayload(user, lots, lotSlots(user.ratingHighWater), { buildable, upgradable });
 }
 
 /**
@@ -1348,41 +1298,28 @@ function lotsTab(user: User, lots: Lot[], visit: VisitMode) {
  * reordering the spread would silently let this parameter clobber a builder's own
  * content instead.
  *
- * `tourRow` (visit only) is re-minted here and pushed onto every branch's components,
- * never just the Park tab's: each of the four tab builders returns a fresh components
- * array, so without this a tour that navigated to any tab would lose the Next park
- * button and strand the visitor unable to advance without re-running a command.
  */
 async function renderTab(
-  ctx: Ctx, i: ButtonInteraction, ownerId: string, tab: ParkTab, visit: VisitMode, content?: string,
+  ctx: Ctx, i: ButtonInteraction, ownerId: string, tab: ParkTab, content?: string,
 ): Promise<void> {
   settleEscapes(ctx, ownerId);
   const user = ctx.db.select().from(schema.users)
     .where(eq(schema.users.discordId, ownerId)).get()!;
   const lots = ctx.db.select().from(schema.lots).where(eq(schema.lots.userId, ownerId)).all();
   const dinos = ctx.db.select().from(schema.dinos).where(eq(schema.dinos.userId, ownerId)).all();
-  const tourRow = visit ? nextParkRow(ctx, i.guildId, ownerId) : null;
   if (tab === 'park') {
     await i.deferUpdate();
-    const stillShared = () => typeof visit !== 'object' || sharedPark(ctx, visit.tourGuildId, ownerId)?.grantId === visit.grantId;
-    const unavailable = { content: TOUR_UNAVAILABLE, embeds: [], components: [], attachments: [] };
-    if (!stillShared()) { await i.editReply(unavailable); return; }
     const { clockDinos } = toClockDinos(ctx, ownerId);
     const nowMs = ctx.now();
     const escaped = dinos.filter((d) => d.escapedAt !== null).length;
-    const pending = visit ? 0 : pendingIncome(ctx, ownerId);
+    const pending = pendingIncome(ctx, ownerId);
     const capped = pending > 0 && ctx.now() >= incomeCapAt(user, lots);
     const base = dashboardPayload(user, pending, {
-      // needsAttentionCount is the SAME shared computation visitPayload uses (see its doc
-      // comment in service.ts) — the one-pass-over-DISTINCT-dinos rule, not a sum of the
-      // two predicates — so this number can never drift from a visited card's Park tab.
       attention: escaped + needsAttentionCount(clockDinos, nowMs), capped, now: nowMs,
-      motto: user.motto, dinoCount: dinos.length, visit, hub: ctx.config.modules.hub,
+      motto: user.motto, dinoCount: dinos.length, hub: ctx.config.modules.hub,
     });
-    if (tourRow) base.components.push(tourRow);
     let png: Buffer | undefined;
     try { png = await renderPark(buildParkSnapshot(ctx, ownerId)); } catch { png = undefined; }
-    if (!stillShared()) { await i.editReply(unavailable); return; }
     await i.editReply({ content: content ?? '', ...(png ? withParkImage(base, png) : base), attachments: [] });
     return;
   }
@@ -1401,17 +1338,15 @@ async function renderTab(
       }).length,
       mismatch: clockDinos.filter((c) =>
         c.paddock !== null && c.escapedAt === null && c.paddock.diet !== c.species.diet).length,
-      foodLine, featured: featuredFor(ctx, user), visit,
+      foodLine, featured: featuredFor(ctx, user),
     });
-    if (tourRow) built.components.push(tourRow);
     const payload = { content: content ?? '', ...built, attachments: [] };
     if (i.deferred) await i.editReply(payload);
     else await i.update(payload);
     return;
   }
   if (tab === 'lots') {
-    const built = lotsTab(user, lots, visit);
-    if (tourRow) built.components.push(tourRow);
+    const built = lotsTab(user, lots);
     await i.update({ content: content ?? '', ...built, attachments: [] });
     return;
   }
@@ -1423,8 +1358,6 @@ async function renderTab(
     legacyRank: legacyRank(ctx, ownerId),
     seasonBadges: seasonBadges(ctx, ownerId),
     landmark: landmarkFor(user.landmarkTier),
-    visit,
   });
-  if (tourRow) built.components.push(tourRow);
   await i.update({ content: content ?? '', ...built, attachments: [] });
 }

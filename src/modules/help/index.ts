@@ -29,11 +29,11 @@ function gettingStarted(modules: Ctx['config']['modules']): string {
 export const HELP_TOPICS: Record<string, HelpTopic> = {
   'getting-started': { title: '🦕 Getting started', art: { kind: 'banners', name: 'help' }, body: gettingStarted({ hub: true, expeditions: true, hatchery: true, park: true, care: true, battles: true }) },
   park: { title: '🏞️ Park', body: [
-    '`/park view [user]` — dashboard, park map, Collect button. Add `user` to visit someone else\'s park, read-only, with a Next park ▶ button to keep browsing.',
+    '`/park view [user]` — dashboard, park map, Collect button. Add `user` to privately view a showcase shared in this server.',
     '`/park claim-paddock` — claim a saved first-hatch paddock for free once a lot opens.',
     '`/park rename name:<text>` — rename your park.',
     '`/park motto [text]` — the line visitors see on your park card (up to 80 characters; leave blank to clear).',
-    '`/park tour [action]` — browse this server’s shared parks privately, share your own park here, or stop sharing here.',
+    '`/park tour [action]` — browse this server’s shared parks privately, share your showcase for visits here, or stop sharing.',
     '`/park feature [dino]` — pick one dino to display on your park card; leave blank to clear.',
     '`/park alerts state:on|off` — DM warnings before a dino escapes, when income caps, and when another player duels your park. On by default.',
     '`/park landmark` — your park\'s prestige monument: a six-rung ladder from 5,000,000 to 160,000,000. Purely cosmetic, and the one place endgame cash has to go.',

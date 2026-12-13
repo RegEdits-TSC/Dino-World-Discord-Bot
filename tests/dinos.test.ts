@@ -193,10 +193,11 @@ describe('dino list pagination', () => {
 });
 
 describe('park visits', () => {
-  it('/park view user:<other> shows a read-only dashboard with no Collect button', async () => {
+  it('/park view user:<other> shows the shared showcase with no Collect button', async () => {
     getOrCreateUser(ctx, 'other', 'Other');
     const parkCmd = parkModule.commands.find((c) => c.data.name === 'park')!;
-    const i = fakeCommand({ name: 'park', sub: 'view', user: 'u1', options: { user: 'other' } });
+    ctx.db.insert(schema.parkTourShares).values({ guildId: 'g', userId: 'other', grantId: 'share' }).run();
+    const i = fakeCommand({ name: 'park', sub: 'view', user: 'u1', guild: 'g', options: { user: 'other' } });
     await parkCmd.execute(ctx, i.asChatInput());
     const payload = i.replies[0] as { embeds: unknown[]; components?: unknown[] };
     expect(payload.embeds).toHaveLength(1);

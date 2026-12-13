@@ -41,16 +41,21 @@ describe('fresh server leaderboard membership', () => {
 
 
 describe('Visit from an existing local leaderboard message', () => {
-  it.each(['left', 'rejoined', 'unavailable', 'withdrawn during lookup', 'left during rendering', 'unknown date', 'stayed'])('rechecks the local Visit when the member has %s', async reason => {
+  it.each(['left', 'rejoined', 'unavailable', 'withdrawn during lookup', 'left during rendering', 'unknown date', 'replaced showcase grant', 'stayed'])('rechecks the local Visit when the member has %s', async reason => {
     const ctx = makeCtx();
     try {
+      ctx.config.modules.park = true;
       ctx.db.insert(schema.users).values({ discordId: 'park-owner', lastCollectAt: 0, createdAt: 0 }).run();
       ctx.db.insert(schema.leaderboardMembers).values({ guildId: 'home', userId: 'park-owner', discordJoinedAt: 100 }).run();
+      ctx.db.insert(schema.parkTourShares).values({ guildId: 'home', userId: 'park-owner', grantId: 'explicit' }).run();
       const visit = fakeButton({ customId: 'top:local:home:park-owner', user: 'visitor', guild: 'home' });
       let lookups = 0;
       const fetch = vi.fn(async () => {
         lookups++;
         if (reason === 'unavailable') throw new Error('synthetic outage');
+        if (reason === 'replaced showcase grant' && lookups === 2) {
+          ctx.db.update(schema.parkTourShares).set({ grantId: 'new permission' }).run();
+        }
         if (reason === 'withdrawn during lookup') ctx.db.delete(schema.leaderboardMembers).run();
         return reason === 'left' || (reason === 'left during rendering' && lookups === 2) ? new Map() : new Map([['park-owner', {
           guild: { id: 'home' }, joinedTimestamp: reason === 'unknown date' ? null : reason === 'rejoined' ? 200 : 100,
@@ -58,15 +63,15 @@ describe('Visit from an existing local leaderboard message', () => {
       });
       Object.assign(visit.asInteraction(), { guild: gatewayGuild('home', fetch) });
       await routeInteraction(ctx, testRegistry, visit.asInteraction());
-      expect(fetch).toHaveBeenCalledTimes(reason === 'left during rendering' || reason === 'stayed' ? 2 : 1);
+      expect(fetch).toHaveBeenCalledTimes(['left during rendering', 'stayed', 'replaced showcase grant'].includes(reason) ? 2 : 1);
       expect(visit.replyKinds).toEqual(['followUp']);
       if (reason === 'stayed') {
-        expect(visit.replies[0]).toMatchObject({ embeds: expect.any(Array) });
+        expect(visit.replies[0]).toMatchObject({ flags: MessageFlags.Ephemeral, embeds: expect.any(Array) });
         return;
       }
       expect(visit.replies).toEqual([{
         flags: MessageFlags.Ephemeral,
-        content: expect.stringContaining(reason === 'unavailable' || reason === 'unknown date' ? 'Try Visit again' : 'no longer listed'),
+        content: expect.stringContaining(reason === 'replaced showcase grant' ? 'no shared showcase' : reason === 'unavailable' || reason === 'unknown date' ? 'Try Visit again' : 'no longer listed'),
       }]);
     } finally { ctx.db.$client.close(); }
   });
