@@ -456,7 +456,7 @@ const GRAPH: GraphRow[] = [
       // Derived, never a species id typed in here: the roster is data and this row has no
       // opinion about which mythic exists.
       const speciesId = mythicSpeciesChoices()[0]!.id;
-      const b = await clickSurface(ctx, `mythic:buy:${OWNER}:${speciesId}:500`, 'the mythic:buy button');
+      const b = await clickSurface(ctx, `mythic:buy:${OWNER}:${speciesId}:500:${parkControlKey(ctx, OWNER)}`, 'the mythic:buy button');
       const egg = onlyEgg(ctx);
       return {
         payload: b.replies[0],

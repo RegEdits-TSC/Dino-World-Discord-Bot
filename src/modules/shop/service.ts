@@ -146,14 +146,12 @@ export function previewShopEgg(ctx: Ctx, userId: string, rarity: Rarity) {
   return ctx.db.transaction(() => currentEggTerms(ctx, userId, rarity, ctx.now()));
 }
 
-export function buyEgg(ctx: Ctx, userId: string, rarity: Rarity, confirmation?: EggConfirmation & { park: string; storage?: boolean }): Egg {
+export function buyEgg(ctx: Ctx, userId: string, rarity: Rarity, confirmation?: EggConfirmation & { storage?: boolean },
+  prepareAction?: (at?: number) => Ctx): Egg {
   return purchaseEgg(ctx, userId, confirmation, now => {
     if (rarity === 'mythic') throw new ShopError('Mythic eggs are not sold in the shop.');
     const { price, park, full } = currentEggTerms(ctx, userId, rarity, now);
     if (confirmation) {
-      if (!confirmation.park) throw new ShopError('This older quote has expired. Open `/shop egg` for a fresh quote.');
-      if (confirmation.park !== park)
-        throw new ShopError('That quote belongs to an earlier park. Open `/shop egg` for a fresh quote.');
       if (price !== confirmation.price) {
         throw new ShopError(`A ${rarity} egg costs ${price.toLocaleString('en-US')} cash now, not ${confirmation.price.toLocaleString('en-US')} — ${confirmation.storage ? 'use /shop egg' : 'open the Buy another card'} for the current price.`);
       }
@@ -161,7 +159,7 @@ export function buyEgg(ctx: Ctx, userId: string, rarity: Rarity, confirmation?: 
     if (full && !confirmation?.storage) throw new FullIncubatorQuote(rarity, price, full.waiting, park);
     const chargeId = ctx.economy.apply(userId, { cash: -price }, `shop-egg:${rarity}`, now);
     return { rarity, speciesId: null, chargeId };
-  });
+  }, prepareAction);
 }
 
 // Ledger IDs order purchases even when the game clock is moved backwards.

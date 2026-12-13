@@ -41,7 +41,7 @@ Run `/account delete` for a private review. Choose **Permanently delete my accou
 | `/eggs` | Your egg inventory and incubator status | Paginated, 10 per page |
 | `/incubate` | Start incubating an egg | Autocomplete: egg. Every surface that hands you an egg — an expedition, the shop, the Gene Lab, `/mythic` — also carries an **🥚 Incubate** button for that egg, so you rarely need to type this |
 | `/hatch` | Hatch an egg that has finished incubating | Autocomplete: egg. Reveals the species on a button press, and the reveal offers to put the new dino straight into a paddock: a single matching paddock with room becomes an **Assign** button, several become a dropdown, and none becomes **🏗️ Build a paddock**. Wrong-habitat paddocks are never offered here — `/dino assign` is the only way to make that trade |
-| `/mythic` | Trade shards for a Mythic egg | Needs 8.0★ best-ever rating. Asks for confirmation before spending, then carries an **🥚 Incubate** button for the egg |
+| `/mythic` | Trade shards for a Mythic egg | Needs 8.0★ best-ever rating. Confirm privately to buy once, then use **🥚 Incubate**. After a park reset or account deletion, open a fresh quote |
 
 ## 🍖 Care
 

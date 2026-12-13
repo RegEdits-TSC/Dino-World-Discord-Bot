@@ -14,7 +14,7 @@ export interface CommandDef {
 export interface ComponentDef {
   prefix: string;
   // Park-bound actions prepare progress only inside the validated transaction.
-  execute(ctx: Ctx, i: ButtonInteraction, prepareAction?: () => Ctx): Promise<void>;
+  execute(ctx: Ctx, i: ButtonInteraction, prepareAction?: (at?: number) => Ctx): Promise<void>;
   canUpdatePlayer?(ctx: Ctx, i: ButtonInteraction): boolean;
 }
 /**

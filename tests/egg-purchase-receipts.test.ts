@@ -13,6 +13,7 @@ import { MYTHIC_SHARD_COST } from '../src/data/sell.js';
 import { getOrCreateUser } from '../src/modules/park/service.js';
 import { dailyRouterHooks } from '../src/modules/daily/hooks.js';
 import { parkControlKey } from '../src/modules/park/control-key.js';
+import { beginDeletion, resolveDeletion } from '../src/modules/account/service.js';
 import { adminReset } from '../src/modules/admin/service.js';
 import { buyEgg, eggPriceAt } from '../src/modules/shop/service.js';
 
@@ -175,6 +176,156 @@ describe('full-incubator shop warning', () => {
       await routeInteraction(ctx, testRegistry, stale.asInteraction());
       expect(stale.replies[0]).toMatchObject({ content: expect.stringContaining('earlier park'), flags: MessageFlags.Ephemeral });
       expect(ctx.db.select().from(schema.txLog).where(eq(schema.txLog.reason, 'shop-egg:common')).all()).toHaveLength(0);
+    } finally { ctx.db.$client.close(); }
+  });
+});
+
+it.each(['shop', 'mythic'] as const)('rejects %s when a reset intervenes just before the purchase lock', async kind => {
+  const ctx = makeCtx({ nowMs });
+  try {
+    getOrCreateUser(ctx, 'u1', 'Reg');
+    ctx.db.update(schema.users).set({ ratingHighWater: MYTHIC_UNLOCK_RATING, cash: 5000, shards: 2000 }).run();
+    const customId = await card(ctx, kind);
+    const b = fakeButton({ customId, user: 'u1' });
+    const click = b.asInteraction() as ButtonInteraction;
+    // The handler reads the message ID after router validation but before taking the lock.
+    const reset = vi.fn(() => { adminReset(ctx, 'u1'); return 'interrupted-order'; });
+    Object.defineProperty(click.message, 'id', { get: reset });
+    const hooks = { preDispatch: vi.fn(), postDispatch: vi.fn() };
+    await routeInteraction(ctx, testRegistry, click, hooks);
+    expect(reset).toHaveBeenCalledOnce();
+    expect(b.replies[0]).toMatchObject({ content: expect.stringContaining('earlier park'), flags: MessageFlags.Ephemeral });
+    expect(hooks.preDispatch).not.toHaveBeenCalled();
+    expect(hooks.postDispatch).not.toHaveBeenCalled();
+    expect(ctx.db.select().from(schema.eggs).all()).toHaveLength(0);
+  } finally { ctx.db.$client.close(); }
+});
+
+it.each(['shop', 'mythic'] as const)('never backdates a confirmed %s order after clock rollback', async kind => {
+  const ctx = makeCtx({ nowMs });
+  try {
+    getOrCreateUser(ctx, 'u1', 'Reg');
+    ctx.config.modules.daily = true;
+    ctx.db.update(schema.users).set({ ratingHighWater: MYTHIC_UNLOCK_RATING, cash: 5000, shards: 2000 }).run();
+    const customId = await card(ctx, kind);
+    dailyRouterHooks.preDispatch!(ctx, 'u1');
+    ctx.setNow(nowMs - 1);
+    const writes = () => ctx.db.$client.prepare('SELECT total_changes()').pluck().get();
+    const before = writes();
+    const b = fakeButton({ customId, user: 'u1' });
+    await routeInteraction(ctx, testRegistry, b.asInteraction(), dailyRouterHooks);
+    expect(b.replies[0]).toMatchObject({ flags: MessageFlags.Ephemeral, content: expect.stringContaining('No charge') });
+    expect(writes()).toBe(before);
+    expect(ctx.db.select().from(schema.users).get()?.lastShopCreditDay).toBeNull();
+  } finally { ctx.db.$client.close(); }
+});
+
+it('expires a keyed paid shop confirmation after reset even though its receipt survives', async () => {
+  const ctx = makeCtx({ nowMs });
+  try {
+    getOrCreateUser(ctx, 'u1', 'Reg');
+    ctx.db.update(schema.users).set({ cash: 5000 }).run();
+    const customId = await card(ctx, 'shop');
+    const click = () => fakeButton({ customId, user: 'u1', messageId: 'paid-shop' });
+    await routeInteraction(ctx, testRegistry, click().asInteraction());
+    adminReset(ctx, 'u1');
+    expect(ctx.db.select().from(schema.txLog).where(eq(schema.txLog.purchaseMessageId, 'paid-shop')).get()?.purchasedEggId)
+      .toBeGreaterThan(0);
+    const retry = click();
+    const writes = () => ctx.db.$client.prepare('SELECT total_changes()').pluck().get();
+    const before = writes();
+    await routeInteraction(ctx, testRegistry, retry.asInteraction(), dailyRouterHooks);
+    expect(retry.replies[0]).toMatchObject({ content: expect.stringContaining('earlier park'), flags: MessageFlags.Ephemeral });
+    expect(writes()).toBe(before);
+  } finally { ctx.db.$client.close(); }
+});
+
+describe('private Mythic orders', () => {
+  it('prepares and credits a purchase on its debit day across UTC midnight', async () => {
+    const ctx = makeCtx({ nowMs: nowMs - 1 });
+    try {
+      getOrCreateUser(ctx, 'u1', 'Reg');
+      ctx.config.modules.daily = true;
+      ctx.db.update(schema.users).set({ ratingHighWater: MYTHIC_UNLOCK_RATING, shards: 500 }).run();
+      const customId = await card(ctx, 'mythic');
+      const debit = ctx.economy.apply.bind(ctx.economy);
+      vi.spyOn(ctx.economy, 'apply').mockImplementationOnce((...args) => {
+        const id = debit(...args);
+        ctx.setNow(nowMs);
+        return id;
+      });
+      const b = fakeButton({ customId, user: 'u1' });
+      const post = vi.fn();
+      await routeInteraction(ctx, testRegistry, b.asInteraction(), { preDispatch: dailyRouterHooks.preDispatch, postDispatch: post });
+      expect(b.replyKinds).toEqual(['update']);
+      expect(ctx.db.select().from(schema.users).get()?.lastShopCreditDay).toBe(16);
+      const days = ctx.db.select().from(schema.dailyQuests).all().map(q => q.dayKey);
+      expect(new Set(days)).toEqual(new Set(['1970-01-17']));
+      expect(readStat(ctx, 'u1', 'shop_season_credits')).toBe(1);
+      expect(post.mock.calls[0][0].now()).toBe(nowMs);
+    } finally { ctx.db.$client.close(); }
+  });
+
+  it('binds daily progress to the park charged even when the receipt arrives after reset', async () => {
+    const ctx = makeCtx({ nowMs });
+    try {
+      getOrCreateUser(ctx, 'u1', 'Reg');
+      ctx.config.modules.daily = true;
+      ctx.db.update(schema.users).set({ ratingHighWater: MYTHIC_UNLOCK_RATING, shards: 2000 }).run();
+      const customId = await card(ctx, 'mythic');
+      const hooks = { preDispatch: dailyRouterHooks.preDispatch, postDispatch: vi.fn() };
+      const button = fakeButton({ customId, user: 'u1' });
+      let finish!: () => void;
+      const pending = new Promise<void>(resolve => { finish = resolve; });
+      vi.spyOn(button.asInteraction() as ButtonInteraction, 'update').mockImplementation(async () => {
+        await pending;
+        return {} as never;
+      });
+      const routed = routeInteraction(ctx, testRegistry, button.asInteraction(), hooks);
+      expect(readStat(ctx, 'u1', 'shop_season_credits')).toBe(1);
+      adminReset(ctx, 'u1');
+      finish();
+      await routed;
+      expect(hooks.postDispatch).not.toHaveBeenCalled();
+    } finally { ctx.db.$client.close(); }
+  });
+
+  it.each(['legacy', 'public', 'other player', 'shortfall', 'reset', 'paid reset', 'deleted', 'replacement'])('rejects %s before hooks or writes', async kind => {
+    const ctx = makeCtx({ nowMs });
+    try {
+      const owner = 'u1';
+      const open = () => {
+        getOrCreateUser(ctx, owner, 'Reg');
+        ctx.db.update(schema.users).set({ ratingHighWater: MYTHIC_UNLOCK_RATING, shards: 2000 }).run();
+      };
+      open();
+      const quote = await card(ctx, 'mythic');
+      const messageId = 'private-order';
+      if (kind === 'shortfall') ctx.db.update(schema.users).set({ shards: 499 }).run();
+      if (kind === 'paid reset') {
+        const first = fakeButton({ customId: quote, user: owner, messageId });
+        await routeInteraction(ctx, testRegistry, first.asInteraction());
+        expect(first.replyKinds).toEqual(['update']);
+      }
+      if (kind === 'reset' || kind === 'paid reset') { adminReset(ctx, owner); open(); }
+      if (kind === 'paid reset') {
+        expect(ctx.db.select().from(schema.txLog).where(eq(schema.txLog.purchaseMessageId, messageId)).get()?.purchasedEggId)
+          .toBeGreaterThan(0);
+      }
+      if (kind === 'deleted' || kind === 'replacement') {
+        resolveDeletion(ctx, owner, beginDeletion(ctx, owner)!, true);
+        if (kind === 'replacement') open();
+      }
+      const customId = kind === 'legacy' ? 'mythic:buy:u1:indominus:500' : quote;
+      const click = fakeButton({ customId, messageId, user: kind === 'other player' ? 'u2' : owner, ephemeral: kind !== 'public' });
+      const writes = () => ctx.db.$client.prepare('SELECT total_changes()').pluck().get();
+      const before = writes();
+      const hooks = { preDispatch: vi.fn(), postDispatch: vi.fn() };
+      await routeInteraction(ctx, testRegistry, click.asInteraction(), hooks);
+      expect(click.replies[0]).toMatchObject({ flags: MessageFlags.Ephemeral, content: expect.stringMatching(/expired|earlier park|not your purchase|Not enough shards/) });
+      expect(hooks.preDispatch).not.toHaveBeenCalled();
+      expect(hooks.postDispatch).not.toHaveBeenCalled();
+      expect(writes()).toBe(before);
     } finally { ctx.db.$client.close(); }
   });
 });

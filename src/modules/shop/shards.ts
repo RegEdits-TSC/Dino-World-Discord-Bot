@@ -102,7 +102,8 @@ export function sellDino(ctx: Ctx, userId: string, dinoId: number, expected?: Sa
   });
 }
 
-export function buyMythicEgg(ctx: Ctx, userId: string, speciesId: string, confirmation?: EggConfirmation): Egg {
+export function buyMythicEgg(ctx: Ctx, userId: string, speciesId: string,
+  confirmation?: EggConfirmation, prepareAction?: (at?: number) => Ctx): Egg {
   return purchaseEgg(ctx, userId, confirmation, now => {
     const user = ctx.db.select().from(schema.users).where(eq(schema.users.discordId, userId)).get()!;
     if (!mythicUnlocked(user.ratingHighWater)) throw new ShardError('Reach 8★ park rating to unlock Mythic purchases.');
@@ -111,7 +112,7 @@ export function buyMythicEgg(ctx: Ctx, userId: string, speciesId: string, confir
     if (confirmation && confirmation.price !== MYTHIC_SHARD_COST) throw new ShardError('The price changed. Open /mythic for the current price.');
     const chargeId = ctx.economy.apply(userId, { shards: -MYTHIC_SHARD_COST }, `mythic:${speciesId}`, now);
     return { rarity: 'mythic', speciesId, chargeId };
-  });
+  }, prepareAction);
 }
 
 export function mythicSpeciesChoices(): Species[] { return speciesByRarity('mythic'); }

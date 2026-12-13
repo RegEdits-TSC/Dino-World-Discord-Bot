@@ -13,6 +13,7 @@ import type { Config } from '../src/core/config.js';
 import { dailyEggOffers } from '../src/modules/shop/service.js';
 import { buildLot } from '../src/modules/park/service.js';
 import { BREED_MS } from '../src/data/breeding.js';
+import { parkControlKey } from '../src/modules/park/control-key.js';
 import { mythicSpeciesChoices } from '../src/modules/shop/shards.js';
 import { MYTHIC_UNLOCK_RATING } from '../src/data/progression.js';
 import { getSpecies } from '../src/data/species/index.js';
@@ -490,7 +491,7 @@ describe('mythic:buy offers Incubate', () => {
       .where(eq(schema.users.discordId, 'u1')).run();
     const speciesId = mythicSpeciesChoices()[0].id;
 
-    const confirmId = `mythic:buy:u1:${speciesId}:500`;
+    const confirmId = `mythic:buy:u1:${speciesId}:500:${parkControlKey(ctx, 'u1')}`;
     const confirm = fakeButton({ customId: confirmId, user: 'u1', guild: 'g1', componentIds: [confirmId] });
     await routeInteraction(ctx, testRegistry, confirm.asInteraction());
 
