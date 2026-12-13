@@ -305,7 +305,7 @@ export const shopModule: ModuleManifest = {
     { prefix: 'shop', canUpdatePlayer(ctx, i) {
         const [, action, uid, , , park] = i.customId.split(':');
         if (uid !== i.user.id) return false;
-        if (action === 'again') return !fullIncubator(ctx, uid);
+        if (action === 'again' || action === 'buy') return !fullIncubator(ctx, uid);
         return action !== 'waitbuy' || (!!park && park === parkControlKey(ctx, uid));
       }, async execute(ctx, i) {
         const parts = i.customId.split(':');
@@ -376,6 +376,12 @@ export const shopModule: ModuleManifest = {
           });
         } catch (e) {
           if (e instanceof UsedEggConfirmation) await deliverEggReceipt(i, e.eggId, () => i.reply({ content: e.message, flags: MessageFlags.Ephemeral }));
+          else if (e instanceof FullIncubatorQuote) {
+            // This price card is already private. Keep its message ID so a delayed
+            // click and the storage confirmation still share one purchase receipt.
+            const { content, components } = fullEggCard(i.user.id, e);
+            await i.update({ content, components });
+          }
           else if (e instanceof ShopError || e instanceof EggReceiptError) await i.reply({ content: e.message, flags: MessageFlags.Ephemeral });
           else if (e instanceof InsufficientFundsError) {
             await i.reply({

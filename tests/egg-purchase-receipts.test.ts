@@ -101,6 +101,36 @@ describe('full-incubator shop warning', () => {
     } finally { ctx.db.$client.close(); }
   });
 
+  it('re-quotes the same private order if the last slot fills before Buy another is confirmed', async () => {
+    const ctx = park();
+    try {
+      ctx.config.modules.daily = true;
+      const ordinary = fakeButton({ customId: 'shop:again:u2:common', user: 'u2' });
+      await routeInteraction(ctx, testRegistry, ordinary.asInteraction(), dailyRouterHooks);
+      type Card = { content: string; components: Array<{ toJSON(): { components: Array<{ custom_id: string }> } }> };
+      const button = (reply: unknown) => (reply as Card).components[0].toJSON().components[0].custom_id;
+      const firstId = button(ordinary.replies[0]);
+      ctx.db.update(schema.eggs).set({ incubationStartedAt: nowMs, hatchesAt: nowMs + 900000 })
+        .where(eq(schema.eggs.userId, 'u2')).run();
+      const click = (customId: string) => fakeButton({ customId, user: 'u2', messageId: 'same-price-card' });
+      const first = click(firstId);
+      const changes = () => ctx.db.$client.prepare('SELECT total_changes()').pluck().get();
+      const before = changes();
+      await routeInteraction(ctx, testRegistry, first.asInteraction(), dailyRouterHooks);
+      expect(first.replyKinds).toEqual(['update']);
+      expect((first.replies[0] as Card).content).toContain('Eggs already waiting: **0**');
+      expect(changes()).toBe(before);
+      const storage = click(button(first.replies[0]));
+      await routeInteraction(ctx, testRegistry, storage.asInteraction(), dailyRouterHooks);
+      expect((storage.replies[0] as Card).content).toContain('Bought **common** egg');
+      const delayed = click(firstId);
+      await routeInteraction(ctx, testRegistry, delayed.asInteraction(), dailyRouterHooks);
+      expect((delayed.replies[0] as Card).content).toContain('already used');
+      expect(ctx.db.select().from(schema.users).where(eq(schema.users.discordId, 'u2')).get()?.cash).toBe(4500);
+      expect(readStat(ctx, 'u2', 'shop_purchases')).toBe(1);
+    } finally { ctx.db.$client.close(); }
+  });
+
   it('rechecks the quote after a price change or park reset', async () => {
     const ctx = park();
     try {

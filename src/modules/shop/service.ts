@@ -142,10 +142,7 @@ export function buyEgg(ctx: Ctx, userId: string, rarity: Rarity, confirmation?: 
   return purchaseEgg(ctx, userId, confirmation, now => {
     if (rarity === 'mythic') throw new ShopError('Mythic eggs are not sold in the shop.');
     const price = eggPriceAt(rarity, now);
-    if (!confirmation) {
-      const quote = fullEggQuote(ctx, userId, rarity, price);
-      if (quote) throw quote;
-    } else {
+    if (confirmation) {
       if (confirmation.park !== undefined && confirmation.park !== parkControlKey(ctx, userId))
         throw new ShopError('That quote belongs to an earlier park. Open `/shop egg` for a fresh quote.');
       const user = ctx.db.select().from(schema.users).where(eq(schema.users.discordId, userId)).get();
@@ -154,6 +151,10 @@ export function buyEgg(ctx: Ctx, userId: string, rarity: Rarity, confirmation?: 
       if (price !== confirmation.price) {
         throw new ShopError(`A ${rarity} egg costs ${price.toLocaleString('en-US')} cash now, not ${confirmation.price.toLocaleString('en-US')} — ${confirmation.park ? 'use /shop egg' : 'open the Buy another card'} for the current price.`);
       }
+    }
+    if (!confirmation?.park) {
+      const quote = fullEggQuote(ctx, userId, rarity, price);
+      if (quote) throw quote;
     }
     const chargeId = ctx.economy.apply(userId, { cash: -price }, `shop-egg:${rarity}`, now);
     return { rarity, speciesId: null, chargeId };
