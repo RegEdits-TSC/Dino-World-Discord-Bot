@@ -97,6 +97,26 @@ export function visitPayload(ctx: Ctx, target: string, guildId: string, grant: s
   return map && isDeepStrictEqual(map.snapshot, snapshot) ? withParkImage(payload, map.png) : payload;
 }
 
+/** Only the owner's explicit slash command can publish a visitor card. */
+export async function postShowcase(ctx: Ctx, i: ChatInputCommandInteraction) {
+  const guildId = i.guildId;
+  const grant = showcaseGrant(ctx, guildId, i.user.id);
+  if (!guildId || !grant) {
+    await i.reply({ content: 'Choose “Share my park here” in /park tour in the server where you want to post.', flags: MessageFlags.Ephemeral });
+    return;
+  }
+  await i.deferReply();
+  const map = await renderShowcaseMap(ctx, i.user.id, guildId, grant);
+  const payload = visitPayload(ctx, i.user.id, guildId, grant, map);
+  if (!payload) {
+    await i.deleteReply();
+    await i.followUp({ content: 'Showcase sharing changed. Open /park showcase again.', flags: MessageFlags.Ephemeral });
+    return;
+  }
+  payload.embeds[0].setFooter({ text: 'Dino World · Open /park view to start your own park.' });
+  await i.editReply({ ...payload, allowedMentions: { parse: [] } });
+}
+
 export async function openShowcase(ctx: Ctx, i: ChatInputCommandInteraction | ButtonInteraction, target: string, rated = false) {
   const guildId = i.guildId;
   const activeGrant = () => guildId && (rated ? sharedPark(ctx, guildId, target)?.grantId : showcaseGrant(ctx, guildId, target));

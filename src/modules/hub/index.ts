@@ -1,5 +1,6 @@
 import { SlashCommandBuilder, MessageFlags } from 'discord.js';
 import type { ModuleManifest } from '../../core/modules.js';
+import { retiredDashboardControl } from '../park/control-key.js';
 import { currentHubRequest, openParkFromHub } from '../park/service.js';
 import { settleEscapes } from '../park/escapes.js';
 import { feedAll, feedSkipReport } from '../care/service.js';
@@ -38,6 +39,10 @@ export const hubModule: ModuleManifest = {
           && currentHubRequest(ctx, owner, i.createdTimestamp, action === 'open');
       },
       async execute(ctx, i) {
+        if (retiredDashboardControl(i)) {
+          await i.reply({ content: 'Open /park view for a fresh private dashboard.', flags: MessageFlags.Ephemeral });
+          return;
+        }
         const [, action, uid] = i.customId.split(':');
         // Unknown actions are acknowledged before anything else touches the DB.
         if (action !== 'open' && action !== 'refresh' && action !== 'feedall') { await i.deferUpdate(); return; }

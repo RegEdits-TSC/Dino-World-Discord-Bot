@@ -3,14 +3,14 @@ import { eq, and } from 'drizzle-orm';
 import type { ModuleManifest } from '../../core/modules.js';
 import { schema } from '../../core/db/index.js';
 import { getOrCreateUser, buildLot, upgradeLot, upgradeCostFor, maxLevelFor, collectIncome, pendingIncome, LotLimitError, BuildQuoteError, UnknownKindError, DuplicateFacilityError, StaleLevelError, toClockDinos, needsAttentionCount, type User, type Lot } from './service.js';
-import { parkControlKey } from './control-key.js';
+import { parkControlKey, retiredDashboardControl } from './control-key.js';
 import { incomeCapAt } from './income.js';
 import { feedAll, feedSkipReport } from '../care/service.js';
 import { settleEscapes } from './escapes.js';
 import { assignDino, unassignDino, decorateLot, listDinos, paddockCapacity, eligiblePaddocks, assignableDinosFor, PADDOCK_FULL, DINO_ESCAPED, AssignError, DietMismatchError, renameDino } from './dinos.js';
 import { dashboardPayload, animalsPayload, lotsPayload, prestigePayload, confirmPayload, assignSelectRow, buildDinoRow, buildDinoSelectRow, withParkImage, landmarkPayload, isParkTab, type ParkTab } from './embeds.js';
 import { guestsPayload } from '../guests/embeds.js';
-import { openShowcase, SHOWCASE_UNAVAILABLE, nextInRing, setTourSharing } from './visit.js';
+import { openShowcase, postShowcase, SHOWCASE_UNAVAILABLE, nextInRing, setTourSharing } from './visit.js';
 import { bumpLegacyBest, legacyRank } from './ranks.js';
 import { buildParkSnapshot } from './snapshot.js';
 import { renderPark } from '../../core/render/client.js';
@@ -232,8 +232,9 @@ export const parkModule: ModuleManifest = {
   commands: [
     {
       data: new SlashCommandBuilder().setName('park').setDescription('Your park')
-        .addSubcommand((s) => s.setName('view').setDescription('Park dashboard')
+        .addSubcommand((s) => s.setName('view').setDescription('Privately manage your park or visit a shared showcase')
           .addUserOption((o) => o.setName('user').setDescription('View another player\'s park').setRequired(false)))
+        .addSubcommand(s => s.setName('showcase').setDescription('Post your shared park showcase publicly in this channel'))
         .addSubcommand(s => s.setName('tour').setDescription('Browse parks or choose whether to share yours in this server')
           .addStringOption(o => o.setName('action').setDescription('Browse, share your park here, or stop sharing').addChoices(
             { name: 'Browse parks', value: 'browse' }, { name: 'Share my park here', value: 'share' },
@@ -251,6 +252,10 @@ export const parkModule: ModuleManifest = {
         .addSubcommand((s) => s.setName('feature').setDescription('Feature one dino on your park card')
           .addIntegerOption((o) => o.setName('dino').setDescription('Dino — type to search; leave blank to clear').setRequired(false).setAutocomplete(true))),
       async execute(ctx, i) {
+        if (i.options.getSubcommand() === 'showcase') {
+          await postShowcase(ctx, i);
+          return;
+        }
         if (i.options.getSubcommand() === 'tour') {
           const action = i.options.getString('action') ?? 'browse';
           if (action === 'unshare_all') {
@@ -272,7 +277,8 @@ export const parkModule: ModuleManifest = {
           setTourSharing(ctx, i.guildId, i.user.id, action === 'share' ? i.id : null);
           const message = action === 'unshare' ? 'Your park is closed to visits in this server.'
             : park.rating > 0 ? 'Your showcase is open for visits and on this server’s tour.' : 'Your showcase is open for visits here. It will join the tour once your park has a rating.';
-          await i.reply({ content: message, flags: MessageFlags.Ephemeral });
+          const hint = action === 'share' ? ' Use /park showcase to post it publicly in this channel.' : '';
+          await i.reply({ content: message + hint, flags: MessageFlags.Ephemeral });
           return;
         }
         const targetUser = i.options.getSubcommand() === 'view' ? i.options.getUser('user') : null;
@@ -362,7 +368,7 @@ export const parkModule: ModuleManifest = {
             await i.reply({ content: 'Unknown /park subcommand.', flags: MessageFlags.Ephemeral });
             return;
         }
-        await i.deferReply();
+        await i.deferReply({ flags: MessageFlags.Ephemeral });
         settleEscapes(ctx, i.user.id);
         const lots = ctx.db.select().from(schema.lots).where(eq(schema.lots.userId, i.user.id)).all();
         const dinos = ctx.db.select().from(schema.dinos).where(eq(schema.dinos.userId, i.user.id)).all();
@@ -378,8 +384,7 @@ export const parkModule: ModuleManifest = {
         // the warning window — mismatched dinos are disproportionately the at-risk ones).
         // Summing three separate counts here would double-count that dino, which could
         // render more "need attention" than the park actually holds. renderTab's Park tab
-        // and visitPayload both call the same function, so this number can never drift from
-        // theirs. The Animals tab's itemised breakdown is unaffected by any of this — it
+        // uses the same count as the initial dashboard. The Animals tab's itemised breakdown is unaffected by any of this — it
         // lists issues, not dinos, so summing there is correct.
         //
         // bumpLegacyBest stays on this path even though its result is no longer displayed
@@ -628,6 +633,10 @@ export const parkModule: ModuleManifest = {
     {
       prefix: 'park',
       async execute(ctx, i) {
+        if (retiredDashboardControl(i)) {
+          await i.reply({ content: 'Open /park view for a fresh private dashboard.', flags: MessageFlags.Ephemeral });
+          return;
+        }
         const [, action, uid] = i.customId.split(':');
         if (i.user.id !== uid) {
           await i.reply({ content: 'Not your park.', flags: MessageFlags.Ephemeral });
@@ -729,6 +738,10 @@ export const parkModule: ModuleManifest = {
     {
       prefix: 'park',
       async execute(ctx, i) {
+        if (retiredDashboardControl(i)) {
+          await i.reply({ content: 'Open /park view for a fresh private dashboard.', flags: MessageFlags.Ephemeral });
+          return;
+        }
         if (i.customId === 'park:collect') {
           // This customId carries no owner segment by design — a viewer clicking it on
           // someone else's park card collects their OWN income, not the card owner's —

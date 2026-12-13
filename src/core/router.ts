@@ -1,6 +1,6 @@
 import { MessageFlags } from 'discord.js';
 import type { Interaction, ChatInputCommandInteraction, ButtonInteraction, StringSelectMenuInteraction, InteractionReplyOptions } from 'discord.js';
-import { parkControlKey } from '../modules/park/control-key.js';
+import { parkControlKey, retiredDashboardControl } from '../modules/park/control-key.js';
 import { eq } from 'drizzle-orm';
 import type { Ctx } from './context.js';
 import type { ModuleRegistry } from './modules.js';
@@ -67,9 +67,10 @@ export async function routeInteraction(
     // Browsing or changing tour consent must not open a park or award daily progress.
     const parkSub = isCommand && interaction.commandName === 'park' ? interaction.options.getSubcommand(false) : null;
     const visitTarget = isCommand && parkSub === 'view' ? interaction.options.getUser('user') : null;
-    const tourInteraction = parkSub === 'tour' || (visitTarget && visitTarget.id !== interaction.user.id)
+    const tourInteraction = parkSub === 'tour' || parkSub === 'showcase' || (visitTarget && visitTarget.id !== interaction.user.id)
       || (isButton && /^(park:(tour|tourtab|directtab|vtab)|top:(local|global|visit)):/.test(interaction.customId));
-    const updatePlayer = !privateOperation && !tourInteraction && canUpdatePlayer();
+    const retired = (isButton || isSelect) && retiredDashboardControl(interaction);
+    const updatePlayer = !privateOperation && !tourInteraction && !retired && canUpdatePlayer();
     if (updatePlayer) {
       ctx.db.update(schema.users).set({ displayName: interaction.user.displayName })
         .where(eq(schema.users.discordId, interaction.user.id)).run();

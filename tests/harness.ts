@@ -4,7 +4,7 @@ import { Scheduler } from '../src/core/scheduler.js';
 import { mulberry32 } from '../src/core/rolls.js';
 import type { Ctx } from '../src/core/context.js';
 import type { ChatInputCommandInteraction, Interaction, AutocompleteInteraction } from 'discord.js';
-import { ApplicationCommandOptionType, ChannelType, PermissionsBitField } from 'discord.js';
+import { ApplicationCommandOptionType, ChannelType, MessageFlags, MessageFlagsBitField, PermissionsBitField } from 'discord.js';
 import { ModuleRegistry } from '../src/core/modules.js';
 import { ALL_MODULES } from '../src/core/module-list.js';
 import { EMOJI_FALLBACK, setEmojiMap, clearEmojiMap } from '../src/core/emojis.js';
@@ -230,7 +230,14 @@ export function fakeAutocomplete(opts: {
   };
 }
 
+// Dashboard controls are minted on private messages. Supply ephemeral: false for old public cards.
+function messageFlags(opts: { customId: string; ephemeral?: boolean }) {
+  const dashboard = /^park:(tab|feedall|collect|build|upgrade|construct|upgyes|buildno|upgno|goto:(roster|landmark|guests))(:|$)/.test(opts.customId);
+  return new MessageFlagsBitField((opts.ephemeral ?? dashboard) ? MessageFlags.Ephemeral : 0);
+}
+
 export function fakeButton(opts: {
+  ephemeral?: boolean;
   customId: string; user: string; guild?: string; posterId?: string; componentIds?: string[]; messageId?: string;
 }): FakeInteraction {
   const replies: unknown[] = [];
@@ -264,6 +271,7 @@ export function fakeButton(opts: {
     // exactly the shape the exploit used.
     message: {
       id: opts.messageId ?? 'fake-message',
+      flags: messageFlags(opts),
       interactionMetadata: opts.posterId ? { user: { id: opts.posterId } } : null,
       components: (opts.componentIds ?? [opts.customId])
         .map((id) => ({ type: 1, components: [{ type: 2, customId: id }] })),
@@ -314,6 +322,7 @@ export function fakeButton(opts: {
 }
 
 export function fakeSelect(opts: {
+  ephemeral?: boolean;
   customId: string; user: string; values: string[]; guild?: string;
   componentIds?: string[]; options?: string[];
 }): FakeInteraction {
@@ -339,6 +348,7 @@ export function fakeSelect(opts: {
     // allows exactly one select per action row, so each id gets its own row.
     message: {
       id: 'fake-message',
+      flags: messageFlags(opts),
       interactionMetadata: null,
       components: (opts.componentIds ?? [opts.customId]).map((id) => ({
         type: 1,
