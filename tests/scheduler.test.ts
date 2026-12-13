@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { Scheduler } from '../src/core/scheduler.js';
+import { Scheduler, SuccessorUnavailable } from '../src/core/scheduler.js';
 import { schema } from '../src/core/db/index.js';
 import { makeCtx } from './harness.js';
 
@@ -59,6 +59,27 @@ describe('Scheduler', () => {
     expect(await scheduler.tick(30)).toBe(1);
     expect(await scheduler.tick(40)).toBe(0);
     expect(fired).toBe(1);
+  });
+
+  it('does not retry a scheduling failure from an older overlapping tick', async () => {
+    const { scheduler } = makeCtx();
+    let release!: () => void;
+    const waiting = new Promise<void>(resolve => { release = resolve; });
+    let attempts = 0;
+    scheduler.register('slow', () => waiting);
+    scheduler.register('recurring', async () => {
+      if (++attempts === 1) throw new SuccessorUnavailable();
+    });
+    for (const kind of ['slow', 'recurring']) {
+      scheduler.enqueue({ kind, userId: '0', refId: 0, originGuildId: null, firesAt: 1 });
+    }
+    const older = scheduler.tick(2);
+    try { expect(await scheduler.tick(3)).toBe(0); }
+    finally { release(); }
+    expect(await older).toBe(1);
+    expect(attempts).toBe(1);
+    expect(await scheduler.tick(4)).toBe(1);
+    expect(attempts).toBe(2);
   });
 
   it('does not replay a later backlog entry after an overlapping tick finished it', async () => {

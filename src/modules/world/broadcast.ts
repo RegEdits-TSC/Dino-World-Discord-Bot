@@ -4,7 +4,7 @@ import { schema } from '../../core/db/index.js';
 import { logger } from '../../core/logger.js';
 import type { Sender } from '../../core/notify.js';
 import type { Ctx } from '../../core/context.js';
-import type { Timer } from '../../core/scheduler.js';
+import { SuccessorUnavailable, type Timer } from '../../core/scheduler.js';
 import { dayIndex } from '../../core/world.js';
 import { DAY_MS } from '../../core/clock.js';
 import { worldPayload } from './embeds.js';
@@ -16,6 +16,10 @@ const SENTINEL_USER = '0';
 
 function ensureTimer(ctx: Ctx, firesAt: number, boot: boolean): void {
   const timers = schema.timers;
+  // An armed job needs no writer lock at boot. Recheck under the lock only
+  // when a timer might be missing.
+  if (boot && ctx.db.select({ id: timers.id }).from(timers)
+    .where(and(eq(timers.kind, WORLD_TIMER), isNull(timers.handledAt))).limit(1).get()) return;
   ctx.db.transaction(() => {
     // At boot an overdue timer can deliver today's news. During dispatch, ensure the
     // successor exists even when other overdue timers are still being handled.
@@ -36,7 +40,8 @@ export function worldBroadcastHandler(sender: Sender, ctx: Ctx) {
   return async (_timer: Timer): Promise<void> => {
     const now = ctx.now();
     const day = dayIndex(now);
-    ensureTimer(ctx, (day + 1) * DAY_MS, false);
+    try { ensureTimer(ctx, (day + 1) * DAY_MS, false); }
+    catch { throw new SuccessorUnavailable(); }
     const guild = schema.guildSettings;
     const targets = ctx.db.select({ id: guild.guildId, channel: guild.notifyChannelId }).from(guild)
       .where(and(eq(guild.worldBroadcast, true), isNotNull(guild.notifyChannelId))).all();

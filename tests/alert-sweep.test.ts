@@ -53,6 +53,47 @@ const timer = (firesAt: number) =>
   ({ id: 999, kind: ALERT_TIMER, userId: '0', refId: 0, originGuildId: null, firesAt, handledAt: null });
 
 describe('alert sweep', () => {
+  it('keeps a successor pending while this worker is still delivering the previous sweep', async () => {
+    const ctx = makeCtx({ nowMs: ESCAPE_AT - ESCAPE_WARN_MS });
+    seedAtRiskPlayer(ctx);
+    const { sender } = capture();
+    let release!: () => void;
+    const wait = new Promise<void>(resolve => { release = resolve; });
+    registerCareSweep(ctx, { ...sender, dmSend: () => wait });
+    armAlertSweep(ctx);
+    ctx.setNow(ctx.now() + SWEEP_MS);
+    const first = ctx.scheduler.tick(ctx.now());
+    ctx.setNow(ctx.now() + SWEEP_MS);
+    ctx.scheduler.register('unrelated', async () => {});
+    ctx.scheduler.enqueue({ kind: 'unrelated', userId: 'u1', refId: 1, originGuildId: null, firesAt: ctx.now() });
+    try {
+      expect(await ctx.scheduler.tick(ctx.now())).toBe(1);
+    } finally { release(); }
+    expect(await first).toBe(1);
+    expect(await ctx.scheduler.tick(ctx.now())).toBe(1);
+    const pending = ctx.db.select().from(schema.timers).where(isNull(schema.timers.handledAt)).all();
+    expect(pending.map(row => row.firesAt)).toEqual([ctx.now() + SWEEP_MS]);
+  });
+
+  it('retries a failed successor before sending and converges duplicate due rows', async () => {
+    const ctx = makeCtx({ nowMs: ESCAPE_AT - ESCAPE_WARN_MS });
+    seedAtRiskPlayer(ctx);
+    const { sender, dms } = capture();
+    registerCareSweep(ctx, sender);
+    armAlertSweep(ctx);
+    ctx.setNow(ctx.now() + SWEEP_MS);
+    ctx.scheduler.enqueue({ kind: ALERT_TIMER, userId: '0', refId: 0, originGuildId: null, firesAt: ctx.now() });
+    ctx.db.$client.exec("CREATE TRIGGER unavailable BEFORE INSERT ON timers BEGIN SELECT RAISE(ABORT, 'simulated'); END");
+    expect(await ctx.scheduler.tick(ctx.now())).toBe(0);
+    expect(dms).toHaveLength(0);
+    ctx.db.$client.exec('DROP TRIGGER unavailable');
+    ctx.setNow(ctx.now() + 30000);
+    expect(await ctx.scheduler.tick(ctx.now())).toBe(2);
+    expect(dms).toHaveLength(1);
+    const pending = ctx.db.select().from(schema.timers).where(isNull(schema.timers.handledAt)).all();
+    expect(pending.map(row => row.firesAt)).toEqual([ctx.now() + SWEEP_MS]);
+  });
+
   it('preserves the pending sweep when a disabled process ticks after an enabled restart', async () => {
     const enabled = makeCtx({ nowMs: ESCAPE_AT - ESCAPE_WARN_MS });
     const disabled = makeCtx({ db: enabled.db, nowMs: enabled.now() });

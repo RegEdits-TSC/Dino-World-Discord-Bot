@@ -8,6 +8,7 @@ import { eq } from 'drizzle-orm';
 import { createDb } from '../src/core/db/index.js';
 import { makeCtx } from './harness.js';
 import { schema } from '../src/core/db/index.js';
+import { armAlertSweep } from '../src/modules/park/alert-sweep.js';
 import { worldBroadcastHandler, armWorldBroadcast, WORLD_TIMER } from '../src/modules/world/broadcast.js';
 
 const DAY = 86_400_000;
@@ -23,6 +24,46 @@ function fakeSender() {
 }
 
 describe('the world broadcast', () => {
+  it('can boot already-armed recurring timers while another connection holds the writer lock', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'recurring-boot-test-'));
+    const file = join(dir, 'game.db');
+    const db = createDb(file), other = createDb(file);
+    try {
+      const ctx = makeCtx({ db });
+      ctx.config.modules.park = true;
+      armWorldBroadcast(ctx);
+      armAlertSweep(ctx);
+      db.$client.pragma('busy_timeout=0');
+      other.transaction(() => {
+        armWorldBroadcast(ctx);
+        armAlertSweep(ctx);
+      }, { behavior: 'immediate' });
+      expect(db.select().from(schema.timers).all()).toHaveLength(2);
+    } finally {
+      other.$client.close(); db.$client.close(); rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('recovers a blocked successor on the next tick without reclaiming a delivery', async () => {
+    const ctx = makeCtx({ nowMs: 5 * DAY });
+    const sender = fakeSender();
+    ctx.db.insert(schema.guildSettings).values({ guildId: 'g1', notifyChannelId: 'c1', worldBroadcast: true }).run();
+    ctx.scheduler.register(WORLD_TIMER, worldBroadcastHandler(sender, ctx));
+    armWorldBroadcast(ctx);
+    ctx.setNow(6 * DAY);
+    ctx.db.$client.exec("CREATE TRIGGER unavailable BEFORE INSERT ON timers BEGIN SELECT RAISE(ABORT, 'simulated'); END");
+    for (let n = 0; n < 2; n++) {
+      expect(await ctx.scheduler.tick(ctx.now())).toBe(0);
+      expect(sender.channel).toHaveLength(0);
+      ctx.setNow(ctx.now() + 30000);
+    }
+    ctx.db.$client.exec('DROP TRIGGER unavailable');
+    expect(await ctx.scheduler.tick(ctx.now())).toBe(1);
+    expect(await ctx.scheduler.tick(ctx.now())).toBe(0);
+    expect(sender.channel).toHaveLength(1);
+    expect(ctx.db.select().from(schema.timers).all().filter(row => row.handledAt === null).map(row => row.firesAt)).toEqual([7 * DAY]);
+  });
+
   it('posts only to guilds that opted in AND have a channel', async () => {
     const ctx = makeCtx({ nowMs: 5 * DAY });
     ctx.db.insert(schema.guildSettings).values([
