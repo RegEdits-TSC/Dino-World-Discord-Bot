@@ -80,7 +80,7 @@ describe('Visit from an existing local leaderboard message', () => {
       }
       expect(visit.replies).toEqual([{
         flags: MessageFlags.Ephemeral,
-        content: expect.stringContaining(reason === 'replaced showcase grant' ? 'no shared showcase' : reason === 'unavailable' || reason === 'unknown date' ? 'Try Visit again' : 'no longer listed'),
+        content: expect.stringContaining(reason === 'replaced showcase grant' ? 'sharing changed' : reason === 'unavailable' || reason === 'unknown date' ? 'Try Visit again' : 'no longer listed'),
       }]);
     } finally { ctx.db.$client.close(); }
   });

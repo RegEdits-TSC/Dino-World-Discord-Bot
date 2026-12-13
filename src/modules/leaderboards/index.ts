@@ -230,7 +230,7 @@ export const leaderboardsModule: ModuleManifest = {
           if (!await eligible()) return;
           const park = visitPayload(ctx, targetId, i.guildId, grant, map);
           if (!park) {
-            await i.followUp({ content: SHOWCASE_UNAVAILABLE, flags: MessageFlags.Ephemeral });
+            await i.followUp({ content: 'Showcase sharing changed. Open a fresh visit.', flags: MessageFlags.Ephemeral });
             return;
           }
           await i.followUp({ ...park, flags: MessageFlags.Ephemeral });

@@ -551,7 +551,9 @@ describe('top:visit', () => {
   it('creates no user row for the clicker', async () => {
     getOrCreateUser(ctx, 'a', 'A');
     ctx.db.update(schema.users).set({ parkRating: 300 }).where(eq(schema.users.discordId, 'a')).run();
-    await click('top:global:home:a', 'stranger');
+    ctx.db.insert(schema.parkTourShares).values({ userId: 'a', guildId: 'home', grantId: 'shared' }).run();
+    const visit = await click('top:global:home:a', 'stranger');
+    expect(JSON.stringify(visit.replies)).toContain('Park grounds');
     expect(ctx.db.select().from(schema.users).where(eq(schema.users.discordId, 'stranger')).get())
       .toBeUndefined();
   });
