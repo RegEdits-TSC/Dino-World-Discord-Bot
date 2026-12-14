@@ -84,6 +84,37 @@ it('explains a paused pairing and keeps its parents reserved until the owner cla
 });
 
 describe('startBreeding', () => {
+  it('keeps a preview readable under contention and rechecks parent ownership and slots under the writer when starting', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'dw-pairing-start-'));
+    const path = join(dir, 'fixture.sqlite'), db = createDb(path), peer = createDb(path);
+    try {
+      const ctx = makeCtx({ db });
+      const lot = park(ctx);
+      const a = dino(ctx, { lotId: lot.id }), b = dino(ctx, { lotId: lot.id });
+      db.$client.pragma('busy_timeout = 0');
+      peer.$client.pragma('busy_timeout = 0');
+      peer.transaction(() => {
+        expect(startBreeding(ctx, 'u1', a.id, b.id, null, { dryRun: true }).id).toBe(0);
+        expect(() => startBreeding(ctx, 'u1', a.id, b.id, null)).toThrow(expect.objectContaining({ code: 'SQLITE_BUSY' }));
+      }, { behavior: 'immediate' });
+      expect(db.select().from(schema.breedings).all()).toHaveLength(0);
+      const now = ctx.now;
+      let probe: unknown;
+      ctx.now = () => {
+        if (probe === undefined) {
+          try { peer.transaction(() => {}, { behavior: 'immediate' }); probe = 'available'; }
+          catch (error) { probe = error; }
+        }
+        return now();
+      };
+      startBreeding(ctx, 'u1', a.id, b.id, null);
+      expect(probe).toMatchObject({ code: 'SQLITE_BUSY' });
+      expect(db.select().from(schema.breedings).all()).toHaveLength(1);
+    } finally {
+      peer.$client.close(); db.$client.close(); rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
   it('charges the fee and schedules the pairing', () => {
     const ctx = makeCtx({ nowMs: 0 });
     const lot = park(ctx);
@@ -352,14 +383,23 @@ describe('claimBreeding', () => {
         return clock();
       };
       db.$client.exec("CREATE TEMP TRIGGER reject_claim BEFORE UPDATE ON breedings BEGIN SELECT RAISE(ABORT, 'synthetic failure'); END");
-      expect(() => claimBreeding(ctx, 'u1', pair.id)).toThrow();
+      expect(() => claimBreeding(ctx, 'u1', pair.id)).toThrow(/synthetic failure/);
       expect(db.select().from(schema.eggs).all()).toHaveLength(0);
       expect(locksFor(ctx, 'u1').dinos.size).toBe(2);
       expect(readStat(ctx, 'u1', 'breedings_claimed')).toBe(0);
       db.$client.exec('DROP TRIGGER reject_claim');
+
+      const reopened = makeCtx({ db: peer, nowMs: pair.readyAt });
+      db.$client.exec("CREATE TEMP TRIGGER reject_credit BEFORE INSERT ON user_stats WHEN NEW.stat = 'breedings_claimed' BEGIN SELECT RAISE(ABORT, 'synthetic credit failure'); END");
+      expect(() => claimBreeding(ctx, 'u1', pair.id)).toThrow(/synthetic credit failure/);
+      expect(peer.select().from(schema.eggs).all()).toHaveLength(0);
+      expect(peer.select().from(schema.breedings).get()?.claimedAt).toBeNull();
+      expect(locksFor(reopened, 'u1').dinos.size).toBe(2);
+      expect(readStat(reopened, 'u1', 'breedings_claimed')).toBe(0);
+      db.$client.exec('DROP TRIGGER reject_credit');
+
       claimBreeding(ctx, 'u1', pair.id);
       expect(writerProbe).toMatchObject({ code: 'SQLITE_BUSY' });
-      const reopened = makeCtx({ db: peer, nowMs: pair.readyAt });
       expect(() => claimBreeding(reopened, 'u1', pair.id)).toThrow(/already been claimed/);
       expect(peer.select().from(schema.eggs).all()).toHaveLength(1);
       expect(readStat(reopened, 'u1', 'breedings_claimed')).toBe(1);
@@ -404,6 +444,24 @@ describe('claimBreeding', () => {
     claimBreeding(ctx, 'u1', br.id);
     expect(() => claimBreeding(ctx, 'u1', br.id)).toThrow(/already been claimed/);
     expect(ctx.db.select().from(schema.eggs).all()).toHaveLength(1);
+  });
+
+  it.each(['first', 'second'])('treats a %s parent that left the park like a missing parent', which => {
+    function claim(missing: boolean) {
+      const ctx = makeCtx({ nowMs: 0 });
+      const lot = park(ctx);
+      getOrCreateUser(ctx, 'other', 'Other');
+      const a = dino(ctx, { lotId: lot.id, traits: ['fertile'], viaTrade: true });
+      const b = dino(ctx, { lotId: lot.id, traits: ['broody'] });
+      const pair = startBreeding(ctx, 'u1', a.id, b.id, null);
+      const moved = which === 'first' ? a : b;
+      if (missing) ctx.db.delete(schema.dinos).where(eq(schema.dinos.id, moved.id)).run();
+      else ctx.db.update(schema.dinos).set({ userId: 'other', lotId: null }).where(eq(schema.dinos.id, moved.id)).run();
+      ctx.setNow(pair.readyAt);
+      return claimBreeding(ctx, 'u1', pair.id).egg;
+    }
+    const missing = claim(true), transferred = claim(false);
+    expect(transferred).toMatchObject({ speciesId: null, traits: missing.traits, rarity: missing.rarity, viaTrade: true });
   });
 
   it('pins the species when both parents match, and leaves it null otherwise', () => {
