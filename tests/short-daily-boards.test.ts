@@ -16,6 +16,10 @@ import { rollDailyQuests, questProgress, claimQuests } from '../src/modules/dail
 import { getOrCreateUser, toClockDinos } from '../src/modules/park/service.js';
 import { hubModule } from '../src/modules/hub/index.js';
 import { hubView } from '../src/modules/hub/service.js';
+import { ModuleRegistry } from '../src/core/modules.js';
+import { routeInteraction } from '../src/core/router.js';
+import { dailyRouterHooks } from '../src/modules/daily/hooks.js';
+import { MessageFlags } from 'discord.js';
 import { fakeButton, fakeCommand, makeCtx } from './harness.js';
 
 const daily = dailyModule.commands.find(c => c.data.name === 'daily')!;
@@ -229,6 +233,78 @@ describe('short daily boards', () => {
       expect(paid.streak).toBe(secondOpen ? 7 : 1);
       expect(paid.chest?.claimDays).toBe(7);
       expect(claimQuests(ctx, owner).claimed).toEqual([]);
+    } finally { ctx.db.$client.close(); }
+  });
+
+  function pausedPark() {
+    const ctx = park();
+    Object.assign(ctx.config.modules, { hub: true, daily: false, expeditions: true });
+    ctx.db.update(schema.users).set({ lastQuestClaimAt: 1000, questStreak: 6, questStreakBest: 6, questChestDays: 6 }).run();
+    return ctx;
+  }
+
+  async function routeVisit(ctx: ReturnType<typeof park>, action = 'hub', user = owner, issuedAt = ctx.now(), ephemeral = true) {
+    const click = action.includes(':');
+    const i = click ? fakeButton({ customId: action, user, ephemeral })
+      : fakeCommand({ name: action, user, createdTimestamp: issuedAt });
+    const interaction = i.asInteraction();
+    if (click) Object.defineProperty(interaction, 'createdTimestamp', { value: issuedAt });
+    const registry = new ModuleRegistry([hubModule, dailyModule], ctx.config.modules);
+    await routeInteraction(ctx, registry, interaction, ctx.config.modules.daily ? dailyRouterHooks : undefined);
+    return i;
+  }
+
+  it.each([true, false])('bridges only personally visited paused Hub days (second visit: %s)', async returned => {
+    const ctx = pausedPark();
+    try {
+      const msg = await routeVisit(ctx);
+      expect(msg.replies[0]).toMatchObject({ content: expect.stringContaining('protected for 1970-01-02'), flags: MessageFlags.Ephemeral });
+      ctx.setNow(ctx.now() + 1);
+      await routeVisit(ctx, 'hub:open:park');
+      expect(ctx.db.select().from(schema.dailyQuests).all()).toHaveLength(1);
+      ctx.setNow(2 * DAY_MS + 1000);
+      expect((await routeVisit(ctx, 'daily')).replies[0]).toMatchObject({ content: expect.stringContaining('private /hub'), flags: MessageFlags.Ephemeral });
+      await routeVisit(ctx, 'hub:refresh:park', 'someone-else');
+      await routeVisit(ctx, 'hub:refresh:park', owner, ctx.now(), false);
+      if (returned) expect((await routeVisit(ctx, 'hub:refresh:park')).replies[0]).toMatchObject({ content: expect.stringContaining('protected') });
+      expect(questProgress(ctx, owner)).toEqual([]);
+      expect(ctx.db.select().from(schema.seasonProgress).all()).toHaveLength(0);
+      expect(ctx.db.select().from(schema.txLog).all()).toHaveLength(0);
+      expect(ctx.db.select().from(schema.questChestDates).all()).toHaveLength(0);
+      expect(ctx.db.select().from(schema.users).where(eq(schema.users.discordId, owner)).get()).toMatchObject({
+        questStreak: 6, questStreakBest: 6, questChestDays: 6, lastQuestClaimAt: 1000,
+      });
+      ctx.setNow(3 * DAY_MS + 1000);
+      ctx.config.modules.daily = true;
+      await routeVisit(ctx, 'daily');
+      track(ctx, owner, 'expeditions_claimed', 2);
+      expect(claimQuests(ctx, owner)).toMatchObject({ streak: returned ? 7 : 1, chest: { claimDays: 7 } });
+      expect(claimQuests(ctx, owner).claimed).toEqual([]);
+    } finally { ctx.db.$client.close(); }
+  });
+
+  it('a Hub visit leaves the ordinary draw and payout available when Daily reopens on the same date', async () => {
+    const ctx = pausedPark();
+    try {
+      await routeVisit(ctx, 'hub:open:park');
+      ctx.config.modules.daily = true;
+      const board = await routeVisit(ctx, 'daily');
+      expect(JSON.stringify(board.replies)).toContain('streak is protected');
+      expect(questProgress(ctx, owner).length).toBeGreaterThan(0);
+      track(ctx, owner, 'expeditions_claimed', 2);
+      expect(claimQuests(ctx, owner)).toMatchObject({ streak: 7, claimDays: 7 });
+    } finally { ctx.db.$client.close(); }
+  });
+
+  it('credits a delayed opening to its original UTC date without protecting a missed day', async () => {
+    const ctx = pausedPark();
+    try {
+      ctx.setNow(2 * DAY_MS + 10);
+      await routeVisit(ctx, 'hub', owner, 2 * DAY_MS - 1);
+      expect(ctx.db.select().from(schema.dailyQuests).all().map(q => q.dayKey)).toEqual(['1970-01-02']);
+      ctx.setNow(3 * DAY_MS + 10);
+      await routeVisit(ctx);
+      expect(ctx.db.select().from(schema.dailyQuests).all().map(q => q.dayKey)).toEqual(['1970-01-02']);
     } finally { ctx.db.$client.close(); }
   });
 

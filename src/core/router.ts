@@ -96,7 +96,9 @@ export async function routeInteraction(
           return;
         }
         await interaction.reply({ flags: MessageFlags.Ephemeral,
-          content: 'This feature is paused. No action was taken.' });
+          content: isCommand && interaction.commandName === 'daily' && ctx.config.modules.hub
+            ? 'Daily is paused. Open your private /hub to protect an active quest streak today.'
+            : 'This feature is paused. No action was taken.' });
       }
       return;
     }

@@ -5,12 +5,26 @@ import { currentHubRequest, openParkFromHub } from '../park/service.js';
 import { settleEscapes } from '../park/escapes.js';
 import { EXPIRED_MEALS, feedFromCard, mealReceiptView } from '../care/service.js';
 import { pausedOffersComponent } from './paused-offers.js';
+import type { Ctx } from '../../core/context.js';
+import { protectPausedHubVisit } from '../daily/service.js';
 import { claimSeason } from '../daily/season.js';
 import { seasonClaimPayload } from '../daily/season-embeds.js';
 import { hubView } from './service.js';
 import { hubCardPayload } from './embeds.js';
 
 const EXPIRED_OPEN = 'That Hub request has expired. Open `/hub` again.';
+
+function visitHub(ctx: Ctx, user: { id: string; displayName: string }, issuedAt: number, opening: boolean) {
+  const visit = ctx.db.transaction(() => {
+    const valid = opening ? openParkFromHub(ctx, user.id, user.displayName, issuedAt) : currentHubRequest(ctx, user.id, issuedAt, false);
+    if (!valid) return null;
+    return { protectedDay: protectPausedHubVisit(ctx, user.id, issuedAt) };
+  }, { behavior: 'immediate' });
+  if (!visit) return null;
+  settleEscapes(ctx, user.id);
+  return { ...hubCardPayload(hubView(ctx, user.id), user.id),
+    content: visit.protectedDay ? `Daily is paused. Your quest streak is protected for ${visit.protectedDay} (UTC).` : '' };
+}
 
 export const hubModule: ModuleManifest = {
   name: 'hub',
@@ -20,16 +34,12 @@ export const hubModule: ModuleManifest = {
         .setDescription('What to do now — what is ready, what needs you, what you can claim'),
       canUpdatePlayer: (ctx, i) => currentHubRequest(ctx, i.user.id, i.createdTimestamp, true),
       async execute(ctx, i) {
-        // Open the park before settling escapes, which requires an existing user row.
-        if (!openParkFromHub(ctx, i.user.id, i.user.displayName, i.createdTimestamp)) {
+        const card = visitHub(ctx, i.user, i.createdTimestamp, true);
+        if (!card) {
           await i.reply({ content: EXPIRED_OPEN, flags: MessageFlags.Ephemeral });
           return;
         }
-        settleEscapes(ctx, i.user.id);
-        await i.reply({
-          ...hubCardPayload(hubView(ctx, i.user.id), i.user.id),
-          flags: MessageFlags.Ephemeral,
-        });
+        await i.reply({ ...card, flags: MessageFlags.Ephemeral });
       },
     },
   ],
@@ -53,18 +63,8 @@ export const hubModule: ModuleManifest = {
           await i.reply({ content: 'Not your hub.', flags: MessageFlags.Ephemeral });
           return;
         }
-        if (action === 'feedall') await i.deferUpdate();
-        if (action === 'open') {
-          if (!openParkFromHub(ctx, i.user.id, i.user.displayName, i.createdTimestamp)) {
-            await i.reply({ content: EXPIRED_OPEN, flags: MessageFlags.Ephemeral });
-            return;
-          }
-        } else if (action === 'refresh' && !currentHubRequest(ctx, uid, i.createdTimestamp, false)) {
-          if (i.deferred) await i.followUp({ content: EXPIRED_OPEN, flags: MessageFlags.Ephemeral });
-          else await i.reply({ content: EXPIRED_OPEN, flags: MessageFlags.Ephemeral });
-          return;
-        }
         if (action === 'feedall') {
+          await i.deferUpdate();
           const meal = feedFromCard(ctx, uid, i.customId.split(':')[3], prepareAction);
           if (!meal) { await i.followUp({ content: EXPIRED_MEALS, flags: MessageFlags.Ephemeral }); return; }
           const { fed, skipped, report } = meal;
@@ -79,8 +79,12 @@ export const hubModule: ModuleManifest = {
           });
           return;
         }
-        settleEscapes(ctx, i.user.id);
-        const payload = hubCardPayload(hubView(ctx, i.user.id), i.user.id);
+        const payload = visitHub(ctx, i.user, i.createdTimestamp, action === 'open');
+        if (!payload) {
+          if (i.deferred) await i.followUp({ content: EXPIRED_OPEN, flags: MessageFlags.Ephemeral });
+          else await i.reply({ content: EXPIRED_OPEN, flags: MessageFlags.Ephemeral });
+          return;
+        }
         if (action === 'open') {
           // A REPLY, never an update: this id is minted on the park card and on the alert
           // DM, and updating would replace the surface the player clicked from.
@@ -89,7 +93,7 @@ export const hubModule: ModuleManifest = {
         }
         // content: '' clears a result line an earlier hub:feedall wrote; attachments: []
         // sheds the previous render's uploads.
-        await i.update({ content: '', ...payload, attachments: [] });
+        await i.update({ ...payload, attachments: [] });
       },
     },
     {

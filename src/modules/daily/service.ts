@@ -73,6 +73,8 @@ export function dailyEarningCapacity(ctx: Ctx, userId: string): number {
 
 const EMPTY_BOARD = '__empty_board';
 const PROTECTED_BOARD = '__protected_empty_board';
+// A Hub visit reserves streak continuity only. The normal board may still be drawn after reopening.
+const HUB_VISIT_SLOT = -2;
 
 function protectedYesterday(ctx: Ctx, userId: string, now: number): boolean {
   return Boolean(ctx.db.select({ id: schema.dailyQuests.id }).from(schema.dailyQuests).where(and(
@@ -117,7 +119,33 @@ export function dailyBoardQuests(ctx: Ctx, owner: string) {
     paused: v.row.claimedAt === null && !v.complete && questPaused(ctx, owner, v.def.requirement) }));
 }
 
-// Only an intentional /daily open can bridge a day. Hold the writer lock through
+// The caller holds the writer lock and has checked the relevant private visit.
+function protectActiveStreak(ctx: Ctx, userId: string, now: number, slot: number): boolean {
+  const dayKey = dayKeyUTC(now);
+  const user = ctx.db.select().from(schema.users).where(eq(schema.users.discordId, userId)).get();
+  if (!user || user.questStreak <= 0 || dayKeyUTC(user.lastQuestClaimAt) >= dayKey) return false;
+  if (dayKeyUTC(user.lastQuestClaimAt) !== dayKeyUTC(now - DAY_MS) && !protectedYesterday(ctx, userId, now)) return false;
+  ctx.db.insert(schema.dailyQuests).values({ userId, dayKey, slot, questId: PROTECTED_BOARD, baseline: 0, target: 0 })
+    .onConflictDoUpdate({ target: [schema.dailyQuests.userId, schema.dailyQuests.dayKey, schema.dailyQuests.slot],
+      set: { questId: PROTECTED_BOARD } }).run();
+  return true;
+}
+
+// The Hub validates the owner's park in the same transaction. Credit the UTC
+// date of the interaction even if Discord dispatch crosses midnight.
+export function protectPausedHubVisit(ctx: Ctx, owner: string, issuedAt: number): string | undefined {
+  if (ctx.config.modules.daily || !ctx.config.modules.hub) return;
+  const now = ctx.now();
+  const day = dayKeyUTC(issuedAt);
+  if (day > dayKeyUTC(now) || day < dayKeyUTC(now - DAY_MS)) return;
+  const q = schema.dailyQuests;
+  if (ctx.db.select({ id: q.id }).from(q).where(and(eq(q.userId, owner), gt(q.dayKey, day))).get()) return;
+  if (!protectActiveStreak(ctx, owner, issuedAt, HUB_VISIT_SLOT)) return;
+  ctx.db.delete(q).where(and(eq(q.userId, owner), eq(q.slot, HUB_VISIT_SLOT), lt(q.dayKey, dayKeyUTC(issuedAt - DAY_MS)))).run();
+  return day;
+}
+
+// Hold the writer lock through
 // the UTC day selection, board draw, earned-reward check and protection marker.
 export function openDailyBoard(ctx: Ctx, userId: string) {
   return ctx.db.transaction(() => {
@@ -127,27 +155,19 @@ export function openDailyBoard(ctx: Ctx, userId: string) {
     const quests = dailyBoardQuests(atOpen, userId);
     if (!drawn) return { quests, protectedStreak: false };
     const dayKey = dayKeyUTC(now);
-    const today = and(eq(schema.dailyQuests.userId, userId), eq(schema.dailyQuests.dayKey, dayKey),
-      eq(schema.dailyQuests.slot, -1));
-    const marker = ctx.db.select().from(schema.dailyQuests).where(today).get();
-    if (marker?.questId === PROTECTED_BOARD) return { quests, protectedStreak: true };
+    const markers = ctx.db.select({ questId: schema.dailyQuests.questId }).from(schema.dailyQuests).where(and(
+      eq(schema.dailyQuests.userId, userId), eq(schema.dailyQuests.dayKey, dayKey), lt(schema.dailyQuests.slot, 0))).all();
+    if (markers.some(m => m.questId === PROTECTED_BOARD)) return { quests, protectedStreak: true };
     const allPaused = quests.length > 0 && quests.every(q => q.paused);
-    if (marker?.questId !== EMPTY_BOARD && !allPaused) return { quests, protectedStreak: false };
-    const user = ctx.db.select().from(schema.users).where(eq(schema.users.discordId, userId)).get();
-    const streakContinues = user && user.questStreak > 0
-      && (dayKeyUTC(user.lastQuestClaimAt) === dayKeyUTC(now - DAY_MS) || protectedYesterday(ctx, userId, now));
-    if (!streakContinues) return { quests, protectedStreak: false };
-    ctx.db.insert(schema.dailyQuests).values({ userId, dayKey, slot: -1, questId: PROTECTED_BOARD, baseline: 0, target: 0 })
-      .onConflictDoUpdate({ target: [schema.dailyQuests.userId, schema.dailyQuests.dayKey, schema.dailyQuests.slot],
-        set: { questId: PROTECTED_BOARD } }).run();
-    return { quests, protectedStreak: true };
+    if (!markers.some(m => m.questId === EMPTY_BOARD) && !allPaused) return { quests, protectedStreak: false };
+    return { quests, protectedStreak: protectActiveStreak(ctx, userId, now, -1) };
   }, { behavior: 'immediate' });
 }
 
 export function rollDailyQuests(ctx: Ctx, userId: string): boolean {
   const now = ctx.now();
   const dayKey = dayKeyUTC(now);
-  const today = and(eq(schema.dailyQuests.userId, userId), eq(schema.dailyQuests.dayKey, dayKey));
+  const today = and(eq(schema.dailyQuests.userId, userId), eq(schema.dailyQuests.dayKey, dayKey), ne(schema.dailyQuests.slot, HUB_VISIT_SLOT));
   const alreadyDrawn = () => ctx.db.select({ slot: schema.dailyQuests.slot }).from(schema.dailyQuests).where(today).get();
   if (alreadyDrawn()) return true;
   return ctx.db.transaction(() => {
