@@ -15,7 +15,7 @@ Run `/account delete` for a private review. Choose **Permanently delete my accou
 
 ## 🏞️ Park and building
 
-Only you see your dinosaur roster and confirmations for changing a name, motto or featured dinosaur. Those choices can still appear on your shared showcase.
+New roster replies and confirmations for changing a name, motto or featured dinosaur are private. Earlier public messages remain visible. Names and other choices can still appear in your shared showcase or during public play.
 
 | Command | What it does | Notes |
 | --- | --- | --- |

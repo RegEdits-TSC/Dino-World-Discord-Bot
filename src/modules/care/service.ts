@@ -96,7 +96,9 @@ export function feedDino(context: Ctx, userId: string, dinoId: number, foodId?: 
       if (topUp) {
         const basic = foodsForDiet(species.diet)[0];
         if (fullness >= basic.fillTo) {
-          throw new CareError(`Your ${species.name} is already at least ${basic.fillTo}% full. No ${basic.name} spent. Choose a premium food explicitly to add more.`);
+          const hint = foodsForDiet(species.diet).some(f => f.fillTo > fullness)
+            ? ' Choose a premium food explicitly to add more.' : '';
+          throw new CareError(`Your ${species.name} is already at least ${basic.fillTo}% full. No ${basic.name} spent.${hint}`);
         }
         throw new CareError(wait);
       }

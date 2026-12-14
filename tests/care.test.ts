@@ -235,6 +235,7 @@ describe('feedDino', () => {
     expect(feedDino(ctx, 'u1', d.id, 'royal_greens').topUp).toBe(true);
     expect(dinoRow(d.id).hunger).toBe(150);
     expect(readStat(ctx, 'u1', 'dinos_fed')).toBe(0);
+    expect(() => feedDino(ctx, 'u1', d.id)).toThrow(/No Ferns spent\.$/);
     const other = addDino({ hunger: 95 });
     expect(feedDino(ctx, 'u1', other.id).topUp).toBe(false);
     expect(readStat(ctx, 'u1', 'dinos_fed')).toBe(1);
