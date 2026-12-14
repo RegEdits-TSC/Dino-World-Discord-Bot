@@ -154,7 +154,7 @@ export function hubView(ctx: Ctx, userId: string): HubSignal[] {
   // the pairings still cooking, and calling activeBreedings twice would pay for two reads of
   // the same rows.
   const breedings = activeBreedings(ctx, userId);
-  const parentHold = "Each pairing's parents stay reserved until you claim its egg after the Lab reopens. Then you can sell or trade them.";
+  const parentHold = 'Each pairing blocks selling or trading its parents until you claim its egg after the Lab reopens.';
   const pairings = breedings.filter((b) => b.readyAt <= now);
   if (pairings.length > 0) {
     // Oldest-ready-first, matching how /breed claim picks when several are done, so the hub

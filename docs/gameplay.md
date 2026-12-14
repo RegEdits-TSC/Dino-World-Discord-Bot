@@ -1352,7 +1352,7 @@ changes hands mid-cooldown, its new owner sees it as ready to breed again.
 
 ### Claiming
 
-If the Gene Lab is paused, pairings keep their finish times. Their parents stay reserved for the pairing, including after the egg is ready. When the Lab reopens, claim the egg to free its parents for sale or trade. Your private `/hub` shows the hold.
+If the Gene Lab is paused, pairings keep their finish times. Their parents stay reserved for the pairing, including after the egg is ready. Claim the egg after the Lab reopens to release that pairing’s hold on both parents. Your private `/hub` shows the hold.
 
 `/breed claim` claims your oldest ready pairing and reveals the egg it
 produced — rarity, inherited traits, and species where applicable. With

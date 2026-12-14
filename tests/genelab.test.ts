@@ -36,8 +36,11 @@ it('explains a paused pairing and keeps its parents reserved until the owner cla
   const ctx = makeCtx({ nowMs: 0 });
   Object.assign(ctx.config.modules, { hub: true, genelab: true });
   const lot = park(ctx);
-  const parents = [dino(ctx, { lotId: lot.id }), dino(ctx, { lotId: lot.id })];
+  ctx.db.update(schema.lots).set({ level: 2 }).where(eq(schema.lots.kind, 'gene_lab')).run();
+  const parents = [dino(ctx, { lotId: lot.id, traits: ['fertile'] }), dino(ctx, { lotId: lot.id })];
   const pairing = startBreeding(ctx, 'u1', parents[0]!.id, parents[1]!.id, null);
+  const later = [dino(ctx, { lotId: lot.id }), dino(ctx, { lotId: lot.id })];
+  startBreeding(ctx, 'u1', later[0]!.id, later[1]!.id, null);
   const registry = () => new ModuleRegistry(ALL_MODULES, ctx.config.modules);
   const readHub = async () => {
     const i = fakeCommand({ name: 'hub', user: 'u1' });
@@ -55,10 +58,14 @@ it('explains a paused pairing and keeps its parents reserved until the owner cla
   ctx.config.modules.genelab = false;
   expect(await readHub()).toContain('until you claim its egg after the Lab reopens');
   checkParents(true);
+  ctx.setNow(pairing.readyAt);
+  const mixed = await readHub();
+  expect(mixed).toContain('1 egg is ready');
+  expect(mixed).toContain('1 in progress');
+  expect(mixed.match(/Each pairing blocks selling or trading its parents/g)).toHaveLength(1);
   ctx.setNow(pairing.readyAt + 48 * 3_600_000);
   const paused = await readHub();
-  expect(paused).toContain("1 egg is ready. Each pairing's parents stay reserved");
-  expect(paused).toContain('Then you can sell or trade them.');
+  expect(paused).toContain('2 eggs are ready. Each pairing blocks selling or trading its parents');
   const claim = `breed:claim:${pairing.id}`;
   expect(paused).not.toContain(claim);
   checkParents(true);
@@ -68,6 +75,7 @@ it('explains a paused pairing and keeps its parents reserved until the owner cla
   const click = fakeButton({ customId: claim, user: 'u1', ephemeral: true });
   await routeInteraction(ctx, registry(), click.asInteraction());
   checkParents(false);
+  expect(later.every(parent => locksFor(ctx, 'u1').dinos.has(parent.id))).toBe(true);
   expect(ctx.db.select().from(schema.eggs).all()).toHaveLength(1);
 });
 
