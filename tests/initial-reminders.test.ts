@@ -64,7 +64,9 @@ describe('starting recurring reminders', () => {
     expect(care?.kind).toBe(ALERT_TIMER);
     ctx.setNow(30_000);
     arm();
-    expect(ctx.db.select().from(schema.timers).all()).toEqual([care, expect.objectContaining({ kind: WORLD_TIMER })]);
+    const timers = ctx.db.select().from(schema.timers).all();
+    expect(timers).toHaveLength(2);
+    expect(timers).toEqual(expect.arrayContaining([care, expect.objectContaining({ kind: WORLD_TIMER })]));
   });
 
   it('propagates other database failures and restores the connection timeout', () => {
