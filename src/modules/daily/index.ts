@@ -1,4 +1,5 @@
 import { SlashCommandBuilder, MessageFlags } from 'discord.js';
+import { privateSource } from '../../core/components.js';
 import type { ModuleManifest } from '../../core/modules.js';
 import { getOrCreateUser } from '../park/service.js';
 import { settleEscapes } from '../park/escapes.js';
@@ -19,14 +20,14 @@ export const dailyModule: ModuleManifest = {
         getOrCreateUser(ctx, i.user.id, i.user.displayName);
         settleEscapes(ctx, i.user.id);
         const board = openDailyBoard(ctx, i.user.id);
-        await i.reply(hubPayload(ctx, i.user.id, board));
+        await i.reply({ ...hubPayload(ctx, i.user.id, board), flags: MessageFlags.Ephemeral });
       },
     },
     {
       data: new SlashCommandBuilder().setName('achievements').setDescription('Your lifetime achievement tracks'),
       async execute(ctx, i) {
         getOrCreateUser(ctx, i.user.id, i.user.displayName);
-        await i.reply(achievementsPayload(ctx, i.user.id, 1));
+        await i.reply({ ...achievementsPayload(ctx, i.user.id, 1), flags: MessageFlags.Ephemeral });
       },
     },
     {
@@ -39,13 +40,14 @@ export const dailyModule: ModuleManifest = {
         }
         rollSeason(ctx, i.user.id);
         const view = seasonView(ctx, i.user.id)!;
-        await i.reply(seasonPayload(view, i.user.id, parkControlKey(ctx, i.user.id)!, keeperAvailable(ctx, view.index)));
+        await i.reply({ ...seasonPayload(view, i.user.id, parkControlKey(ctx, i.user.id)!, keeperAvailable(ctx, view.index)), flags: MessageFlags.Ephemeral });
       },
     },
   ],
   components: [
     {
       prefix: 'daily',
+      canUpdatePlayer: (_ctx, i) => i.customId === `daily:claim:${i.user.id}`,
       async execute(ctx, i) {
         // The custom id is client-supplied: the owner segment is a plain Discord
         // snowflake string (never parsed to a number), checked directly against
@@ -63,6 +65,10 @@ export const dailyModule: ModuleManifest = {
     },
     {
       prefix: 'ach',
+      canUpdatePlayer: (_ctx, i) => {
+        const [, action, uid] = i.customId.split(':');
+        return uid === i.user.id && (action === 'page' || action === 'claimall');
+      },
       async execute(ctx, i) {
         // Same owner-lock discipline as the 'daily' prefix above: the customId's uid
         // segment is checked against the clicker before any read or write, and an
@@ -71,7 +77,9 @@ export const dailyModule: ModuleManifest = {
         if (action !== 'page' && action !== 'claimall') { await i.deferUpdate(); return; }
         if (i.user.id !== uid) { await i.reply({ content: 'Not your achievements.', flags: MessageFlags.Ephemeral }); return; }
         if (action === 'page') {
-          await i.update({ ...achievementsPayload(ctx, i.user.id, Number(pageStr)), attachments: [] });
+          const page = achievementsPayload(ctx, i.user.id, Number(pageStr));
+          if (privateSource(i)) await i.update({ ...page, attachments: [] });
+          else await i.reply({ ...page, flags: MessageFlags.Ephemeral });
           return;
         }
         const result = claimAchievements(ctx, i.user.id);

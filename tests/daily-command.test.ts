@@ -1,7 +1,9 @@
 import { describe, it, expect } from 'vitest';
 import { eq, and } from 'drizzle-orm';
 import { MessageFlags } from 'discord.js';
-import { makeCtx, fakeCommand, fakeButton, replyText } from './harness.js';
+import { makeCtx, fakeCommand, fakeButton, replyText, testRegistry } from './harness.js';
+import { routeInteraction } from '../src/core/router.js';
+import { dailyRouterHooks } from '../src/modules/daily/hooks.js';
 import { schema } from '../src/core/db/index.js';
 import { dailyModule } from '../src/modules/daily/index.js';
 import { getOrCreateUser } from '../src/modules/park/service.js';
@@ -34,8 +36,41 @@ function txRows(ctx: TestCtx, userId: string, reason?: string) {
   return reason ? rows.filter((r) => r.reason === reason) : rows;
 }
 
+describe('progress board visibility', () => {
+  it.each(['daily', 'achievements', 'season'])('opens /%s privately in a guild', async name => {
+    const ctx = makeCtx();
+    const i = fakeCommand({ name, user: 'owner', guild: 'g' });
+    await routeInteraction(ctx, testRegistry, i.asInteraction(), dailyRouterHooks);
+    expect(i.replies[0]).toMatchObject({ flags: MessageFlags.Ephemeral, embeds: expect.any(Array) });
+  });
+
+  it.each([false, true])('pages a guild achievement card with ephemeral=%s', async ephemeral => {
+    const ctx = makeCtx();
+    getOrCreateUser(ctx, 'owner', 'Owner');
+    const page = fakeButton({ user: 'owner', guild: 'g', ephemeral, customId: 'ach:page:owner:2' });
+    await routeInteraction(ctx, testRegistry, page.asInteraction(), dailyRouterHooks);
+    expect(page.replyKinds).toEqual([ephemeral ? 'update' : 'reply']);
+    const p = page.replies[0] as PagedPayload;
+    expect(p.embeds[0].toJSON().footer?.text).toBe('Page 2/2');
+    if (ephemeral) expect(p.attachments).toEqual([]);
+    else expect(p.flags).toBe(MessageFlags.Ephemeral);
+  });
+
+  it.each(['ach:page:owner:2', 'ach:claimall:owner', 'daily:claim:owner'])('rejects a bystander on an old public %s control before updating their park', async customId => {
+    const ctx = makeCtx();
+    getOrCreateUser(ctx, 'other', 'Original');
+    const writes = () => ctx.db.$client.prepare('SELECT total_changes() AS n').get();
+    const before = writes();
+    const i = fakeButton({ customId, user: 'other', guild: 'g', ephemeral: false });
+    await routeInteraction(ctx, testRegistry, i.asInteraction(), dailyRouterHooks);
+    expect(i.replyKinds).toEqual(['reply']);
+    expect(i.replies[0]).toMatchObject({ flags: MessageFlags.Ephemeral, content: expect.stringMatching(/not your/i) });
+    expect(writes()).toEqual(before);
+  });
+});
+
 describe('/daily hub', () => {
-  it('rolls quests on first open, renders 3 quest lines plus a streak field, and replies public (no ephemeral flag)', async () => {
+  it('rolls quests on first open, renders 3 quest lines plus a streak field, and replies privately', async () => {
     const ctx = makeCtx({ nowMs: 0 });
     Object.assign(ctx.config.modules, { expeditions: true, hatchery: true });
     const i = fakeCommand({ name: 'daily', user: 'u1' });
@@ -47,7 +82,7 @@ describe('/daily hub', () => {
     expect(embed.fields).toHaveLength(1);
     expect(embed.fields![0].name).toMatch(/Streak: 0 day/);
     expect(embed.fields![0].value).toBe('Next chest at 3 paid quest days.');
-    expect(payload.flags).toBeUndefined();
+    expect(payload.flags).toBe(MessageFlags.Ephemeral);
     expect(rowsFor(ctx, 'u1')).toHaveLength(3);
   });
 

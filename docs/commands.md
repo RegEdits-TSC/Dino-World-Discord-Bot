@@ -110,14 +110,14 @@ A return reminder can name the dig site and mention you in the server's configur
 
 | Command | What it does | Notes |
 | --- | --- | --- |
-| `/daily` | Your daily quest board, streak, and Claim button | Offers up to three quests on a fixed daily board. Open an empty or fully paused board to protect an active streak. Finished quests can still be claimed. Unclaimed quests expire at UTC midnight |
-| `/achievements` | Your lifetime achievement tracks, with a Claim all button | Paginated, 10 per page |
+| `/daily` | Your private daily quest board, streak, and Claim button | Offers up to three quests on a fixed daily board. Open an empty or fully paused board to protect an active streak. Finished quests can still be claimed. Unclaimed quests expire at UTC midnight |
+| `/achievements` | Your private lifetime achievement tracks, with a Claim all button | Paginated, 10 per page |
 
 ## 🎖️ Season track
 
 | Command | What it does | Notes |
 | --- | --- | --- |
-| `/season` | Your season track — points from nine capped sources, eight reward rungs, and a Claim button | Crossing the 800-point capstone earns a permanent badge, shown on the Prestige tab of `/park view`, whether or not you've claimed a rung. Unclaimed rungs forfeit when the season rolls over |
+| `/season` | Your private season track — points from nine capped sources, eight reward rungs, and a Claim button | Crossing the 800-point capstone earns a permanent badge, shown on the Prestige tab of `/park view`, whether or not you've claimed a rung. Unclaimed rungs forfeit when the season rolls over |
 
 ## 🌍 World
 
