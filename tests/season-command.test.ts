@@ -91,6 +91,16 @@ describe('paused Daily season claims', () => {
     expect(seasonPoints(ctx, 'p')).toBe(55);
   });
 
+  it('preserves legacy points when upgrading a park during an existing pause', async () => {
+    // Older builds recorded paused expeditions only in lifetime totals, with no action dates.
+    track(ctx, 'p', 'expeditions_claimed', 20);
+    expect(seasonPoints(ctx, 'p')).toBe(150);
+    trackSeasonAction(ctx, 'p', 'expeditions_claimed', 20);
+    expect(seasonPoints(ctx, 'p')).toBe(150);
+    await button(await card());
+    expect(ctx.db.select().from(schema.seasonClaims).all()).toHaveLength(2);
+  });
+
   it('expires at rollover and does not open another season', async () => {
     const id = await card();
     ctx.setNow(S1 + SEASON_DAYS * DAY);

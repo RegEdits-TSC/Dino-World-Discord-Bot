@@ -533,6 +533,26 @@ describe('season-ending nudge', () => {
     expect(messages).toHaveLength(mixed ? 1 : 0);
   });
 
+  it('updates a season-only reminder if another reward unlocks while opening the DM', async () => {
+    const ctx = makeCtx({ nowMs: S1 + 28 * DAY });
+    seedQuietPark(ctx);
+    rollSeason(ctx, 'u1');
+    track(ctx, 'u1', 'expeditions_claimed', 10);
+    const messages: unknown[] = [];
+    let opens = 0;
+    const sender = clientSender({ rest: new EventEmitter(), users: { createDM: async () => {
+      if (++opens === 1) trackSeasonAction(ctx, 'u1', 'expeditions_claimed', 40, 'explore');
+      return { id: 'synthetic-dm', client: { options: { allowedMentions: { parse: [] } } },
+        send: async (p: { body?: unknown }) => { messages.push(p.body ?? p); } };
+    } } } as never);
+    await sweep(ctx, sender);
+    expect(opens).toBe(2);
+    expect(messages).toHaveLength(1);
+    const count = claimSeason(ctx, 'u1').claimed.length;
+    expect(count).toBeGreaterThan(1);
+    expect(JSON.stringify(messages)).toContain(`${count} reward(s) unclaimed`);
+  });
+
   it('preserves the last care attempt when a seasonal claim disappears during retry', async () => {
     const ctx = makeCtx({ nowMs: S1 + 28 * DAY });
     seedQuietPark(ctx);

@@ -101,8 +101,8 @@ function prepareCareMessage(ctx: Ctx, userId: string) {
 }
 
 async function sendCurrentCare(ctx: Ctx, sender: Sender, userId: string): Promise<boolean> {
-  // If a season reward disappears while opening the DM, rebuild a mixed alert
-  // once so a still-urgent care condition can be delivered on this sweep.
+  // Season progress can change while Discord opens the DM. Rebuild once with
+  // the current reward count and any independent care warnings.
   for (let pass = 0; pass < 2; pass++) {
     const message = prepareCareMessage(ctx, userId);
     if (!message) return false;
@@ -116,13 +116,13 @@ async function sendCurrentCare(ctx: Ctx, sender: Sender, userId: string): Promis
       if (!user?.enabled) { mutedBeforeSend = true; return false; }
       if (season) {
         const live = availableSeasonReminder(ctx, userId);
-        seasonChanged = !live || live.endsAt !== season.endsAt || live.claimCommand !== season.claimCommand;
+        seasonChanged = !live || live.endsAt !== season.endsAt || live.claimCommand !== season.claimCommand || live.unclaimed !== season.unclaimed;
       }
       return !seasonChanged;
     };
     const outcome = await sendCareDm(sender, userId, { ...payload, nonce, enforceNonce: true }, maySend);
     if (!finishCareDm(ctx, userId, reserved, now, mutedBeforeSend ? 'muted' : outcome, message.park)) return true;
-    if (outcome !== 'obsolete' || !seasonChanged || reserved.length === 1) return true;
+    if (outcome !== 'obsolete' || !seasonChanged) return true;
   }
   return true;
 }
