@@ -962,7 +962,7 @@ them in a paddock before they start earning. Anything you receive through a
 trade — dino or egg — always sells for 0 shards later, though it still sells
 for its full cash value.
 
-`/trade list` shows your pending trades, incoming and outgoing, 10 per page. If trading is paused, open your private `/hub` and choose **Manage paused offers**. You can cancel an offer you sent or decline one you received. Closing it releases the offered items immediately. Otherwise its original 24-hour deadline still applies.
+`/trade list` shows your pending trades, incoming and outgoing, 10 per page. If trading is paused, open your private `/hub` and choose **Manage paused offers**. You can cancel an offer you sent or decline one you received. Closing immediately releases any offered dinosaurs or eggs from escrow. Otherwise its original 24-hour deadline still applies.
 
 ## 13. Rating and leaderboards
 

@@ -60,7 +60,7 @@ describe('closing trades during a pause', () => {
       expect(locksFor(ctx, 'alice').dinos.has(dino)).toBe(true);
       const chosen = action === 'cancel' ? cancel : decline;
       const closed = await click(chosen, owner);
-      expect(closed.replyKinds).toEqual(['update']);
+      expect(closed.replyKinds).toEqual(['editReply']);
       expect(closed.replies[0]).toMatchObject({ content: `Offer #${trade.id} ${outcome}.` });
       ctx.setNow(ctx.now() + 1);
       expect((await click(cancel, 'alice')).replies[0]).toMatchObject({ content: expect.stringContaining('no longer') });
@@ -80,16 +80,32 @@ describe('closing trades during a pause', () => {
     const i = fakeButton({ customId: close, user: 'bob', ephemeral: true });
     const interaction = i.asInteraction();
     if (!interaction.isButton()) throw new Error('Expected a button');
-    vi.spyOn(interaction, 'update').mockRejectedValueOnce(new Error('synthetic private offer details'));
+    const ack = vi.spyOn(interaction, 'deferUpdate');
+    const transaction = vi.spyOn(ctx.db, 'transaction');
+    vi.spyOn(interaction, 'editReply').mockRejectedValueOnce(new Error('synthetic private offer details'));
     const log = vi.spyOn(logger, 'error');
     try {
       await routeInteraction(ctx, registry(), interaction, hooks);
+      expect(ack.mock.invocationCallOrder[0]).toBeLessThan(transaction.mock.invocationCallOrder[0]!);
+      expect(i.replyKinds).toEqual(['followUp']);
       expect(log).toHaveBeenCalledWith({ operation: 'trade.paused', stage: 'confirmation' }, 'interaction handling failed');
-    } finally { log.mockRestore(); }
+    } finally { log.mockRestore(); transaction.mockRestore(); }
     expect(i.replies[0]).toMatchObject({ flags: MessageFlags.Ephemeral,
       content: 'Your offer was closed. Reopen /hub to check your remaining offers.' });
     expect(status(trade.id)?.status).toBe('declined');
     expect(locksFor(ctx, 'alice').dinos.has(dino)).toBe(false);
+  });
+
+  it('leaves the offer open if Discord cannot acknowledge the click', async () => {
+    const { trade, dino } = seed();
+    const close = readId(await open('alice'), 'cancel');
+    const i = fakeButton({ customId: close, user: 'alice', ephemeral: true });
+    const interaction = i.asInteraction();
+    if (!interaction.isButton()) throw new Error('Expected a button');
+    vi.spyOn(interaction, 'deferUpdate').mockRejectedValueOnce(new Error('synthetic acknowledgement failure'));
+    await routeInteraction(ctx, registry(), interaction, hooks);
+    expect(status(trade.id)).toMatchObject({ status: 'pending', resolvedAt: null });
+    expect(locksFor(ctx, 'alice').dinos.has(dino)).toBe(true);
   });
 
   it('keeps escrow and reports the paused-trade operation if the database rejects a close', async () => {

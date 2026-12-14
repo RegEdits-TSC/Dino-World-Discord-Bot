@@ -198,7 +198,7 @@ export async function routeInteraction(
       }
     } else {
       if (comp) {
-        operation = comp.prefix;
+        operation = comp.prefix === 'hubtrade' ? 'trade.paused' : comp.prefix;
         const b = interaction as ButtonInteraction;
         // Every clicked customId must actually be on the message it was clicked from.
         // A component interaction can be emitted straight at the gateway with any
@@ -274,6 +274,6 @@ export async function routeInteraction(
     const payload: InteractionReplyOptions = { content, flags: MessageFlags.Ephemeral };
     if (i.deferred || i.replied) await i.followUp(payload).catch(() => {});
     else await i.reply(payload).catch(() => {});
-    logger.error(rescueAction || guestPurchase || eggPurchase || expeditionAction || logOperation === 'hatchery' ? { operation: logOperation, stage: 'dispatch' } : privateOperation ? { operation: privateOperation } : { operation: logOperation ?? operation, stage: 'dispatch', ...deliveryErrorFields(err) }, 'interaction handling failed');
+    logger.error(rescueAction || guestPurchase || eggPurchase || expeditionAction || logOperation === 'hatchery' ? { operation: logOperation, stage: 'dispatch' } : privateOperation ? { operation: privateOperation } : { operation, stage: 'dispatch', ...deliveryErrorFields(err) }, 'interaction handling failed');
   }
 }

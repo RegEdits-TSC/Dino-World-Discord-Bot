@@ -59,6 +59,8 @@ export const pausedOffersComponent: ComponentDef = {
       await i.reply({ content: 'Trading is open again. Use /trade list for your current offers.', flags: MessageFlags.Ephemeral });
       return;
     }
+    // A SQLite writer can outlast the initial Discord response window.
+    await i.deferUpdate();
     const result = ctx.db.transaction(() => {
       if (parkControlKey(ctx, owner) !== key) return;
       let content = '';
@@ -75,10 +77,10 @@ export const pausedOffersComponent: ComponentDef = {
       return { closed, payload: { content, ...offerPage(ctx, owner, key, action === 'list' ? id : 0) } };
     }, { behavior: action === 'list' ? 'deferred' : 'immediate' });
     if (!result) {
-      await i.reply({ content: 'That park has changed. Reopen /hub.', flags: MessageFlags.Ephemeral });
+      await i.followUp({ content: 'That park has changed. Reopen /hub.', flags: MessageFlags.Ephemeral });
       return;
     }
-    try { await i.update(result.payload); }
+    try { await i.editReply(result.payload); }
     catch (error) { throw new InteractionFailure('trade.paused', result.closed ? 'confirmation' : 'execute', error); }
   },
 };
