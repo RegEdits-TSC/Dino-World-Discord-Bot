@@ -425,6 +425,7 @@ describe('/expedition claim offers Incubate', () => {
     await routeInteraction(ctx, testRegistry, i.asInteraction());
     const eggRow = ctx.db.select().from(schema.eggs).all()[0];
     expect(mintedIds(i.replies[0])).not.toContain(`hatch:inc:u1:${eggRow.id}`);
+    expect(JSON.stringify(i.replies[0])).not.toContain('/incubate');
     // Dig again still ships: this gate is about the hatchery module, not about the reply.
     expect(mintedIds(i.replies[0])).toContain('exp:again:u1:coastal_dig');
   });

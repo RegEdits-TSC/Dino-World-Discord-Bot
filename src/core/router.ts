@@ -74,7 +74,7 @@ export async function routeInteraction(
   const expeditionAction = isButton && interaction.customId.startsWith('exp:');
   const eggAction = isButton && /^hatch:(inc|crack)(:|$)/.test(interaction.customId);
   const transactional = guestPurchase || bulkFeed || eggPurchase || expeditionAction || eggAction;
-  const logOperation = eggAction ? 'hatchery' : expeditionAction ? 'expedition' : eggPurchase ? 'egg.buy'
+  const logOperation = isButton && interaction.customId.startsWith('hatch:') ? 'hatchery' : expeditionAction ? 'expedition' : eggPurchase ? 'egg.buy'
     : bulkFeed ? 'care.feed' : guestPurchase ? 'guests.buy' : rescueAction ? 'care.rescue'
     : isButton && interaction.customId.startsWith('care:') ? 'care.feed'
     : isButton && interaction.customId.startsWith('sell:') ? 'shop.sell' : privateOperation;

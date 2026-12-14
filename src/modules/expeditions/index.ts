@@ -120,8 +120,9 @@ export const expeditionsModule: ModuleManifest = {
           } else {
             const { loot, site, egg, rewardTerms, legacy } = claimExpedition(ctx, i.user.id);
             const header = `${legacy ? 'Collection' : 'Departure'} rewards · ${rewardSummary(rewardTerms)}`;
+            const next = ctx.config.modules.hatchery ? `Incubate it with \`/incubate egg:${egg.id}\`.` : 'Stored until the hatchery opens.';
             const embed = new EmbedBuilder().setColor(0xe8590c).setTitle(`🧭 ${siteMarker(site.id)}${site.name} — returned!`)
-              .setDescription(`${header}\n\nFound a **${rarityEmoji(loot.eggRarity)}${loot.eggRarity}** egg (#${egg.id})!\nIncubate it with \`/incubate egg:${egg.id}\`.`)
+              .setDescription(`${header}\n\nFound a **${rarityEmoji(loot.eggRarity)}${loot.eggRarity}** egg (#${egg.id})!\n${next}`)
               .addFields(
                 { name: `${emojiTag('dw_cash')} Cash`, value: `+${loot.cash}`, inline: true },
                 { name: `${emojiTag(FOODS[loot.food.foodId].emoji)} ${FOODS[loot.food.foodId].name}`, value: `+${loot.food.qty}`, inline: true });
@@ -198,7 +199,8 @@ export const expeditionsModule: ModuleManifest = {
             if (ctx.config.modules.hatchery) rows.push(incubateRow(i.user.id, egg.id));
             rows.push(...hubReturnRows(i, ctx.config.modules.hub));
             const content = `🧭 **${site.name}** claimed — a **${loot.eggRarity}** egg, **${loot.cash}** cash, and **${loot.food.qty}× ${FOODS[loot.food.foodId].name}**.\n${legacy ? 'Collection' : 'Departure'} rewards · ${rewardSummary(rewardTerms)}`;
-            await deliverReceipt(i, `${content}\nCheck /eggs for egg #${egg.id}.`, async () => {
+            const next = ctx.config.modules.hatchery ? `Check /eggs for egg #${egg.id}.` : `Egg #${egg.id} is stored.`;
+            await deliverReceipt(i, `${content}\n${next}`, async () => {
               if (privateSource(i)) {
                 await i.update({ content, embeds: [], components: rows, attachments: [] });
               } else {
