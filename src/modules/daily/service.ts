@@ -73,6 +73,9 @@ export function dailyEarningCapacity(ctx: Ctx, userId: string): number {
 
 const EMPTY_BOARD = '__empty_board';
 const PROTECTED_BOARD = '__protected_empty_board';
+// A Hub visit reserves streak continuity only. The normal board may still be drawn after reopening.
+const HUB_VISIT_SLOT = -2;
+const PENDING_HUB_VISIT = '__pending_hub_visit';
 
 function protectedYesterday(ctx: Ctx, userId: string, now: number): boolean {
   return Boolean(ctx.db.select({ id: schema.dailyQuests.id }).from(schema.dailyQuests).where(and(
@@ -117,8 +120,67 @@ export function dailyBoardQuests(ctx: Ctx, owner: string) {
     paused: v.row.claimedAt === null && !v.complete && questPaused(ctx, owner, v.def.requirement) }));
 }
 
-// Only an intentional /daily open can bridge a day. Hold the writer lock through
-// the UTC day selection, board draw, earned-reward check and protection marker.
+function canBridgeStreak(ctx: Ctx, userId: string, now: number): boolean {
+  const user = ctx.db.select().from(schema.users).where(eq(schema.users.discordId, userId)).get();
+  if (!user || user.questStreak <= 0 || dayKeyUTC(user.lastQuestClaimAt) >= dayKeyUTC(now)) return false;
+  return dayKeyUTC(user.lastQuestClaimAt) === dayKeyUTC(now - DAY_MS) || protectedYesterday(ctx, userId, now);
+}
+
+// The caller holds the writer lock and has checked the relevant private visit.
+function protectActiveStreak(ctx: Ctx, userId: string, now: number, slot: number): boolean {
+  if (!canBridgeStreak(ctx, userId, now)) return false;
+  const dayKey = dayKeyUTC(now);
+  ctx.db.insert(schema.dailyQuests).values({ userId, dayKey, slot, questId: PROTECTED_BOARD, baseline: 0, target: 0 })
+    .onConflictDoUpdate({ target: [schema.dailyQuests.userId, schema.dailyQuests.dayKey, schema.dailyQuests.slot],
+      set: { questId: PROTECTED_BOARD } }).run();
+  return true;
+}
+
+// The Hub validates the owner's park in the same transaction. Credit the UTC
+// date of the interaction even if Discord dispatch crosses midnight.
+export function protectPausedHubVisit(ctx: Ctx, owner: string, issuedAt: number): string | undefined {
+  if (ctx.config.modules.daily || !ctx.config.modules.hub) return;
+  const now = ctx.now();
+  const day = dayKeyUTC(issuedAt);
+  if (day > dayKeyUTC(now) || day < dayKeyUTC(now - DAY_MS)) return;
+  const q = schema.dailyQuests;
+  if (ctx.db.select({ id: q.id }).from(q).where(and(eq(q.userId, owner), gt(q.dayKey, dayKeyUTC(now)))).get()) return;
+  if (!protectActiveStreak(ctx, owner, issuedAt, HUB_VISIT_SLOT)) {
+    // Today's click can arrive before yesterday's. This provisional visit
+    // earns nothing unless the missing visit actually arrives.
+    if (day === dayKeyUTC(now) && canBridgeStreak(ctx, owner, issuedAt - DAY_MS)) {
+      ctx.db.insert(q).values({ userId: owner, dayKey: day, slot: HUB_VISIT_SLOT, questId: PENDING_HUB_VISIT, baseline: 0, target: 0 })
+        .onConflictDoNothing().run();
+    }
+    return;
+  }
+  const nextDay = dayKeyUTC(issuedAt + DAY_MS);
+  const promoted = ctx.db.update(q).set({ questId: PROTECTED_BOARD }).where(and(eq(q.userId, owner), eq(q.slot, HUB_VISIT_SLOT),
+    eq(q.dayKey, nextDay), eq(q.questId, PENDING_HUB_VISIT))).run();
+  ctx.db.delete(q).where(and(eq(q.userId, owner), eq(q.slot, HUB_VISIT_SLOT), lt(q.dayKey, dayKeyUTC(issuedAt - DAY_MS)))).run();
+  return promoted.changes ? `${day} and ${nextDay}` : day;
+}
+
+// A first Hub opening can initialize food ordering after midnight before an
+// earlier click arrives. Reconcile only an existing pending visit for this
+// park. Never open or initialize a park through this exception.
+export function reconcileEarlierHubVisit(ctx: Ctx, owner: string, issuedAt: number): string | undefined {
+  if (ctx.config.modules.daily || !ctx.config.modules.hub || !Number.isSafeInteger(issuedAt)) return;
+  const now = ctx.now();
+  if (dayKeyUTC(issuedAt) !== dayKeyUTC(now - DAY_MS)) return;
+  const q = schema.dailyQuests;
+  const pending = ctx.db.select({ id: q.id }).from(q).where(and(eq(q.userId, owner), eq(q.dayKey, dayKeyUTC(now)),
+    eq(q.slot, HUB_VISIT_SLOT), eq(q.questId, PENDING_HUB_VISIT))).get();
+  if (!pending) return;
+  const park = ctx.db.select({ createdAt: schema.users.createdAt, opened: schema.users.hubOpenedAt })
+    .from(schema.users).where(eq(schema.users.discordId, owner)).get();
+  const clock = ctx.db.select({ removed: schema.foodOrderClock.lastLifecycleAt }).from(schema.foodOrderClock).get();
+  if (!park || park.opened == null || issuedAt < park.createdAt || issuedAt >= park.opened
+    || (clock?.removed != null && issuedAt <= clock.removed)) return;
+  return protectPausedHubVisit({ ...ctx, now: () => now }, owner, issuedAt);
+}
+
+// Hold the writer lock through the UTC day selection, board draw, earned-reward check and protection marker.
 export function openDailyBoard(ctx: Ctx, userId: string) {
   return ctx.db.transaction(() => {
     const now = ctx.now();
@@ -127,27 +189,19 @@ export function openDailyBoard(ctx: Ctx, userId: string) {
     const quests = dailyBoardQuests(atOpen, userId);
     if (!drawn) return { quests, protectedStreak: false };
     const dayKey = dayKeyUTC(now);
-    const today = and(eq(schema.dailyQuests.userId, userId), eq(schema.dailyQuests.dayKey, dayKey),
-      eq(schema.dailyQuests.slot, -1));
-    const marker = ctx.db.select().from(schema.dailyQuests).where(today).get();
-    if (marker?.questId === PROTECTED_BOARD) return { quests, protectedStreak: true };
+    const markers = ctx.db.select({ questId: schema.dailyQuests.questId }).from(schema.dailyQuests).where(and(
+      eq(schema.dailyQuests.userId, userId), eq(schema.dailyQuests.dayKey, dayKey), lt(schema.dailyQuests.slot, 0))).all();
+    if (markers.some(m => m.questId === PROTECTED_BOARD)) return { quests, protectedStreak: true };
     const allPaused = quests.length > 0 && quests.every(q => q.paused);
-    if (marker?.questId !== EMPTY_BOARD && !allPaused) return { quests, protectedStreak: false };
-    const user = ctx.db.select().from(schema.users).where(eq(schema.users.discordId, userId)).get();
-    const streakContinues = user && user.questStreak > 0
-      && (dayKeyUTC(user.lastQuestClaimAt) === dayKeyUTC(now - DAY_MS) || protectedYesterday(ctx, userId, now));
-    if (!streakContinues) return { quests, protectedStreak: false };
-    ctx.db.insert(schema.dailyQuests).values({ userId, dayKey, slot: -1, questId: PROTECTED_BOARD, baseline: 0, target: 0 })
-      .onConflictDoUpdate({ target: [schema.dailyQuests.userId, schema.dailyQuests.dayKey, schema.dailyQuests.slot],
-        set: { questId: PROTECTED_BOARD } }).run();
-    return { quests, protectedStreak: true };
+    if (!markers.some(m => m.questId === EMPTY_BOARD) && !allPaused) return { quests, protectedStreak: false };
+    return { quests, protectedStreak: protectActiveStreak(ctx, userId, now, -1) };
   }, { behavior: 'immediate' });
 }
 
 export function rollDailyQuests(ctx: Ctx, userId: string): boolean {
   const now = ctx.now();
   const dayKey = dayKeyUTC(now);
-  const today = and(eq(schema.dailyQuests.userId, userId), eq(schema.dailyQuests.dayKey, dayKey));
+  const today = and(eq(schema.dailyQuests.userId, userId), eq(schema.dailyQuests.dayKey, dayKey), ne(schema.dailyQuests.slot, HUB_VISIT_SLOT));
   const alreadyDrawn = () => ctx.db.select({ slot: schema.dailyQuests.slot }).from(schema.dailyQuests).where(today).get();
   if (alreadyDrawn()) return true;
   return ctx.db.transaction(() => {
@@ -162,7 +216,7 @@ export function rollDailyQuests(ctx: Ctx, userId: string): boolean {
       ? Math.max(500, Math.min(50_000, Math.round(dailyEarningCapacity(ctx, userId) / 2))) : 500;
     const board = pickBoard(dailyQuestPool({ ...ctx, now: () => now }, user, incomeTarget), rng);
     ctx.db.delete(schema.dailyQuests).where(and(eq(schema.dailyQuests.userId, userId), lt(schema.dailyQuests.dayKey, dayKey),
-      or(ne(schema.dailyQuests.dayKey, dayKeyUTC(now - DAY_MS)), ne(schema.dailyQuests.questId, PROTECTED_BOARD)))).run();
+      or(lt(schema.dailyQuests.dayKey, dayKeyUTC(now - 2 * DAY_MS)), ne(schema.dailyQuests.questId, PROTECTED_BOARD)))).run();
     if (!board.length) {
       // Reserve even a zero-task draw. These non-quest IDs have no definition or payout.
       ctx.db.insert(schema.dailyQuests).values({ userId, dayKey, slot: -1, questId: EMPTY_BOARD, baseline: 0, target: 0 }).run();
