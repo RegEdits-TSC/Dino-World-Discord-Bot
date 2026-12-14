@@ -2,6 +2,7 @@ import { beforeEach, describe, it, expect, vi } from 'vitest';
 import { eq } from 'drizzle-orm';
 import { MessageFlags } from 'discord.js';
 import { fakeButton, fakeCommand, makeCtx } from './harness.js';
+import { logger } from '../src/core/logger.js';
 import { routeInteraction } from '../src/core/router.js';
 import { ModuleRegistry } from '../src/core/modules.js';
 import { ALL_MODULES } from '../src/core/module-list.js';
@@ -79,8 +80,12 @@ describe('closing trades during a pause', () => {
     const i = fakeButton({ customId: close, user: 'bob', ephemeral: true });
     const interaction = i.asInteraction();
     if (!interaction.isButton()) throw new Error('Expected a button');
-    vi.spyOn(interaction, 'update').mockRejectedValueOnce(new Error('synthetic update failure'));
-    await routeInteraction(ctx, registry(), interaction, hooks);
+    vi.spyOn(interaction, 'update').mockRejectedValueOnce(new Error('synthetic private offer details'));
+    const log = vi.spyOn(logger, 'error');
+    try {
+      await routeInteraction(ctx, registry(), interaction, hooks);
+      expect(log).toHaveBeenCalledWith({ operation: 'trade.paused', stage: 'confirmation' }, 'interaction handling failed');
+    } finally { log.mockRestore(); }
     expect(i.replies[0]).toMatchObject({ flags: MessageFlags.Ephemeral,
       content: 'Your offer was closed. Reopen /hub to check your remaining offers.' });
     expect(status(trade.id)?.status).toBe('declined');

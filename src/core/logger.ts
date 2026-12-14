@@ -36,7 +36,7 @@ export function deliveryErrorFields(error: unknown) {
     if (error instanceof InteractionFailure) {
       const operation = ownField(error, 'operation');
       const stage = ownField(error, 'stage');
-      if (typeof operation === 'string' && /^trade(?:\.(?:offer|accept|decline|cancel|list|availability))?$/.test(operation)) fields.operation = operation;
+      if (typeof operation === 'string' && /^trade(?:\.(?:offer|accept|decline|cancel|list|availability|paused))?$/.test(operation)) fields.operation = operation;
       if (stage === 'execute' || stage === 'confirmation' || stage === 'rejection') fields.stage = stage;
       error = ownField(error, 'cause');
     }
