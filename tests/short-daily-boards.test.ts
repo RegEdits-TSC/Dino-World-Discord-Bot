@@ -318,10 +318,24 @@ describe('short daily boards', () => {
     try {
       ctx.setNow(2 * DAY_MS + 20);
       await routeVisit(ctx, 'hub:refresh:park', owner, 2 * DAY_MS + 1);
-      await routeVisit(ctx, 'hub:refresh:park', owner, 2 * DAY_MS - 1);
+      const reconciled = await routeVisit(ctx, 'hub:refresh:park', owner, 2 * DAY_MS - 1);
+      expect(reconciled.replies[0]).toMatchObject({ content: expect.stringContaining('1970-01-02 and 1970-01-03') });
       ctx.setNow(3 * DAY_MS);
       ctx.config.modules.daily = true;
       await routeVisit(ctx, 'daily');
+      track(ctx, owner, 'expeditions_claimed', 2);
+      expect(claimQuests(ctx, owner)).toMatchObject({ streak: 7, chest: { claimDays: 7 } });
+    } finally { ctx.db.$client.close(); }
+  });
+
+  it('retains the predecessor for a delayed visit even if a later board already exists', async () => {
+    const ctx = pausedPark();
+    try {
+      await routeVisit(ctx);
+      ctx.setNow(3 * DAY_MS + 10);
+      rollDailyQuests(ctx, owner);
+      await routeVisit(ctx, 'hub:refresh:park', owner, 3 * DAY_MS - 1);
+      ctx.config.modules.daily = true;
       track(ctx, owner, 'expeditions_claimed', 2);
       expect(claimQuests(ctx, owner)).toMatchObject({ streak: 7, chest: { claimDays: 7 } });
     } finally { ctx.db.$client.close(); }
