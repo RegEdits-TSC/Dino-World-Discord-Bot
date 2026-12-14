@@ -92,6 +92,23 @@ describe('closing trades during a pause', () => {
     expect(locksFor(ctx, 'alice').dinos.has(dino)).toBe(false);
   });
 
+  it('keeps escrow and reports the paused-trade operation if the database rejects a close', async () => {
+    const { trade, dino } = seed();
+    const close = readId(await open('alice'), 'cancel');
+    ctx.db.$client.exec("CREATE TEMP TRIGGER refuse_close BEFORE UPDATE ON trades BEGIN SELECT RAISE(ABORT, 'synthetic terms'); END");
+    const log = vi.spyOn(logger, 'error');
+    try {
+      const failed = await click(close, 'alice');
+      expect(failed.replies[0]).toMatchObject({ flags: MessageFlags.Ephemeral, content: 'Reopen /hub to check your open trade offers.' });
+      expect(log).toHaveBeenCalledWith({ operation: 'trade.paused', stage: 'dispatch' }, 'interaction handling failed');
+    } finally { log.mockRestore(); }
+    expect(status(trade.id)).toMatchObject({ status: 'pending', resolvedAt: null });
+    expect(locksFor(ctx, 'alice').dinos.has(dino)).toBe(true);
+    ctx.db.$client.exec('DROP TRIGGER refuse_close');
+    await click(close, 'alice');
+    expect(status(trade.id)?.status).toBe('cancelled');
+  });
+
   it('filters other players and pages by offer ID across mixed incoming and outgoing offers', async () => {
     const oldest = seed('bob', 'alice');
     seed(); seed(); seed();
