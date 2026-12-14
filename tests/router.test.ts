@@ -232,6 +232,54 @@ describe('routeInteraction', () => {
     expect(fi.replies).toHaveLength(2);
     expect(replyText(fi.replies[1])).toContain('Something went wrong');
   });
+  it('explains a disabled command, button and menu without changing any player data', async () => {
+    const ctx = makeCtx();
+    getOrCreateUser(ctx, 'u1', 'Owner');
+    const execute = vi.fn();
+    const reg = new ModuleRegistry([{ name: 'paused',
+      commands: [{ data: new SlashCommandBuilder().setName('paused').setDescription('fixture'), execute }],
+      components: [{ prefix: 'breed', execute }], selects: [{ prefix: 'test', execute }],
+    }], { paused: false });
+    const hooks = { preDispatch: vi.fn(), postDispatch: vi.fn() };
+    const changes = () => ctx.db.$client.prepare('SELECT total_changes()').pluck().get();
+    const before = changes();
+    for (const control of [
+      fakeCommand({ name: 'paused', user: 'u1' }),
+      fakeButton({ customId: 'breed:claim:1', user: 'u1' }),
+      fakeSelect({ customId: 'test:u1', user: 'u1', values: ['1'] }),
+    ]) {
+      await routeInteraction(ctx, reg, control.asInteraction(), hooks);
+      expect(control.replies[0]).toMatchObject({ flags: MessageFlags.Ephemeral, content: expect.stringContaining('paused') });
+    }
+    for (const invalid of [
+      fakeButton({ customId: 'breed:claim:1', user: 'u1', componentIds: [] }),
+      fakeSelect({ customId: 'test:u1', user: 'u1', options: ['1'], values: ['2'] }),
+    ]) {
+      await routeInteraction(ctx, reg, invalid.asInteraction(), hooks);
+      expect(invalid.replies).toHaveLength(0);
+      expect(invalid.deferOpts).toHaveLength(1);
+    }
+    expect(changes()).toBe(before);
+    expect(execute).not.toHaveBeenCalled();
+    expect(hooks.preDispatch).not.toHaveBeenCalled();
+    expect(hooks.postDispatch).not.toHaveBeenCalled();
+  });
+
+  it('gives enabled routes precedence over a disabled module with the same prefix', async () => {
+    const ctx = makeCtx();
+    const execute = vi.fn();
+    const reg = new ModuleRegistry([
+      { name: 'old', commands: [], components: [{ prefix: 'shared', execute }] },
+      { name: 'new', commands: [], components: [{ prefix: 'shared', execute: async (_ctx, i) => {
+        await i.reply({ content: 'enabled', flags: MessageFlags.Ephemeral });
+      } }] },
+    ], { old: false, new: true });
+    const b = fakeButton({ user: 'u1', customId: 'shared:click' });
+    await routeInteraction(ctx, reg, b.asInteraction());
+    expect(b.replies[0]).toMatchObject({ content: 'enabled' });
+    expect(execute).not.toHaveBeenCalled();
+  });
+
   it('unknown command does not record membership', async () => {
     const ctx = makeCtx();
     ctx.db.insert(schema.users).values({ discordId: 'u1', lastCollectAt: 0, createdAt: 0 }).run();

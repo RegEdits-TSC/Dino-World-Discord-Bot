@@ -286,7 +286,7 @@ Set any flag to `false` to disable that module. The `ModuleRegistry` only wires 
 
    Commands for disabled modules will be removed from Discord. This is required for the bot to start cleanly on the next restart.
 
-If commands and enabled modules don't match, the bot will log warnings and disabled module commands will appear to users but fail at runtime.
+If a disabled module still has a registered command or a button or menu on an older message, the bot explains the pause privately before updating any player data. Redeploy the command list to remove obsolete entries. The account privacy command remains available.
 
 ### Post-Deploy Smoke Check
 
