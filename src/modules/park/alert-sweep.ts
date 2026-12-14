@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import { and, eq, gt, isNull, ne } from 'drizzle-orm';
-import { schema } from '../../core/db/index.js';
+import { isSqliteBusy, schema } from '../../core/db/index.js';
 import { logger } from '../../core/logger.js';
 import type { Ctx } from '../../core/context.js';
 import { SuccessorUnavailable, type Timer } from '../../core/scheduler.js';
@@ -10,6 +10,7 @@ import { escapeAlertsFor, incomeCapAlertFor, seasonEndAlertFor } from './alert-d
 import { alreadySent, reserveCareDm, finishCareDm, pruneAlertRecords, type CareAlertKey } from './alert-record.js';
 import { parkControlKey } from './control-key.js';
 import { alertPayload } from './alert-embeds.js';
+import { hasNewerSeason } from '../daily/keeper.js';
 import { seasonView } from '../daily/season.js';
 
 export const ALERT_TIMER = 'alert_sweep';
@@ -49,7 +50,18 @@ export function registerCareSweep(ctx: Ctx, sender: Sender): void {
   if (ctx.config.modules.park) ctx.scheduler.register(ALERT_TIMER, alertSweepHandler(sender, ctx), { serial: true });
 }
 
-function prepareCareMessage(ctx: Ctx, userId: string) {
+function availableSeasonReminder(context: Ctx, userId: string) {
+  const claimCommand: '/hub' | '/season' | null = context.config.modules.daily ? '/season' : context.config.modules.hub ? '/hub' : null;
+  if (!claimCommand) return null;
+  const now = context.now();
+  const ctx = { ...context, now: () => now };
+  const view = seasonView(ctx, userId);
+  const alert = seasonEndAlertFor(view, now);
+  if (!alert || !view || hasNewerSeason(ctx, userId, view.index)) return null;
+  return { ...alert, claimCommand } as const;
+}
+
+function prepareCareMessage(ctx: Ctx, userId: string, includeSeason: boolean) {
   // Select the condition and reserve it under the same SQLite writer lock.
   // Release the lock before starting any network operation.
   return ctx.db.transaction(() => {
@@ -64,8 +76,8 @@ function prepareCareMessage(ctx: Ctx, userId: string) {
     const income = cap && !alreadySent(ctx, userId, 'income_cap', 0, '', cap.capAt, now)
       ? cap : null;
 
-    // The sweep skips parks with zero lots. Their season rewards are visible on /season.
-    const seasonEnd = seasonEndAlertFor(seasonView(ctx, userId), now);
+    // The sweep skips parks with zero lots. They can still claim through an enabled route.
+    const seasonEnd = includeSeason ? availableSeasonReminder(ctx, userId) : null;
     // firedForMs is the season's END instant, not `now` — so however many sweeps run
     // inside the window, exactly one DM goes out per season.
     const season = seasonEnd && !alreadySent(ctx, userId, 'season_end', 0, '', seasonEnd.endsAt, now)
@@ -73,7 +85,8 @@ function prepareCareMessage(ctx: Ctx, userId: string) {
 
     if (escapes.length === 0 && !income && !season) return null;
 
-    const payload = alertPayload(userId, escapes, income, season, now, ctx.config.modules.hub, parkControlKey(ctx, userId)!);
+    const park = parkControlKey(ctx, userId)!;
+    const payload = alertPayload(userId, escapes, income, season, now, ctx.config.modules.hub, park);
     if (!payload) return null;
 
     const keys: CareAlertKey[] = escapes.map(e => ({
@@ -83,11 +96,49 @@ function prepareCareMessage(ctx: Ctx, userId: string) {
     if (season) keys.push({ kind: 'season_end', refId: 0, tier: '', firedForMs: season.endsAt });
     const reserved = reserveCareDm(ctx, userId, keys, now);
     if (!reserved) return null;
-    return { now, payload, reserved, parkInstance: user.parkInstance };
+    return { now, payload, reserved, season, park };
   }, { behavior: 'immediate' });
 }
 
+async function sendCurrentCare(ctx: Ctx, sender: Sender, userId: string, pendingResults: Set<() => boolean>): Promise<boolean> {
+  // Refresh a changing season once. If it changes again, give urgent care
+  // warnings their own message before the next sweep.
+  for (let pass = 0; pass < 3; pass++) {
+    const message = prepareCareMessage(ctx, userId, pass < 2);
+    if (!message) return false;
+    const { now, payload, reserved, season, park } = message;
+    const nonce = createHash('sha256').update(JSON.stringify([userId, message.park, now, reserved])).digest('hex').slice(0, 24);
+    let mutedBeforeSend = false;
+    let seasonChanged = false;
+    const maySend = () => ctx.db.transaction(() => {
+      if (parkControlKey(ctx, userId) !== message.park) return false;
+      const user = ctx.db.select({ enabled: schema.users.alertsEnabled }).from(schema.users).where(eq(schema.users.discordId, userId)).get();
+      if (!user?.enabled) { mutedBeforeSend = true; return false; }
+      if (season) {
+        const live = availableSeasonReminder(ctx, userId);
+        seasonChanged = !live || live.endsAt !== season.endsAt || live.claimCommand !== season.claimCommand || live.unclaimed !== season.unclaimed;
+      }
+      return !seasonChanged;
+    }, { behavior: 'immediate' });
+    const outcome = await sendCareDm(sender, userId, { ...payload, nonce, enforceNonce: true }, maySend);
+    const finishedAt = ctx.now();
+    const finish = () => finishCareDm({ ...ctx, now: () => finishedAt }, userId, reserved, now, mutedBeforeSend ? 'muted' : outcome, park);
+    try { if (!finish()) return true; }
+    catch (error) {
+      if (!isSqliteBusy(error)) throw error;
+      // Persist only this known result when SQLite recovers. A process restart
+      // leaves the original uncertain reservation in place.
+      pendingResults.add(finish);
+      logger.warn('database busy while recording a care alert result');
+      return true;
+    }
+    if (outcome !== 'obsolete' || !seasonChanged) return true;
+  }
+  return true;
+}
+
 export function alertSweepHandler(sender: Sender, ctx: Ctx) {
+  const pendingResults = new Set<() => boolean>();
   return async (t: Timer): Promise<void> => {
     if (!ctx.config.modules.park) return;
     const sweepStart = ctx.now();
@@ -96,6 +147,18 @@ export function alertSweepHandler(sender: Sender, ctx: Ctx) {
     // safe to retry because no player or delivery record has been touched.
     try { ensureSweep(ctx, sweepStart, t.id); }
     catch { throw new SuccessorUnavailable(); }
+
+    for (const finish of pendingResults) {
+      try { finish(); pendingResults.delete(finish); }
+      catch (error) {
+        if (isSqliteBusy(error)) {
+          logger.warn('database still busy while recording a care alert result');
+          continue;
+        }
+        pendingResults.delete(finish);
+        logger.warn('could not finalize a care alert result; its reservation still prevents duplicates');
+      }
+    }
 
     let targets: Array<typeof schema.users.$inferSelect> = [];
     try {
@@ -108,24 +171,7 @@ export function alertSweepHandler(sender: Sender, ctx: Ctx) {
     for (const u of targets) {
       // One bad species or player record must not abort the rest of the sweep.
       try {
-        const message = prepareCareMessage(ctx, u.discordId);
-        if (!message) continue;
-        const { now, payload, reserved } = message;
-        // The SDK may retry the HTTP request. Reuse one Discord nonce throughout this attempt.
-        const nonce = createHash('sha256').update(JSON.stringify([u.discordId, now, reserved])).digest('hex').slice(0, 24);
-        const currentPark = () => ctx.db.select({ instance: schema.users.parkInstance, enabled: schema.users.alertsEnabled })
-          .from(schema.users).where(eq(schema.users.discordId, u.discordId)).get();
-        let mutedBeforeSend = false;
-        const maySend = () => {
-          const park = currentPark();
-          if (park?.instance !== message.parkInstance) return false;
-          if (!park.enabled) mutedBeforeSend = true;
-          return park.enabled;
-        };
-        const outcome = await sendCareDm(sender, u.discordId, { ...payload, nonce, enforceNonce: true }, maySend);
-        if (currentPark()?.instance === message.parkInstance) {
-          finishCareDm(ctx, u.discordId, reserved, now, mutedBeforeSend ? 'muted' : outcome);
-        }
+        if (!await sendCurrentCare(ctx, sender, u.discordId, pendingResults)) continue;
 
         // Throttle only AFTER the send is fully recorded, never before the first send and
         // never for a skipped user (the `continue`s above never reach this line). This

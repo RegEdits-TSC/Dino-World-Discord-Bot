@@ -1,4 +1,4 @@
-import { and, desc, eq, gt, isNotNull, isNull, lte, sql } from 'drizzle-orm';
+import { and, desc, eq, gte, isNotNull, isNull, lte, sql } from 'drizzle-orm';
 import { schema } from '../../core/db/index.js';
 import type { Ctx } from '../../core/context.js';
 import { seasonIndexFor, seasonFor, seasonDay, seasonNumberOf, SEASON_DAYS, type Season } from '../../core/world.js';
@@ -168,8 +168,8 @@ export interface SeasonClaimResult {
  * precisely so it survives this forfeiture.
  */
 export function claimSeason(ctx: Ctx, userId: string): SeasonClaimResult;
-export function claimSeason(ctx: Ctx, userId: string, offered: number, park?: string): SeasonClaimResult | null;
-export function claimSeason(context: Ctx, userId: string, offered?: number, park?: string): SeasonClaimResult | null {
+export function claimSeason(ctx: Ctx, userId: string, offered: number, park?: string, options?: { existingOnly: true }): SeasonClaimResult | null;
+export function claimSeason(context: Ctx, userId: string, offered?: number, park?: string, options?: { existingOnly: true }): SeasonClaimResult | null {
   return context.db.transaction(() => {
     const now = context.now();
     const ctx = { ...context, now: () => now };
@@ -177,7 +177,7 @@ export function claimSeason(context: Ctx, userId: string, offered?: number, park
     if (offered !== undefined && offered !== index) return null;
     if (park !== undefined && parkControlKey(ctx, userId) !== park) return null;
     if (hasNewerSeason(ctx, userId, index)) return offered === undefined ? { claimed: [], rewards: { cash: 0, shards: 0, foods: {} }, eggs: [] } : null;
-    if (offered !== undefined) rollSeason(ctx, userId);
+    if (offered !== undefined && !options?.existingOnly) rollSeason(ctx, userId);
     const view = seasonView(ctx, userId);
     const claimable = view?.rungs.filter(r => r.unlocked && !r.claimed) ?? [];
     if (!view || !claimable.length) return { claimed: [], rewards: { cash: 0, shards: 0, foods: {} }, eggs: [] };
@@ -241,18 +241,20 @@ export function trackSeasonAction(context: Ctx, userId: string, stat: StatId, de
   const ctx = { ...context, now: () => now };
   const index = seasonIndexFor(now);
   if (delta <= 0) return;
-  if (hasNewerSeason(ctx, userId, index)) {
-    // Points use lifetime count minus baseline. Keep an older action out of every
-    // later season that already captured that count.
+  const paused = !ctx.config.modules.daily;
+  if (paused || hasNewerSeason(ctx, userId, index)) {
+    // Points are lifetime counters minus a baseline. Exclude paused activity from
+    // the open season and exclude backdated activity from later seasons.
     const p = schema.seasonProgress;
+    // A pause can span rollover without opening a row. If the clock moves
+    // back, the newest stored season must still exclude that activity.
+    const latest = paused ? ctx.db.select({ index: p.seasonIndex }).from(p)
+      .where(eq(p.userId, userId)).orderBy(desc(p.seasonIndex)).limit(1).get() : undefined;
+    const firstAffected = paused ? Math.min(index, latest?.index ?? index) : index + 1;
     const path = '$.' + stat;
     ctx.db.update(p).set({
       baselines: sql`json_set(${p.baselines}, ${path}, coalesce(json_extract(${p.baselines}, ${path}), 0) + ${delta})`,
-    }).where(and(eq(p.userId, userId), gt(p.seasonIndex, index))).run();
-    track(ctx, userId, stat, delta);
-    return;
-  }
-  if (!ctx.config.modules.daily) {
+    }).where(and(eq(p.userId, userId), gte(p.seasonIndex, firstAffected))).run();
     track(ctx, userId, stat, delta);
     return;
   }

@@ -2,6 +2,7 @@ import { and, eq, lt, ne } from 'drizzle-orm';
 import { schema } from '../../core/db/index.js';
 import type { CareDeliveryOutcome } from '../../core/notify.js';
 import type { Ctx } from '../../core/context.js';
+import { parkControlKey } from './control-key.js';
 import { ESCAPE_WARN_MS } from '../../core/clock.js';
 
 export type AlertKind = 'escape' | 'income_cap' | 'season_end';
@@ -60,10 +61,12 @@ function nextAttempt(ctx: Ctx, userId: string, key: CareAlertKey, now: number): 
   const row = matchingRecord(ctx, userId, key);
   if (key.kind === 'escape' && key.tier === 'heads_up') {
     const urgent = matchingRecord(ctx, userId, { ...key, tier: 'last_call' });
-    if (urgent && urgent.deliveryState !== 'muted') return null;
+    if (urgent && urgent.deliveryState !== 'muted' && urgent.deliveryState !== 'obsolete') return null;
     if (urgent && row?.deliveryState === 'covered' && row.attempts === 0) return 1;
   }
   if (!row || row.deliveryState === 'muted') return 1;
+  // No submission took place. Reuse this attempt, preserving earlier failed attempts.
+  if (row.deliveryState === 'obsolete') return row.attempts;
   if (row.deliveryState === 'retryable' && row.attempts < MAX_ATTEMPTS && now - row.sentAt >= CARE_RETRY_DELAY_MS) return row.attempts + 1;
   return null;
 }
@@ -115,17 +118,19 @@ export function reserveCareDm(ctx: Ctx, userId: string, keys: CareAlertKey[], no
 }
 
 /** An older send may resolve after a newer alert for the same dinosaur or after a reset. */
-export function finishCareDm(ctx: Ctx, userId: string, keys: Array<CareAlertKey & { attempts: number }>, now: number, outcome: CareDeliveryOutcome | 'muted') {
-  ctx.db.transaction(() => {
+export function finishCareDm(ctx: Ctx, userId: string, keys: Array<CareAlertKey & { attempts: number }>, now: number, outcome: CareDeliveryOutcome | 'muted', expectedPark?: string) {
+  return ctx.db.transaction(() => {
+    if (expectedPark !== undefined && parkControlKey(ctx, userId) !== expectedPark) return false;
     for (const key of keys) {
       const deliveryState = outcome === 'retryable' && key.attempts >= MAX_ATTEMPTS ? 'exhausted' : outcome;
       const updated = ctx.db.update(schema.alertsSent).set({ deliveryState, sentAt: ctx.now() }).where(and(
         keyWhere(userId, key.kind, key.refId, key.tier), eq(schema.alertsSent.firedForMs, key.firedForMs),
         eq(schema.alertsSent.sentAt, now), eq(schema.alertsSent.attempts, key.attempts), eq(schema.alertsSent.deliveryState, 'uncertain'),
       )).run();
-      if (updated.changes && outcome !== 'muted') coverLowerTiers(ctx, userId, key, now, true);
+      if (updated.changes && outcome !== 'muted' && outcome !== 'obsolete') coverLowerTiers(ctx, userId, key, now, true);
     }
-  });
+    return true;
+  }, { behavior: 'immediate' });
 }
 
 /** Bound the table. A pruned row can only re-fire for an instant TTL-old, which the

@@ -36,6 +36,16 @@ describe('hubCardPayload', () => {
     expect(fieldsOf(p).length).toBeGreaterThanOrEqual(1);
   });
 
+  it('keeps a paused season claim reachable alongside paused trades and a full action row', () => {
+    const action = (id: string, customId: string) => sig({ id, section: 'claim', text: id,
+      control: { customId, label: id, style: ButtonStyle.Secondary } });
+    const signals = Array.from({ length: 6 }, (_, i) => action('task' + i, 'task:' + i));
+    signals.push(action('trades-paused', 'hubtrade:list:u:park:0'), action('season-claimable', 'hubseason:u:690:park'));
+    const rows = hubCardPayload(signals, 'u').components!.map(r => r.toJSON().components);
+    expect(rows.map(r => r.length)).toEqual([5, 3]);
+    expect(rows[1].map(b => 'custom_id' in b && b.custom_id)).toEqual(['hub:refresh:u', 'hubtrade:list:u:park:0', 'hubseason:u:690:park']);
+  });
+
   it('orders the button row by rankSignals, not by input order', () => {
     const signals: HubSignal[] = [
       sig({

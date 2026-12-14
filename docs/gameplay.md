@@ -1126,7 +1126,7 @@ they always arrive by DM — never routed to a server's notification channel
   hit its cap (see Income, above) and cash is still sitting uncollected.
 - **Season ending** — the current season track (see The season track,
   below) is inside its final 3 days and you still have unlocked rewards
-  sitting unclaimed. `/season` to claim before they forfeit at rollover.
+  sitting unclaimed. Open `/season` to claim. If Daily is paused, choose **Claim season** in your private `/hub`. If both routes are paused, the season reminder is skipped.
 
 All three conditions are re-checked from scratch on every sweep and each
 fires only once per instant, so feeding the dino, collecting income, or
@@ -1576,15 +1576,14 @@ it. Over a full season the ladder pays 60,000 cash and 110 shards in total.
 
 **Unclaimed rungs forfeit when the season rolls over — the badge does not.**
 Exactly like an unclaimed daily quest board, any rung you unlocked but never
-claimed is gone once the next season starts, no grace period; `/season`
-shows a countdown, and a proactive alert DMs you once the season is inside
-its final 3 days if you still have rewards unclaimed (see Alerts, above),
-so the deadline is never a surprise. That nudge shares the same on/off
-switch as the escape and income-cap alerts — `/park alerts state:off` mutes
-all three together, since one mute switch is simpler than a second column
-for a marginal gain. Turn alerts off and the deadline countdown in `/season`
-is still there, but nothing will DM you about it. Crossing the capstone
-works differently: the instant your points reach 800 you're awarded the
+claimed expires at rollover. `/season` shows the countdown. If Daily is paused,
+open your private `/hub` to claim unlocked rewards before the same deadline.
+Your season points and badge progress stay where they were until Daily reopens.
+Trades and other gameplay still count toward your lifetime totals.
+During the final three days, eligible parks with care alerts enabled can receive
+one reminder while a claim is available. It points to the command you can use.
+`/park alerts state:off` mutes it along with escape and income-cap alerts.
+Crossing the capstone works differently: the instant your points reach 800 you're awarded the
 badge outright, whether or not you ever press Claim, and it's yours
 permanently. Cash, shards, food and eggs all come back next season; the
 badge does not, so it was never made to answer to the same deadline. The

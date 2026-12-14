@@ -15,7 +15,7 @@ import { TRADE_MIN_RATING, TRADE_DAILY_CAP, TRADE_MAX_ITEMS_PER_SIDE, TRADE_EXPI
 import { recomputeRating } from '../park/rating.js';
 import { recordSpeciesSeen } from '../../core/species-seen.js';
 import { rollDailyQuests } from '../daily/service.js';
-import { rollSeason, stampSeasonBadge, trackSeasonAction } from '../daily/season.js';
+import { rollSeason, trackSeasonAction } from '../daily/season.js';
 
 export { TradeError } from './validate.js';
 export type Trade = typeof schema.trades.$inferSelect;
@@ -198,8 +198,6 @@ export function acceptTrade(context: Ctx, userId: string, tradeId: number): Trad
       if (earnsCredit) {
         trackSeasonAction(ctx, trade.fromUser, 'trades_completed', 1);
         trackSeasonAction(ctx, trade.toUser, 'trades_completed', 1);
-        // Preserve the existing sender-side ordinary badge check when daily is disabled.
-        if (!ctx.config.modules.daily) stampSeasonBadge(ctx, trade.fromUser);
       }
       return ctx.db.update(schema.trades).set({ status: 'accepted', resolvedAt: ctx.now() })
         .where(eq(schema.trades.id, tradeId)).returning().get();

@@ -261,6 +261,8 @@ Disabling `expeditions`, `hatchery` or `genelab` holds that feature's outstandin
 
 At startup, a temporary SQLite lock can delay the first care sweep or world bulletin timer. The bot keeps serving interactions and checks each missing timer on the 30-second scheduler poll. The log identifies the delayed timer once and records its recovery. Existing pending timers keep their original schedule. Other database errors still follow the normal failure path.
 
+When `daily` is paused, an enabled `/hub` can still pay unlocked season rewards through the original season deadline. Gameplay during the pause still updates lifetime counters. Seasonal points resume with the next eligible action after Daily reopens. Upgrading during an existing pause preserves points already recorded by the older version. Its lifetime counters contain no per-action timestamps that identify which points were earned during the pause. Season-ending reminders direct players to `/hub` during that pause, or to `/season` when Daily is enabled. If both claim routes are paused, the bot skips the season reminder. Other eligible care alerts continue.
+
 Disabling `world` pauses `/world` and server bulletins. Guilds keep their news and channel preferences. On restart with World enabled, an overdue bulletin can post the current day’s news once per opted-in server. Daily events still affect game prices, rewards and timers.
 
 ### After Changing modules.json

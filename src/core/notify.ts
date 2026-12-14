@@ -2,7 +2,7 @@ import { wildHatchBonus } from '../modules/world/embeds.js';
 import { and, eq, isNotNull, isNull } from 'drizzle-orm';
 import { EmbedBuilder, ActionRowBuilder, ButtonBuilder, ButtonStyle, ChannelType, PermissionFlagsBits, MessagePayload, RESTEvents, SnowflakeUtil, Routes } from 'discord.js';
 import type { Client, AttachmentBuilder, APIRequest, ResponseLike } from 'discord.js';
-import { schema } from './db/index.js';
+import { isSqliteBusy, schema } from './db/index.js';
 import type { Ctx } from './context.js';
 import { closeMissingRetry, recordActivityDelivery, type ActivityOutcome } from './activity-history.js';
 import { DAY_MS } from './clock.js';
@@ -113,16 +113,24 @@ async function routeNotification(sender: Sender, ctx: Ctx, userId: string, origi
 class DmSetupError extends Error {}
 class DmRejected extends Error {}
 
-export type CareDeliveryOutcome = 'delivered' | 'blocked' | 'retryable' | 'uncertain';
+export type CareDeliveryOutcome = 'delivered' | 'blocked' | 'retryable' | 'uncertain' | 'obsolete';
 
 /** Care alerts are private. Once a message may have reached Discord, a timeout is ambiguous. */
 export async function sendCareDm(sender: Sender, userId: string, payload: NotifyPayload, maySend?: () => boolean): Promise<CareDeliveryOutcome> {
+  let eligibilityBusy = false;
   try {
-    if (maySend) await sender.dmSend(userId, payload, maySend);
+    if (maySend) await sender.dmSend(userId, payload, () => {
+      try { return maySend(); }
+      catch (cause) {
+        eligibilityBusy = isSqliteBusy(cause);
+        throw cause;
+      }
+    });
     else await sender.dmSend(userId, payload);
     return 'delivered';
   } catch (error) {
-    return dmFailureOutcome(error);
+    if (eligibilityBusy) return 'retryable'; // The guard runs before Discord submission.
+    return error instanceof ActivitySkipped ? 'obsolete' : dmFailureOutcome(error);
   }
 }
 

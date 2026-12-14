@@ -1,5 +1,5 @@
 import { EventEmitter } from 'node:events';
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, vi } from 'vitest';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
@@ -11,7 +11,9 @@ import { createDb, schema } from '../src/core/db/index.js';
 import type { NotifyPayload, Sender } from '../src/core/notify.js';
 import { armAlertSweep, registerCareSweep, alertSweepHandler, ALERT_TIMER, SWEEP_MS } from '../src/modules/park/alert-sweep.js';
 import { ESCAPE_WARN_MS, GRACE_MS, HUNGER_DRAIN_MS } from '../src/core/clock.js';
-import { rollSeason } from '../src/modules/daily/season.js';
+import { claimSeason, rollSeason, trackSeasonAction } from '../src/modules/daily/season.js';
+import { adminReset } from '../src/modules/admin/service.js';
+import { reserveCareDm } from '../src/modules/park/alert-record.js';
 import { track } from '../src/core/stats.js';
 
 function makeCtx(options: Parameters<typeof makeTestCtx>[0] = {}) {
@@ -301,6 +303,94 @@ describe('alert sweep', () => {
     expect(JSON.stringify(hub.replies[0])).toContain('earnings hit the Visitor Center cap');
   });
 
+  it.each(['opening', 'submitted'])('isolates in-flight alerts across an admin reset while %s', async stage => {
+    const ctx = makeCtx({ nowMs: ESCAPE_AT - ESCAPE_WARN_MS });
+    seedAtRiskPlayer(ctx);
+    let sends = 0;
+    const reset = () => {
+      const old = ctx.db.select().from(schema.alertsSent).all();
+      expect(old.length).toBeGreaterThan(0);
+      adminReset(ctx, 'u1');
+      // A new reservation with the same instant and keys must keep its own outcome.
+      for (const row of old) {
+        if (row.kind === 'income_cap') reserveCareDm(ctx, 'u1', [{ kind: row.kind, refId: row.refId, tier: row.tier, firedForMs: row.firedForMs }], ctx.now());
+      }
+    };
+    const sender = clientSender({ rest: new EventEmitter(), users: { createDM: async () => {
+      if (stage === 'opening') reset();
+      return { id: 'synthetic-dm', client: { options: { allowedMentions: { parse: [] } } },
+        send: async () => { sends++; if (stage === 'submitted') reset(); } };
+    } } } as never);
+    await alertSweepHandler(sender, ctx)(timer(ctx.now()));
+    expect(sends).toBe(stage === 'opening' ? 0 : 1);
+    expect(ctx.db.select().from(schema.alertsSent).all().map(r => r.deliveryState)).toEqual(['uncertain']);
+  });
+
+  it('retries a care DM after a transient eligibility read failure before submission', async () => {
+    const ctx = makeCtx({ nowMs: ESCAPE_AT - ESCAPE_WARN_MS });
+    seedAtRiskPlayer(ctx);
+    let opens = 0;
+    let submitted = 0;
+    const sender = clientSender({ rest: new EventEmitter(), users: { createDM: async () => {
+      if (++opens === 1) vi.spyOn(ctx.db.$client, 'prepare').mockImplementationOnce(() => {
+        throw Object.assign(new Error('synthetic database lock'), { code: 'SQLITE_BUSY' });
+      });
+      return { id: 'synthetic-dm', client: { options: { allowedMentions: { parse: [] } } },
+        send: async () => { submitted++; } };
+    } } } as never);
+    await alertSweepHandler(sender, ctx)(timer(ctx.now()));
+    expect(submitted).toBe(0);
+    expect(ctx.db.select().from(schema.alertsSent).all().map(r => r.deliveryState)).toEqual(['retryable', 'retryable']);
+    ctx.setNow(ctx.now() + SWEEP_MS);
+    await alertSweepHandler(sender, ctx)(timer(ctx.now()));
+    expect(submitted).toBe(1);
+    expect(ctx.db.select().from(schema.alertsSent).all().map(r => r.deliveryState)).toEqual(['delivered', 'delivered']);
+  });
+
+  it('recovers a locked delivery result while other parks can still send in the same sweep', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'dw-care-outcome-'));
+    const path = join(dir, 'test.db');
+    const ctx = makeCtx({ db: createDb(path), nowMs: ESCAPE_AT - ESCAPE_WARN_MS });
+    const other = createDb(path);
+    try {
+      seedAtRiskPlayer(ctx);
+      seedAtRiskPlayer(ctx, 'u2');
+      ctx.sleep = async () => { if (other.$client.inTransaction) other.$client.exec('ROLLBACK'); };
+      ctx.db.$client.pragma('busy_timeout = 0');
+      let opens = 0;
+      let sends = 0;
+      const sender = clientSender({ rest: new EventEmitter(), users: { createDM: async () => {
+        if (++opens <= 2) other.$client.exec('BEGIN IMMEDIATE');
+        return { id: 'synthetic-dm', client: { options: { allowedMentions: { parse: [] } } },
+          send: async () => { sends++; } };
+      } } } as never);
+      const handler = alertSweepHandler(sender, ctx);
+      await handler(timer(ctx.now()));
+      expect(sends).toBe(0);
+      expect(ctx.db.select().from(schema.alertsSent).all().map(r => r.deliveryState)).toEqual(['uncertain', 'uncertain', 'uncertain', 'uncertain']);
+      ctx.setNow(ctx.now() + SWEEP_MS);
+      seedAtRiskPlayer(ctx, 'u3');
+      // The successor is installed, then finalization sees one more lock. It
+      // clears in time for the other park to send during this same sweep.
+      const transaction = ctx.db.transaction.bind(ctx.db);
+      vi.spyOn(ctx.db, 'transaction').mockImplementationOnce(transaction).mockImplementationOnce(() => {
+        throw Object.assign(new Error('temporary SQLite contention'), { code: 'SQLITE_BUSY' });
+      });
+      await handler(timer(ctx.now()));
+      expect(sends).toBe(2);
+      expect(ctx.db.select().from(schema.alertsSent).where(eq(schema.alertsSent.userId, 'u2')).all().map(r => r.deliveryState))
+        .toEqual(['delivered', 'delivered']);
+      await handler(timer(ctx.now()));
+      expect(sends).toBe(3);
+      expect(ctx.db.select().from(schema.alertsSent).where(eq(schema.alertsSent.userId, 'u1')).all().map(r => [r.attempts, r.deliveryState]))
+        .toEqual([[2, 'delivered'], [2, 'delivered']]);
+    } finally {
+      other.$client.close();
+      ctx.db.$client.close();
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
   it('records a care alert withheld during DM setup and can send it after the player unmutes', async () => {
     const ctx = makeCtx({ nowMs: ESCAPE_AT - ESCAPE_WARN_MS });
     seedAtRiskPlayer(ctx);
@@ -434,6 +524,7 @@ describe('season-ending nudge', () => {
   // A park with a lot and no dinos: clears the sweep's lots guard, trips neither of the
   // two existing detectors, so the only alert that can fire here is the season one.
   function seedQuietPark(ctx: ReturnType<typeof makeCtx>, id = 'u1') {
+    ctx.config.modules.daily = true;
     ctx.db.insert(schema.users).values({ discordId: id, lastCollectAt: 0, createdAt: 0 }).run();
     ctx.db.insert(schema.lots)
       .values({ userId: id, type: 'paddock', kind: 'herbivore_paddock', name: 'p' }).run();
@@ -461,6 +552,148 @@ describe('season-ending nudge', () => {
     ctx.setNow(S1 + 28 * DAY + 3 * 3_600_000);
     await sweep(ctx, sender);
     expect(dms).toHaveLength(1);
+  });
+
+  it.each([[true, false, '/season'], [false, true, '/hub'], [false, false, null]] as const)(
+    'sends a season reminder only with a working claim route (daily=%s hub=%s)', async (daily, hub, command) => {
+      const ctx = makeCtx({ nowMs: S1 });
+      seedQuietPark(ctx);
+      rollSeason(ctx, 'u1'); track(ctx, 'u1', 'expeditions_claimed', 10);
+      ctx.setNow(S1 + 28 * DAY);
+      Object.assign(ctx.config.modules, { daily, hub });
+      const { sender, dms } = capture();
+      await sweep(ctx, sender);
+      expect(dms).toHaveLength(command ? 1 : 0);
+      expect(ctx.db.select().from(schema.alertsSent).all()).toHaveLength(command ? 1 : 0);
+      if (command) expect(JSON.stringify(dms[0].payload)).toContain(`**${command}** to claim`);
+    });
+
+  it.each([false, true])('rechecks a season reward after DM setup and preserves an unrelated warning (mixed=%s)', async mixed => {
+    const ctx = makeCtx({ nowMs: S1 });
+    seedQuietPark(ctx);
+    rollSeason(ctx, 'u1'); track(ctx, 'u1', 'expeditions_claimed', 10);
+    ctx.setNow(S1 + 28 * DAY);
+    if (mixed) {
+      const lot = ctx.db.select().from(schema.lots).get()!;
+      ctx.db.insert(schema.dinos).values({ userId: 'u1', speciesId: 'triceratops', lotId: lot.id,
+        hunger: 100, lastFedAt: ctx.now() - ESCAPE_AT + ESCAPE_WARN_MS, hatchedAt: 0 }).run();
+    }
+    Object.assign(ctx.config.modules, { daily: false, hub: true });
+    const messages: unknown[] = [];
+    let opened = 0;
+    const sender = clientSender({ rest: new EventEmitter(), users: { createDM: async () => {
+      if (++opened === 1) {
+        trackSeasonAction(ctx, 'u1', 'expeditions_claimed', 40, 'explore');
+        expect(claimSeason(ctx, 'u1').claimed).toHaveLength(1);
+      }
+      return { id: 'synthetic-dm', client: { options: { allowedMentions: { parse: [] } } },
+        send: async (p: { body?: unknown }) => { messages.push(p.body ?? p); } };
+    } } } as never);
+    await sweep(ctx, sender);
+    expect(messages).toHaveLength(mixed ? 1 : 0);
+    expect(JSON.stringify(messages)).not.toContain('reward(s) unclaimed');
+    if (mixed) expect(JSON.stringify(messages)).toContain('Unsettled dinos');
+    expect(ctx.db.select().from(schema.alertsSent).where(eq(schema.alertsSent.kind, 'season_end')).get()?.deliveryState).toBe('obsolete');
+    await sweep(ctx, sender);
+    expect(messages).toHaveLength(mixed ? 1 : 0);
+  });
+
+  it('checks the park, consent and season under one lock and releases it before Discord submission', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'dw-care-preflight-'));
+    const path = join(dir, 'test.db');
+    const ctx = makeCtx({ db: createDb(path), nowMs: S1 + 28 * DAY });
+    const other = createDb(path);
+    try {
+      seedQuietPark(ctx); rollSeason(ctx, 'u1'); track(ctx, 'u1', 'expeditions_claimed', 10);
+      other.$client.pragma('busy_timeout = 0');
+      let writeError: unknown;
+      let submitted = 0;
+      const mute = () => other.update(schema.users).set({ alertsEnabled: false }).run();
+      const now = ctx.now;
+      const sender = clientSender({ rest: new EventEmitter(), users: { createDM: async () => {
+        vi.spyOn(ctx, 'now').mockImplementationOnce(() => {
+          try { mute(); } catch (error) { writeError = error; }
+          return now();
+        });
+        return { id: 'synthetic-dm', client: { options: { allowedMentions: { parse: [] } } },
+          send: async () => { mute(); submitted++; } };
+      } } } as never);
+      await sweep(ctx, sender);
+      expect(writeError).toMatchObject({ code: 'SQLITE_BUSY' });
+      expect(submitted).toBe(1);
+      expect(other.select().from(schema.users).get()?.alertsEnabled).toBe(false);
+    } finally {
+      other.$client.close();
+      ctx.db.$client.close();
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('updates a season-only reminder if another reward unlocks while opening the DM', async () => {
+    const ctx = makeCtx({ nowMs: S1 + 28 * DAY });
+    seedQuietPark(ctx);
+    rollSeason(ctx, 'u1');
+    track(ctx, 'u1', 'expeditions_claimed', 10);
+    const messages: unknown[] = [];
+    let opens = 0;
+    const sender = clientSender({ rest: new EventEmitter(), users: { createDM: async () => {
+      if (++opens === 1) trackSeasonAction(ctx, 'u1', 'expeditions_claimed', 40, 'explore');
+      return { id: 'synthetic-dm', client: { options: { allowedMentions: { parse: [] } } },
+        send: async (p: { body?: unknown }) => { messages.push(p.body ?? p); } };
+    } } } as never);
+    await sweep(ctx, sender);
+    expect(opens).toBe(2);
+    expect(messages).toHaveLength(1);
+    const count = claimSeason(ctx, 'u1').claimed.length;
+    expect(count).toBeGreaterThan(1);
+    expect(JSON.stringify(messages)).toContain(`${count} reward(s) unclaimed`);
+  });
+
+  it('delivers the last escape warning if the season count changes during both DM setups', async () => {
+    const ctx = makeCtx({ nowMs: S1 + 28 * DAY });
+    seedQuietPark(ctx);
+    rollSeason(ctx, 'u1'); track(ctx, 'u1', 'expeditions_claimed', 10);
+    const lot = ctx.db.select().from(schema.lots).get()!;
+    ctx.db.insert(schema.dinos).values({ userId: 'u1', speciesId: 'triceratops', lotId: lot.id,
+      hunger: 100, lastFedAt: ctx.now() - ESCAPE_AT + 60_000, hatchedAt: 0 }).run();
+    let opens = 0;
+    const messages: unknown[] = [];
+    const sender = clientSender({ rest: new EventEmitter(), users: { createDM: async () => {
+      if (++opens <= 2) trackSeasonAction(ctx, 'u1', 'expeditions_claimed', 20);
+      return { id: 'synthetic-dm', client: { options: { allowedMentions: { parse: [] } } },
+        send: async (p: { body?: unknown }) => { messages.push(p.body ?? p); } };
+    } } } as never);
+    await sweep(ctx, sender);
+    expect(opens).toBe(3);
+    expect(messages).toHaveLength(1);
+    expect(JSON.stringify(messages)).toContain('Unsettled dinos');
+    expect(JSON.stringify(messages)).not.toContain('reward(s) unclaimed');
+    expect(ctx.db.select().from(schema.alertsSent).where(eq(schema.alertsSent.tier, 'last_call')).get()?.deliveryState).toBe('delivered');
+  });
+
+  it('preserves the last care attempt when a seasonal claim disappears during retry', async () => {
+    const ctx = makeCtx({ nowMs: S1 + 28 * DAY });
+    seedQuietPark(ctx);
+    rollSeason(ctx, 'u1'); track(ctx, 'u1', 'expeditions_claimed', 10);
+    const lot = ctx.db.select().from(schema.lots).get()!;
+    ctx.db.insert(schema.dinos).values({ userId: 'u1', speciesId: 'triceratops', lotId: lot.id,
+      hunger: 100, lastFedAt: ctx.now() - ESCAPE_AT + ESCAPE_WARN_MS, hatchedAt: 0 }).run();
+    let opens = 0;
+    const sender = clientSender({ rest: new EventEmitter(), users: { createDM: async () => {
+      opens++;
+      if (opens !== 2) throw Object.assign(new Error('temporary setup failure'), { status: 503 });
+      claimSeason(ctx, 'u1');
+      return { id: 'synthetic-dm', client: { options: { allowedMentions: { parse: [] } } },
+        send: async () => { throw new Error('unexpected submission'); } };
+    } } } as never);
+    await sweep(ctx, sender);
+    ctx.setNow(ctx.now() + SWEEP_MS);
+    await sweep(ctx, sender);
+    expect(ctx.db.select().from(schema.alertsSent).where(eq(schema.alertsSent.kind, 'escape')).get())
+      .toMatchObject({ attempts: 2, deliveryState: 'exhausted' });
+    ctx.setNow(ctx.now() + SWEEP_MS);
+    await sweep(ctx, sender);
+    expect(opens).toBe(3);
   });
 
   it('keeps a claimable season visible after an uncertain DM', async () => {

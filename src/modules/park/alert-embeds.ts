@@ -20,7 +20,7 @@ function fmtRemaining(ms: number): string {
  */
 export function alertPayload(
   userId: string, escapes: EscapeAlert[], income: IncomeCapAlert | null,
-  season: SeasonEndAlert | null, now: number, hub: boolean, park: string,
+  season: (SeasonEndAlert & { claimCommand?: '/season' | '/hub' }) | null, now: number, hub: boolean, park: string,
 ): (Exclude<NotifyPayload, string> & { embeds: EmbedBuilder[]; components: ActionRowBuilder<ButtonBuilder>[] }) | null {
   // An alert with no conditions is not an empty alert, it is no alert. Returning null here
   // means no caller can coerce this function into building `setDescription('')`, which
@@ -44,7 +44,7 @@ export function alertPayload(
   }
   if (season) {
     const days = Math.max(1, Math.ceil((season.endsAt - now) / 86_400_000));
-    lines.push(`**🎖️ Season ends in ${days}d** — ${season.unclaimed} reward(s) unclaimed. **/season** to claim.`);
+    lines.push(`**🎖️ Season ends in ${days}d** — ${season.unclaimed} reward(s) unclaimed. **${season.claimCommand ?? '/season'}** to claim.`);
   }
 
   // A season-only DM has no dino or income to attend to — title it for what it actually

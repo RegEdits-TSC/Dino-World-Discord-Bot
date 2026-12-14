@@ -45,8 +45,8 @@ export function hubCardPayload(signals: HubSignal[], userId: string): Payload {
   }
 
   const components: ActionRowBuilder<ButtonBuilder>[] = [];
-  const paused = signals.find(s => s.id === 'trades-paused')?.control;
-  const ranked = rankSignals(signals.filter(s => s.id !== 'trades-paused'));
+  const pinned = signals.filter(s => s.id === 'trades-paused' || s.control?.customId.startsWith('hubseason:'));
+  const ranked = rankSignals(signals.filter(s => !pinned.includes(s)));
   if (ranked.length > 0) {
     components.push(new ActionRowBuilder<ButtonBuilder>().addComponents(
       ...ranked.map((s) => new ButtonBuilder()
@@ -63,7 +63,9 @@ export function hubCardPayload(signals: HubSignal[], userId: string): Payload {
     new ButtonBuilder().setCustomId(`hub:refresh:${userId}`)
       .setLabel('🔄 Refresh').setStyle(ButtonStyle.Secondary),
   );
-  if (paused) navigation.addComponents(new ButtonBuilder().setCustomId(paused.customId).setLabel(paused.label).setStyle(paused.style));
+  for (const { control } of pinned) {
+    if (control) navigation.addComponents(new ButtonBuilder().setCustomId(control.customId).setLabel(control.label).setStyle(control.style));
+  }
   components.push(navigation);
 
   // No `files` key: this payload ships no art, and an empty array would read as "replace the

@@ -1,4 +1,8 @@
-import { describe, it, expect, beforeEach } from 'vitest';
+import { describe, it, expect, beforeEach, vi } from 'vitest';
+import { MessageFlags } from 'discord.js';
+import { adminReset } from '../src/modules/admin/service.js';
+import { ALL_MODULES } from '../src/core/module-list.js';
+import { ModuleRegistry } from '../src/core/modules.js';
 import { eq } from 'drizzle-orm';
 import { makeCtx, fakeCommand, fakeButton, replyText, testRegistry } from './harness.js';
 import { schema } from '../src/core/db/index.js';
@@ -7,7 +11,7 @@ import { parkControlKey } from '../src/modules/park/control-key.js';
 import { track } from '../src/core/stats.js';
 import { routeInteraction } from '../src/core/router.js';
 import { dailyRouterHooks } from '../src/modules/daily/hooks.js';
-import { rollSeason } from '../src/modules/daily/season.js';
+import { rollSeason, seasonPoints, trackSeasonAction } from '../src/modules/daily/season.js';
 import { SEASON_DAYS } from '../src/core/world.js';
 
 const DAY = 86_400_000;
@@ -31,6 +35,133 @@ describe('/season', () => {
     await run(i);
     expect(ctx.db.select().from(schema.seasonProgress).all()).toHaveLength(1);
     expect(JSON.stringify(i.replies[0])).toContain('Season 1');
+  });
+});
+
+describe('paused Daily season claims', () => {
+  const registry = () => new ModuleRegistry(ALL_MODULES, ctx.config.modules);
+  const button = async (id: string, user = 'p', ephemeral = true) => {
+    const i = fakeButton({ customId: id, user, ephemeral, guild: 'test' });
+    await routeInteraction(ctx, registry(), i.asInteraction());
+    return i;
+  };
+  async function card() {
+    const i = fakeCommand({ name: 'hub', user: 'p' });
+    await routeInteraction(ctx, registry(), i.asInteraction());
+    expect(i.replies[0]).toMatchObject({ flags: MessageFlags.Ephemeral });
+    const id = JSON.stringify(i.replies[0]).match(/hubseason:[^"]+/)?.[0];
+    expect(id).toBeDefined();
+    return id!;
+  }
+  beforeEach(() => {
+    Object.assign(ctx.config.modules, { daily: true, hub: true });
+    rollSeason(ctx, 'p');
+    track(ctx, 'p', 'expeditions_claimed', 10);
+    ctx.config.modules.daily = false;
+  });
+
+  it('pays privately once up to the last millisecond without enabling other Daily actions', async () => {
+    ctx.setNow(S1 + SEASON_DAYS * DAY - 1);
+    const id = await card();
+    const wallet = () => ctx.db.select().from(schema.users).get()!.cash;
+    const before = wallet();
+    const blocked = await button(id, 'other');
+    expect(blocked.replies[0]).toMatchObject({ flags: MessageFlags.Ephemeral });
+    await button(id, 'p', false);
+    expect(wallet()).toBe(before);
+    const paid = await button(id);
+    expect(paid.deferOpts).toEqual([{ kind: 'reply', flags: MessageFlags.Ephemeral }]);
+    expect(JSON.stringify(paid.replies)).toContain('Claimed 1 reward');
+    expect(wallet()).toBe(before + 3000);
+    expect(JSON.stringify((await button(id)).replies)).toContain('no season rewards');
+    expect(wallet()).toBe(before + 3000);
+    expect(ctx.db.select().from(schema.seasonClaims).all()).toHaveLength(1);
+    expect(ctx.db.select().from(schema.dailyQuests).all()).toHaveLength(0);
+    expect(registry().findCommand('season')).toBeUndefined();
+  });
+
+  it('preserves earned rungs while further gameplay only advances lifetime stats during the pause', async () => {
+    const id = await card();
+    trackSeasonAction(ctx, 'p', 'expeditions_claimed', 40, 'explore');
+    expect(seasonPoints(ctx, 'p')).toBe(50);
+    expect(ctx.db.select().from(schema.userStats).where(eq(schema.userStats.stat, 'expeditions_claimed')).get()?.value).toBe(50);
+    expect(JSON.stringify((await button(id)).replies)).toContain('Claimed 1 reward');
+    ctx.config.modules.daily = true;
+    trackSeasonAction(ctx, 'p', 'expeditions_claimed', 1, 'explore');
+    expect(seasonPoints(ctx, 'p')).toBe(55);
+  });
+
+  it('keeps paused activity past rollover out of the previous season after a clock correction', async () => {
+    ctx.db.update(schema.userStats).set({ value: 9 }).where(eq(schema.userStats.stat, 'expeditions_claimed')).run();
+    ctx.setNow(S1 + SEASON_DAYS * DAY);
+    trackSeasonAction(ctx, 'p', 'expeditions_claimed', 1);
+    expect(ctx.db.select().from(schema.seasonProgress).all()).toHaveLength(1);
+    ctx.setNow(S1 + SEASON_DAYS * DAY - 1);
+    expect(seasonPoints(ctx, 'p')).toBe(45);
+    expect(ctx.db.select().from(schema.userStats).where(eq(schema.userStats.stat, 'expeditions_claimed')).get()?.value).toBe(10);
+    const id = `hubseason:p:690:${parkControlKey(ctx, 'p')}`;
+    expect(JSON.stringify((await button(id)).replies)).toContain('no season rewards');
+    expect(ctx.db.select().from(schema.seasonClaims).all()).toHaveLength(0);
+  });
+
+  it('preserves legacy points when upgrading a park during an existing pause', async () => {
+    // Older builds recorded paused expeditions only in lifetime totals, with no action dates.
+    track(ctx, 'p', 'expeditions_claimed', 20);
+    expect(seasonPoints(ctx, 'p')).toBe(150);
+    trackSeasonAction(ctx, 'p', 'expeditions_claimed', 20);
+    expect(seasonPoints(ctx, 'p')).toBe(150);
+    await button(await card());
+    expect(ctx.db.select().from(schema.seasonClaims).all()).toHaveLength(2);
+  });
+
+  it('expires at rollover and does not open another season', async () => {
+    const id = await card();
+    ctx.setNow(S1 + SEASON_DAYS * DAY);
+    await button(id);
+    expect(ctx.db.select().from(schema.seasonClaims).all()).toHaveLength(0);
+    expect(ctx.db.select().from(schema.seasonProgress).all()).toHaveLength(1);
+  });
+
+  it('validates the season inside the payout after waiting for Discord', async () => {
+    const id = await card();
+    const i = fakeButton({ customId: id, user: 'p', ephemeral: true });
+    const interaction = i.asInteraction();
+    if (!interaction.isButton()) throw new Error('expected button');
+    const defer = interaction.deferReply.bind(interaction);
+    vi.spyOn(interaction, 'deferReply').mockImplementationOnce(async options => {
+      const reply = await defer(options);
+      ctx.setNow(S1 + SEASON_DAYS * DAY);
+      return reply;
+    });
+    await routeInteraction(ctx, registry(), interaction);
+    expect(ctx.db.select().from(schema.seasonClaims).all()).toHaveLength(0);
+    expect(JSON.stringify(i.replies)).toContain('expired');
+  });
+
+  it('confirms a committed payout if the private receipt cannot be edited', async () => {
+    const id = await card();
+    const i = fakeButton({ customId: id, user: 'p', ephemeral: true });
+    const interaction = i.asInteraction();
+    if (!interaction.isButton()) throw new Error('expected button');
+    vi.spyOn(interaction, 'editReply').mockRejectedValueOnce(new Error('synthetic receipt failure'));
+    await routeInteraction(ctx, registry(), interaction);
+    expect(i.replyKinds).toEqual(['followUp']);
+    expect(i.replies[0]).toMatchObject({ flags: MessageFlags.Ephemeral, content: expect.stringContaining('credited') });
+    await button(id);
+    expect(ctx.db.select().from(schema.seasonClaims).all()).toHaveLength(1);
+  });
+
+  it('checks the current park and current module flags on saved cards', async () => {
+    const id = await card();
+    ctx.config.modules.hub = false;
+    expect(JSON.stringify((await button(id)).replies)).toContain('paused');
+    ctx.config.modules.hub = true; ctx.config.modules.daily = true;
+    expect(JSON.stringify((await button(id)).replies)).toContain('/season');
+    ctx.config.modules.daily = false;
+    adminReset(ctx, 'p');
+    rollSeason(ctx, 'p'); track(ctx, 'p', 'expeditions_claimed', 10);
+    await button(id);
+    expect(ctx.db.select().from(schema.seasonClaims).all()).toHaveLength(0);
   });
 });
 
