@@ -1,9 +1,14 @@
 import { describe, it, expect } from 'vitest';
 import { eq } from 'drizzle-orm';
-import { makeCtx, mulberry32 } from './harness.js';
+import { fakeButton, fakeCommand, makeCtx, mulberry32 } from './harness.js';
 import { schema } from '../src/core/db/index.js';
 import { getOrCreateUser, buildLot } from '../src/modules/park/service.js';
 import { incubateEgg, hatchEgg } from '../src/modules/hatchery/service.js';
+import { ALL_MODULES } from '../src/core/module-list.js';
+import { ModuleRegistry } from '../src/core/modules.js';
+import { routeInteraction } from '../src/core/router.js';
+import { MessageFlags } from 'discord.js';
+import { previewSell } from '../src/modules/shop/shards.js';
 import { locksFor } from '../src/core/locks.js';
 import {
   startBreeding, claimBreeding, inheritTraits, activeBreedings, breedCooldowns, BreedError, spliceDino,
@@ -26,6 +31,43 @@ function dino(ctx: ReturnType<typeof makeCtx>, opts: Partial<{ species: string; 
     traits: opts.traits ?? [], viaTrade: opts.viaTrade ?? false,
   }).returning().get();
 }
+
+it('explains a paused pairing and keeps its parents reserved until the owner claims the egg', async () => {
+  const ctx = makeCtx({ nowMs: 0 });
+  Object.assign(ctx.config.modules, { hub: true, genelab: true });
+  const lot = park(ctx);
+  const parents = [dino(ctx, { lotId: lot.id }), dino(ctx, { lotId: lot.id })];
+  const pairing = startBreeding(ctx, 'u1', parents[0]!.id, parents[1]!.id, null);
+  const registry = () => new ModuleRegistry(ALL_MODULES, ctx.config.modules);
+  const readHub = async () => {
+    const i = fakeCommand({ name: 'hub', user: 'u1' });
+    await routeInteraction(ctx, registry(), i.asInteraction());
+    expect(i.replies[0]).toMatchObject({ flags: MessageFlags.Ephemeral });
+    return JSON.stringify(i.replies[0]);
+  };
+  const checkParents = (reserved: boolean) => {
+    const locks = locksFor(ctx, 'u1');
+    for (const parent of parents) {
+      expect(locks.dinos.has(parent.id)).toBe(reserved);
+      expect(previewSell(ctx, 'u1', parent.id).sellable).toBe(!reserved);
+    }
+  };
+  ctx.config.modules.genelab = false;
+  expect(await readHub()).toContain('until you claim its egg after the Lab reopens');
+  ctx.setNow(pairing.readyAt + 48 * 3_600_000);
+  const paused = await readHub();
+  expect(paused).toContain('1 egg is ready. Claim each egg when the Lab reopens to free its parents for sale or trade.');
+  const claim = `breed:claim:${pairing.id}`;
+  expect(paused).not.toContain(claim);
+  checkParents(true);
+  ctx.config.modules.genelab = true;
+  expect(await readHub()).toContain(claim);
+  checkParents(true);
+  const click = fakeButton({ customId: claim, user: 'u1', ephemeral: true });
+  await routeInteraction(ctx, registry(), click.asInteraction());
+  checkParents(false);
+  expect(ctx.db.select().from(schema.eggs).all()).toHaveLength(1);
+});
 
 describe('startBreeding', () => {
   it('charges the fee and schedules the pairing', () => {
