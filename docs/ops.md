@@ -271,7 +271,7 @@ When the bot starts, only optional modules whose flag is `true` have active comm
 
    This updates Discord’s visible command list. The running bot reads its flags at startup.
 
-If a disabled module still has a registered command or a button or menu on an older message, the bot explains the pause privately before updating any player data. Redeploy the command list to remove obsolete entries. The account privacy command remains available.
+If a disabled command is still registered, or a valid button or menu on an unexpired message belongs to a disabled module, the bot explains the pause privately without updating player data. Fresh-game expiry takes precedence. Invalid component submissions cannot run the disabled action. Redeploy the command list to remove obsolete entries. The account privacy command remains available.
 
 ### Post-Deploy Smoke Check
 
