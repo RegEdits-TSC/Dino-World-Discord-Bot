@@ -77,8 +77,9 @@ export function hubView(ctx: Ctx, userId: string): HubSignal[] {
   if (ready.length > 0) {
     out.push({
       id: 'eggs-ready',
-      section: 'ready',
-      text: `🥚 ${ready.length === 1 ? 'An egg is' : `${ready.length} eggs are`} ready to hatch`,
+      section: ctx.config.modules.hatchery ? 'ready' : 'waiting',
+      text: !ctx.config.modules.hatchery ? `🥚 Hatchery paused. ${ready.length} ready to hatch when it reopens.`
+        : `🥚 ${ready.length === 1 ? 'An egg is' : `${ready.length} eggs are`} ready to hatch`,
       lossAtMs: null,
       // hatch:crack carries no owner segment. That is safe HERE and only here, because the
       // hub is ephemeral and therefore owner-only; it is not a property of the id.
@@ -115,11 +116,12 @@ export function hubView(ctx: Ctx, userId: string): HubSignal[] {
         : 'every slot your Hatchery Lab can hold is in use — one has to hatch first';
     out.push({
       id: 'eggs-idle',
-      section: 'ready',
+      section: ctx.config.modules.hatchery ? 'ready' : 'waiting',
       // The row is worth showing either way — an egg earning nothing is the fact — but it
       // must not say "not incubating" as though that were a choice when there is nowhere to
       // put it.
-      text: freeSlots > 0
+      text: !ctx.config.modules.hatchery ? `🥚 Hatchery paused. ${idle.length} in storage until it reopens.`
+        : freeSlots > 0
         ? `🥚 ${subject} sitting in your inventory, not incubating`
         : `🥚 ${subject} sitting in your inventory — incubator full (${slotsBusy}/${slots}). ${remedy[0].toUpperCase()}${remedy.slice(1)}.`,
       lossAtMs: null,
@@ -136,8 +138,9 @@ export function hubView(ctx: Ctx, userId: string): HubSignal[] {
   if (dig !== undefined && dig.returnsAt <= now) {
     out.push({
       id: 'expedition-ready',
-      section: 'ready',
-      text: '🧭 Your dig crew is back with a haul',
+      section: ctx.config.modules.expeditions ? 'ready' : 'waiting',
+      text: !ctx.config.modules.expeditions ? '🧭 Expeditions paused. Your haul is saved until they reopen.'
+        : '🧭 Your dig crew is back with a haul',
       lossAtMs: null,
       ...(ctx.config.modules.expeditions
         ? { control: { customId: `exp:claim:${userId}:${dig.id}`, label: '🧭 Claim', style: ButtonStyle.Success } }
@@ -156,8 +159,9 @@ export function hubView(ctx: Ctx, userId: string): HubSignal[] {
     const first = pairings.reduce((a, b) => (a.readyAt <= b.readyAt ? a : b));
     out.push({
       id: 'breeding-ready',
-      section: 'ready',
-      text: `🧬 ${pairings.length === 1 ? 'A pairing has' : `${pairings.length} pairings have`} produced an egg`,
+      section: ctx.config.modules.genelab ? 'ready' : 'waiting',
+      text: !ctx.config.modules.genelab ? `🧬 Gene Lab paused. ${pairings.length} ready to claim when it reopens.`
+        : `🧬 ${pairings.length === 1 ? 'A pairing has' : `${pairings.length} pairings have`} produced an egg`,
       lossAtMs: null,
       // breed:claim carries no owner segment either, and for the same ephemeral-surface
       // reason as hatch:crack above.
@@ -434,7 +438,8 @@ export function hubView(ctx: Ctx, userId: string): HubSignal[] {
       // Two separate facts, deliberately not collapsed into one: how many are still cooking,
       // and how many slots are held. They diverge the moment an egg finishes without being
       // cracked, and that divergence is exactly when a player most needs to know the truth.
-      text: `🥚 ${incubating.length} incubating — next <t:${Math.floor(soonest / 1000)}:R>`
+      text: !ctx.config.modules.hatchery ? `🥚 Hatchery paused. ${incubating.length} incubating. Their hatch times stay the same.`
+        : `🥚 ${incubating.length} incubating — next <t:${Math.floor(soonest / 1000)}:R>`
         + ` · ${slotsBusy} of ${slots} slots in use`,
       lossAtMs: null,
     });
@@ -444,7 +449,8 @@ export function hubView(ctx: Ctx, userId: string): HubSignal[] {
     out.push({
       id: 'waiting-dig',
       section: 'waiting',
-      text: `🧭 Dig crew back <t:${Math.floor(dig.returnsAt / 1000)}:R>`,
+      text: !ctx.config.modules.expeditions ? `🧭 Expeditions paused. Your crew is still due back <t:${Math.floor(dig.returnsAt / 1000)}:R>.`
+        : `🧭 Dig crew back <t:${Math.floor(dig.returnsAt / 1000)}:R>`,
       lossAtMs: null,
     });
   }
@@ -455,7 +461,8 @@ export function hubView(ctx: Ctx, userId: string): HubSignal[] {
     out.push({
       id: 'waiting-breeding',
       section: 'waiting',
-      text: `🧬 ${cooking.length} pairing${cooking.length === 1 ? '' : 's'} — next <t:${Math.floor(soonest / 1000)}:R>`,
+      text: !ctx.config.modules.genelab ? `🧬 Gene Lab paused. ${cooking.length} in progress. Pairings keep their finish times.`
+        : `🧬 ${cooking.length} pairing${cooking.length === 1 ? '' : 's'} — next <t:${Math.floor(soonest / 1000)}:R>`,
       lossAtMs: null,
     });
   }
