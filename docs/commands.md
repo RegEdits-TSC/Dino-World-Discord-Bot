@@ -40,9 +40,9 @@ New roster replies and confirmations for changing a name, motto or featured dino
 
 | Command | What it does | Notes |
 | --- | --- | --- |
-| `/eggs` | Your egg inventory and incubator status | Paginated, 10 per page |
-| `/incubate` | Start incubating an egg | Autocomplete: egg. Every surface that hands you an egg — an expedition, the shop, the Gene Lab, `/mythic` — also carries an **🥚 Incubate** button for that egg, so you rarely need to type this |
-| `/hatch` | Hatch an egg that has finished incubating | Autocomplete: egg. Reveals the species on a button press, and the reveal offers to put the new dino straight into a paddock: a single matching paddock with room becomes an **Assign** button, several become a dropdown, and none becomes **🏗️ Build a paddock**. Wrong-habitat paddocks are never offered here — `/dino assign` is the only way to make that trade |
+| `/eggs` | Private egg inventory and incubator status | Paginated, 10 per page |
+| `/incubate` | Start incubating an egg and see its ready time privately | Autocomplete: egg. When the hatchery is enabled, egg receipts normally include an **🥚 Incubate** button. You can also use `/incubate` directly |
+| `/hatch` | Hatch an egg that has finished incubating | Autocomplete: egg. In a server, `/hatch` and its reveal are public. Crack from the Hub for a private reveal. The button reveals the species, and the reveal offers to put the new dino straight into a paddock: a single matching paddock with room becomes an **Assign** button, several become a dropdown, and none becomes **🏗️ Build a paddock**. Wrong-habitat paddocks are never offered here — `/dino assign` is the only way to make that trade |
 | `/mythic` | Trade shards for a Mythic egg | Needs 8.0★ best-ever rating. Confirm privately to buy once, then use **🥚 Incubate**. After a park reset or account deletion, open a fresh quote |
 
 ## 🍖 Care
@@ -66,9 +66,9 @@ New roster replies and confirmations for changing a name, motto or featured dino
 
 | Command | What it does | Notes |
 | --- | --- | --- |
-| `/expedition start` | Send a dig crew out to a site | Autocomplete: site. Also offered as a **🧭 Dig again** button on the `/expedition claim` reply, which privately quotes the fee and departure rewards before charging. Starting a trip or resetting the park expires other pending confirmations |
-| `/expedition status` | Check how long your active expedition has left | |
-| `/expedition claim` | Collect the rewards from a returned expedition | Reply shows the cash multiplier and egg rarity shift used for that trip, and carries an **🥚 Incubate** button for the egg you just found plus a **🧭 Dig again** button for the same site. Dig again quotes today's fee and asks you to confirm before it charges |
+| `/expedition start` | Privately send a dig crew out to a site | Autocomplete: site. Also offered as a **🧭 Dig again** button on the `/expedition claim` reply, which privately quotes the fee and departure rewards before charging. Starting a trip or resetting the park expires other pending confirmations |
+| `/expedition status` | Privately check how long your active expedition has left | |
+| `/expedition claim` | Collect the rewards from a returned expedition | Your receipt is private even when you claim from a channel reminder. It shows the cash multiplier and egg rarity shift used for that trip, and normally offers **🧭 Dig again** and, if the hatchery is enabled, **🥚 Incubate**. If a button claim returns a plain-text receipt, the loot is yours. You can start another dig, or check `/eggs` if the hatchery is enabled. Dig again quotes today's fee and asks you to confirm before it charges |
 
 ## ⚔️ Battles
 

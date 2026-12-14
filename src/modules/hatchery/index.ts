@@ -1,3 +1,4 @@
+import { privateSource } from '../../core/components.js';
 import { SlashCommandBuilder, MessageFlags, ActionRow, ActionRowBuilder, ButtonBuilder, ButtonStyle, EmbedBuilder, type AttachmentBuilder, type MessageActionRowComponent, type APIActionRowComponent, type APIButtonComponent } from 'discord.js';
 import { eq, and } from 'drizzle-orm';
 import type { CommandDef, ModuleManifest } from '../../core/modules.js';
@@ -6,7 +7,7 @@ import { parkControlKey } from '../park/control-key.js';
 import { getOrCreateUser } from '../park/service.js';
 import { incubateEgg, hatchEgg, HatcheryError } from './service.js';
 import { MYTHIC_SHARD_COST } from '../../data/sell.js';
-import { deliverEggReceipt } from '../shop/receipt.js';
+import { deliverEggReceipt, deliverReceipt } from '../shop/receipt.js';
 import { EggReceiptError, UsedEggConfirmation } from '../shop/purchase.js';
 import { buyMythicEgg, mythicSpeciesChoices, ShardError } from '../shop/shards.js';
 import { locksFor } from '../../core/locks.js';
@@ -69,7 +70,7 @@ export const hatcheryModule: ModuleManifest = {
       async execute(ctx, i) {
         getOrCreateUser(ctx, i.user.id, i.user.displayName);
         const eggs = ctx.db.select().from(schema.eggs).where(eq(schema.eggs.userId, i.user.id)).all();
-        await i.reply(eggListPayload(eggs, ctx.now(), i.user.id, 1, locksFor(ctx, i.user.id).eggs));
+        await i.reply({ ...eggListPayload(eggs, ctx.now(), i.user.id, 1, locksFor(ctx, i.user.id).eggs), flags: MessageFlags.Ephemeral });
       } },
     { data: new SlashCommandBuilder().setName('incubate').setDescription('Start incubating an egg')
         .addIntegerOption((o) => o.setName('egg').setDescription('Egg — type to search').setRequired(true).setAutocomplete(true)),
@@ -82,7 +83,7 @@ export const hatcheryModule: ModuleManifest = {
             .setDescription(`Ready <t:${Math.floor(egg.hatchesAt! / 1000)}:R> — then run \`/hatch egg:${egg.id}\`.`);
           const payload: { embeds: EmbedBuilder[]; files?: AttachmentBuilder[] } = { embeds: [embed] };
           attach(embed, payload, 'thumbnail', assetImage('eggs', egg.rarity, String(egg.id)));
-          await i.reply(payload);
+          await i.reply({ ...payload, flags: MessageFlags.Ephemeral });
         } catch (e) { if (e instanceof HatcheryError) await i.reply({ content: e.message, flags: MessageFlags.Ephemeral }); else throw e; }
       },
       async autocomplete(ctx, i) {
@@ -119,17 +120,24 @@ export const hatcheryModule: ModuleManifest = {
     mythicCommand(mythicChoices),
   ],
   components: [
-    { prefix: 'hatch', async execute(ctx, i) {
+    { prefix: 'hatch',
+      canUpdatePlayer: (_ctx, i) => !i.customId.startsWith('hatch:eggs:') ||
+        (i.customId.split(':')[2] === i.user.id && privateSource(i)),
+      async execute(ctx, i, prepareAction) {
         const [, action, a2, a3] = i.customId.split(':');
         if (action === 'eggs') {
+          if (!privateSource(i)) {
+            await i.reply({ content: 'Open /eggs for a fresh private list.', flags: MessageFlags.Ephemeral });
+            return;
+          }
           if (i.user.id !== a2) { await i.reply({ content: 'Not your list.', flags: MessageFlags.Ephemeral }); return; }
           const eggs = ctx.db.select().from(schema.eggs).where(eq(schema.eggs.userId, i.user.id)).all();
           await i.update({ ...eggListPayload(eggs, ctx.now(), i.user.id, Number(a3), locksFor(ctx, i.user.id).eggs), attachments: [] });
           return;
         }
         if (action === 'inc') {
-          // These buttons sit on PUBLIC messages (the /expedition claim, /shop egg and
-          // /breed claim replies are not ephemeral), so the owner is checked here,
+          // These buttons can also sit on public purchase or breeding cards.
+          // The owner is checked here,
           // explicitly, before any read. incubateEgg's own (id, userId) filter would
           // refuse a bystander too — it resolves the egg against the CALLER, so a
           // bystander's click finds no row — but it refuses with "You do not own that
@@ -148,12 +156,12 @@ export const hatcheryModule: ModuleManifest = {
             return;
           }
           try {
-            const egg = incubateEgg(ctx, i.user.id, eggId, i.guildId);
+            const egg = incubateEgg(ctx, i.user.id, eggId, i.guildId, prepareAction);
             // i.update, and neither `embeds` nor `attachments` is sent. The message this
             // button sits on carries an egg embed whose image is an attachment:// URL into
             // its own upload: `attachments: []` would drop that upload and leave the embed
-            // pointing at nothing, and `embeds: []` would throw the reveal away. Only
-            // content and components are replaced. i.reply would leave the button standing.
+            // pointing at nothing, and `embeds: []` would throw the reveal away. On private cards,
+            // content and components are replaced. On public cards, only controls change. i.reply would leave the button standing.
             //
             // components is REBUILT from i.message.components — Discord's own record of what
             // is on the card — not cleared outright. Incubate is no longer the only control
@@ -184,9 +192,15 @@ export const hatcheryModule: ModuleManifest = {
               // only builders that mint onto these cards) — the assertion documents that fact
               // rather than inventing it.
               .map((row) => ActionRowBuilder.from<ButtonBuilder>(row as APIActionRowComponent<APIButtonComponent>));
-            await i.update({
-              content: `🥚 Egg #${egg.id} is incubating — ready <t:${Math.floor(egg.hatchesAt! / 1000)}:R>, then \`/hatch egg:${egg.id}\`.`,
-              components,
+            const content = `🥚 Egg #${egg.id} is incubating — ready <t:${Math.floor(egg.hatchesAt! / 1000)}:R>, then \`/hatch egg:${egg.id}\`.`;
+            await deliverReceipt(i, content, async () => {
+              if (privateSource(i)) {
+                await i.update({ content, components });
+              } else {
+                // Remove the spent control without publishing the player's receipt.
+                await i.update({ components });
+                await i.followUp({ content, flags: MessageFlags.Ephemeral });
+              }
             });
           } catch (e) {
             if (e instanceof HatcheryError) await i.reply({ content: e.message, flags: MessageFlags.Ephemeral }); else throw e;
@@ -198,7 +212,7 @@ export const hatcheryModule: ModuleManifest = {
         if (action !== 'crack') { await i.deferUpdate(); return; }
         const idStr = a2;
         try {
-          const { species, dinoId, traits, firstDiscovery, starterLot, reservedPaddock } = hatchEgg(ctx, i.user.id, Number(idStr));
+          const { species, dinoId, traits, firstDiscovery, starterLot, reservedPaddock } = hatchEgg(ctx, i.user.id, Number(idStr), prepareAction);
           const payload = revealPayload(species, Number(idStr), firstDiscovery);
           payload.embeds[0].addFields({ name: '🧬 Traits', value: traitLines(traits), inline: false });
           // CROSS-MODULE mint, so it is gated on park being enabled: ModuleRegistry resolves

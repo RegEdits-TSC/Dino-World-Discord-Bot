@@ -5,12 +5,12 @@ export function deliverEggReceipt(i: ButtonInteraction, eggId: number, send: () 
   return deliverReceipt(i, `Purchase recorded for egg #${eggId}. This confirmation can only be charged once.`, send);
 }
 
-/** The purchase has already committed when Discord receives the receipt. */
+/** The action has already committed when Discord receives the receipt. */
 export async function deliverReceipt(i: ButtonInteraction | ChatInputCommandInteraction, content: string, send: () => Promise<unknown>) {
   try {
     await send();
   } catch {
-    logger.warn('Purchase receipt delivery failed');
+    logger.warn('Action receipt delivery failed');
     const notice = { content, flags: MessageFlags.Ephemeral as const };
     try {
       if (i.replied || i.deferred) await i.followUp(notice);
@@ -23,7 +23,7 @@ export async function deliverReceipt(i: ButtonInteraction | ChatInputCommandInte
         }
       }
     } catch {
-      logger.warn('Purchase receipt fallback failed');
+      logger.warn('Action receipt fallback failed');
     }
   }
 }

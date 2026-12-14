@@ -36,7 +36,8 @@ export function fullIncubator(ctx: Ctx, userId: string) {
   return occupied >= slots ? { slots, waiting: total - occupied } : null;
 }
 
-export function incubateEgg(ctx: Ctx, userId: string, eggId: number, guildId: string | null): Egg {
+export function incubateEgg(ctx: Ctx, userId: string, eggId: number, guildId: string | null,
+  prepareAction?: (at?: number) => Ctx): Egg {
   return ctx.db.transaction(() => {
     const egg = ctx.db.select().from(schema.eggs)
       .where(and(eq(schema.eggs.id, eggId), eq(schema.eggs.userId, userId))).get();
@@ -50,7 +51,9 @@ export function incubateEgg(ctx: Ctx, userId: string, eggId: number, guildId: st
       throw new HatcheryError('All incubator slots are full. Upgrade the Hatchery Lab for more.');
     const now = ctx.now();
     const hatchesAt = now + RARITY[egg.rarity].incubationMs;
-    track({ ...ctx, now: () => now }, userId, 'eggs_incubated', 1);
+    // A stale or foreign control must never open a daily board.
+    const progress = prepareAction?.(now) ?? ctx;
+    track({ ...progress, now: () => now }, userId, 'eggs_incubated', 1);
     ctx.db.update(schema.eggs).set({ incubationStartedAt: now, hatchesAt })
       .where(eq(schema.eggs.id, eggId)).run();
     ctx.scheduler.enqueue({ kind: 'egg_hatch', userId, refId: eggId, originGuildId: guildId, firesAt: hatchesAt });
@@ -58,16 +61,17 @@ export function incubateEgg(ctx: Ctx, userId: string, eggId: number, guildId: st
   }, { behavior: 'immediate' });
 }
 
-export function hatchEgg(context: Ctx, userId: string, eggId: number) {
+export function hatchEgg(context: Ctx, userId: string, eggId: number, prepareAction?: (at?: number) => Ctx) {
   return context.db.transaction(() => {
     const now = context.now();
-    const ctx = { ...context, now: () => now };
+    let ctx = { ...context, now: () => now };
     const egg = ctx.db.select().from(schema.eggs)
       .where(and(eq(schema.eggs.id, eggId), eq(schema.eggs.userId, userId))).get();
     if (!egg) throw new HatcheryError('You do not own that egg.');
     if (locksFor(ctx, userId).eggs.has(eggId)) throw new HatcheryError('That egg is locked in a pending trade.');
     if (egg.incubationStartedAt === null || egg.hatchesAt === null) throw new HatcheryError('That egg is not incubating.');
     if (egg.hatchesAt > ctx.now()) throw new HatcheryError('That egg is not ready to hatch yet.');
+    if (prepareAction) ctx = { ...prepareAction(now), now: () => now };
     const species = egg.speciesId ? getSpecies(egg.speciesId) : rollSpeciesInRarity(egg.rarity, ctx.rng);
     // A bred egg's inheritance was rolled at /breed claim and is authoritative,
     // INCLUDING when it came out empty — BRED_SLOT_ODDS gives 0 traits 25% of the
