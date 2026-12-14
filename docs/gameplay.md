@@ -1578,6 +1578,8 @@ it. Over a full season the ladder pays 60,000 cash and 110 shards in total.
 Exactly like an unclaimed daily quest board, any rung you unlocked but never
 claimed expires at rollover. `/season` shows the countdown. If Daily is paused,
 open your private `/hub` to claim unlocked rewards before the same deadline.
+Your season points and badge progress stay where they were until Daily reopens.
+Trades and other gameplay still count toward your lifetime totals.
 During the final three days, eligible parks with care alerts enabled can receive
 one reminder while a claim is available. It points to the command you can use.
 `/park alerts state:off` mutes it along with escape and income-cap alerts.

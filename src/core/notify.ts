@@ -117,11 +117,20 @@ export type CareDeliveryOutcome = 'delivered' | 'blocked' | 'retryable' | 'uncer
 
 /** Care alerts are private. Once a message may have reached Discord, a timeout is ambiguous. */
 export async function sendCareDm(sender: Sender, userId: string, payload: NotifyPayload, maySend?: () => boolean): Promise<CareDeliveryOutcome> {
+  let eligibilityBusy = false;
   try {
-    if (maySend) await sender.dmSend(userId, payload, maySend);
+    if (maySend) await sender.dmSend(userId, payload, () => {
+      try { return maySend(); }
+      catch (cause) {
+        const code = typeof cause === 'object' && cause !== null && 'code' in cause ? cause.code : undefined;
+        eligibilityBusy = typeof code === 'string' && /^SQLITE_(BUSY|LOCKED)(_|$)/.test(code);
+        throw cause;
+      }
+    });
     else await sender.dmSend(userId, payload);
     return 'delivered';
   } catch (error) {
+    if (eligibilityBusy) return 'retryable'; // The guard runs before Discord submission.
     return error instanceof ActivitySkipped ? 'obsolete' : dmFailureOutcome(error);
   }
 }

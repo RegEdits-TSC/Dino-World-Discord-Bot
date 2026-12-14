@@ -18,7 +18,7 @@ import { DAY_MS } from '../src/core/clock.js';
 import { SEASON_DAYS } from '../src/core/world.js';
 import { routeInteraction } from '../src/core/router.js';
 import { TRADE_MIN_RATING } from '../src/data/trade.js';
-import { track } from '../src/core/stats.js';
+import { readStat, track } from '../src/core/stats.js';
 import { rollSeason, seasonBadges, seasonView } from '../src/modules/daily/season.js';
 
 let ctx: ReturnType<typeof makeCtx>;
@@ -307,22 +307,38 @@ describe('acceptTrade', () => {
     expect(seasonBadges(ctx, 'b')).toEqual({ count: 1, latest: 0 });
   });
 
-  // trade.fromUser is not the one dispatching /trade accept — trade.toUser is. Without a
-  // stamp here, the sender's season points move on this trade but no postDispatch hook
-  // ever runs for them, and a badge crossed on a trade alone, with no later interaction
-  // before rollover, would be lost forever (points are never derived for a past season).
-  it('stamps the season badge for the sender (fromUser) on crossing, though only the recipient dispatched', () => {
-    rollSeason(ctx, 'a');
-    // Stack four ungated-by-time sources to 785 — one point short of the 800 capstone
-    // minus this trade's own 15-point commerce contribution.
-    track(ctx, 'a', 'battles_fought', 1000);      // campaign, capped at 250
-    track(ctx, 'a', 'expeditions_claimed', 50);   // expeditions, capped at 250
-    track(ctx, 'a', 'eggs_hatched', 75);          // hatchery, capped at 225
-    track(ctx, 'a', 'breedings_claimed', 12);     // genelab, 60 of its 180 cap
-    expect(seasonBadges(ctx, 'a').count).toBe(0);
-    const t = createTrade(ctx, 'a', 'b', { ...empty, cash: 1 }, empty);
-    acceptTrade(ctx, 'b', t.id);                  // 'b' dispatches, not 'a'
-    expect(seasonBadges(ctx, 'a')).toEqual({ count: 1, latest: 0 });
+  it('rolls paused season baselines and both lifetime counters back with a failed trade', () => {
+    ctx.config.modules.daily = true;
+    for (const owner of ['a', 'b']) rollSeason(ctx, owner);
+    const before = ctx.db.select().from(schema.seasonProgress).all();
+    const trade = createTrade(ctx, 'a', 'b', { ...empty, cash: 1 }, empty);
+    ctx.config.modules.daily = false;
+    ctx.db.$client.exec("CREATE TRIGGER fail_recipient_credit BEFORE INSERT ON user_stats WHEN NEW.user_id = 'b' BEGIN SELECT RAISE(ABORT, 'synthetic failure'); END;");
+    expect(() => acceptTrade(ctx, 'b', trade.id)).toThrow('synthetic failure');
+    expect(ctx.db.select().from(schema.seasonProgress).all()).toEqual(before);
+    expect(listTrades(ctx, 'a').map(t => t.id)).toContain(trade.id);
+    for (const owner of ['a', 'b']) expect(readStat(ctx, owner, 'trades_completed')).toBe(0);
+  });
+
+  it.each([true, false])('credits both lifetime trade counts and respects the season pause (Daily enabled: %s)', daily => {
+    ctx.config.modules.daily = true;
+    for (const owner of ['a', 'b']) {
+      rollSeason(ctx, owner);
+      track(ctx, owner, 'battles_fought', 1000);
+      track(ctx, owner, 'expeditions_claimed', 50);
+      track(ctx, owner, 'eggs_hatched', 75);
+      track(ctx, owner, 'breedings_claimed', 12);
+      expect(seasonView(ctx, owner)?.points).toBe(785);
+    }
+    ctx.config.modules.daily = daily;
+    const trade = createTrade(ctx, 'a', 'b', { ...empty, cash: 1 }, empty);
+    acceptTrade(ctx, 'b', trade.id);
+    // Only the recipient clicks Accept. The sender must receive the same treatment.
+    for (const owner of ['a', 'b']) {
+      expect(readStat(ctx, owner, 'trades_completed')).toBe(1);
+      expect(seasonView(ctx, owner)?.points).toBe(daily ? 800 : 785);
+      expect(seasonBadges(ctx, owner).count).toBe(daily ? 1 : 0);
+    }
   });
 });
 

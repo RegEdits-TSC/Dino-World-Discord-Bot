@@ -1,5 +1,5 @@
 import { EventEmitter } from 'node:events';
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, vi } from 'vitest';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
@@ -324,6 +324,27 @@ describe('alert sweep', () => {
     await alertSweepHandler(sender, ctx)(timer(ctx.now()));
     expect(sends).toBe(stage === 'opening' ? 0 : 1);
     expect(ctx.db.select().from(schema.alertsSent).all().map(r => r.deliveryState)).toEqual(['uncertain']);
+  });
+
+  it('retries a care DM after a transient eligibility read failure before submission', async () => {
+    const ctx = makeCtx({ nowMs: ESCAPE_AT - ESCAPE_WARN_MS });
+    seedAtRiskPlayer(ctx);
+    let opens = 0;
+    let submitted = 0;
+    const sender = clientSender({ rest: new EventEmitter(), users: { createDM: async () => {
+      if (++opens === 1) vi.spyOn(ctx.db.$client, 'prepare').mockImplementationOnce(() => {
+        throw Object.assign(new Error('synthetic database lock'), { code: 'SQLITE_BUSY' });
+      });
+      return { id: 'synthetic-dm', client: { options: { allowedMentions: { parse: [] } } },
+        send: async () => { submitted++; } };
+    } } } as never);
+    await alertSweepHandler(sender, ctx)(timer(ctx.now()));
+    expect(submitted).toBe(0);
+    expect(ctx.db.select().from(schema.alertsSent).all().map(r => r.deliveryState)).toEqual(['retryable', 'retryable']);
+    ctx.setNow(ctx.now() + SWEEP_MS);
+    await alertSweepHandler(sender, ctx)(timer(ctx.now()));
+    expect(submitted).toBe(1);
+    expect(ctx.db.select().from(schema.alertsSent).all().map(r => r.deliveryState)).toEqual(['delivered', 'delivered']);
   });
 
   it('records a care alert withheld during DM setup and can send it after the player unmutes', async () => {
