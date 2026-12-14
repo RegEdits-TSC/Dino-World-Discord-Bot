@@ -12,11 +12,12 @@ import { parseIdList } from './validate.js';
 import { InsufficientFundsError } from '../../core/economy.js';
 import { matches, respondRanked, emptyRow, listCompleter } from '../../core/autocomplete.js';
 import { animals, listedFood, setAvailability } from './listings.js';
-import { FOODS, type FoodId } from '../../data/foods.js';
+import { FOODS } from '../../data/foods.js';
 import { TRADE_MAX_ITEMS_PER_SIDE } from '../../data/trade.js';
 import { paginate, pageRow } from '../../core/paginate.js';
 import type { Ctx } from '../../core/context.js';
-import { emojiTag, EMOJI_FALLBACK } from '../../core/emojis.js';
+import { emojiTag } from '../../core/emojis.js';
+import { summarize } from './summary.js';
 import { assetImage, attach } from '../../core/images.js';
 
 function offerTerms(i: ChatInputCommandInteraction) {
@@ -34,22 +35,6 @@ function offerTerms(i: ChatInputCommandInteraction) {
   const offer = side('give'), request = side('want');
   requireTradeAssets(offer, request);
   return { offer, request };
-}
-
-// Default formatter is the unicode fallback table, so autocomplete call
-// sites (Discord renders custom emoji as literal text there) can call
-// summarize(side) unchanged and keep their verbatim-label tests passing.
-// Reply/notify call sites pass emojiTag explicitly.
-function summarize(side: TradeSide, e: (name: string) => string = (n) => EMOJI_FALLBACK[n] ?? ''): string {
-  const parts: string[] = [];
-  if (side.dinoIds.length) parts.push(`🦕 dinos ${side.dinoIds.join(',')}`);
-  if (side.eggIds.length) parts.push(`🥚 eggs ${side.eggIds.join(',')}`);
-  if (side.cash) parts.push(`${e('dw_cash')} ${side.cash}`);
-  for (const [id, q] of Object.entries(side.foods)) {
-    const f = FOODS[id as FoodId];
-    parts.push(`${e(f?.emoji ?? 'dw_food')} ${q} ${f?.name ?? id}`);
-  }
-  return parts.join(' + ') || 'nothing';
 }
 
 function tradeStillExists(ctx: Ctx, id: number): () => boolean {

@@ -241,7 +241,7 @@ Start from the checked-in [module flags](../modules.json). The following modules
 - `shop` — egg/food/decor shop with a daily deal, and dino sales.
 - `settings` — per-guild configuration (e.g. notification channel, world bulletin opt-in).
 - `care` — feeding dinos and rescuing escapees.
-- `trading` — player-to-player dino/egg/currency trades with escrow.
+- `trading` — player-to-player trades with escrow. During a pause, new offers and acceptance are unavailable. An enabled private Hub lets either participant close an outstanding offer without a notification. If the Hub is also paused, escrow releases at the original deadline. Reopening trading before that deadline preserves an untouched offer.
 - `leaderboards` — server and global rankings by rating, cash, collection, legacy, battle stars, duel rating, season points, and attendance.
 - `admin` — owner-only tools: grant resources, inspect/reset a player, fast-forward a player's clock (QA).
 - `help` — in-game command reference and getting-started guide.

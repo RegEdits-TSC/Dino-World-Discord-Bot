@@ -101,7 +101,7 @@ A return reminder can name the dig site and mention you in the server's configur
 | --- | --- | --- |
 | `/trade availability` | Choose what players across servers may request | Search your items. Set food units or list a dinosaur or egg with 1. Use 0 to withdraw. |
 | `/trade offer` | Privately offer a trade to another player | Give or request at least one asset. Gifts are welcome. The recipient can receive one new-offer DM per rolling 24 hours. They can find pending offers in their private trade list. Autocomplete on all six give/want fields |
-| `/trade list` | Your private list of pending trades, incoming and outgoing | Paginated, 10 per page |
+| `/trade list` | Your private list of pending trades, incoming and outgoing | Paginated, 10 per page. While trading is paused, use `/hub` to cancel or decline an open offer |
 | `/trade accept` | Accept a trade offered to you | Autocomplete: id |
 | `/trade decline` | Decline a trade offered to you | Autocomplete: id |
 | `/trade cancel` | Withdraw a trade you sent | Autocomplete: id |

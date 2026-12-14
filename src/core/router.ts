@@ -77,6 +77,7 @@ export async function routeInteraction(
   const logOperation = isButton && interaction.customId.startsWith('hatch:') ? 'hatchery' : expeditionAction ? 'expedition' : eggPurchase ? 'egg.buy'
     : bulkFeed ? 'care.feed' : guestPurchase ? 'guests.buy' : rescueAction ? 'care.rescue'
     : isButton && interaction.customId.startsWith('care:') ? 'care.feed'
+    : isButton && interaction.customId.startsWith('hubtrade:') ? 'trade.paused'
     : isButton && interaction.customId.startsWith('sell:') ? 'shop.sell' : privateOperation;
   try {
     const cmd = isCommand ? registry.findCommand(interaction.commandName) : undefined;
@@ -197,7 +198,7 @@ export async function routeInteraction(
       }
     } else {
       if (comp) {
-        operation = comp.prefix;
+        operation = comp.prefix === 'hubtrade' ? 'trade.paused' : comp.prefix;
         const b = interaction as ButtonInteraction;
         // Every clicked customId must actually be on the message it was clicked from.
         // A component interaction can be emitted straight at the gateway with any
@@ -260,10 +261,13 @@ export async function routeInteraction(
     let content = accountAction ? 'Open `/account delete` to check your current account status.'
       : isClockTool ? 'Check the park before requesting another clock preview.'
       : guestPurchase ? 'Check /guests view and your balance before confirming another purchase.'
+      : logOperation === 'trade.paused' ? 'Reopen /hub to check your open trade offers.'
       : rescueAction ? 'Check /dino list and your balance before opening /rescue again.'
       : 'Something went wrong. Check your park and balance before trying again.';
     if (err instanceof InteractionFailure && err.stage === 'confirmation') {
-      content = err.operation === 'trade.availability'
+      content = err.operation === 'trade.paused'
+        ? 'Your offer was closed. Reopen /hub to check your remaining offers.'
+        : err.operation === 'trade.availability'
         ? 'Your listing change was saved. Search for the item in /trade availability to check its status.'
         : 'Your action was saved, but Discord could not confirm it. Check /trade list for pending offers.';
     }

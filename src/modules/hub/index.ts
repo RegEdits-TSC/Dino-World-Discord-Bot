@@ -4,6 +4,7 @@ import { retiredDashboardControl } from '../park/control-key.js';
 import { currentHubRequest, openParkFromHub } from '../park/service.js';
 import { settleEscapes } from '../park/escapes.js';
 import { EXPIRED_MEALS, feedFromCard, mealReceiptView } from '../care/service.js';
+import { pausedOffersComponent } from './paused-offers.js';
 import { hubView } from './service.js';
 import { hubCardPayload } from './embeds.js';
 
@@ -89,5 +90,6 @@ export const hubModule: ModuleManifest = {
         await i.update({ content: '', ...payload, attachments: [] });
       },
     },
+    pausedOffersComponent,
   ],
 };
