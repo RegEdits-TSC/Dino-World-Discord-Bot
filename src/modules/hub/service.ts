@@ -154,6 +154,7 @@ export function hubView(ctx: Ctx, userId: string): HubSignal[] {
   // the pairings still cooking, and calling activeBreedings twice would pay for two reads of
   // the same rows.
   const breedings = activeBreedings(ctx, userId);
+  const parentHold = 'Each pairing blocks selling or trading its parents until you claim its egg after the Lab reopens.';
   const pairings = breedings.filter((b) => b.readyAt <= now);
   if (pairings.length > 0) {
     // Oldest-ready-first, matching how /breed claim picks when several are done, so the hub
@@ -162,7 +163,7 @@ export function hubView(ctx: Ctx, userId: string): HubSignal[] {
     out.push({
       id: 'breeding-ready',
       section: ctx.config.modules.genelab ? 'ready' : 'waiting',
-      text: !ctx.config.modules.genelab ? `🧬 Gene Lab paused. ${pairings.length} ready to claim when it reopens.`
+      text: !ctx.config.modules.genelab ? `🧬 Gene Lab paused. ${pairings.length} ${pairings.length === 1 ? 'egg is' : 'eggs are'} ready. ${parentHold}`
         : `🧬 ${pairings.length === 1 ? 'A pairing has' : `${pairings.length} pairings have`} produced an egg`,
       lossAtMs: null,
       // breed:claim carries no owner segment either, and for the same ephemeral-surface
@@ -472,7 +473,8 @@ export function hubView(ctx: Ctx, userId: string): HubSignal[] {
     out.push({
       id: 'waiting-breeding',
       section: 'waiting',
-      text: !ctx.config.modules.genelab ? `🧬 Gene Lab paused. ${cooking.length} in progress. Pairings keep their finish times.`
+      text: !ctx.config.modules.genelab ? `🧬 Gene Lab paused. ${cooking.length} in progress. Next egg ready <t:${Math.floor(soonest / 1000)}:R>.`
+        + (pairings.length ? '' : ` ${parentHold}`)
         : `🧬 ${cooking.length} pairing${cooking.length === 1 ? '' : 's'} — next <t:${Math.floor(soonest / 1000)}:R>`,
       lossAtMs: null,
     });
