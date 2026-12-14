@@ -1,5 +1,6 @@
 import { describe, it, expect, beforeEach } from 'vitest';
 import { makeCtx } from './harness.js';
+import { decorateLot } from '../src/modules/park/dinos.js';
 import { getOrCreateUser } from '../src/modules/park/service.js';
 import { recomputeRating, lotSlots, siteUnlocked, shopCeiling, mythicUnlocked } from '../src/modules/park/rating.js';
 import { LOT_SLOT_THRESHOLDS, BASE_LOT_SLOTS_FALLBACK, nextLotSlot } from '../src/data/progression.js';
@@ -89,6 +90,62 @@ describe('recomputeRating', () => {
     expect(after.rating).toBeGreaterThan(0);
     expect(after.highWater).toBe(after.rating);
   });
+  it('keeps old decorations and unlocks but counts each kind once per paddock', () => {
+    getOrCreateUser(ctx, 'u1', 'Reg');
+    const decor = ['fern', ...Array<string>(38).fill('grass_tuft')];
+    const lot = seedPaddock(ctx, decor);
+    seedAssignedDino(ctx, lot, 'triceratops', { lastFedAt: ctx.now() });
+    ctx.db.update(schema.users).set({ parkRating: 602, ratingHighWater: 602 }).run();
+    const result = recomputeRating(ctx, 'u1');
+    expect(result).toEqual({ rating: 278, highWater: 602 });
+    expect(lotSlots(result.highWater)).toBe(7);
+    expect(shopCeiling(result.highWater)).toBe('epic');
+    const before = ctx.db.select().from(schema.users).get();
+    expect(() => decorateLot(ctx, 'u1', lot, 'grass_tuft')).toThrow(/already has/);
+    expect(ctx.db.select().from(schema.users).get()).toEqual(before);
+    expect(ctx.db.select().from(schema.lots).get()!.decor).toEqual(decor);
+  });
+
+  it('skips repeat purchases, caps at five, and still lets later kinds improve habitat fit', () => {
+    getOrCreateUser(ctx, 'u1', 'Reg');
+    ctx.db.update(schema.users).set({ cash: 100_000 }).run();
+    const lot = seedPaddock(ctx, []);
+    seedAssignedDino(ctx, lot, 'triceratops', { lastFedAt: ctx.now() });
+    for (const kind of ['grass_tuft', 'boulder', 'ice_block', 'tide_pool', 'lava_rock']) decorateLot(ctx, 'u1', lot, kind);
+    const capped = recomputeRating(ctx, 'u1').rating;
+    decorateLot(ctx, 'u1', lot, 'reed_bed');
+    expect(recomputeRating(ctx, 'u1').rating).toBe(capped);
+    decorateLot(ctx, 'u1', lot, 'fern'); // first forest match
+    expect(recomputeRating(ctx, 'u1').rating).toBe(305);
+    expect(capped).toBeLessThan(305);
+    const before = ctx.db.select().from(schema.users).get()!;
+    expect(() => decorateLot(ctx, 'u1', lot, 'fern')).toThrow(/No cash spent/);
+    expect(() => decorateLot(ctx, 'u1', lot, 'constructor')).toThrow(/Unknown decoration/);
+    expect(ctx.db.select().from(schema.users).get()).toEqual(before);
+    const second = seedPaddock(ctx, []);
+    decorateLot(ctx, 'u1', second, 'fern');
+    expect(ctx.db.select().from(schema.users).get()!.cash).toBe(before.cash - 500);
+    expect(recomputeRating(ctx, 'u1').rating).toBe(322);
+  });
+
+  it('rolls back the debit, receipt and resident change if rating cannot commit', () => {
+    getOrCreateUser(ctx, 'u1', 'Reg');
+    ctx.db.update(schema.users).set({ cash: 1000 }).run();
+    const lot = seedPaddock(ctx, []);
+    seedAssignedDino(ctx, lot, 'triceratops', { lastFedAt: ctx.now() });
+    const state = () => ({
+      park: ctx.db.select().from(schema.users).get(),
+      lot: ctx.db.select().from(schema.lots).get(),
+      resident: ctx.db.select().from(schema.dinos).get(),
+      ledger: ctx.db.select().from(schema.txLog).all(),
+    });
+    const before = state();
+    ctx.db.$client.exec(`CREATE TEMP TRIGGER fail_rating BEFORE UPDATE OF park_rating ON users
+      BEGIN SELECT RAISE(ABORT, 'rating unavailable'); END`);
+    expect(() => decorateLot(ctx, 'u1', lot, 'fern')).toThrow('rating unavailable');
+    expect(state()).toEqual(before);
+  });
+
   it('high-water never decreases when rating drops', () => {
     getOrCreateUser(ctx, 'u1', 'Reg');
     ctx.db.insert(schema.dinos).values({ userId: 'u1', speciesId: 'tyrannosaurus', hunger: 100, lastFedAt: 0, hatchedAt: 0 }).run();
@@ -121,9 +178,9 @@ describe('recomputeRating', () => {
   // sites, the shop ceiling and the mythic egg for every existing player the day this
   // ships. Watch this test fail by pointing rating.ts at comfortAt before trusting it.
   // The "before" paddock carries 3 decor pieces, same as "after", not the brief's literal
-  // single-item list: rating's park term sums level + decor.length (unrelated to
+  // single-item list: rating's park term counts levels and distinct kinds (unrelated to
   // enrichment), so a 1-vs-3 decor count would leave the two ratings apart even once the
-  // comfort leak is fixed, for a reason that has nothing to do with enrichment. decor.length
+  // comfort leak is fixed, for a reason that has nothing to do with enrichment. Scoring kinds
   // and level are equal on both sides (3 items, level 1), so that term is now identical —
   // what differs is matching-kind COUNT. The control paddock ('palm_tree', 'grass_tuft',
   // 'boulder') matches only palm_tree against triceratops's forest tag (grass_tuft/boulder
@@ -167,16 +224,12 @@ describe('recomputeRating', () => {
       'quetzalcoatlus', 'liopleurodon', 'spinoraptor', 'kronosaurus', 'scorpios_rex']) {
       ctx.db.insert(schema.dinos).values({ userId: 'u1', speciesId: s, hunger: 100, lastFedAt: 0, hatchedAt: 0 }).run();
     }
-    // Park: level 1 + 40 decor pieces = 41 ≥ PARK_TARGET (40).
-    // Comfort: indominus's biome tags are volcanic + containment; lava_rock covers the
-    // former and containment_fence/floodlight_rig cover the latter — 3 distinct matching
-    // kinds, the enrichment ladder's cap (ENRICHMENT_CAP_KINDS), so comfortAt would read
-    // fit 1.10 here if rating.ts ever regressed off baseComfortAt. The 37 extra lava_rock
-    // entries only pad decor.length for the park term; matchedKindCount Set-dedupes them.
-    const lot = seedPaddock(ctx, [
-      'lava_rock', 'containment_fence', 'floodlight_rig',
-      ...Array(37).fill('lava_rock'),
-    ], 'carnivore_paddock');
+    // Five level-four paddocks with four kinds each reach a park score of 40.
+    // Three kinds match Indominus, so its enrichment is also at the cap.
+    const kinds = ['lava_rock', 'containment_fence', 'floodlight_rig', 'boulder'];
+    const lot = seedPaddock(ctx, kinds, 'carnivore_paddock');
+    for (let i = 0; i < 4; i++) seedPaddock(ctx, kinds);
+    ctx.db.update(schema.lots).set({ level: 4 }).run();
     seedAssignedDino(ctx, lot, 'indominus', { hunger: 100, lastFedAt: 0 });
     const { rating } = recomputeRating(ctx, 'u1');
     // With every term at its cap: 1000 × (0.40×1 + 0.35×1 + 0.25×1.0) = 1000 on

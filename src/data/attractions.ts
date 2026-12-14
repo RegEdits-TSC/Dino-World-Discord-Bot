@@ -15,7 +15,7 @@ export interface AttractionDef {
  *
  * Deliberately its own table rather than a third lots.type. lots.type carries no SQL CHECK,
  * so widening that enum would have needed no migration at all — but recomputeRating sums
- * `l.level + l.decor.length` over ALL lots with no type filter, so attractions-as-lots would
+ * the levels of ALL lots with no type filter, so attractions-as-lots would
  * silently gain rating power on a backwards curve (worth ~8.75 rating to a mid-game park,
  * exactly 0 to a saturated one). A separate table makes the power-freedom structural rather
  * than a filter someone has to remember, the same argument that kept landmarks off DECOR.

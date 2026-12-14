@@ -1,5 +1,17 @@
 import type { Species } from './types.js';
 
+// Decoration credit is per paddock. Additional kinds still affect habitat fit.
+export const RATING_DECOR_LIMIT = 5;
+
+export function ratedDecorCount(decor: readonly string[]): number {
+  const kinds = new Set<string>();
+  for (const kind of decor) {
+    if (Object.hasOwn(DECOR, kind)) kinds.add(kind);
+    if (kinds.size === RATING_DECOR_LIMIT) break;
+  }
+  return kinds.size;
+}
+
 export interface DecorDef { kind: string; name: string; biomeTags: string[]; cost: number }
 export const DECOR: Record<string, DecorDef> = {
   palm_tree:  { kind: 'palm_tree', name: 'Palm Tree', biomeTags: ['forest'], cost: 500 },
@@ -73,14 +85,13 @@ export function enrichingKindsFor(species: Species): string[] {
 
 /**
  * Distinct decor kinds on this paddock that match the species' biomes.
- * Set-deduped because decorateLot appends with no dedupe, no cap and no removal
- * path (src/modules/park/dinos.ts), so live parks hold repeated slugs. An unknown
+ * Older parks keep their duplicate purchases, so count each kind once. An unknown
  * or retired slug degrades to no match rather than throwing.
  */
 export function matchedKindCount(species: Species, decor: string[]): number {
   let n = 0;
   for (const kind of new Set(decor)) {
-    if (DECOR[kind]?.biomeTags.some((tag) => species.biomeTags.includes(tag))) n++;
+    if (Object.hasOwn(DECOR, kind) && DECOR[kind].biomeTags.some((tag) => species.biomeTags.includes(tag))) n++;
   }
   return n;
 }

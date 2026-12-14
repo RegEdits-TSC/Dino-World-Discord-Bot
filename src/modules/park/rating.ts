@@ -3,6 +3,7 @@ import { schema } from '../../core/db/index.js';
 import type { Ctx } from '../../core/context.js';
 import { baseComfortAt } from '../../core/clock.js';
 import { toClockDinos } from './service.js';
+import { ratedDecorCount } from '../../data/decor.js';
 import { attendanceOf } from './attendance.js';
 import { RARITY_WEIGHT, RATING_WEIGHTS, PARK_TARGET, COLLECTION_TARGET, RATING_SCALE } from '../../data/progression.js';
 
@@ -14,7 +15,7 @@ export function recomputeRating(ctx: Ctx, userId: string): { rating: number; hig
   const owned = new Map(clockDinos.map((d) => [d.species.id, d.species.rarity]));
   const ownedWeight = [...owned.values()].reduce((s, rarity) => s + RARITY_WEIGHT[rarity], 0);
   const collection = Math.min(1, ownedWeight / COLLECTION_TARGET);
-  const parkRaw = lots.reduce((s, l) => s + l.level + l.decor.length, 0);
+  const parkRaw = lots.reduce((s, l) => s + l.level + (l.type === 'paddock' ? ratedDecorCount(l.decor) : 0), 0);
   const park = Math.min(1, parkRaw / PARK_TARGET);
   const assigned = clockDinos.filter((d) => d.paddock !== null && d.escapedAt === null);
   // baseComfortAt, never comfortAt: enrichment must not move rating, because
