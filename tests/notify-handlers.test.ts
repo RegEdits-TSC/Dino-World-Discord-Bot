@@ -1,9 +1,17 @@
 import { eq } from 'drizzle-orm';
 import { describe, it, expect } from 'vitest';
-import { ChannelType, EmbedBuilder, PermissionFlagsBits, AttachmentBuilder } from 'discord.js';
-import { makeCtx } from './harness.js';
+import { ChannelType, MessageFlags, EmbedBuilder, PermissionFlagsBits, AttachmentBuilder } from 'discord.js';
+import { fakeButton, makeCtx } from './harness.js';
+import { DAY_MS } from '../src/core/clock.js';
+import { Scheduler } from '../src/core/scheduler.js';
+import { ModuleRegistry } from '../src/core/modules.js';
+import { ALL_MODULES } from '../src/core/module-list.js';
+import { routeInteraction } from '../src/core/router.js';
+import { hubView } from '../src/modules/hub/service.js';
+import { startExpedition } from '../src/modules/expeditions/service.js';
+import { getOrCreateUser } from '../src/modules/park/service.js';
 import { schema } from '../src/core/db/index.js';
-import { eggHatchHandler, breedingReadyHandler, expeditionReturnHandler, clientSender, deliverNotification, sendCareDm, type Sender, type NotifyPayload } from '../src/core/notify.js';
+import { registerActivityReminders, eggHatchHandler, breedingReadyHandler, expeditionReturnHandler, clientSender, deliverNotification, sendCareDm, type Sender, type NotifyPayload } from '../src/core/notify.js';
 
 function capture() {
   const dms: NotifyPayload[] = [];
@@ -19,6 +27,80 @@ const embedJson = (p: NotifyPayload | undefined) =>
     ?.embeds?.[0].toJSON() ?? {};
 const fileNames = (p: NotifyPayload | undefined) =>
   ((p as { files?: Array<{ name?: string | null }> })?.files ?? []).map((f) => f.name);
+
+describe('paused activities across a restart', () => {
+  function fixture() {
+    const ctx = makeCtx();
+    getOrCreateUser(ctx, 'u1', 'U1');
+    const trip = startExpedition(ctx, 'u1', 'coastal_dig', null);
+    const due = trip.returnsAt;
+    const egg = ctx.db.insert(schema.eggs).values({ userId: 'u1', source: 'shop', rarity: 'common',
+      obtainedAt: 0, incubationStartedAt: 0, hatchesAt: due }).returning().get();
+    const pair = ctx.db.insert(schema.breedings).values({ userId: 'u1', parentA: 1, parentB: 2,
+      rarity: 'common', startedAt: 0, readyAt: due }).returning().get();
+    for (const [kind, refId] of [['egg_hatch', egg.id], ['breeding_ready', pair.id]] as const)
+      ctx.scheduler.enqueue({ kind, userId: 'u1', originGuildId: null, refId, firesAt: due });
+    const actions = [`hatch:crack:${egg.id}`, `exp:claim:u1:${trip.id}`, `breed:claim:${pair.id}`];
+    const { sender, dms } = capture();
+    function boot(modules: Record<string, boolean>) {
+      const run = { ...ctx, config: { ...ctx.config, modules }, scheduler: new Scheduler(ctx.db) };
+      registerActivityReminders(sender, run);
+      const registry = new ModuleRegistry(ALL_MODULES, modules);
+      const click = async (customId: string) => {
+        const i = fakeButton({ user: 'u1', customId, ephemeral: true });
+        await routeInteraction(run, registry, i.asInteraction());
+        return i.replies[0];
+      };
+      return { run, click };
+    }
+    return { ctx, due, actions, dms, boot };
+  }
+
+  it.each([1, 2])('holds results through a %i-day pause and uses the original reminder deadline', async days => {
+    const { ctx, due, actions, dms, boot } = fixture();
+    const before = () => [schema.expeditions, schema.eggs, schema.breedings, schema.users, schema.timers]
+      .map(table => ctx.db.select().from(table).all());
+    const paid = before();
+    const { run: off, click } = boot({});
+    expect(hubView(off, 'u1').filter(s => /paused/i.test(s.text)).map(s => s.id).sort())
+      .toEqual(['waiting-breeding', 'waiting-dig', 'waiting-eggs']);
+    ctx.setNow(due + days * DAY_MS);
+    const paused = hubView(off, 'u1').filter(s => /paused/i.test(s.text));
+    expect(paused.map(s => s.id).sort()).toEqual(['breeding-ready', 'eggs-ready', 'expedition-ready']);
+    expect(paused.every(s => s.section === 'waiting' && !s.control)).toBe(true);
+    expect(await off.scheduler.tick(ctx.now())).toBe(0);
+    for (const id of actions) {
+      expect(await click(id)).toMatchObject({ content: expect.stringMatching(/paused/i), flags: MessageFlags.Ephemeral });
+    }
+    expect(before()).toEqual(paid);
+    expect(ctx.db.select().from(schema.alertsSent).all()).toEqual([]);
+    expect(dms).toHaveLength(0);
+
+    const { run, click: collect } = boot({ hatchery: true, expeditions: true, genelab: true });
+    expect(hubView(run, 'u1').filter(s => s.section === 'ready').map(s => s.control?.customId))
+      .toEqual(expect.arrayContaining(actions));
+    expect(await run.scheduler.tick(ctx.now())).toBe(3);
+    expect(await run.scheduler.tick(ctx.now())).toBe(0);
+    expect(dms).toHaveLength(days === 1 ? 3 : 0);
+    expect(ctx.db.select().from(schema.alertsSent).all().map(r => r.deliveryState))
+      .toEqual(Array(3).fill(days === 1 ? 'delivered' : 'expired'));
+    for (const id of actions) await collect(id);
+    expect(ctx.db.select().from(schema.dinos).all()).toHaveLength(1);
+    expect(ctx.db.select().from(schema.eggs).all()).toHaveLength(2);
+    expect(ctx.db.select().from(schema.breedings).get()?.claimedAt).toBe(ctx.now());
+    expect(ctx.db.select().from(schema.expeditions).get()?.claimedAt).toBe(ctx.now());
+  });
+
+  it.each([['hatchery', 'egg_hatch'], ['expeditions', 'expedition_return'], ['genelab', 'breeding_ready']])(
+    'only registers the %s reminder when the other modules are paused', async (module, kind) => {
+      const { ctx, due, boot, dms } = fixture();
+      ctx.setNow(due);
+      const { run } = boot({ [module]: true });
+      expect(await run.scheduler.tick(due)).toBe(1);
+      expect(ctx.db.select().from(schema.timers).all().filter(t => t.handledAt !== null).map(t => t.kind)).toEqual([kind]);
+      expect(dms).toHaveLength(1);
+    });
+});
 
 describe('scheduler notification handlers', () => {
   it('eggHatchHandler notifies for a live egg and skips a deleted one', async () => {

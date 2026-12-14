@@ -36,6 +36,8 @@ New roster replies and confirmations for changing a name, motto or featured dino
 | `/dino unassign` | Take a dino out of its paddock | Autocomplete: dino |
 | `/dino rename` | Give a dino a nickname | Autocomplete: dino. Up to 32 characters; leave the nickname blank to clear it |
 
+If expeditions, hatching or breeding is paused, check your private Hub. Work already started keeps its finish time. Your result stays saved until the feature reopens, and its reminders stop during the pause.
+
 ## 🥚 Eggs and hatching
 
 When a server has a reminder channel, an egg-ready post can show your egg's rarity and ID. Hatching there reveals the dinosaur publicly. Use the private Hub to crack it privately. This does not remove a reminder already posted.

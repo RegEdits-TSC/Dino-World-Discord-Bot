@@ -237,6 +237,14 @@ function inReminderWindow(readyAt: number | null | undefined, now: number, origi
     && now >= readyAt && now - readyAt <= DAY_MS;
 }
 
+// Flags are applied at startup. Leave a disabled feature's timers pending.
+export function registerActivityReminders(sender: Sender, ctx: Ctx): void {
+  const { modules } = ctx.config;
+  if (modules.hatchery) ctx.scheduler.register('egg_hatch', eggHatchHandler(sender, ctx));
+  if (modules.expeditions) ctx.scheduler.register('expedition_return', expeditionReturnHandler(sender, ctx));
+  if (modules.genelab) ctx.scheduler.register('breeding_ready', breedingReadyHandler(sender, ctx));
+}
+
 export function eggHatchHandler(sender: Sender, ctx: Ctx) {
   return async (t: { userId: string; refId: number; originGuildId: string | null }) => {
     const find = () => ctx.db.select().from(schema.eggs).where(and(

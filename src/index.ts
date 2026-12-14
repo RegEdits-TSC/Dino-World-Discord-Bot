@@ -6,7 +6,7 @@ import { EconomyService } from './core/economy.js';
 import { loadAppEmojis } from './core/emojis.js';
 import { logger } from './core/logger.js';
 import { ModuleRegistry } from './core/modules.js';
-import { clientSender, deliverNotification, eggHatchHandler, expeditionReturnHandler, breedingReadyHandler } from './core/notify.js';
+import { clientSender, deliverNotification, registerActivityReminders } from './core/notify.js';
 import { routeInteraction } from './core/router.js';
 import { pruneActivityHistory } from './core/activity-history.js';
 import { Scheduler } from './core/scheduler.js';
@@ -56,9 +56,7 @@ const registry = new ModuleRegistry(ALL_MODULES, config.modules);
 const client = new Client({ intents: [GatewayIntentBits.Guilds], allowedMentions: { parse: [] } });
 
 const sender = clientSender(client);
-scheduler.register('egg_hatch', eggHatchHandler(sender, ctx));
-scheduler.register('expedition_return', expeditionReturnHandler(sender, ctx));
-scheduler.register('breeding_ready', breedingReadyHandler(sender, ctx));
+registerActivityReminders(sender, ctx);
 scheduler.register('world_broadcast', worldBroadcastHandler(sender, ctx));
 registerCareSweep(ctx, sender);
 
