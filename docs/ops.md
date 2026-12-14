@@ -232,27 +232,12 @@ Run `npm test -- tests/recovery.test.ts` for the synthetic park drill. It checks
 
 Dino World is a modular monolith. Gameplay features are toggled via `modules.json` at the repository root.
 
-Example `modules.json`:
+Start from the checked-in [module flags](../modules.json). The following modules are optional.
 
-```json
-{
-  "park": true,
-  "hatchery": true,
-  "expeditions": true,
-  "shop": true,
-  "settings": true,
-  "care": true,
-  "trading": true,
-  "leaderboards": true,
-  "admin": true
-}
-```
-
-Seventeen modules ship today:
-
+- `hub` — private park overview and actions.
 - `park` — paddocks, upgrades, park rating, decorations.
 - `hatchery` — eggs, incubation, hatching, Mythic purchases.
-- `expeditions` — dispatching dinos on expeditions for loot.
+- `expeditions` — sending dig crews for eggs, food and cash.
 - `shop` — egg/food/decor shop with a daily deal, and dino sales.
 - `settings` — per-guild configuration (e.g. notification channel, world bulletin opt-in).
 - `care` — feeding dinos and rescuing escapees.
@@ -270,7 +255,7 @@ Seventeen modules ship today:
 
 Admin commands are gated to the OWNER_ID user and hidden from non-admins in the Discord UI. Set OWNER_ID in .env.
 
-Set any flag to `false` to disable that module. The `ModuleRegistry` only wires up commands and components for modules whose flag is `true`, so disabling a module removes its slash commands the next time `npm run deploy-commands` runs.
+When the bot starts, only optional modules whose flag is `true` have active commands and controls. A missing option also disables those routes. Account privacy is always available. Disabling a route alone does not guarantee that background work or shared game rules stop.
 
 ### After Changing modules.json
 
@@ -284,7 +269,7 @@ Set any flag to `false` to disable that module. The `ModuleRegistry` only wires 
    npm run deploy-commands
    ```
 
-   Commands for disabled modules will be removed from Discord. This is required for the bot to start cleanly on the next restart.
+   This updates Discord’s visible command list. The running bot reads its flags at startup.
 
 If a disabled module still has a registered command or a button or menu on an older message, the bot explains the pause privately before updating any player data. Redeploy the command list to remove obsolete entries. The account privacy command remains available.
 
