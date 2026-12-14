@@ -19,6 +19,7 @@ import { hubView } from '../src/modules/hub/service.js';
 import { ModuleRegistry } from '../src/core/modules.js';
 import { routeInteraction } from '../src/core/router.js';
 import { dailyRouterHooks } from '../src/modules/daily/hooks.js';
+import { adminReset } from '../src/modules/admin/service.js';
 import { MessageFlags } from 'discord.js';
 import { fakeButton, fakeCommand, makeCtx } from './harness.js';
 
@@ -323,6 +324,36 @@ describe('short daily boards', () => {
       await routeVisit(ctx, 'daily');
       track(ctx, owner, 'expeditions_claimed', 2);
       expect(claimQuests(ctx, owner)).toMatchObject({ streak: 7, chest: { claimDays: 7 } });
+    } finally { ctx.db.$client.close(); }
+  });
+
+  it('preserves an already completed board through a pause and pays it once after same-day reopening', async () => {
+    const ctx = pausedPark();
+    try {
+      issue(ctx, 'expedition_1');
+      track(ctx, owner, 'expeditions_claimed', 1);
+      await routeVisit(ctx);
+      expect(ctx.db.select().from(schema.txLog).all()).toHaveLength(0);
+      ctx.config.modules.daily = true;
+      await routeVisit(ctx, 'daily');
+      expect(claimQuests(ctx, owner)).toMatchObject({ streak: 7, claimDays: 7 });
+      expect(claimQuests(ctx, owner).claimed).toHaveLength(0);
+    } finally { ctx.db.$client.close(); }
+  });
+
+  it('clears protection at reset and requires a new owner interaction for the replacement park', async () => {
+    const ctx = pausedPark();
+    try {
+      const before = ctx.now();
+      await routeVisit(ctx);
+      adminReset(ctx, owner, before + 1);
+      expect(ctx.db.select().from(schema.dailyQuests).all()).toHaveLength(0);
+      ctx.setNow(before + 3);
+      ctx.db.update(schema.users).set({ lastQuestClaimAt: 1000, questStreak: 4 }).run();
+      await routeVisit(ctx, 'hub:refresh:park', owner, before);
+      expect(ctx.db.select().from(schema.dailyQuests).all()).toHaveLength(0);
+      // The existing navigation shortcut opens the current private park on a fresh click.
+      expect((await routeVisit(ctx, 'hub:refresh:park')).replies[0]).toMatchObject({ content: expect.stringContaining('protected') });
     } finally { ctx.db.$client.close(); }
   });
 
