@@ -259,6 +259,8 @@ When the bot starts, only optional modules whose flag is `true` have active comm
 
 Disabling `expeditions`, `hatchery` or `genelab` holds that feature's outstanding activities. Their clocks still run. A finished result stays available to its owner when the feature returns. While an activity is paused, an enabled Hub shows the hold and offers no collection button. If the Hub is also disabled, players can check their results when the activity reopens. No activity reminders for that feature run. After re-enabling, a still-relevant reminder can be sent up to 24 hours after the original ready time. Older results remain collectible without a ping. Apply the same flags to every bot process and stop old workers before the new configuration takes effect.
 
+At startup, a temporary SQLite lock can delay the first care sweep or world bulletin timer. The bot keeps serving interactions and checks each missing timer on the 30-second scheduler poll. The log identifies the delayed timer once and records its recovery. Existing pending timers keep their original schedule. Other database errors still follow the normal failure path.
+
 Disabling `world` pauses `/world` and server bulletins. Guilds keep their news and channel preferences. On restart with World enabled, an overdue bulletin can post the current day’s news once per opted-in server. Daily events still affect game prices, rewards and timers.
 
 ### After Changing modules.json
