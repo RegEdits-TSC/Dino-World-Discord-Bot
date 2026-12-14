@@ -7,7 +7,7 @@ import { parkControlKey } from '../park/control-key.js';
 import { getOrCreateUser } from '../park/service.js';
 import { incubateEgg, hatchEgg, HatcheryError } from './service.js';
 import { MYTHIC_SHARD_COST } from '../../data/sell.js';
-import { deliverEggReceipt } from '../shop/receipt.js';
+import { deliverEggReceipt, deliverReceipt } from '../shop/receipt.js';
 import { EggReceiptError, UsedEggConfirmation } from '../shop/purchase.js';
 import { buyMythicEgg, mythicSpeciesChoices, ShardError } from '../shop/shards.js';
 import { locksFor } from '../../core/locks.js';
@@ -123,7 +123,7 @@ export const hatcheryModule: ModuleManifest = {
     { prefix: 'hatch',
       canUpdatePlayer: (_ctx, i) => !i.customId.startsWith('hatch:eggs:') ||
         (i.customId.split(':')[2] === i.user.id && privateSource(i)),
-      async execute(ctx, i) {
+      async execute(ctx, i, prepareAction) {
         const [, action, a2, a3] = i.customId.split(':');
         if (action === 'eggs') {
           if (!privateSource(i)) {
@@ -156,7 +156,7 @@ export const hatcheryModule: ModuleManifest = {
             return;
           }
           try {
-            const egg = incubateEgg(ctx, i.user.id, eggId, i.guildId);
+            const egg = incubateEgg(ctx, i.user.id, eggId, i.guildId, prepareAction);
             // i.update, and neither `embeds` nor `attachments` is sent. The message this
             // button sits on carries an egg embed whose image is an attachment:// URL into
             // its own upload: `attachments: []` would drop that upload and leave the embed
@@ -193,13 +193,15 @@ export const hatcheryModule: ModuleManifest = {
               // rather than inventing it.
               .map((row) => ActionRowBuilder.from<ButtonBuilder>(row as APIActionRowComponent<APIButtonComponent>));
             const content = `🥚 Egg #${egg.id} is incubating — ready <t:${Math.floor(egg.hatchesAt! / 1000)}:R>, then \`/hatch egg:${egg.id}\`.`;
-            if (privateSource(i)) {
-              await i.update({ content, components });
-            } else {
-              // Remove the spent control without publishing the player's receipt.
-              await i.update({ components });
-              await i.followUp({ content, flags: MessageFlags.Ephemeral });
-            }
+            await deliverReceipt(i, content, async () => {
+              if (privateSource(i)) {
+                await i.update({ content, components });
+              } else {
+                // Remove the spent control without publishing the player's receipt.
+                await i.update({ components });
+                await i.followUp({ content, flags: MessageFlags.Ephemeral });
+              }
+            });
           } catch (e) {
             if (e instanceof HatcheryError) await i.reply({ content: e.message, flags: MessageFlags.Ephemeral }); else throw e;
           }
@@ -210,7 +212,7 @@ export const hatcheryModule: ModuleManifest = {
         if (action !== 'crack') { await i.deferUpdate(); return; }
         const idStr = a2;
         try {
-          const { species, dinoId, traits, firstDiscovery, starterLot, reservedPaddock } = hatchEgg(ctx, i.user.id, Number(idStr));
+          const { species, dinoId, traits, firstDiscovery, starterLot, reservedPaddock } = hatchEgg(ctx, i.user.id, Number(idStr), prepareAction);
           const payload = revealPayload(species, Number(idStr), firstDiscovery);
           payload.embeds[0].addFields({ name: '🧬 Traits', value: traitLines(traits), inline: false });
           // CROSS-MODULE mint, so it is gated on park being enabled: ModuleRegistry resolves

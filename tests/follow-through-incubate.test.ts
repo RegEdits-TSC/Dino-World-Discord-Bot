@@ -1,5 +1,5 @@
-import { describe, it, expect } from 'vitest';
-import { MessageFlags } from 'discord.js';
+import { describe, it, expect, vi } from 'vitest';
+import { MessageFlags, type ButtonInteraction } from 'discord.js';
 import { eq } from 'drizzle-orm';
 import { makeCtx, fakeCommand, fakeButton, replyText, testRegistry } from './harness.js';
 import { routeInteraction } from '../src/core/router.js';
@@ -315,6 +315,48 @@ describe('dig and hatch visibility in a server', () => {
     const egg = ctx.db.select().from(schema.eggs).get()!.id;
     expect(mintedIds(receipt)).toEqual(['exp:again:u1:coastal_dig', `hatch:inc:u1:${egg}`]);
     expect(replyText(await click(`hatch:inc:u1:${egg}`))).toContain('incubating');
+  });
+
+  it('recovers both private receipts if Discord fails after retiring the public button', async () => {
+    const ctx = ctxOn();
+    getOrCreateUser(ctx, 'u1', 'One');
+    const trip = startExpedition(ctx, 'u1', 'coastal_dig', 'g1');
+    ctx.setNow(trip.returnsAt);
+    async function missed(customId: string, expected: string) {
+      const b = fakeButton({ ...player, customId, ephemeral: false });
+      const i = b.asInteraction() as ButtonInteraction;
+      vi.spyOn(i, 'followUp').mockRejectedValueOnce(new Error('synthetic failure'));
+      await routeInteraction(ctx, testRegistry, i);
+      expect(b.replies[0]).toEqual({ components: [] });
+      expect(b.replies[1]).toEqual({ content: expect.stringContaining(expected), flags: MessageFlags.Ephemeral });
+    }
+    await missed(`exp:claim:u1:${trip.id}`, 'claimed');
+    const eggs = ctx.db.select().from(schema.eggs).all();
+    expect(eggs).toHaveLength(1);
+    await missed(`hatch:inc:u1:${eggs[0].id}`, 'incubating');
+    expect(ctx.db.select().from(schema.timers).all().filter(t => t.kind === 'egg_hatch')).toHaveLength(1);
+  });
+
+  it('rejects foreign, premature and spent egg controls before either player hook', async () => {
+    const ctx = ctxOn();
+    getOrCreateUser(ctx, 'u1', 'One');
+    getOrCreateUser(ctx, 'u2', 'Two');
+    const { id } = ctx.db.insert(schema.eggs).values({ userId: 'u1', rarity: 'common',
+      source: 'shop', obtainedAt: 0 }).returning().get();
+    incubateEgg(ctx, 'u1', id, 'g1');
+    const changes = () => ctx.db.$client.prepare('SELECT total_changes()').pluck().get();
+    const before = changes();
+    const hooks = { preDispatch: vi.fn(), postDispatch: vi.fn() };
+    for (const user of ['u1', 'u2']) {
+      for (const customId of [`hatch:inc:u1:${id}`, `hatch:crack:${id}`]) {
+        const b = fakeButton({ ...player, user, customId });
+        await routeInteraction(ctx, testRegistry, b.asInteraction(), hooks);
+        expect(b.replies[0]).toMatchObject({ flags: MessageFlags.Ephemeral });
+      }
+    }
+    expect(changes()).toBe(before);
+    expect(hooks.preDispatch).not.toHaveBeenCalled();
+    expect(hooks.postDispatch).not.toHaveBeenCalled();
   });
 
   it('retires older public egg pages without refreshing inventory or writing player data', async () => {

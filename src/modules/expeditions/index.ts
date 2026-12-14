@@ -1,3 +1,4 @@
+import { deliverReceipt } from '../shop/receipt.js';
 import { privateSource } from '../../core/components.js';
 import { SlashCommandBuilder, MessageFlags, EmbedBuilder, ActionRowBuilder, ButtonBuilder, ButtonStyle } from 'discord.js';
 import type { AttachmentBuilder } from 'discord.js';
@@ -197,13 +198,15 @@ export const expeditionsModule: ModuleManifest = {
             if (ctx.config.modules.hatchery) rows.push(incubateRow(i.user.id, egg.id));
             rows.push(...hubReturnRows(i, ctx.config.modules.hub));
             const content = `🧭 **${site.name}** claimed — a **${loot.eggRarity}** egg, **${loot.cash}** cash, and **${loot.food.qty}× ${FOODS[loot.food.foodId].name}**.\n${legacy ? 'Collection' : 'Departure'} rewards · ${rewardSummary(rewardTerms)}`;
-            if (privateSource(i)) {
-              await i.update({ content, embeds: [], components: rows, attachments: [] });
-            } else {
-              // Remove the spent control without publishing the player's receipt.
-              await i.update({ components: [] });
-              await i.followUp({ content, components: rows, flags: MessageFlags.Ephemeral });
-            }
+            await deliverReceipt(i, `${content}\nCheck /eggs for egg #${egg.id}.`, async () => {
+              if (privateSource(i)) {
+                await i.update({ content, embeds: [], components: rows, attachments: [] });
+              } else {
+                // Remove the spent control without publishing the player's receipt.
+                await i.update({ components: [] });
+                await i.followUp({ content, components: rows, flags: MessageFlags.Ephemeral });
+              }
+            });
           } catch (e) {
             if (e instanceof ExpeditionError) await i.reply({ content: e.message, flags: MessageFlags.Ephemeral });
             else throw e;

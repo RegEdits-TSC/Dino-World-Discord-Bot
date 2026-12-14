@@ -72,8 +72,9 @@ export async function routeInteraction(
     || (isButton && /^(care:bulk|(hub|park|alert):feedall)(:|$)/.test(interaction.customId));
   const eggPurchase = isButton && /^(mythic:|shop:(buy|waitbuy)(:|$))/.test(interaction.customId);
   const expeditionAction = isButton && interaction.customId.startsWith('exp:');
-  const transactional = guestPurchase || bulkFeed || eggPurchase || expeditionAction;
-  const logOperation = expeditionAction ? 'expedition' : eggPurchase ? 'egg.buy'
+  const eggAction = isButton && /^hatch:(inc|crack)(:|$)/.test(interaction.customId);
+  const transactional = guestPurchase || bulkFeed || eggPurchase || expeditionAction || eggAction;
+  const logOperation = eggAction ? 'hatchery' : expeditionAction ? 'expedition' : eggPurchase ? 'egg.buy'
     : bulkFeed ? 'care.feed' : guestPurchase ? 'guests.buy' : rescueAction ? 'care.rescue'
     : isButton && interaction.customId.startsWith('care:') ? 'care.feed'
     : isButton && interaction.customId.startsWith('sell:') ? 'shop.sell' : privateOperation;
@@ -253,6 +254,6 @@ export async function routeInteraction(
     const payload: InteractionReplyOptions = { content, flags: MessageFlags.Ephemeral };
     if (i.deferred || i.replied) await i.followUp(payload).catch(() => {});
     else await i.reply(payload).catch(() => {});
-    logger.error(rescueAction || guestPurchase || eggPurchase || expeditionAction ? { operation: logOperation, stage: 'dispatch' } : privateOperation ? { operation: privateOperation } : { operation, stage: 'dispatch', ...deliveryErrorFields(err) }, 'interaction handling failed');
+    logger.error(rescueAction || guestPurchase || eggPurchase || expeditionAction || eggAction ? { operation: logOperation, stage: 'dispatch' } : privateOperation ? { operation: privateOperation } : { operation, stage: 'dispatch', ...deliveryErrorFields(err) }, 'interaction handling failed');
   }
 }
