@@ -182,6 +182,24 @@ describe('world header lines', () => {
     expect(ctx.db.select().from(schema.expeditions).all()).toHaveLength(1);
   });
 
+  it('prices a typed site and a stale picker choice after acquiring the departure writer lock', async () => {
+    const ctx = makeCtx({ nowMs: 10 * DAY - 1 });
+    const cash = getOrCreateUser(ctx, 'u1', 'Reg').cash;
+    const picker = fakeAutocomplete({ name: 'expedition', sub: 'start', user: 'u1', focused: { name: 'site', value: 'coastal' } });
+    const cmd = expeditionsModule.commands[0];
+    await cmd.autocomplete!(ctx, picker.asAutocomplete());
+    const [old] = picker.replies[0] as Array<{ name: string; value: string }>;
+    expect(old.name).toContain('200 cash');
+    ctx.now = () => ctx.db.$client.inTransaction ? 10 * DAY : 10 * DAY - 1;
+    for (const site of ['coastal_dig', old.value]) {
+      const i = fakeCommand({ name: 'expedition', sub: 'start', user: 'u1', options: { site } });
+      await cmd.execute(ctx, i.asChatInput());
+      expect(JSON.stringify(i.replies)).toContain('400');
+    }
+    expect(ctx.db.select().from(schema.expeditions).all()).toEqual([]);
+    expect(getOrCreateUser(ctx, 'u1', 'Reg').cash).toBe(cash);
+  });
+
   it('/expedition start quotes Fossil Rush rewards before an unpriced departure', async () => {
     const ctx = makeCtx({ nowMs: 14 * DAY });  // fossil_rush
     getOrCreateUser(ctx, 'u1', 'Reg');
