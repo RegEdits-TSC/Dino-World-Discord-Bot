@@ -1,18 +1,21 @@
 import { and, count, eq, gt, lt, ne, or } from 'drizzle-orm';
 import { schema } from '../../core/db/index.js';
 import type { Ctx } from '../../core/context.js';
-import { dayKeyUTC, DAY_MS } from '../../core/clock.js';
+import { dayKeyUTC, DAY_MS, currentHunger, escapeAt } from '../../core/clock.js';
 import { readStat, readStats, type StatId } from '../../core/stats.js';
-import { CHURN_STATS, chestFor, type QuestDef, type ChestDef } from '../../data/quests.js';
+import { CHURN_STATS, chestFor, type QuestDef, type QuestRequirement, type ChestDef } from '../../data/quests.js';
 import { ACHIEVEMENTS, TIER_REWARDS, type AchievementTrack } from '../../data/achievements.js';
 import { mulberry32, hashSeed, shuffle } from '../../core/rolls.js';
-import { capHours } from '../park/service.js';
+import { capHours, toClockDinos } from '../park/service.js';
 import { RARITY } from '../../data/rarity.js';
 import { legacyQuestTerms } from '../../data/legacy-quest-terms.js';
 import { dailyQuestPool } from './quest-pool.js';
 import { getSpecies } from '../../data/species/index.js';
 import { modProduct } from '../../data/traits.js';
-import type { FoodId } from '../../data/foods.js';
+import { foodsForDiet, type FoodId } from '../../data/foods.js';
+import { REGULAR_MEAL_MAX } from '../../data/care.js';
+import { feedCostFor } from '../care/service.js';
+import { foodPriceAt } from '../shop/service.js';
 
 function pickBoard(pool: QuestDef[], rng: () => number): QuestDef[] {
   const byStat = new Map<StatId, QuestDef[]>();
@@ -77,22 +80,67 @@ function protectedYesterday(ctx: Ctx, userId: string, now: number): boolean {
     eq(schema.dailyQuests.questId, PROTECTED_BOARD))).get());
 }
 
-// Only an intentional /daily open can bridge an empty day. A passive roll, including
-// one on a trading partner's behalf, cannot extend a streak.
-export function protectEmptyBoard(ctx: Ctx, userId: string): boolean {
-  const now = ctx.now();
+// Check module routes for issued quests. Drawing a new board also checks resources,
+// timers and rating, which can change normally after a player starts a quest.
+function questPaused(ctx: Ctx, owner: string, requirement: QuestRequirement): boolean {
+  const flags = ctx.config.modules;
+  switch (requirement) {
+    case 'income': return !flags.park;
+    case 'spare-dinosaurs': return !flags.shop;
+    case 'feeding': {
+      if (flags.care || flags.park) return false;
+      if (!flags.hub) return true;
+      // An older private Hub card can feed even outside an escape warning.
+      // A new Hub also offers Feed all when this is the quest's only route.
+      const now = ctx.now();
+      const reset = (Math.floor(now / DAY_MS) + 1) * DAY_MS;
+      const { dinos, clockDinos, user } = toClockDinos(ctx, owner);
+      const pantry = ctx.economy.getFoodInventory(owner);
+      return !dinos.some((d, i) => {
+        if (d.lotId === null || d.escapedAt !== null) return false;
+        const lastMealTime = Math.min(reset, escapeAt(clockDinos[i]) ?? reset) - 1;
+        if (lastMealTime < now || currentHunger(d, lastMealTime) > REGULAR_MEAL_MAX) return false;
+        const species = clockDinos[i].species;
+        const cost = feedCostFor(species.rarity, d.traits, now);
+        return foodsForDiet(species.diet).some(food => {
+          const missing = cost - (pantry[food.id] ?? 0);
+          return missing <= 0 || (flags.shop && missing * foodPriceAt(food, now) <= user.cash);
+        });
+      });
+    }
+    default: return !flags[requirement];
+  }
+}
+
+export function dailyBoardQuests(ctx: Ctx, owner: string) {
+  return questProgress(ctx, owner).map(v => ({ ...v,
+    paused: v.row.claimedAt === null && !v.complete && questPaused(ctx, owner, v.def.requirement) }));
+}
+
+// Only an intentional /daily open can bridge a day. Hold the writer lock through
+// the UTC day selection, board draw, earned-reward check and protection marker.
+export function openDailyBoard(ctx: Ctx, userId: string) {
   return ctx.db.transaction(() => {
-    const today = and(eq(schema.dailyQuests.userId, userId), eq(schema.dailyQuests.dayKey, dayKeyUTC(now)),
+    const now = ctx.now();
+    const atOpen = { ...ctx, now: () => now };
+    const drawn = rollDailyQuests(atOpen, userId);
+    const quests = dailyBoardQuests(atOpen, userId);
+    if (!drawn) return { quests, protectedStreak: false };
+    const dayKey = dayKeyUTC(now);
+    const today = and(eq(schema.dailyQuests.userId, userId), eq(schema.dailyQuests.dayKey, dayKey),
       eq(schema.dailyQuests.slot, -1));
     const marker = ctx.db.select().from(schema.dailyQuests).where(today).get();
-    if (!marker) return false;
-    if (marker.questId === PROTECTED_BOARD) return true;
+    if (marker?.questId === PROTECTED_BOARD) return { quests, protectedStreak: true };
+    const allPaused = quests.length > 0 && quests.every(q => q.paused);
+    if (marker?.questId !== EMPTY_BOARD && !allPaused) return { quests, protectedStreak: false };
     const user = ctx.db.select().from(schema.users).where(eq(schema.users.discordId, userId)).get();
-    if (marker.questId !== EMPTY_BOARD || !user || user.questStreak < 1) return false;
-    const priorClaim = dayKeyUTC(user.lastQuestClaimAt) === dayKeyUTC(now - DAY_MS);
-    if (!priorClaim && !protectedYesterday(ctx, userId, now)) return false;
-    ctx.db.update(schema.dailyQuests).set({ questId: PROTECTED_BOARD }).where(today).run();
-    return true;
+    const streakContinues = user && user.questStreak > 0
+      && (dayKeyUTC(user.lastQuestClaimAt) === dayKeyUTC(now - DAY_MS) || protectedYesterday(ctx, userId, now));
+    if (!streakContinues) return { quests, protectedStreak: false };
+    ctx.db.insert(schema.dailyQuests).values({ userId, dayKey, slot: -1, questId: PROTECTED_BOARD, baseline: 0, target: 0 })
+      .onConflictDoUpdate({ target: [schema.dailyQuests.userId, schema.dailyQuests.dayKey, schema.dailyQuests.slot],
+        set: { questId: PROTECTED_BOARD } }).run();
+    return { quests, protectedStreak: true };
   }, { behavior: 'immediate' });
 }
 

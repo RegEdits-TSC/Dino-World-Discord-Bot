@@ -2,7 +2,7 @@ import { SlashCommandBuilder, MessageFlags } from 'discord.js';
 import type { ModuleManifest } from '../../core/modules.js';
 import { getOrCreateUser } from '../park/service.js';
 import { settleEscapes } from '../park/escapes.js';
-import { rollDailyQuests, protectEmptyBoard, claimQuests, claimAchievements } from './service.js';
+import { openDailyBoard, claimQuests, claimAchievements } from './service.js';
 import { hubPayload, claimPayload, achievementsPayload, claimAllPayload } from './embeds.js';
 import { currentRow, rollSeason, seasonView, claimSeason } from './season.js';
 import { hasNewerSeason, keeperAvailable, keeperDetails } from './keeper.js';
@@ -18,11 +18,8 @@ export const dailyModule: ModuleManifest = {
       async execute(ctx, i) {
         getOrCreateUser(ctx, i.user.id, i.user.displayName);
         settleEscapes(ctx, i.user.id);
-        const openedAt = ctx.now();
-        const atOpen = { ...ctx, now: () => openedAt };
-        rollDailyQuests(atOpen, i.user.id);
-        const protectedStreak = protectEmptyBoard(atOpen, i.user.id);
-        await i.reply(hubPayload(atOpen, i.user.id, protectedStreak));
+        const board = openDailyBoard(ctx, i.user.id);
+        await i.reply(hubPayload(ctx, i.user.id, board));
       },
     },
     {

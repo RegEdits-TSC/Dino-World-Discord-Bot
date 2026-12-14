@@ -110,7 +110,7 @@ A return reminder can name the dig site and mention you in the server's configur
 
 | Command | What it does | Notes |
 | --- | --- | --- |
-| `/daily` | Your daily quest board, streak, and Claim button | Offers up to three quests on a fixed daily board. Open an empty board to protect an active streak. Unclaimed quests expire at UTC midnight |
+| `/daily` | Your daily quest board, streak, and Claim button | Offers up to three quests on a fixed daily board. Open an empty or fully paused board to protect an active streak. Finished quests can still be claimed. Unclaimed quests expire at UTC midnight |
 | `/achievements` | Your lifetime achievement tracks, with a Claim all button | Paginated, 10 per page |
 
 ## 🎖️ Season track

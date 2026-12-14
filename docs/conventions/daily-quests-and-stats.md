@@ -50,7 +50,7 @@ The roll itself is deterministic — the
 shared `hashSeed` (`src/core/rolls.ts`) turns `` `${userId}:${dayKey}` `` into a seed for
 `mulberry32` (same file), never `ctx.rng()` — so concurrent
 first-interactions land on the same board and the unique `(userId, dayKey, slot)`
-constraint backstops the writer transaction. Slot -1 records a zero-task draw so a later unlock cannot reroll it. Only an intentional `/daily` opening can mark an empty day as protected. Retain yesterday’s protected marker through today’s claim or explicit opening. These markers have no quest definition, reward or hint. `hashSeed` has a second caller
+constraint backstops the writer transaction. Slot -1 records a zero-task draw so a later unlock cannot reroll it. Only an intentional `/daily` opening can protect a day with an empty board or with every issued quest paused. In the latter case slot -1 holds the protection marker alongside the original quest slots. Retain yesterday’s protected marker through today’s claim or explicit opening. These markers have no quest definition, reward or hint. `hashSeed` has a second caller
 and changing it silently rerolls every board in flight:
 `§hashseed-must-never-change` in `docs/conventions/art-resolver.md`.
 

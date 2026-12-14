@@ -9,7 +9,7 @@ import { paginate, pageRow } from '../../core/paginate.js';
 import { FOODS, type FoodId } from '../../data/foods.js';
 import { nextChestAt } from '../../data/quests.js';
 import { ACHIEVEMENTS, TIER_NAMES } from '../../data/achievements.js';
-import { questProgress, achievementsView, claimAchievements, type ClaimResult, type TrackView } from './service.js';
+import { dailyBoardQuests, achievementsView, claimAchievements, type ClaimResult, type TrackView } from './service.js';
 
 export interface Payload { embeds: EmbedBuilder[]; components?: ActionRowBuilder<ButtonBuilder>[]; files?: AttachmentBuilder[] }
 
@@ -40,11 +40,15 @@ function trackLine(v: TrackView): string {
   return `${glyphs} ${bar(progress, nextThreshold)} ${progress}/${nextThreshold}${hint}`.trim();
 }
 
-export function hubPayload(ctx: Ctx, userId: string, protectedStreak = false): Payload {
+export function hubPayload(ctx: Ctx, userId: string, { quests, protectedStreak } = { quests: dailyBoardQuests(ctx, userId), protectedStreak: false }): Payload {
   const user = ctx.db.select().from(schema.users).where(eq(schema.users.discordId, userId)).get()!;
-  const lines = questProgress(ctx, userId).map((v) => (v.complete || v.row.claimedAt !== null)
-    ? `✅ ${v.def.description}`
-    : `${emojiTag('dw_quest')} ${v.def.description} ${bar(v.progress, v.row.target)} ${v.progress}/${v.row.target}`);
+  const lines = quests.map(v => {
+    if (v.complete || v.row.claimedAt !== null) return `✅ ${v.def.description}`;
+    if (v.paused) return `⏸️ Paused · ${v.def.description} ${v.progress}/${v.row.target}`;
+    return `${emojiTag('dw_quest')} ${v.def.description} ${bar(v.progress, v.row.target)} ${v.progress}/${v.row.target}`;
+  });
+  if (quests.some(v => v.paused)) lines.push('Paused quests keep their progress until UTC midnight.');
+  if (quests.length && protectedStreak) lines.push('Your streak is protected today.');
   const nextChest = nextChestAt(user.questChestDays);
   const embed = new EmbedBuilder().setColor(0xf1c40f)
     .setTitle('📅 Daily Quests')
@@ -57,7 +61,7 @@ export function hubPayload(ctx: Ctx, userId: string, protectedStreak = false): P
     });
   const payload: Payload = {
     embeds: [embed],
-    components: lines.length ? [new ActionRowBuilder<ButtonBuilder>().addComponents(
+    components: quests.some(v => !v.paused && v.row.claimedAt === null) ? [new ActionRowBuilder<ButtonBuilder>().addComponents(
       new ButtonBuilder().setCustomId(`daily:claim:${userId}`).setLabel('Claim').setStyle(ButtonStyle.Success),
     )] : [],
   };
