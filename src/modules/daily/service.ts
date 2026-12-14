@@ -75,6 +75,7 @@ const EMPTY_BOARD = '__empty_board';
 const PROTECTED_BOARD = '__protected_empty_board';
 // A Hub visit reserves streak continuity only. The normal board may still be drawn after reopening.
 const HUB_VISIT_SLOT = -2;
+const PENDING_HUB_VISIT = '__pending_hub_visit';
 
 function protectedYesterday(ctx: Ctx, userId: string, now: number): boolean {
   return Boolean(ctx.db.select({ id: schema.dailyQuests.id }).from(schema.dailyQuests).where(and(
@@ -119,12 +120,16 @@ export function dailyBoardQuests(ctx: Ctx, owner: string) {
     paused: v.row.claimedAt === null && !v.complete && questPaused(ctx, owner, v.def.requirement) }));
 }
 
+function canBridgeStreak(ctx: Ctx, userId: string, now: number): boolean {
+  const user = ctx.db.select().from(schema.users).where(eq(schema.users.discordId, userId)).get();
+  if (!user || user.questStreak <= 0 || dayKeyUTC(user.lastQuestClaimAt) >= dayKeyUTC(now)) return false;
+  return dayKeyUTC(user.lastQuestClaimAt) === dayKeyUTC(now - DAY_MS) || protectedYesterday(ctx, userId, now);
+}
+
 // The caller holds the writer lock and has checked the relevant private visit.
 function protectActiveStreak(ctx: Ctx, userId: string, now: number, slot: number): boolean {
+  if (!canBridgeStreak(ctx, userId, now)) return false;
   const dayKey = dayKeyUTC(now);
-  const user = ctx.db.select().from(schema.users).where(eq(schema.users.discordId, userId)).get();
-  if (!user || user.questStreak <= 0 || dayKeyUTC(user.lastQuestClaimAt) >= dayKey) return false;
-  if (dayKeyUTC(user.lastQuestClaimAt) !== dayKeyUTC(now - DAY_MS) && !protectedYesterday(ctx, userId, now)) return false;
   ctx.db.insert(schema.dailyQuests).values({ userId, dayKey, slot, questId: PROTECTED_BOARD, baseline: 0, target: 0 })
     .onConflictDoUpdate({ target: [schema.dailyQuests.userId, schema.dailyQuests.dayKey, schema.dailyQuests.slot],
       set: { questId: PROTECTED_BOARD } }).run();
@@ -139,8 +144,18 @@ export function protectPausedHubVisit(ctx: Ctx, owner: string, issuedAt: number)
   const day = dayKeyUTC(issuedAt);
   if (day > dayKeyUTC(now) || day < dayKeyUTC(now - DAY_MS)) return;
   const q = schema.dailyQuests;
-  if (ctx.db.select({ id: q.id }).from(q).where(and(eq(q.userId, owner), gt(q.dayKey, day))).get()) return;
-  if (!protectActiveStreak(ctx, owner, issuedAt, HUB_VISIT_SLOT)) return;
+  if (ctx.db.select({ id: q.id }).from(q).where(and(eq(q.userId, owner), gt(q.dayKey, dayKeyUTC(now)))).get()) return;
+  if (!protectActiveStreak(ctx, owner, issuedAt, HUB_VISIT_SLOT)) {
+    // Today's click can arrive before yesterday's. This provisional visit
+    // earns nothing unless the missing visit actually arrives.
+    if (day === dayKeyUTC(now) && canBridgeStreak(ctx, owner, issuedAt - DAY_MS)) {
+      ctx.db.insert(q).values({ userId: owner, dayKey: day, slot: HUB_VISIT_SLOT, questId: PENDING_HUB_VISIT, baseline: 0, target: 0 })
+        .onConflictDoNothing().run();
+    }
+    return;
+  }
+  ctx.db.update(q).set({ questId: PROTECTED_BOARD }).where(and(eq(q.userId, owner), eq(q.slot, HUB_VISIT_SLOT),
+    eq(q.dayKey, dayKeyUTC(issuedAt + DAY_MS)), eq(q.questId, PENDING_HUB_VISIT))).run();
   ctx.db.delete(q).where(and(eq(q.userId, owner), eq(q.slot, HUB_VISIT_SLOT), lt(q.dayKey, dayKeyUTC(issuedAt - DAY_MS)))).run();
   return day;
 }

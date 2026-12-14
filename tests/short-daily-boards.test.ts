@@ -303,8 +303,26 @@ describe('short daily boards', () => {
       await routeVisit(ctx, 'hub', owner, 2 * DAY_MS - 1);
       expect(ctx.db.select().from(schema.dailyQuests).all().map(q => q.dayKey)).toEqual(['1970-01-02']);
       ctx.setNow(3 * DAY_MS + 10);
-      await routeVisit(ctx);
-      expect(ctx.db.select().from(schema.dailyQuests).all().map(q => q.dayKey)).toEqual(['1970-01-02']);
+      expect(JSON.stringify((await routeVisit(ctx)).replies)).not.toContain('streak is protected');
+      ctx.setNow(4 * DAY_MS + 10);
+      ctx.config.modules.daily = true;
+      await routeVisit(ctx, 'daily');
+      track(ctx, owner, 'expeditions_claimed', 2);
+      expect(claimQuests(ctx, owner).streak).toBe(1);
+    } finally { ctx.db.$client.close(); }
+  });
+
+  it('reconciles consecutive private refreshes dispatched in reverse across midnight', async () => {
+    const ctx = pausedPark();
+    try {
+      ctx.setNow(2 * DAY_MS + 20);
+      await routeVisit(ctx, 'hub:refresh:park', owner, 2 * DAY_MS + 1);
+      await routeVisit(ctx, 'hub:refresh:park', owner, 2 * DAY_MS - 1);
+      ctx.setNow(3 * DAY_MS);
+      ctx.config.modules.daily = true;
+      await routeVisit(ctx, 'daily');
+      track(ctx, owner, 'expeditions_claimed', 2);
+      expect(claimQuests(ctx, owner)).toMatchObject({ streak: 7, chest: { claimDays: 7 } });
     } finally { ctx.db.$client.close(); }
   });
 
