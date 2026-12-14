@@ -14,7 +14,7 @@ import { toClockDinos } from '../park/service.js';
 import { withIncomeChange } from '../park/income.js';
 import { recomputeRating } from '../park/rating.js';
 import { PADDOCKS } from '../../data/paddocks.js';
-import { RECAPTURE_FEE_HOURS } from '../../data/care.js';
+import { RECAPTURE_FEE_HOURS, REGULAR_MEAL_MAX } from '../../data/care.js';
 import { modProduct } from '../../data/traits.js';
 import { track } from '../../core/stats.js';
 import { trackSeasonAction } from '../daily/season.js';
@@ -73,7 +73,7 @@ function stockPhrase(stock: { food: FoodDef; qty: number }, diet: Diet): string 
 export interface FeedSkip { id: number; name: string; diet: Diet; cost: number }
 
 export function feedDino(context: Ctx, userId: string, dinoId: number, foodId?: string):
-    { species: Species; food: FoodDef; cost: number; name: string } {
+    { species: Species; food: FoodDef; cost: number; name: string; topUp: boolean } {
   return withIncomeChange(context, [userId], now => {
     const ctx = { ...context, now: () => now };
     const dino = ctx.db.select().from(schema.dinos)
@@ -82,6 +82,9 @@ export function feedDino(context: Ctx, userId: string, dinoId: number, foodId?: 
     if (dino.escapedAt !== null) throw new CareError('That dino has escaped — rescue it first.');
     const species = getSpecies(dino.speciesId);
     const cost = feedCostFor(species.rarity, dino.traits, ctx.now());
+    const fullness = currentHunger(dino, now);
+    const topUp = fullness > REGULAR_MEAL_MAX;
+    const wait = `Regular meals start at ${REGULAR_MEAL_MAX}% fullness or lower. No food spent. Choose a premium food with /feed one to add fullness sooner.`;
     let food: FoodDef;
     if (foodId) {
       const chosen = (FOODS as Record<string, FoodDef | undefined>)[foodId];
@@ -90,6 +93,13 @@ export function feedDino(context: Ctx, userId: string, dinoId: number, foodId?: 
         throw new CareError(`${species.name} is a ${species.diet} — it won't eat ${chosen.name}.`);
       food = chosen;
     } else {
+      if (topUp) {
+        const basic = foodsForDiet(species.diet)[0];
+        if (fullness >= basic.fillTo) {
+          throw new CareError(`Your ${species.name} is already at least ${basic.fillTo}% full. No ${basic.name} spent. Choose a premium food explicitly to add more.`);
+        }
+        throw new CareError(wait);
+      }
       const picked = pickFood(ctx, userId, species.diet, cost);
       if (!picked) {
         // Two causes, two messages: telling a player holding 12 Fish that they have no
@@ -102,16 +112,16 @@ export function feedDino(context: Ctx, userId: string, dinoId: number, foodId?: 
       }
       food = picked;
     }
-    const fullness = currentHunger(dino, now);
     if (fullness >= food.fillTo) {
       throw new CareError(`Your ${species.name} is already at least ${food.fillTo}% full. No ${food.name} spent.`);
     }
+    if (topUp && food.tier === 1) throw new CareError(wait);
     ctx.economy.apply(userId, { foods: { [food.id]: -cost } }, `feed:${species.id}`, ctx.now());
     ctx.db.update(schema.dinos).set({ hunger: food.fillTo, lastFedAt: now, storedHungerAgeMs: 0, hungerHistory: [], habitatClock: null })
       .where(eq(schema.dinos.id, dinoId)).run();
-    if (fullness < 100) trackSeasonAction(ctx, userId, 'dinos_fed', 1, dino.lotId !== null ? 'feed' : undefined);   // re-feeding a full dino is not care
+    if (!topUp) trackSeasonAction(ctx, userId, 'dinos_fed', 1, dino.lotId !== null ? 'feed' : undefined);
     recomputeRating(ctx, userId);
-    return { species, food, cost, name: individualName(dino.nickname, species.name) };
+    return { species, food, cost, topUp, name: individualName(dino.nickname, species.name) };
   });
 }
 
@@ -125,7 +135,7 @@ function planBulkFeed(ctx: Ctx, userId: string, includeStored: boolean, now: num
   const candidates = dinos.flatMap((d, i) => {
     if ((!includeStored && d.lotId === null) || escapeMoment(clockDinos[i], now) !== null) return [];
     const hunger = currentHunger(d, now);
-    return hunger < 100 ? [{ d, species: clockDinos[i].species, hunger }] : [];
+    return hunger <= REGULAR_MEAL_MAX ? [{ d, species: clockDinos[i].species, hunger }] : [];
   }).sort((a, b) => Number(a.d.lotId === null) - Number(b.d.lotId === null) || a.hunger - b.hunger || a.d.id - b.d.id);
   for (const { d, species } of candidates) {
     const cost = feedCostFor(species.rarity, d.traits, now);

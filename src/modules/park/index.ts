@@ -316,7 +316,7 @@ export const parkModule: ModuleManifest = {
             const name = defangLinks(i.options.getString('name', true));
             ctx.db.update(schema.users).set({ parkName: name })
               .where(eq(schema.users.discordId, i.user.id)).run();
-            await i.reply({ content: `Park renamed to **${name}**.` });
+            await i.reply({ flags: MessageFlags.Ephemeral, content: `Park renamed to **${name}**.` });
             return;
           }
           case 'alerts': {
@@ -340,7 +340,7 @@ export const parkModule: ModuleManifest = {
           case 'motto': {
             try {
               const saved = setMotto(ctx, i.user.id, i.options.getString('text'));
-              await i.reply({ content: saved ? `📣 Motto set to **${saved}**.` : '📣 Motto cleared.' });
+              await i.reply({ flags: MessageFlags.Ephemeral, content: saved ? `📣 Motto set to **${saved}**.` : '📣 Motto cleared.' });
             } catch (e) {
               if (e instanceof ShowcaseError) await i.reply({ content: e.message, flags: MessageFlags.Ephemeral });
               else throw e;
@@ -351,6 +351,7 @@ export const parkModule: ModuleManifest = {
             try {
               const species = setFeaturedDino(ctx, i.user.id, i.options.getInteger('dino'));
               await i.reply({
+                flags: MessageFlags.Ephemeral,
                 content: species
                   ? `🦖 Featured **${species.name}** on your park card.`
                   : '🦖 Featured dino cleared.',
@@ -515,7 +516,7 @@ export const parkModule: ModuleManifest = {
         const sub = i.options.getSubcommand();
         try {
           if (sub === 'list') {
-            await i.reply(dinoListPayload(ctx, i.user.id, 1));
+            await i.reply({ ...dinoListPayload(ctx, i.user.id, 1), flags: MessageFlags.Ephemeral });
           } else if (sub === 'assign') {
             const dinoId = i.options.getInteger('dino', true);
             const lotId = i.options.getInteger('lot', true);
@@ -538,7 +539,7 @@ export const parkModule: ModuleManifest = {
             // renameDino defangs what it stores but returns void, so the echo re-defangs
             // the trimmed input rather than trusting the raw nickname — this nickname
             // reaches public battle embeds, where `[text](url)` renders as a masked link.
-            await i.reply({ content: cleared ? '🦕 Nickname cleared.' : `🦕 Renamed to **${defangLinks(nickname!.trim())}**.` });
+            await i.reply({ flags: MessageFlags.Ephemeral, content: cleared ? '🦕 Nickname cleared.' : `🦕 Renamed to **${defangLinks(nickname!.trim())}**.` });
           } else {
             unassignDino(ctx, i.user.id, i.options.getInteger('dino', true));
             await i.reply({ content: '🦕 Unassigned. Hunger pauses until this dinosaur is housed again.' });

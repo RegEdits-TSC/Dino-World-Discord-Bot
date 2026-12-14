@@ -559,10 +559,10 @@ units a single feed consumes depends on the dino's rarity:
 All feeding results and pantry shortages are private. If a Feed All button expires after an update or park reset, open `/feed all` again. Expired controls spend no food. If your park has no recorded dig, shop egg, paid build on a new lot or bulk meal since park creation or the latest reset, `/feed all` asks you to confirm the first charge. A current Hub, Animals tab or reminder button can feed housed dinosaurs in one step. Use an animal’s nickname or species to find it in the feeding, rescue and sale pickers. A private sale confirmation shows the animal and its ID. If the name or payout changes, review the updated card and confirm again.
 
 Leave the food option blank on `/feed one` and the game automatically picks
-the cheapest food of the right diet that you own enough of. A meal only spends food
-when it increases current fullness. For example, Ferns leave Royal Greens coverage
-intact while a dinosaur is still at or above 100% fullness. `/feed all`
-feeds housed dinosaurs below 100% fullness. Use `/feed all include_stored:True` for a private preview of housed and stored meals, the extra food for storage, and a confirmation button. A completed batch keeps one ledger receipt with total units of each food spent and counts of housed and stored dinosaurs fed. An operator can refund the entire receipt once. Every food goes back into the pantry and the dinosaurs stay fed. Skipped animals cost nothing. A batch that serves no meals writes no receipt. The park, Hub and reminder buttons feed only housed dinosaurs. Bulk feeding
+the cheapest food of the right diet that you own enough of. Automatic and basic
+meals start at **95% fullness or lower**. Above that, you can choose a premium
+food explicitly if it increases fullness. This top-up earns no feeding progress.
+`/feed all` uses the same 95% limit. Use `/feed all include_stored:True` for a private preview of housed and stored meals, the extra food for storage, and a confirmation button. A completed batch keeps one ledger receipt with total units of each food spent and counts of housed and stored dinosaurs fed. An operator can refund the entire receipt once. Every food goes back into the pantry and the dinosaurs stay fed. Skipped animals cost nothing. A batch that serves no meals writes no receipt. The park, Hub and reminder buttons feed only housed dinosaurs. Bulk feeding
 skips escaped dinos, and serves housed dinosaurs before stored dinosaurs, hungriest first within each group — if it
 runs out of matching food partway through, it keeps going for the rest and
 then tells you exactly what went unfed. That report groups the skipped dinos

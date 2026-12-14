@@ -13,6 +13,7 @@ import { feedDino, feedAll, previewStoredMeals, rescueDino, feedCostFor, CareErr
 import { careModule } from '../src/modules/care/index.js';
 import { schema } from '../src/core/db/index.js';
 import { eq, and } from 'drizzle-orm';
+import { readStat } from '../src/core/stats.js';
 import { FEED_BATCH_REASON, readFeedBatch } from '../src/core/economy.js';
 import { adminReverse, movementOf, movedNothing } from '../src/modules/admin/service.js';
 import { ledgerPayload } from '../src/modules/admin/ledger.js';
@@ -205,6 +206,40 @@ describe('Feed All park lifetime', () => {
 });
 
 describe('feedDino', () => {
+  it('charges once at exactly 95% even after four rapid, alternating feed attempts', () => {
+    ctx.economy.apply('u1', { cash: 50_000 }, 'seed', 0);
+    const d = addDino({ lotId: buildLot(ctx, 'u1', 'herbivore_paddock').id });
+    const first = 2.4 * H; // A standard housed animal loses 5% in 2h 24m.
+    const before = food();
+    ctx.setNow(first - 1);
+    expect(() => feedDino(ctx, 'u1', d.id, 'ferns')).toThrow(/95%/);
+    expect(feedAll(ctx, 'u1').fed).toHaveLength(0);
+    ctx.setNow(first);
+    expect(feedAll(ctx, 'u1').fed).toHaveLength(1);
+    ctx.setNow(first + 1);
+    expect(feedAll(ctx, 'u1').fed).toHaveLength(0);
+    for (const t of [1000, 1001]) {
+      ctx.setNow(first + t);
+      expect(() => feedDino(ctx, 'u1', d.id)).toThrow(/95%/);
+    }
+    expect(readStat(ctx, 'u1', 'dinos_fed')).toBe(1);
+    expect(food()).toBe(before - 5);
+    expect(dinoRow(d.id).lastFedAt).toBe(first);
+  });
+
+  it('requires an explicit premium choice above 95%, without credit, even if it is the only food', () => {
+    ctx.db.delete(schema.foodInventory).run();
+    ctx.economy.apply('u1', { foods: { royal_greens: 10 } }, 'seed', 0);
+    const d = addDino({ hunger: 96 });
+    expect(() => feedDino(ctx, 'u1', d.id)).toThrow(/95%/);
+    expect(feedDino(ctx, 'u1', d.id, 'royal_greens').topUp).toBe(true);
+    expect(dinoRow(d.id).hunger).toBe(150);
+    expect(readStat(ctx, 'u1', 'dinos_fed')).toBe(0);
+    const other = addDino({ hunger: 95 });
+    expect(feedDino(ctx, 'u1', other.id).topUp).toBe(false);
+    expect(readStat(ctx, 'u1', 'dinos_fed')).toBe(1);
+  });
+
   it('refills hunger to 100, charges feed cost, stamps lastFedAt', () => {
     const d = addDino({ hunger: 50 });
     ctx.setNow(24 * H);
@@ -248,7 +283,7 @@ describe('feedDino', () => {
   });
   it('errors with a shop hint when no matching-diet food is held', () => {
     ctx.db.delete(schema.foodInventory).run();
-    const d = addDino();
+    const d = addDino({ hunger: 95 });
     expect(() => feedDino(ctx, 'u1', d.id)).toThrow('You have no herbivore food — buy Ferns with /shop food.');
   });
 
@@ -407,7 +442,7 @@ describe('care module', () => {
     expect(food()).toBe(snapshot);
     const extra = addDino({ lotId: lot.id, speciesId: 'compsognathus', hunger: 100 });
     ctx.db.delete(schema.foodInventory).where(eq(schema.foodInventory.foodId, 'fish')).run();
-    ctx.setNow(1); // Just became hungry, but there is no fish; only the displayed skipped count changes.
+    ctx.setNow(2.4 * H); // Just became hungry, but there is no fish; only the displayed skipped count changes.
     expect(await click(first, 'u1')).toContain('plan has changed');
     ctx.db.delete(schema.dinos).where(eq(schema.dinos.id, extra.id)).run();
     ctx.db.update(schema.foodInventory).set({ qty: 5 }).where(eq(schema.foodInventory.foodId, 'ferns')).run();
@@ -448,7 +483,7 @@ describe('care module', () => {
     feedAll(ctx, 'u1', quote.key);
     const after = food();
     const lastFed = dinoRow(resident.id).lastFedAt;
-    ctx.setNow(ctx.now() + 60_000);
+    ctx.setNow(ctx.now() + 2.4 * H);
     expect(previewStoredMeals(ctx, 'u1').fed).toBe(1);
     expect(() => feedAll(ctx, 'u1', quote.key)).toThrow('plan has changed');
     expect(food()).toBe(after);
