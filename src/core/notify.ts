@@ -113,7 +113,7 @@ async function routeNotification(sender: Sender, ctx: Ctx, userId: string, origi
 class DmSetupError extends Error {}
 class DmRejected extends Error {}
 
-export type CareDeliveryOutcome = 'delivered' | 'blocked' | 'retryable' | 'uncertain';
+export type CareDeliveryOutcome = 'delivered' | 'blocked' | 'retryable' | 'uncertain' | 'obsolete';
 
 /** Care alerts are private. Once a message may have reached Discord, a timeout is ambiguous. */
 export async function sendCareDm(sender: Sender, userId: string, payload: NotifyPayload, maySend?: () => boolean): Promise<CareDeliveryOutcome> {
@@ -122,7 +122,7 @@ export async function sendCareDm(sender: Sender, userId: string, payload: Notify
     else await sender.dmSend(userId, payload);
     return 'delivered';
   } catch (error) {
-    return dmFailureOutcome(error);
+    return error instanceof ActivitySkipped ? 'obsolete' : dmFailureOutcome(error);
   }
 }
 

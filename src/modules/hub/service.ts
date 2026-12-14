@@ -19,6 +19,7 @@ import { TRADE_EXPIRY_MS } from '../../data/trade.js';
 import { previewStoredMeals } from '../care/service.js';
 import { questProgress, achievementsView } from '../daily/service.js';
 import { parkControlKey } from '../park/control-key.js';
+import { hasNewerSeason } from '../daily/keeper.js';
 import { seasonView } from '../daily/season.js';
 import { claimableMilestones, nextMilestone } from '../guests/service.js';
 import { nextRatingGate } from './gates.js';
@@ -364,7 +365,7 @@ export function hubView(ctx: Ctx, userId: string): HubSignal[] {
   }
 
   const season = seasonView(ctx, userId);
-  if (season !== null) {
+  if (season !== null && !hasNewerSeason(ctx, userId, season.index)) {
     const rungs = season.rungs.filter((r) => r.unlocked && !r.claimed);
     if (rungs.length > 0) {
       out.push({
@@ -382,10 +383,11 @@ export function hubView(ctx: Ctx, userId: string): HubSignal[] {
         lossAtMs: (seasonIndexFor(now) + 1) * SEASON_DAYS * DAY_MS,
         // The season index rides in the id because the handler rejects a stale one. It comes
         // from the view, never from a literal.
-        ...(ctx.config.modules.daily
+        ...(park && (ctx.config.modules.daily || ctx.config.modules.hub)
           ? {
             control: {
-              customId: `season:claim:${userId}:${season.index}:${park}`,
+              customId: ctx.config.modules.daily ? `season:claim:${userId}:${season.index}:${park}`
+                : `hubseason:${userId}:${season.index}:${park}`,
               label: '🎖️ Claim season',
               style: ButtonStyle.Success,
             },

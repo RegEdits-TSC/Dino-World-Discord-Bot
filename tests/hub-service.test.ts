@@ -876,11 +876,6 @@ describe('hubView — every cross-module control is gated on its owning module',
     } },
     { row: 'daily-claimable', owner: 'daily', seed: seedDailyQuest },
     { row: 'achievements-claimable', owner: 'daily', seed: () => { track(ctx, 'u1', 'eggs_hatched', 60); } },
-    { row: 'season-claimable', owner: 'daily', seed: () => {
-      ctx.setNow(690 * SEASON_DAYS * DAY_MS);
-      rollSeason(ctx, 'u1');
-      track(ctx, 'u1', 'expeditions_claimed', 10);
-    } },
     { row: 'guests-claimable', owner: 'guests', seed: seedCrossedMilestone },
     { row: 'income-pending', owner: 'park', seed: () => {
       const lot = paddockLot('herbivore_paddock', 'Herbivore Paddock');

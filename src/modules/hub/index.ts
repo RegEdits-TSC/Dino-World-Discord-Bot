@@ -5,6 +5,8 @@ import { currentHubRequest, openParkFromHub } from '../park/service.js';
 import { settleEscapes } from '../park/escapes.js';
 import { EXPIRED_MEALS, feedFromCard, mealReceiptView } from '../care/service.js';
 import { pausedOffersComponent } from './paused-offers.js';
+import { claimSeason } from '../daily/season.js';
+import { seasonClaimPayload } from '../daily/season-embeds.js';
 import { hubView } from './service.js';
 import { hubCardPayload } from './embeds.js';
 
@@ -88,6 +90,33 @@ export const hubModule: ModuleManifest = {
         // content: '' clears a result line an earlier hub:feedall wrote; attachments: []
         // sheds the previous render's uploads.
         await i.update({ content: '', ...payload, attachments: [] });
+      },
+    },
+    {
+      prefix: 'hubseason',
+      canUpdatePlayer: () => false,
+      async execute(ctx, i) {
+        const [, owner, rawIndex, park, ...extra] = i.customId.split(':');
+        const index = Number(rawIndex);
+        if (!i.message.flags.has(MessageFlags.Ephemeral) || owner !== i.user.id || !park
+          || extra.length || !Number.isSafeInteger(index) || String(index) !== rawIndex) {
+          await i.reply({ content: 'Open your private /hub to claim season rewards.', flags: MessageFlags.Ephemeral });
+          return;
+        }
+        if (ctx.config.modules.daily) {
+          await i.reply({ content: 'Daily has reopened. Use /season to claim your rewards.', flags: MessageFlags.Ephemeral });
+          return;
+        }
+        await i.deferReply({ flags: MessageFlags.Ephemeral });
+        const result = claimSeason(ctx, owner, index, park, { existingOnly: true });
+        if (!result || !result.claimed.length) {
+          await i.editReply({ content: result ? 'You have no season rewards to claim.' : 'This season card expired. Reopen /hub.' });
+          return;
+        }
+        try { await i.editReply(seasonClaimPayload(result)); }
+        catch {
+          await i.followUp({ content: 'Your season rewards were credited. Reopen /hub to see what remains.', flags: MessageFlags.Ephemeral });
+        }
       },
     },
     pausedOffersComponent,

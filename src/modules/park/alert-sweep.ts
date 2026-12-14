@@ -10,6 +10,7 @@ import { escapeAlertsFor, incomeCapAlertFor, seasonEndAlertFor } from './alert-d
 import { alreadySent, reserveCareDm, finishCareDm, pruneAlertRecords, type CareAlertKey } from './alert-record.js';
 import { parkControlKey } from './control-key.js';
 import { alertPayload } from './alert-embeds.js';
+import { hasNewerSeason } from '../daily/keeper.js';
 import { seasonView } from '../daily/season.js';
 
 export const ALERT_TIMER = 'alert_sweep';
@@ -49,6 +50,17 @@ export function registerCareSweep(ctx: Ctx, sender: Sender): void {
   if (ctx.config.modules.park) ctx.scheduler.register(ALERT_TIMER, alertSweepHandler(sender, ctx), { serial: true });
 }
 
+function availableSeasonReminder(context: Ctx, userId: string) {
+  const claimCommand: '/hub' | '/season' | null = context.config.modules.daily ? '/season' : context.config.modules.hub ? '/hub' : null;
+  if (!claimCommand) return null;
+  const now = context.now();
+  const ctx = { ...context, now: () => now };
+  const view = seasonView(ctx, userId);
+  const alert = seasonEndAlertFor(view, now);
+  if (!alert || !view || hasNewerSeason(ctx, userId, view.index)) return null;
+  return { ...alert, claimCommand } as const;
+}
+
 function prepareCareMessage(ctx: Ctx, userId: string) {
   // Select the condition and reserve it under the same SQLite writer lock.
   // Release the lock before starting any network operation.
@@ -64,8 +76,8 @@ function prepareCareMessage(ctx: Ctx, userId: string) {
     const income = cap && !alreadySent(ctx, userId, 'income_cap', 0, '', cap.capAt, now)
       ? cap : null;
 
-    // The sweep skips parks with zero lots. Their season rewards are visible on /season.
-    const seasonEnd = seasonEndAlertFor(seasonView(ctx, userId), now);
+    // The sweep skips parks with zero lots. They can still claim through an enabled route.
+    const seasonEnd = availableSeasonReminder(ctx, userId);
     // firedForMs is the season's END instant, not `now` — so however many sweeps run
     // inside the window, exactly one DM goes out per season.
     const season = seasonEnd && !alreadySent(ctx, userId, 'season_end', 0, '', seasonEnd.endsAt, now)
@@ -83,8 +95,38 @@ function prepareCareMessage(ctx: Ctx, userId: string) {
     if (season) keys.push({ kind: 'season_end', refId: 0, tier: '', firedForMs: season.endsAt });
     const reserved = reserveCareDm(ctx, userId, keys, now);
     if (!reserved) return null;
-    return { now, payload, reserved, parkInstance: user.parkInstance };
+    return { now, payload, reserved, season, parkInstance: user.parkInstance };
   }, { behavior: 'immediate' });
+}
+
+async function sendCurrentCare(ctx: Ctx, sender: Sender, userId: string): Promise<boolean> {
+  // If a season reward disappears while opening the DM, rebuild a mixed alert
+  // once so a still-urgent care condition can be delivered on this sweep.
+  for (let pass = 0; pass < 2; pass++) {
+    const message = prepareCareMessage(ctx, userId);
+    if (!message) return false;
+    const { now, payload, reserved, season } = message;
+    const nonce = createHash('sha256').update(JSON.stringify([userId, now, reserved])).digest('hex').slice(0, 24);
+    const currentPark = () => ctx.db.select({ instance: schema.users.parkInstance, enabled: schema.users.alertsEnabled })
+      .from(schema.users).where(eq(schema.users.discordId, userId)).get();
+    let mutedBeforeSend = false;
+    let seasonChanged = false;
+    const maySend = () => {
+      const park = currentPark();
+      if (park?.instance !== message.parkInstance) return false;
+      if (!park.enabled) { mutedBeforeSend = true; return false; }
+      if (season) {
+        const live = availableSeasonReminder(ctx, userId);
+        seasonChanged = !live || live.endsAt !== season.endsAt || live.claimCommand !== season.claimCommand;
+      }
+      return !seasonChanged;
+    };
+    const outcome = await sendCareDm(sender, userId, { ...payload, nonce, enforceNonce: true }, maySend);
+    if (currentPark()?.instance !== message.parkInstance) return true;
+    finishCareDm(ctx, userId, reserved, now, mutedBeforeSend ? 'muted' : outcome);
+    if (outcome !== 'obsolete' || !seasonChanged || reserved.length === 1) return true;
+  }
+  return true;
 }
 
 export function alertSweepHandler(sender: Sender, ctx: Ctx) {
@@ -108,24 +150,7 @@ export function alertSweepHandler(sender: Sender, ctx: Ctx) {
     for (const u of targets) {
       // One bad species or player record must not abort the rest of the sweep.
       try {
-        const message = prepareCareMessage(ctx, u.discordId);
-        if (!message) continue;
-        const { now, payload, reserved } = message;
-        // The SDK may retry the HTTP request. Reuse one Discord nonce throughout this attempt.
-        const nonce = createHash('sha256').update(JSON.stringify([u.discordId, now, reserved])).digest('hex').slice(0, 24);
-        const currentPark = () => ctx.db.select({ instance: schema.users.parkInstance, enabled: schema.users.alertsEnabled })
-          .from(schema.users).where(eq(schema.users.discordId, u.discordId)).get();
-        let mutedBeforeSend = false;
-        const maySend = () => {
-          const park = currentPark();
-          if (park?.instance !== message.parkInstance) return false;
-          if (!park.enabled) mutedBeforeSend = true;
-          return park.enabled;
-        };
-        const outcome = await sendCareDm(sender, u.discordId, { ...payload, nonce, enforceNonce: true }, maySend);
-        if (currentPark()?.instance === message.parkInstance) {
-          finishCareDm(ctx, u.discordId, reserved, now, mutedBeforeSend ? 'muted' : outcome);
-        }
+        if (!await sendCurrentCare(ctx, sender, u.discordId)) continue;
 
         // Throttle only AFTER the send is fully recorded, never before the first send and
         // never for a skipped user (the `continue`s above never reach this line). This

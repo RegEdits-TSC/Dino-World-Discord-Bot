@@ -168,8 +168,8 @@ export interface SeasonClaimResult {
  * precisely so it survives this forfeiture.
  */
 export function claimSeason(ctx: Ctx, userId: string): SeasonClaimResult;
-export function claimSeason(ctx: Ctx, userId: string, offered: number, park?: string): SeasonClaimResult | null;
-export function claimSeason(context: Ctx, userId: string, offered?: number, park?: string): SeasonClaimResult | null {
+export function claimSeason(ctx: Ctx, userId: string, offered: number, park?: string, options?: { existingOnly: true }): SeasonClaimResult | null;
+export function claimSeason(context: Ctx, userId: string, offered?: number, park?: string, options?: { existingOnly: true }): SeasonClaimResult | null {
   return context.db.transaction(() => {
     const now = context.now();
     const ctx = { ...context, now: () => now };
@@ -177,7 +177,7 @@ export function claimSeason(context: Ctx, userId: string, offered?: number, park
     if (offered !== undefined && offered !== index) return null;
     if (park !== undefined && parkControlKey(ctx, userId) !== park) return null;
     if (hasNewerSeason(ctx, userId, index)) return offered === undefined ? { claimed: [], rewards: { cash: 0, shards: 0, foods: {} }, eggs: [] } : null;
-    if (offered !== undefined) rollSeason(ctx, userId);
+    if (offered !== undefined && !options?.existingOnly) rollSeason(ctx, userId);
     const view = seasonView(ctx, userId);
     const claimable = view?.rungs.filter(r => r.unlocked && !r.claimed) ?? [];
     if (!view || !claimable.length) return { claimed: [], rewards: { cash: 0, shards: 0, foods: {} }, eggs: [] };

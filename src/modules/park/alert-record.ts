@@ -60,10 +60,10 @@ function nextAttempt(ctx: Ctx, userId: string, key: CareAlertKey, now: number): 
   const row = matchingRecord(ctx, userId, key);
   if (key.kind === 'escape' && key.tier === 'heads_up') {
     const urgent = matchingRecord(ctx, userId, { ...key, tier: 'last_call' });
-    if (urgent && urgent.deliveryState !== 'muted') return null;
+    if (urgent && urgent.deliveryState !== 'muted' && urgent.deliveryState !== 'obsolete') return null;
     if (urgent && row?.deliveryState === 'covered' && row.attempts === 0) return 1;
   }
-  if (!row || row.deliveryState === 'muted') return 1;
+  if (!row || row.deliveryState === 'muted' || row.deliveryState === 'obsolete') return 1;
   if (row.deliveryState === 'retryable' && row.attempts < MAX_ATTEMPTS && now - row.sentAt >= CARE_RETRY_DELAY_MS) return row.attempts + 1;
   return null;
 }
@@ -123,7 +123,7 @@ export function finishCareDm(ctx: Ctx, userId: string, keys: Array<CareAlertKey 
         keyWhere(userId, key.kind, key.refId, key.tier), eq(schema.alertsSent.firedForMs, key.firedForMs),
         eq(schema.alertsSent.sentAt, now), eq(schema.alertsSent.attempts, key.attempts), eq(schema.alertsSent.deliveryState, 'uncertain'),
       )).run();
-      if (updated.changes && outcome !== 'muted') coverLowerTiers(ctx, userId, key, now, true);
+      if (updated.changes && outcome !== 'muted' && outcome !== 'obsolete') coverLowerTiers(ctx, userId, key, now, true);
     }
   });
 }

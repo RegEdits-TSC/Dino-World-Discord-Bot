@@ -117,7 +117,7 @@ A return reminder can name the dig site and mention you in the server's configur
 
 | Command | What it does | Notes |
 | --- | --- | --- |
-| `/season` | Your private season track — points from nine capped sources, eight reward rungs, and a Claim button | Crossing the 800-point capstone earns a permanent badge, shown on the Prestige tab of `/park view`, whether or not you've claimed a rung. Unclaimed rungs forfeit when the season rolls over |
+| `/season` | Your private season track — points from nine capped sources, eight reward rungs, and a Claim button | Crossing the 800-point capstone earns a permanent badge, shown on the Prestige tab of `/park view`, whether or not you've claimed a rung. During a Daily pause you can claim unlocked rewards from an enabled private `/hub`. Unclaimed rungs forfeit when the season rolls over |
 
 ## 🌍 World
 

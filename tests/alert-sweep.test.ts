@@ -11,7 +11,7 @@ import { createDb, schema } from '../src/core/db/index.js';
 import type { NotifyPayload, Sender } from '../src/core/notify.js';
 import { armAlertSweep, registerCareSweep, alertSweepHandler, ALERT_TIMER, SWEEP_MS } from '../src/modules/park/alert-sweep.js';
 import { ESCAPE_WARN_MS, GRACE_MS, HUNGER_DRAIN_MS } from '../src/core/clock.js';
-import { rollSeason } from '../src/modules/daily/season.js';
+import { claimSeason, rollSeason } from '../src/modules/daily/season.js';
 import { track } from '../src/core/stats.js';
 
 function makeCtx(options: Parameters<typeof makeTestCtx>[0] = {}) {
@@ -434,6 +434,7 @@ describe('season-ending nudge', () => {
   // A park with a lot and no dinos: clears the sweep's lots guard, trips neither of the
   // two existing detectors, so the only alert that can fire here is the season one.
   function seedQuietPark(ctx: ReturnType<typeof makeCtx>, id = 'u1') {
+    ctx.config.modules.daily = true;
     ctx.db.insert(schema.users).values({ discordId: id, lastCollectAt: 0, createdAt: 0 }).run();
     ctx.db.insert(schema.lots)
       .values({ userId: id, type: 'paddock', kind: 'herbivore_paddock', name: 'p' }).run();
@@ -461,6 +462,47 @@ describe('season-ending nudge', () => {
     ctx.setNow(S1 + 28 * DAY + 3 * 3_600_000);
     await sweep(ctx, sender);
     expect(dms).toHaveLength(1);
+  });
+
+  it.each([[true, false, '/season'], [false, true, '/hub'], [false, false, null]] as const)(
+    'sends a season reminder only with a working claim route (daily=%s hub=%s)', async (daily, hub, command) => {
+      const ctx = makeCtx({ nowMs: S1 });
+      seedQuietPark(ctx);
+      rollSeason(ctx, 'u1'); track(ctx, 'u1', 'expeditions_claimed', 10);
+      ctx.setNow(S1 + 28 * DAY);
+      Object.assign(ctx.config.modules, { daily, hub });
+      const { sender, dms } = capture();
+      await sweep(ctx, sender);
+      expect(dms).toHaveLength(command ? 1 : 0);
+      expect(ctx.db.select().from(schema.alertsSent).all()).toHaveLength(command ? 1 : 0);
+      if (command) expect(JSON.stringify(dms[0].payload)).toContain(`**${command}** to claim`);
+    });
+
+  it.each([false, true])('rechecks a season reward after DM setup and preserves an unrelated warning (mixed=%s)', async mixed => {
+    const ctx = makeCtx({ nowMs: S1 });
+    seedQuietPark(ctx);
+    rollSeason(ctx, 'u1'); track(ctx, 'u1', 'expeditions_claimed', 10);
+    ctx.setNow(S1 + 28 * DAY);
+    if (mixed) {
+      const lot = ctx.db.select().from(schema.lots).get()!;
+      ctx.db.insert(schema.dinos).values({ userId: 'u1', speciesId: 'triceratops', lotId: lot.id,
+        hunger: 100, lastFedAt: ctx.now() - ESCAPE_AT + ESCAPE_WARN_MS, hatchedAt: 0 }).run();
+    }
+    Object.assign(ctx.config.modules, { daily: false, hub: true });
+    const messages: unknown[] = [];
+    let opened = 0;
+    const sender = clientSender({ rest: new EventEmitter(), users: { createDM: async () => {
+      if (++opened === 1) claimSeason(ctx, 'u1');
+      return { id: 'synthetic-dm', client: { options: { allowedMentions: { parse: [] } } },
+        send: async (p: { body?: unknown }) => { messages.push(p.body ?? p); } };
+    } } } as never);
+    await sweep(ctx, sender);
+    expect(messages).toHaveLength(mixed ? 1 : 0);
+    expect(JSON.stringify(messages)).not.toContain('reward(s) unclaimed');
+    if (mixed) expect(JSON.stringify(messages)).toContain('Unsettled dinos');
+    expect(ctx.db.select().from(schema.alertsSent).where(eq(schema.alertsSent.kind, 'season_end')).get()?.deliveryState).toBe('obsolete');
+    await sweep(ctx, sender);
+    expect(messages).toHaveLength(mixed ? 1 : 0);
   });
 
   it('keeps a claimable season visible after an uncertain DM', async () => {
