@@ -186,36 +186,37 @@ export function inheritTraits(parentA: string[], parentB: string[], rng: () => n
 }
 
 export function claimBreeding(ctx: Ctx, userId: string, breedingId: number): { egg: Egg; upgraded: boolean } {
-  const now = ctx.now();
-  const b = ctx.db.select().from(schema.breedings)
-    .where(and(eq(schema.breedings.id, breedingId), eq(schema.breedings.userId, userId))).get();
-  if (!b) throw new BreedError('No such breeding.');
-  if (b.claimedAt !== null) throw new BreedError('That breeding has already been claimed.');
-  if (b.readyAt > now) throw new BreedError('That breeding is not ready yet.');
-
-  // Parents may have changed since the pairing started; read them fresh and
-  // degrade gracefully if one is gone.
-  const a = ctx.db.select().from(schema.dinos).where(eq(schema.dinos.id, b.parentA)).get();
-  const bb = ctx.db.select().from(schema.dinos).where(eq(schema.dinos.id, b.parentB)).get();
-  const traitsA = a?.traits ?? [];
-  const traitsB = bb?.traits ?? [];
-
-  const upgraded = ctx.rng() < BREED_UPGRADE_CHANCE;
-  const rarity: Rarity = upgraded ? upgradeRarity(b.rarity) : b.rarity;
-  // upgradeRarity caps at legendary, so a legendary pair rolls an upgrade that changes
-  // nothing. Report what actually happened — `upgraded` alone would lie to the UI.
-  const reallyUpgraded = rarity !== b.rarity;
-  const traits = inheritTraits(traitsA, traitsB, ctx.rng);
-  const sameSpecies = a && bb && a.speciesId === bb.speciesId && !reallyUpgraded;
-  // Provenance survives breeding: without this, a traded-in parent launders into
-  // full-shard offspring, reopening the alt-to-main funnel. Read straight off the row
-  // that startBreeding froze — deliberately NOT re-derived from the live parents, which
-  // cannot have changed (see the note at the write site) and which are nullable here, so
-  // a second source would only add a way for the two to disagree and would leave both
-  // sites individually unpinnable by any test.
-  const viaTrade = b.viaTrade;
-
+  // Read eligibility and roll the egg only after this claim owns the SQLite writer.
   return ctx.db.transaction(() => {
+    const now = ctx.now();
+    const b = ctx.db.select().from(schema.breedings)
+      .where(and(eq(schema.breedings.id, breedingId), eq(schema.breedings.userId, userId))).get();
+    if (!b) throw new BreedError('No such breeding.');
+    if (b.claimedAt !== null) throw new BreedError('That breeding has already been claimed.');
+    if (b.readyAt > now) throw new BreedError('That breeding is not ready yet.');
+
+    // Parents may have changed since the pairing started; read them fresh and
+    // degrade gracefully if one is gone.
+    const a = ctx.db.select().from(schema.dinos).where(eq(schema.dinos.id, b.parentA)).get();
+    const bb = ctx.db.select().from(schema.dinos).where(eq(schema.dinos.id, b.parentB)).get();
+    const traitsA = a?.traits ?? [];
+    const traitsB = bb?.traits ?? [];
+
+    const upgraded = ctx.rng() < BREED_UPGRADE_CHANCE;
+    const rarity: Rarity = upgraded ? upgradeRarity(b.rarity) : b.rarity;
+    // upgradeRarity caps at legendary, so a legendary pair rolls an upgrade that changes
+    // nothing. Report what actually happened — `upgraded` alone would lie to the UI.
+    const reallyUpgraded = rarity !== b.rarity;
+    const traits = inheritTraits(traitsA, traitsB, ctx.rng);
+    const sameSpecies = a && bb && a.speciesId === bb.speciesId && !reallyUpgraded;
+    // Provenance survives breeding: without this, a traded-in parent launders into
+    // full-shard offspring, reopening the alt-to-main funnel. Read straight off the row
+    // that startBreeding froze — deliberately NOT re-derived from the live parents, which
+    // cannot have changed (see the note at the write site) and which are nullable here, so
+    // a second source would only add a way for the two to disagree and would leave both
+    // sites individually unpinnable by any test.
+    const viaTrade = b.viaTrade;
+
     const egg = ctx.db.insert(schema.eggs).values({
       userId, rarity, speciesId: sameSpecies ? a!.speciesId : null,
       source: 'breeding', obtainedAt: now, viaTrade, traits,
@@ -225,7 +226,7 @@ export function claimBreeding(ctx: Ctx, userId: string, breedingId: number): { e
       .where(eq(schema.breedings.id, breedingId)).run();
     trackSeasonAction({ ...ctx, now: () => now }, userId, 'breedings_claimed', 1);
     return { egg, upgraded: reallyUpgraded };
-  });
+  }, { behavior: 'immediate' });
 }
 
 /**

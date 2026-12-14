@@ -1,7 +1,11 @@
+import { mkdtempSync, rmSync } from 'node:fs';
+import { join } from 'node:path';
+import { tmpdir } from 'node:os';
 import { describe, it, expect } from 'vitest';
 import { eq } from 'drizzle-orm';
 import { fakeButton, fakeCommand, makeCtx, mulberry32 } from './harness.js';
-import { schema } from '../src/core/db/index.js';
+import { createDb, schema } from '../src/core/db/index.js';
+import { readStat } from '../src/core/stats.js';
 import { getOrCreateUser, buildLot } from '../src/modules/park/service.js';
 import { incubateEgg, hatchEgg } from '../src/modules/hatchery/service.js';
 import { ALL_MODULES } from '../src/core/module-list.js';
@@ -328,6 +332,42 @@ describe('activeBreedings and breedCooldowns', () => {
 });
 
 describe('claimBreeding', () => {
+  it('holds the writer from the readiness check through the egg and progress commit', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'dw-pairing-claim-'));
+    const path = join(dir, 'fixture.sqlite'), db = createDb(path), peer = createDb(path);
+    try {
+      const ctx = makeCtx({ db });
+      const lot = park(ctx);
+      const a = dino(ctx, { lotId: lot.id }), b = dino(ctx, { lotId: lot.id });
+      const pair = startBreeding(ctx, 'u1', a.id, b.id, null);
+      ctx.setNow(pair.readyAt);
+      peer.$client.pragma('busy_timeout = 0');
+      const clock = ctx.now;
+      let writerProbe: unknown;
+      ctx.now = () => {
+        if (writerProbe === undefined) {
+          try { peer.transaction(() => {}, { behavior: 'immediate' }); writerProbe = 'available'; }
+          catch (error) { writerProbe = error; }
+        }
+        return clock();
+      };
+      db.$client.exec("CREATE TEMP TRIGGER reject_claim BEFORE UPDATE ON breedings BEGIN SELECT RAISE(ABORT, 'synthetic failure'); END");
+      expect(() => claimBreeding(ctx, 'u1', pair.id)).toThrow();
+      expect(db.select().from(schema.eggs).all()).toHaveLength(0);
+      expect(locksFor(ctx, 'u1').dinos.size).toBe(2);
+      expect(readStat(ctx, 'u1', 'breedings_claimed')).toBe(0);
+      db.$client.exec('DROP TRIGGER reject_claim');
+      claimBreeding(ctx, 'u1', pair.id);
+      expect(writerProbe).toMatchObject({ code: 'SQLITE_BUSY' });
+      const reopened = makeCtx({ db: peer, nowMs: pair.readyAt });
+      expect(() => claimBreeding(reopened, 'u1', pair.id)).toThrow(/already been claimed/);
+      expect(peer.select().from(schema.eggs).all()).toHaveLength(1);
+      expect(readStat(reopened, 'u1', 'breedings_claimed')).toBe(1);
+    } finally {
+      peer.$client.close(); db.$client.close(); rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
   it('produces an egg of the parents rarity and releases the parents', () => {
     const ctx = makeCtx({ nowMs: 0 });
     const lot = park(ctx);
