@@ -1,4 +1,11 @@
-import type { MessageComponentInteraction } from 'discord.js';
+import { InteractionContextType, MessageFlags, type MessageComponentInteraction } from 'discord.js';
+
+// Updating a public message cannot turn it private. A missing guild ID
+// alone does not prove that the source is a one-to-one DM with this bot.
+export function privateSource(i: MessageComponentInteraction): boolean {
+  return i.message.flags?.has(MessageFlags.Ephemeral) === true
+    || (i.guildId === null && i.context === InteractionContextType.BotDM);
+}
 
 /**
  * Structural view of one message component. Message#components is a

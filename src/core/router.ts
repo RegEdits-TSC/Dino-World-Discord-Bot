@@ -53,7 +53,7 @@ export async function routeInteraction(
   // A third branch, deliberately, rather than widening the button one: ComponentDef.execute
   // is declared with method syntax, so its parameter is bivariant and widening it would
   // compile clean across all seventeen modules while letting a select reach a handler that
-  // only ever parses i.customId. Anything still unrecognised here keeps the historical
+  // only ever parses i.customId. After the cutoff check, anything still unrecognised keeps the historical
   // silent no-op — modals are NOT routed, and neither are the non-string select kinds
   // (user/role/mentionable/channel, Discord component types 5-8): isStringSelectMenu()
   // is false for all of them, so they fall through to this same silent no-op today. "Selects

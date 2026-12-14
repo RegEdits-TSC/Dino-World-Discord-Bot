@@ -1,3 +1,4 @@
+import { privateSource } from '../../core/components.js';
 import { SlashCommandBuilder, MessageFlags, EmbedBuilder, ActionRowBuilder, ButtonBuilder, ButtonStyle } from 'discord.js';
 import type { AttachmentBuilder } from 'discord.js';
 import { eq } from 'drizzle-orm';
@@ -43,8 +44,8 @@ function sitePayload(siteId: string, description: string) {
 
 /**
  * The Dig again control, minted onto both surfaces that END an expedition: the
- * /expedition claim reply and the exp:claim button's own update. Both are PUBLIC messages,
- * so the owner id rides in the customId and the handler rejects a mismatch before the
+ * /expedition claim reply and the private exp:claim receipt. Older cards can be public, so
+ * the owner id rides in the customId and the handler rejects a mismatch before the
  * service call — startExpedition resolves against the CALLER, so a bystander's click would
  * silently dispatch their own crew rather than be refused.
  *
@@ -106,7 +107,7 @@ export const expeditionsModule: ModuleManifest = {
             const quote = terms.length ? { fee: Number(terms[0]), duration: Number(terms[1]), rewards: terms[2] } : undefined;
             const exp = startExpedition(ctx, i.user.id, siteId, i.guildId, quote);
             const header = eventHeaderLine(exp.departedAt, EXPEDITION_START_HEADER_KEYS);
-            await i.reply(sitePayload(exp.siteId, `${header}\n\nCrew dispatched — back <t:${Math.floor(exp.returnsAt / 1000)}:R>.`));
+            await i.reply({ ...sitePayload(exp.siteId, `${header}\n\nCrew dispatched — back <t:${Math.floor(exp.returnsAt / 1000)}:R>.`), flags: MessageFlags.Ephemeral });
           } else if (sub === 'status') {
             const exp = activeExpedition(ctx, i.user.id);
             if (!exp) { await i.reply({ content: 'No active expedition. Start one with /expedition start.', flags: MessageFlags.Ephemeral }); return; }
@@ -114,7 +115,7 @@ export const expeditionsModule: ModuleManifest = {
               : `⏳ Digging — back <t:${Math.floor(exp.returnsAt / 1000)}:R>.`;
             const terms = exp.rewardTerms ? `Departure rewards · ${rewardSummary(exp.rewardTerms)}`
               : 'This earlier trip uses the world event when you collect.';
-            await i.reply(sitePayload(exp.siteId, `${progress}\n${terms}`));
+            await i.reply({ ...sitePayload(exp.siteId, `${progress}\n${terms}`), flags: MessageFlags.Ephemeral });
           } else {
             const { loot, site, egg, rewardTerms, legacy } = claimExpedition(ctx, i.user.id);
             const header = `${legacy ? 'Collection' : 'Departure'} rewards · ${rewardSummary(rewardTerms)}`;
@@ -135,13 +136,13 @@ export const expeditionsModule: ModuleManifest = {
             // Cross-module mint, and PUSHED, never assigned. hatch:inc is handled in the
             // HATCHERY module, and ModuleRegistry.findComponent searches only enabled modules
             // (src/core/modules.ts), so with "hatchery": false in modules.json this button
-            // would be a dead control on a public message — a click nothing answers at all.
+            // would be a dead control on the receipt — a click nothing answers at all.
             // Task 19 (G7-A) owns digAgainRow on this same array; assigning it would delete that.
             if (ctx.config.modules.hatchery) payload.components.push(incubateRow(i.user.id, egg.id));
             // i.user.id seeds the banner — the viewer, same rule as every other banner call.
             attach(embed, payload, 'image', assetImage('sites', `${site.id}-banner`, i.user.id));
             attach(embed, payload, 'thumbnail', assetImage('sites', `${site.id}-thumb`));
-            await i.reply(payload);
+            await i.reply({ ...payload, flags: MessageFlags.Ephemeral });
           }
         } catch (e) {
           if (e instanceof ExpeditionError) await i.reply({ content: e.message, flags: MessageFlags.Ephemeral });
@@ -192,13 +193,17 @@ export const expeditionsModule: ModuleManifest = {
             // Cross-module mint. hatch:inc is handled in the HATCHERY module and
             // ModuleRegistry.findComponent searches only ENABLED modules (src/core/modules.ts),
             // so with "hatchery": false in modules.json this button would be a dead control on
-            // a durable public message — a click nothing answers at all.
+            // the receipt — a click nothing answers at all.
             if (ctx.config.modules.hatchery) rows.push(incubateRow(i.user.id, egg.id));
             rows.push(...hubReturnRows(i, ctx.config.modules.hub));
-            await i.update({
-              content: `🧭 **${site.name}** claimed — a **${loot.eggRarity}** egg, **${loot.cash}** cash, and **${loot.food.qty}× ${FOODS[loot.food.foodId].name}**.\n${legacy ? 'Collection' : 'Departure'} rewards · ${rewardSummary(rewardTerms)}`,
-              embeds: [], components: rows, attachments: [],
-            });
+            const content = `🧭 **${site.name}** claimed — a **${loot.eggRarity}** egg, **${loot.cash}** cash, and **${loot.food.qty}× ${FOODS[loot.food.foodId].name}**.\n${legacy ? 'Collection' : 'Departure'} rewards · ${rewardSummary(rewardTerms)}`;
+            if (privateSource(i)) {
+              await i.update({ content, embeds: [], components: rows, attachments: [] });
+            } else {
+              // Remove the spent control without publishing the player's receipt.
+              await i.update({ components: [] });
+              await i.followUp({ content, components: rows, flags: MessageFlags.Ephemeral });
+            }
           } catch (e) {
             if (e instanceof ExpeditionError) await i.reply({ content: e.message, flags: MessageFlags.Ephemeral });
             else throw e;

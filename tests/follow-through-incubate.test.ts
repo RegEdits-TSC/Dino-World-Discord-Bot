@@ -87,7 +87,7 @@ describe('hatch:inc — the one Incubate handler', () => {
     // comp.execute: findComponent resolves on customId.split(':')[0] alone, so calling
     // execute directly would prove nothing about the button being reachable at all.
     const customId = `hatch:inc:u1:${egg.id}`;
-    const b = fakeButton({ customId, user: 'u1', guild: 'g1', componentIds: [customId] });
+    const b = fakeButton({ customId, user: 'u1', guild: 'g1', componentIds: [customId], ephemeral: true });
     await routeInteraction(ctx, testRegistry, b.asInteraction());
 
     const row = ctx.db.select().from(schema.eggs).where(eq(schema.eggs.id, egg.id)).get()!;
@@ -265,6 +265,70 @@ function modulesConfig(over: Record<string, boolean> = {}): Config {
 }
 const ctxOn = (nowMs = 0) => makeCtx({ nowMs, config: modulesConfig() });
 const ctxNoHatchery = (nowMs = 0) => makeCtx({ nowMs, config: modulesConfig({ hatchery: false }) });
+
+describe('dig and hatch visibility in a server', () => {
+  const player = { user: 'u1', guild: 'g1' };
+
+  it('publishes only the hatch, even with extra status and inventory checks', async () => {
+    const ctx = ctxOn();
+    async function command(name: string, sub?: string, options = {}) {
+      const i = fakeCommand({ ...player, name, sub, options });
+      await routeInteraction(ctx, testRegistry, i.asInteraction());
+      expect(i.deferOpts).toHaveLength(0);
+      expect(i.replies).toHaveLength(1);
+      expect(i.replies[0]).toHaveProperty('embeds');
+      if (name === 'hatch') expect(i.replies[0]).not.toHaveProperty('flags');
+      else expect(i.replies[0]).toMatchObject({ flags: MessageFlags.Ephemeral });
+      return i.replies[0];
+    }
+    await command('expedition', 'start', { site: 'coastal_dig' });
+    await command('expedition', 'status');
+    ctx.setNow(16 * MIN);
+    await command('expedition', 'claim');
+    await command('eggs');
+    const egg = ctx.db.select().from(schema.eggs).get()!.id;
+    await command('incubate', undefined, { egg });
+    ctx.setNow(ctx.db.select().from(schema.eggs).get()!.hatchesAt! + 1);
+    const card = await command('hatch', undefined, { egg });
+    const b = fakeButton({ ...player, customId: mintedIds(card)[0], ephemeral: false });
+    await routeInteraction(ctx, testRegistry, b.asInteraction());
+    expect(b.replyKinds).toEqual(['update']);
+    expect(b.replies[0]).toHaveProperty('embeds');
+    expect(ctx.db.select().from(schema.dinos).all()).toHaveLength(1);
+  });
+
+  it.each(['server', 'unknown'])('keeps receipts off a %s source, including old Incubate buttons', async source => {
+    const ctx = ctxOn();
+    getOrCreateUser(ctx, player.user, 'One');
+    const trip = startExpedition(ctx, player.user, 'coastal_dig', player.guild);
+    ctx.setNow(trip.returnsAt);
+    async function click(customId: string) {
+      const b = fakeButton({ ...player, customId, ephemeral: false });
+      if (source === 'unknown') Object.assign(b.asInteraction(), { guildId: null, context: null });
+      await routeInteraction(ctx, testRegistry, b.asInteraction());
+      expect(b.replyKinds).toEqual(['update', 'followUp']);
+      expect(b.replies[0]).toEqual({ components: [] });
+      expect(b.replies[1]).toMatchObject({ flags: MessageFlags.Ephemeral });
+      return b.replies[1];
+    }
+    const receipt = await click(`exp:claim:u1:${trip.id}`);
+    const egg = ctx.db.select().from(schema.eggs).get()!.id;
+    expect(mintedIds(receipt)).toEqual(['exp:again:u1:coastal_dig', `hatch:inc:u1:${egg}`]);
+    expect(replyText(await click(`hatch:inc:u1:${egg}`))).toContain('incubating');
+  });
+
+  it('retires older public egg pages without refreshing inventory or writing player data', async () => {
+    const ctx = ctxOn();
+    getOrCreateUser(ctx, player.user, 'One');
+    const writes = () => ctx.db.$client.prepare('SELECT total_changes()').pluck().get();
+    const before = writes();
+    const b = fakeButton({ ...player, customId: 'hatch:eggs:u1:2', ephemeral: false });
+    await routeInteraction(ctx, testRegistry, b.asInteraction());
+    expect(b.replyKinds).toEqual(['reply']);
+    expect(b.replies[0]).toEqual({ content: 'Open /eggs for a fresh private list.', flags: MessageFlags.Ephemeral });
+    expect(writes()).toBe(before);
+  });
+});
 
 describe('/expedition claim offers Incubate', () => {
   function digReady(ctx: ReturnType<typeof makeCtx>) {

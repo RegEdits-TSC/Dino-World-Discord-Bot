@@ -5,7 +5,7 @@ import { Scheduler } from '../src/core/scheduler.js';
 import { mulberry32 } from '../src/core/rolls.js';
 import type { Ctx } from '../src/core/context.js';
 import type { ChatInputCommandInteraction, Interaction, AutocompleteInteraction } from 'discord.js';
-import { ApplicationCommandOptionType, ChannelType, MessageFlags, MessageFlagsBitField, PermissionsBitField } from 'discord.js';
+import { ApplicationCommandOptionType, ChannelType, InteractionContextType, MessageFlags, MessageFlagsBitField, PermissionsBitField } from 'discord.js';
 import { ModuleRegistry } from '../src/core/modules.js';
 import { ALL_MODULES } from '../src/core/module-list.js';
 import { EMOJI_FALLBACK, setEmojiMap, clearEmojiMap } from '../src/core/emojis.js';
@@ -238,7 +238,7 @@ export function fakeAutocomplete(opts: {
 // Dashboard controls are minted on private messages. Supply ephemeral: false for old public cards.
 function messageFlags(opts: { customId: string; ephemeral?: boolean }) {
   const dashboard = /^park:(dinos|tab|feedall|collect|build|upgrade|construct|upgyes|buildno|upgno|goto:(roster|landmark|guests))(:|$)/.test(opts.customId);
-  return new MessageFlagsBitField((opts.ephemeral ?? (dashboard || /^(hub:(feedall|refresh)|guests:buy|shop:(buy|waitbuy)|mythic:buy|exp:(send|firstsend)|care:(feed|bulk)|sell:(confirm|quoted)):/.test(opts.customId))) ? MessageFlags.Ephemeral : 0);
+  return new MessageFlagsBitField((opts.ephemeral ?? (dashboard || /^(hub:(feedall|refresh)|guests:buy|shop:(buy|waitbuy)|mythic:buy|hatch:eggs|exp:(send|firstsend)|care:(feed|bulk)|sell:(confirm|quoted)):/.test(opts.customId))) ? MessageFlags.Ephemeral : 0);
 }
 
 export function fakeButton(opts: {
@@ -259,6 +259,7 @@ export function fakeButton(opts: {
     customId: opts.customId,
     user: { id: opts.user, displayName: opts.user },
     guildId: opts.guild ?? null,
+    context: opts.guild ? InteractionContextType.Guild : InteractionContextType.BotDM,
     guild: opts.guild && /^(park:tour|top:global):/.test(opts.customId) ? memberGuild(opts.guild) : null,
     // Two server-supplied facts about the message the button lives on, both of which
     // a client can observe but never forge.

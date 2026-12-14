@@ -26,7 +26,7 @@ export function crackButton(eggId: number) {
 // into that module, because routeInteraction resolves a handler from the customId PREFIX
 // alone — that is a reason not to import the HANDLER, never a reason to copy this BUILDER.
 //
-// The owner uid rides in the id because most of those replies are PUBLIC; see the handler's
+// The owner uid rides in the id because some of those replies can be public; see the handler's
 // own owner check. Unicode 🥚 in the label, never emojiTag/setEmoji: the app-emoji map
 // returns '' when unloaded and setEmoji throws on that rather than degrading.
 export function incubateRow(userId: string, eggId: number): ActionRowBuilder<ButtonBuilder> {
