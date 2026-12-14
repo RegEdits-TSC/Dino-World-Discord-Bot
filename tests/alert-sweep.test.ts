@@ -553,6 +553,28 @@ describe('season-ending nudge', () => {
     expect(JSON.stringify(messages)).toContain(`${count} reward(s) unclaimed`);
   });
 
+  it('delivers the last escape warning if the season count changes during both DM setups', async () => {
+    const ctx = makeCtx({ nowMs: S1 + 28 * DAY });
+    seedQuietPark(ctx);
+    rollSeason(ctx, 'u1'); track(ctx, 'u1', 'expeditions_claimed', 10);
+    const lot = ctx.db.select().from(schema.lots).get()!;
+    ctx.db.insert(schema.dinos).values({ userId: 'u1', speciesId: 'triceratops', lotId: lot.id,
+      hunger: 100, lastFedAt: ctx.now() - ESCAPE_AT + 60_000, hatchedAt: 0 }).run();
+    let opens = 0;
+    const messages: unknown[] = [];
+    const sender = clientSender({ rest: new EventEmitter(), users: { createDM: async () => {
+      if (++opens <= 2) trackSeasonAction(ctx, 'u1', 'expeditions_claimed', 20);
+      return { id: 'synthetic-dm', client: { options: { allowedMentions: { parse: [] } } },
+        send: async (p: { body?: unknown }) => { messages.push(p.body ?? p); } };
+    } } } as never);
+    await sweep(ctx, sender);
+    expect(opens).toBe(3);
+    expect(messages).toHaveLength(1);
+    expect(JSON.stringify(messages)).toContain('Unsettled dinos');
+    expect(JSON.stringify(messages)).not.toContain('reward(s) unclaimed');
+    expect(ctx.db.select().from(schema.alertsSent).where(eq(schema.alertsSent.tier, 'last_call')).get()?.deliveryState).toBe('delivered');
+  });
+
   it('preserves the last care attempt when a seasonal claim disappears during retry', async () => {
     const ctx = makeCtx({ nowMs: S1 + 28 * DAY });
     seedQuietPark(ctx);

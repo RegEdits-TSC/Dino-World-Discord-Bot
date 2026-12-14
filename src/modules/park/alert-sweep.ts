@@ -61,7 +61,7 @@ function availableSeasonReminder(context: Ctx, userId: string) {
   return { ...alert, claimCommand } as const;
 }
 
-function prepareCareMessage(ctx: Ctx, userId: string) {
+function prepareCareMessage(ctx: Ctx, userId: string, includeSeason: boolean) {
   // Select the condition and reserve it under the same SQLite writer lock.
   // Release the lock before starting any network operation.
   return ctx.db.transaction(() => {
@@ -77,7 +77,7 @@ function prepareCareMessage(ctx: Ctx, userId: string) {
       ? cap : null;
 
     // The sweep skips parks with zero lots. They can still claim through an enabled route.
-    const seasonEnd = availableSeasonReminder(ctx, userId);
+    const seasonEnd = includeSeason ? availableSeasonReminder(ctx, userId) : null;
     // firedForMs is the season's END instant, not `now` — so however many sweeps run
     // inside the window, exactly one DM goes out per season.
     const season = seasonEnd && !alreadySent(ctx, userId, 'season_end', 0, '', seasonEnd.endsAt, now)
@@ -101,10 +101,10 @@ function prepareCareMessage(ctx: Ctx, userId: string) {
 }
 
 async function sendCurrentCare(ctx: Ctx, sender: Sender, userId: string): Promise<boolean> {
-  // Season progress can change while Discord opens the DM. Rebuild once with
-  // the current reward count and any independent care warnings.
-  for (let pass = 0; pass < 2; pass++) {
-    const message = prepareCareMessage(ctx, userId);
+  // Refresh a changing season once. If it changes again, give urgent care
+  // warnings their own message before the next sweep.
+  for (let pass = 0; pass < 3; pass++) {
+    const message = prepareCareMessage(ctx, userId, pass < 2);
     if (!message) return false;
     const { now, payload, reserved, season } = message;
     const nonce = createHash('sha256').update(JSON.stringify([userId, message.park, now, reserved])).digest('hex').slice(0, 24);
