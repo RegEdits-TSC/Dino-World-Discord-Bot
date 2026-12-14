@@ -4,11 +4,11 @@ import { migrate } from 'drizzle-orm/better-sqlite3/migrator';
 import type { Database as DatabaseType } from 'better-sqlite3';
 import { resolve } from 'node:path';
 import { closeSync, lstatSync, openSync } from 'node:fs';
-import { migrationsFolder, releaseHistory, verifySeasonRewardSchedule } from './release-schema.js';
+import { DINO_APPLICATION_ID, readControlEpoch, migrationsFolder, releaseHistory, verifySeasonRewardSchedule } from './release-schema.js';
 import * as schema from './schema.js';
 import { preserveLegacyIncome } from './income-cutover.js';
 
-export type Db = BetterSQLite3Database<typeof schema> & { $client: DatabaseType };
+export type Db = BetterSQLite3Database<typeof schema> & { $client: DatabaseType; readonly controlsAfterMs?: number };
 export { schema, migrationsFolder };
 
 function connect(sqlite: DatabaseType): Db {
@@ -41,7 +41,15 @@ export function initializeDb(input: string): void {
   // Reserve the filename before SQLite opens it. Never initialize an existing file.
   closeSync(openSync(path, 'wx', 0o600));
   const db = connect(new Database(path, { fileMustExist: true }));
-  try { migrateDb(db); } finally { db.$client.close(); }
+  try { initializeGame(db); } finally { db.$client.close(); }
+}
+
+// Mark the reserved file before migration. If init stops before the cutoff
+// commits, the next startup must refuse it instead of treating it as legacy.
+function initializeGame(db: Db): void {
+  db.$client.pragma(`application_id = ${DINO_APPLICATION_ID}`);
+  migrateDb(db);
+  db.insert(schema.gameControlEpoch).values({ id: 1, afterMs: Date.now() }).run();
 }
 
 export function openGameDb(input: string): Db {
@@ -57,9 +65,11 @@ export function openGameDb(input: string): Db {
       sqlite.prepare('SELECT u.discord_id, d.species_id, l.kind FROM users u, dinos d, lots l LIMIT 0').get();
     }
     const db = connect(sqlite);
-    migrateDb(db);
+    if (temporary) initializeGame(db);
+    else migrateDb(db);
     verifySeasonRewardSchedule(sqlite);
-    return db;
+    // Immutable for this file. Read once per connection, never per Discord click.
+    return Object.assign(db, { controlsAfterMs: readControlEpoch(sqlite) });
   } catch (error) {
     sqlite.close();
     throw error;

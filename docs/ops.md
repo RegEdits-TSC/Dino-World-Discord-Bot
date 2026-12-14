@@ -78,6 +78,8 @@ This guide covers deploying Dino World to production, running it as a system ser
 
    Use ordinary filesystem paths for persistent games. The explicit `:memory:` setting is for disposable development sessions and loses all progress on exit. Existing installations start with their current initialized file. If an established service reports a missing or uninitialized database, check its configured path, working directory and storage mount. Use the [restore procedure](#restore-and-verify) if the file is gone. Initializing a fresh file starts a new empty game.
 
+   For a planned fresh start, stop every old worker and let outstanding Discord sends finish. Verify the system clock is synchronized before running `init` on the new path. A fresh game records a UTC cutoff once. Buttons and menus on messages created at or before that time, or with an unknown creation time, expire privately. Players can reopen the command. Reopening the same file preserves the cutoff. Upgrading an older installation leaves its controls unchanged. Do not wipe tables in place or copy an old file as a new game. Restoring a snapshot preserves its original cutoff and needs a separate plan for later controls.
+
    If first-time initialization fails after reserving the file, stop all writers and correct the reported error. Preserve the incomplete file and any matching SQLite sidecars together in a separate directory. Confirm the configured path was intended for a new game and is now vacant before retrying the same init command. An established park should follow the restore procedure.
 
    Start the bot:

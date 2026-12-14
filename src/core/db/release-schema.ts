@@ -7,6 +7,21 @@ import { readMigrationFiles } from 'drizzle-orm/migrator';
 
 export const migrationsFolder = fileURLToPath(new URL('../../../drizzle', import.meta.url));
 
+// ASCII DWLD in SQLite's application_id header. Only fresh game files set it.
+export const DINO_APPLICATION_ID = 0x44574c44;
+
+export function readControlEpoch(db: Database.Database): number | undefined {
+  const marked = db.pragma('application_id', { simple: true }) === DINO_APPLICATION_ID;
+  const rows = db.prepare('SELECT id, after_ms FROM game_control_epoch LIMIT 2').all() as
+    { id: number; after_ms: number }[];
+  if (!marked && !rows.length) return undefined; // Upgrading an existing game.
+  const [row] = rows;
+  if (!marked || rows.length !== 1 || row.id !== 1 || !Number.isSafeInteger(row.after_ms) || row.after_ms <= 0) {
+    throw new Error('Missing or invalid Discord control cutoff. Check game initialization.');
+  }
+  return row.after_ms;
+}
+
 export function releaseHistory(db: Database.Database) {
   const known = readMigrationFiles({ migrationsFolder });
   if (!db.prepare("SELECT 1 FROM sqlite_schema WHERE type='table' AND name='__drizzle_migrations'").get()) {
@@ -70,6 +85,7 @@ export function verifyReleaseSchema(db: Database.Database, history: ReturnType<t
         }
       }
     }
+    if (required.some(object => object.name === 'game_control_epoch')) readControlEpoch(db);
     if (required.some(object => object.name === 'season_reward_ladders')) verifySeasonRewardSchedule(db);
   } finally { reference.close(); }
 }
