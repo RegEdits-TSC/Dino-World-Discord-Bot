@@ -5,6 +5,13 @@ import type { QuestDef } from '../../data/quests.js';
 import type { HabitatClock, HungerInterval } from '../clock.js';
 import { DUEL_START_RATING } from '../../data/battle/constants.js';
 
+// One anonymous timestamp for an explicitly initialized game. Legacy games
+// have no row. Per-player deletion and reset must never move this boundary.
+export const gameControlEpoch = sqliteTable('game_control_epoch', {
+  id: integer('id').primaryKey(),
+  afterMs: integer('after_ms').notNull(),
+}, t => [check('single_control_epoch', sql`${t.id} = 1 AND ${t.afterMs} > 0`)]);
+
 // One aggregate clock. It stores no user, guild, interaction ID or order details.
 export const foodOrderClock = sqliteTable('food_order_clock', {
   id: integer('id').primaryKey(),

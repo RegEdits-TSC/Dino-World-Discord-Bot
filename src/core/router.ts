@@ -36,6 +36,20 @@ export async function routeInteraction(
   const isCommand = interaction.isChatInputCommand();
   const isButton = interaction.isButton();
   const isSelect = interaction.isStringSelectMenu();
+  // A fresh game can reuse old numeric IDs. Trust the source message's
+  // Discord timestamp, never the timestamp of today's click on an old card.
+  const after = ctx.db.controlsAfterMs;
+  if (after !== undefined && (isButton || isSelect || interaction.isMessageComponent?.())) {
+    const sent = interaction.message?.createdTimestamp;
+    if (!Number.isSafeInteger(sent) || sent <= after || !Number.isSafeInteger(interaction.createdTimestamp)
+      || sent > interaction.createdTimestamp) {
+      await interaction.reply({
+        content: 'This message has expired. Reopen the command to get current buttons and menus.',
+        flags: MessageFlags.Ephemeral,
+      }).catch(() => logger.warn('Could not acknowledge expired game control'));
+      return;
+    }
+  }
   // A third branch, deliberately, rather than widening the button one: ComponentDef.execute
   // is declared with method syntax, so its parameter is bivariant and widening it would
   // compile clean across all seventeen modules while letting a select reach a handler that

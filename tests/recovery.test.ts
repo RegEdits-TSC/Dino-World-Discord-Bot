@@ -1,4 +1,7 @@
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { MessageFlags, type MessageComponentInteraction } from 'discord.js';
+import { routeInteraction } from '../src/core/router.js';
+import { startExpedition } from '../src/modules/expeditions/service.js';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import Database from 'better-sqlite3';
 import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -12,7 +15,7 @@ import { Scheduler } from '../src/core/scheduler.js';
 import { getOrCreateUser, openParkFromHub } from '../src/modules/park/service.js';
 import { incubateEgg, hatchEgg } from '../src/modules/hatchery/service.js';
 import { buyFood } from '../src/modules/shop/service.js';
-import { makeCtx, newFoodOrder } from './harness.js';
+import { fakeButton, fakeCommand, fakeSelect, makeCtx, newFoodOrder, testRegistry } from './harness.js';
 
 let root: string;
 let db: Db;
@@ -39,6 +42,87 @@ function snapshotRows(db: Db) {
     schema.trades, schema.seasonClaims, schema.timers, schema.txLog]
     .map(table => db.select().from(table).all());
 }
+
+describe('Discord controls across a fresh game', () => {
+  const user = 'keeper';
+  const file = () => join(root, 'fresh.db');
+
+  it('rejects pre-wipe buttons and menus before any hooks when trip and egg IDs repeat', async () => {
+    function seed(game: Db) {
+      const ctx = contextFor(game);
+      getOrCreateUser(ctx, user, user);
+      const trip = startExpedition(ctx, user, 'coastal_dig', null);
+      const egg = game.insert(schema.eggs).values({ userId: user, rarity: 'common',
+        source: 'admin', obtainedAt: 0, incubationStartedAt: 0, hatchesAt: 1 }).returning().get();
+      ctx.setNow(trip.returnsAt);
+      return { ctx, ids: [`exp:claim:${user}:${trip.id}`, `hatch:crack:${egg.id}`] };
+    }
+    const previous = seed(db);
+    initializeDb(file());
+    const game = openGameDb(file());
+    try {
+      const { ctx, ids } = seed(game);
+      expect(ids).toEqual(previous.ids);
+      const at = game.controlsAfterMs!;
+      expect(at).toBeGreaterThan(0);
+      const stamp = (i: ReturnType<typeof fakeButton>, messageTime?: number) => {
+        const click = i.asInteraction() as MessageComponentInteraction;
+        Object.assign(click, { createdTimestamp: at + 5000 });
+        Object.assign(click.message, { createdTimestamp: messageTime });
+      };
+      const hooks = { preDispatch: vi.fn(), postDispatch: vi.fn() };
+      const writes = () => game.$client.prepare('SELECT total_changes()').pluck().get();
+      const before = writes();
+      for (const sent of [undefined, NaN, at - 1, at, at + 5001]) {
+        const old = [
+          ...previous.ids.map(customId => fakeButton({ user, customId })),
+          fakeSelect({ user, customId: `park:build:${user}`, values: ['1'] }),
+          fakeButton({ user, customId: 'removed-handler:old' }),
+        ];
+        for (const i of old) {
+          stamp(i, sent);
+          await routeInteraction(ctx, testRegistry, i.asInteraction(), hooks);
+          expect(i.replyKinds).toEqual(['reply']);
+          expect(i.replies[0]).toMatchObject({ flags: MessageFlags.Ephemeral, content: expect.stringContaining('Reopen') });
+        }
+      }
+      expect(writes()).toBe(before);
+      expect(hooks.preDispatch).not.toHaveBeenCalled();
+      expect(hooks.postDispatch).not.toHaveBeenCalled();
+      for (const customId of ids) {
+        const b = fakeButton({ user, customId });
+        stamp(b, at + 1);
+        await routeInteraction(ctx, testRegistry, b.asInteraction());
+        expect(b.replyKinds).toEqual(['update']);
+      }
+      expect(game.select().from(schema.dinos).all()).toHaveLength(1);
+      const list = fakeCommand({ user, name: 'dino', sub: 'list' });
+      await routeInteraction(ctx, testRegistry, list.asInteraction());
+      expect(list.replies[0]).toHaveProperty('embeds');
+    } finally { game.$client.close(); }
+  });
+
+  it('keeps the cutoff on restart and preserves unmarked existing installations', () => {
+    initializeDb(file());
+    const first = openGameDb(file());
+    const stamp = first.controlsAfterMs;
+    first.$client.close();
+    const restarted = openGameDb(file());
+    try { expect(restarted.controlsAfterMs).toBe(stamp); }
+    finally { restarted.$client.close(); }
+    const legacy = openGameDb(source());
+    try { expect(legacy.controlsAfterMs).toBeUndefined(); }
+    finally { legacy.$client.close(); }
+  });
+
+  it('refuses an interrupted initialization with a missing cutoff', () => {
+    initializeDb(file());
+    const game = openGameDb(file());
+    game.delete(schema.gameControlEpoch).run();
+    game.$client.close();
+    expect(() => openGameDb(file())).toThrow(/control cutoff/);
+  });
+});
 
 describe('database recovery', () => {
   it('captures committed WAL state and resumes a pending hatch on an isolated restore', async () => {

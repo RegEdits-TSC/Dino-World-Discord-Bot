@@ -48,10 +48,8 @@ const ctx: Ctx = {
   notify: (userId, originGuildId, message, maySend) => deliverNotification(sender, ctx, userId, originGuildId, message, maySend),
 };
 const registry = new ModuleRegistry(ALL_MODULES, config.modules);
-// parse: [] — nothing in a message ever pings from parsed text. Several commands echo
-// user-supplied strings into public content (/dino rename, /park rename); without this,
-// a name like "<@&123456789012345678>" would ping a role. Set once here so every current
-// and future send site is covered, rather than on individual reply/update payloads.
+// Some public cards include player-supplied names. Keep mention parsing off
+// for every send, including private editing confirmations.
 const client = new Client({ intents: [GatewayIntentBits.Guilds], allowedMentions: { parse: [] } });
 
 const sender = clientSender(client);
