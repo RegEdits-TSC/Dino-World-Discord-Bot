@@ -55,9 +55,13 @@ export function verifySeasonRewardSchedule(db: Database.Database): void {
   // Release 0044 publishes one ladder. An extra row could supersede valid opening terms.
   const rows = db.prepare('SELECT first_season, rungs FROM season_reward_ladders ORDER BY first_season LIMIT 2').all() as
     Array<{ first_season: number; rungs: string }>;
-  if (rows.length !== 1 || rows[0].first_season !== 0 || !isDeepStrictEqual(JSON.parse(rows[0].rungs), SEASON_RUNGS)) {
-    throw new GameStartupError('GAME_SEASON_REWARDS', 'Missing or incompatible published season reward schedule.');
+  if (rows.length === 1 && rows[0].first_season === 0) {
+    let rungs: unknown;
+    try { rungs = JSON.parse(rows[0].rungs); }
+    catch { throw new GameStartupError('GAME_SEASON_REWARDS', 'Malformed published season reward schedule.'); }
+    if (isDeepStrictEqual(rungs, SEASON_RUNGS)) return;
   }
+  throw new GameStartupError('GAME_SEASON_REWARDS', 'Missing or incompatible published season reward schedule.');
 }
 
 // Rebuild the reference in memory, never on the source. The journal alone would
