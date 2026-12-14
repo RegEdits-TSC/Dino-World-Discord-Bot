@@ -354,21 +354,22 @@ describe('alert sweep', () => {
     const other = createDb(path);
     try {
       seedAtRiskPlayer(ctx);
+      seedAtRiskPlayer(ctx, 'u2');
+      ctx.sleep = async () => { if (other.$client.inTransaction) other.$client.exec('ROLLBACK'); };
       ctx.db.$client.pragma('busy_timeout = 0');
       let opens = 0;
       let sends = 0;
       const sender = clientSender({ rest: new EventEmitter(), users: { createDM: async () => {
-        if (++opens === 1) other.$client.exec('BEGIN IMMEDIATE');
+        if (++opens <= 2) other.$client.exec('BEGIN IMMEDIATE');
         return { id: 'synthetic-dm', client: { options: { allowedMentions: { parse: [] } } },
           send: async () => { sends++; } };
       } } } as never);
       const handler = alertSweepHandler(sender, ctx);
       await handler(timer(ctx.now()));
       expect(sends).toBe(0);
-      expect(ctx.db.select().from(schema.alertsSent).all().map(r => r.deliveryState)).toEqual(['uncertain', 'uncertain']);
-      other.$client.exec('ROLLBACK');
+      expect(ctx.db.select().from(schema.alertsSent).all().map(r => r.deliveryState)).toEqual(['uncertain', 'uncertain', 'uncertain', 'uncertain']);
       ctx.setNow(ctx.now() + SWEEP_MS);
-      seedAtRiskPlayer(ctx, 'u2');
+      seedAtRiskPlayer(ctx, 'u3');
       // The successor is installed, then finalization sees one more lock. It
       // clears in time for the other park to send during this same sweep.
       const transaction = ctx.db.transaction.bind(ctx.db);
@@ -376,11 +377,11 @@ describe('alert sweep', () => {
         throw Object.assign(new Error('temporary SQLite contention'), { code: 'SQLITE_BUSY' });
       });
       await handler(timer(ctx.now()));
-      expect(sends).toBe(1);
+      expect(sends).toBe(2);
       expect(ctx.db.select().from(schema.alertsSent).where(eq(schema.alertsSent.userId, 'u2')).all().map(r => r.deliveryState))
         .toEqual(['delivered', 'delivered']);
       await handler(timer(ctx.now()));
-      expect(sends).toBe(2);
+      expect(sends).toBe(3);
       expect(ctx.db.select().from(schema.alertsSent).where(eq(schema.alertsSent.userId, 'u1')).all().map(r => [r.attempts, r.deliveryState]))
         .toEqual([[2, 'delivered'], [2, 'delivered']]);
     } finally {

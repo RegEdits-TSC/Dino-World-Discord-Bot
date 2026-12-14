@@ -153,7 +153,7 @@ export function alertSweepHandler(sender: Sender, ctx: Ctx) {
       catch (error) {
         if (isSqliteBusy(error)) {
           logger.warn('database still busy while recording a care alert result');
-          break;
+          continue;
         }
         pendingResults.delete(finish);
         logger.warn('could not finalize a care alert result; its reservation still prevents duplicates');

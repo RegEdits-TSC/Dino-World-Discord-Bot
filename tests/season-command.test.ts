@@ -91,6 +91,19 @@ describe('paused Daily season claims', () => {
     expect(seasonPoints(ctx, 'p')).toBe(55);
   });
 
+  it('keeps paused activity past rollover out of the previous season after a clock correction', async () => {
+    ctx.db.update(schema.userStats).set({ value: 9 }).where(eq(schema.userStats.stat, 'expeditions_claimed')).run();
+    ctx.setNow(S1 + SEASON_DAYS * DAY);
+    trackSeasonAction(ctx, 'p', 'expeditions_claimed', 1);
+    expect(ctx.db.select().from(schema.seasonProgress).all()).toHaveLength(1);
+    ctx.setNow(S1 + SEASON_DAYS * DAY - 1);
+    expect(seasonPoints(ctx, 'p')).toBe(45);
+    expect(ctx.db.select().from(schema.userStats).where(eq(schema.userStats.stat, 'expeditions_claimed')).get()?.value).toBe(10);
+    const id = `hubseason:p:690:${parkControlKey(ctx, 'p')}`;
+    expect(JSON.stringify((await button(id)).replies)).toContain('no season rewards');
+    expect(ctx.db.select().from(schema.seasonClaims).all()).toHaveLength(0);
+  });
+
   it('preserves legacy points when upgrading a park during an existing pause', async () => {
     // Older builds recorded paused expeditions only in lifetime totals, with no action dates.
     track(ctx, 'p', 'expeditions_claimed', 20);
