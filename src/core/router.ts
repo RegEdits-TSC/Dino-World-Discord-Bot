@@ -77,6 +77,7 @@ export async function routeInteraction(
   const logOperation = isButton && interaction.customId.startsWith('hatch:') ? 'hatchery' : expeditionAction ? 'expedition' : eggPurchase ? 'egg.buy'
     : bulkFeed ? 'care.feed' : guestPurchase ? 'guests.buy' : rescueAction ? 'care.rescue'
     : isButton && interaction.customId.startsWith('care:') ? 'care.feed'
+    : isButton && interaction.customId.startsWith('hubtrade:') ? 'trade.paused'
     : isButton && interaction.customId.startsWith('sell:') ? 'shop.sell' : privateOperation;
   try {
     const cmd = isCommand ? registry.findCommand(interaction.commandName) : undefined;

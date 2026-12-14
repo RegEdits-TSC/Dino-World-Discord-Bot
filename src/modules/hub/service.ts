@@ -1,4 +1,4 @@
-import { eq, and, gt } from 'drizzle-orm';
+import { eq, and, gt, or, min, count } from 'drizzle-orm';
 import { ButtonStyle } from 'discord.js';
 import { schema } from '../../core/db/index.js';
 import type { Ctx } from '../../core/context.js';
@@ -288,31 +288,30 @@ export function hubView(ctx: Ctx, userId: string): HubSignal[] {
     });
   }
 
-  // Incoming offers only. locksFor deliberately reads from_user — escrow holds the OFFERER's
-  // items — so this is the one read in the repo scoped by recipient, and migration 0020's
-  // trades_status_to is what keeps it a search instead of a scan of every pending trade in
-  // the database.
-  //
-  // The createdAt predicate IS the expiry check. expireStale would also do it and is a
-  // write; a render must never close another player's offer as a side effect of being
-  // looked at.
-  const tradeCutoff = now - TRADE_EXPIRY_MS;
-  const offers = ctx.db.select().from(schema.trades)
-    .where(and(
-      eq(schema.trades.status, 'pending'),
-      eq(schema.trades.toUser, userId),
-      gt(schema.trades.createdAt, tradeCutoff),
-    )).all();
-  if (offers.length > 0) {
-    const soonest = offers.reduce((a, b) => (a.createdAt <= b.createdAt ? a : b));
-    const expiresAt = soonest.createdAt + TRADE_EXPIRY_MS;
-    out.push({
-      id: 'trade-incoming',
-      section: 'attention',
-      text: `🤝 ${offers.length === 1 ? 'A trade offer is' : `${offers.length} trade offers are`} waiting on you`
-        + ` — the first expires <t:${Math.floor(expiresAt / 1000)}:R> · \`/trade list\``,
-      lossAtMs: expiresAt,
-    });
+  // A render observes the deadline without resolving offers. While paused, both
+  // sides can close early, so include the sender's offers in the Hub as well.
+  const t = schema.trades;
+  const trading = ctx.config.modules.trading === true;
+  const incoming = eq(t.toUser, userId);
+  const offers = ctx.db.select({ total: count(), first: min(t.createdAt) }).from(t)
+    .where(and(eq(t.status, 'pending'), gt(t.createdAt, now - TRADE_EXPIRY_MS),
+      trading ? incoming : or(incoming, eq(t.fromUser, userId)))).get();
+  if (offers?.first != null) {
+    const expiresAt = offers.first + TRADE_EXPIRY_MS;
+    const deadline = `<t:${Math.floor(expiresAt / 1000)}:R>`;
+    if (trading) {
+      out.push({
+        id: 'trade-incoming', section: 'attention', lossAtMs: expiresAt,
+        text: `🤝 ${offers.total === 1 ? 'A trade offer is' : `${offers.total} trade offers are`} waiting on you`
+          + ` — the first expires ${deadline} · \`/trade list\``,
+      });
+    } else if (park) {
+      out.push({
+        id: 'trades-paused', section: 'attention', lossAtMs: expiresAt,
+        text: `🤝 Trading is paused. Open offers: ${offers.total}. The first expires ${deadline}.`,
+        control: { customId: `hubtrade:list:${userId}:${park}:0`, label: 'Manage paused offers', style: ButtonStyle.Secondary },
+      });
+    }
   }
 
   // CLAIM. Every control below is reused verbatim from its owning command, never proxied.

@@ -208,7 +208,7 @@ describe('the hub no-write gate', () => {
       'breeding-ready', 'waiting-breeding',
       'dinos-escaped', 'dinos-unassigned', 'dinos-wrong-habitat', 'dinos-at-risk',
       'achievements-claimable', 'guests-claimable',
-      'trade-incoming',
+      'trades-paused',
       'income-capped', 'income-pending',
       'goal-rating', 'goal-attendance', 'goal-energy',
     ]) {

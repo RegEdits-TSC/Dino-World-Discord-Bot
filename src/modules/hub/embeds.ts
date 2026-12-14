@@ -45,7 +45,8 @@ export function hubCardPayload(signals: HubSignal[], userId: string): Payload {
   }
 
   const components: ActionRowBuilder<ButtonBuilder>[] = [];
-  const ranked = rankSignals(signals);
+  const paused = signals.find(s => s.id === 'trades-paused')?.control;
+  const ranked = rankSignals(signals.filter(s => s.id !== 'trades-paused'));
   if (ranked.length > 0) {
     components.push(new ActionRowBuilder<ButtonBuilder>().addComponents(
       ...ranked.map((s) => new ButtonBuilder()
@@ -55,13 +56,15 @@ export function hubCardPayload(signals: HubSignal[], userId: string): Payload {
     ));
   }
 
-  // Refresh sits alone on its own row rather than taking a seat from the ranked actions.
+  // Navigation stays accessible even when all five ranked action seats are taken.
   // It exists because most reused controls reply ephemerally and leave THIS card's labels
   // stale; one Refresh retires that whole class instead of a proxy handler per subsystem.
-  components.push(new ActionRowBuilder<ButtonBuilder>().addComponents(
+  const navigation = new ActionRowBuilder<ButtonBuilder>().addComponents(
     new ButtonBuilder().setCustomId(`hub:refresh:${userId}`)
       .setLabel('🔄 Refresh').setStyle(ButtonStyle.Secondary),
-  ));
+  );
+  if (paused) navigation.addComponents(new ButtonBuilder().setCustomId(paused.customId).setLabel(paused.label).setStyle(paused.style));
+  components.push(navigation);
 
   // No `files` key: this payload ships no art, and an empty array would read as "replace the
   // attachment set" at a send site that means "there are none".
