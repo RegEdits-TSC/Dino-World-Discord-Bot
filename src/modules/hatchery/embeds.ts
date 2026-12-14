@@ -4,6 +4,7 @@ import { RARITY } from '../../data/rarity.js';
 import { assetImage, dinoImage, attach } from '../../core/images.js';
 import { rarityEmoji } from '../../core/emojis.js';
 import { paginate, pageRow } from '../../core/paginate.js';
+import { wildHatchBonus } from '../world/embeds.js';
 import type { Egg } from './service.js';
 import type { Locks } from '../../core/locks.js';
 
@@ -34,12 +35,12 @@ export function incubateRow(userId: string, eggId: number): ActionRowBuilder<But
     new ButtonBuilder().setCustomId(`hatch:inc:${userId}:${eggId}`)
       .setLabel(`🥚 Incubate #${eggId}`).setStyle(ButtonStyle.Primary));
 }
-export function preHatchEmbed(rarity: string) {
+export function preHatchEmbed(rarity: string, now = 0) {
   return new EmbedBuilder().setColor(RARITY_COLOR[rarity] ?? 0x95a5a6)
-    .setTitle(`🥚 A ${rarityEmoji(rarity)}${rarity} egg trembles…`).setDescription('Something stirs inside. Crack it open!');
+    .setTitle(`🥚 A ${rarityEmoji(rarity)}${rarity} egg trembles…`).setDescription(`Something stirs inside. Crack it open!${wildHatchBonus(now)}`);
 }
-export function preHatchPayload(rarity: string, eggId: number) {
-  const embed = preHatchEmbed(rarity);
+export function preHatchPayload(rarity: string, eggId: number, now = 0) {
+  const embed = preHatchEmbed(rarity, now);
   const payload: { embeds: EmbedBuilder[]; components: ReturnType<typeof crackButton>[]; files?: AttachmentBuilder[] } =
     { embeds: [embed], components: [crackButton(eggId)] };
   attach(embed, payload, 'image', assetImage('eggs', rarity, String(eggId)));

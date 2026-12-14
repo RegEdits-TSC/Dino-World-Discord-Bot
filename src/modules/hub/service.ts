@@ -13,6 +13,7 @@ import { escapeAt, ESCAPE_WARN_MS, DAY_MS } from '../../core/clock.js';
 import { toClockDinos, facilityLevel, maxLevelFor } from '../park/service.js';
 import { incomeCapAt, collectibleIncome } from '../park/income.js';
 import { incubatingCount, incubatorSlots } from '../hatchery/service.js';
+import { wildHatchBonus } from '../world/embeds.js';
 import { eventMods, seasonIndexFor, SEASON_DAYS } from '../../core/world.js';
 import { TRADE_EXPIRY_MS } from '../../data/trade.js';
 import { questProgress, achievementsView } from '../daily/service.js';
@@ -79,7 +80,7 @@ export function hubView(ctx: Ctx, userId: string): HubSignal[] {
       id: 'eggs-ready',
       section: ctx.config.modules.hatchery ? 'ready' : 'waiting',
       text: !ctx.config.modules.hatchery ? `🥚 Hatchery paused. ${ready.length} ready to hatch when it reopens.`
-        : `🥚 ${ready.length === 1 ? 'An egg is' : `${ready.length} eggs are`} ready to hatch`,
+        : `🥚 ${ready.length === 1 ? 'An egg is' : `${ready.length} eggs are`} ready to hatch${wildHatchBonus(now)}`,
       lossAtMs: null,
       // hatch:crack carries no owner segment. That is safe HERE and only here, because the
       // hub is ephemeral and therefore owner-only; it is not a property of the id.

@@ -33,7 +33,11 @@ function ensureTimer(ctx: Ctx, firesAt: number, boot: boolean): void {
 }
 
 export function armWorldBroadcast(ctx: Ctx): void {
-  ensureTimer(ctx, (dayIndex(ctx.now()) + 1) * DAY_MS, true);
+  if (ctx.config.modules.world) ensureTimer(ctx, (dayIndex(ctx.now()) + 1) * DAY_MS, true);
+}
+
+export function registerWorldBroadcast(ctx: Ctx, sender: Sender): void {
+  if (ctx.config.modules.world) ctx.scheduler.register(WORLD_TIMER, worldBroadcastHandler(sender, ctx));
 }
 
 export function worldBroadcastHandler(sender: Sender, ctx: Ctx) {

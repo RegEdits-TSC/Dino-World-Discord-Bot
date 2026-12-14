@@ -24,7 +24,7 @@ describe('/feed one autocomplete', () => {
     await cmd('feed').autocomplete!(ctx, i.asAutocomplete());
     const rows = i.replies[0] as Array<{ name: string; value: number }>;
     expect(rows.map((r) => r.value)).toEqual([hungry.id, fresh.id, escaped.id]);
-    expect(rows[0].name).toBe(`🦖 #${hungry.id} Triceratops — unassigned · hunger paused at 79%`);
+    expect(rows[0].name).toBe(`5 food · 🦖 #${hungry.id} Triceratops — unassigned · hunger paused at 79%`);
     expect(rows[2].name).toBe(`🦖 #${escaped.id} Stegosaurus — ESCAPED, rescue first`);
   });
 
@@ -67,8 +67,8 @@ describe('/feed one food autocomplete', () => {
     await cmd('feed').autocomplete!(ctx, i.asAutocomplete());
     const rows = i.replies[0] as Array<{ name: string; value: string }>;
     expect(rows.map((r) => r.value)).toEqual(['ferns', 'fruit_basket', 'royal_greens']);
-    expect(rows[0].name).toBe('🌿 Ferns ×10 — fills 100');
-    expect(rows[1].name).toBe('🍎 Fruit Basket ×0 — fills 125, not enough');
+    expect(rows[0].name).toBe('🌿 Ferns ×10 — costs 5, fills 100');
+    expect(rows[1].name).toBe('🍎 Fruit Basket ×0 — costs 5, fills 125, not enough');
   });
   it('marks a food unaffordable by the event-adjusted cost, not the raw table value', async () => {
     const DAY = 86_400_000;
@@ -87,7 +87,7 @@ describe('/feed one food autocomplete', () => {
     await cmd('feed').autocomplete!(ctx, i.asAutocomplete());
     const rows = i.replies[0] as Array<{ name: string; value: string }>;
     const ferns = rows.find((r) => r.value === 'ferns')!;
-    expect(ferns.name).toBe('🌿 Ferns ×6 — fills 100, not enough');
+    expect(ferns.name).toBe('🌿 Ferns ×6 — costs 7, fills 100, not enough');
   });
 
   it('hints to pick the dino first when the dino option is empty', async () => {

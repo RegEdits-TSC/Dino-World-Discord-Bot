@@ -38,7 +38,9 @@ export const settingsModule: ModuleManifest = {
           // and a non-null notifyChannelId, so promising a post here would be wrong
           // for a guild that hasn't run /settings channel yet.
           const gs = ctx.db.select().from(schema.guildSettings).where(eq(schema.guildSettings.guildId, i.guildId)).get();
-          const onMsg = gs?.notifyChannelId
+          const onMsg = !ctx.config.modules.world
+            ? '🗞️ Preference saved. Daily bulletins are paused for the bot. They can resume when World is enabled and this server has a notification channel.'
+            : gs?.notifyChannelId
             ? '🗞️ The daily world bulletin will post in the notification channel.'
             : '🗞️ The daily world bulletin is on, but no notification channel is set yet — run `/settings channel` first, or nothing will post.';
           await i.reply({ content: on ? onMsg : '🗞️ The daily world bulletin is now off.', flags: MessageFlags.Ephemeral });

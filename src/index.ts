@@ -12,7 +12,7 @@ import { pruneActivityHistory } from './core/activity-history.js';
 import { Scheduler } from './core/scheduler.js';
 import { ALL_MODULES } from './core/module-list.js';
 import { dailyRouterHooks } from './modules/daily/hooks.js';
-import { armWorldBroadcast, worldBroadcastHandler } from './modules/world/broadcast.js';
+import { armWorldBroadcast, registerWorldBroadcast } from './modules/world/broadcast.js';
 import { armAlertSweep, registerCareSweep } from './modules/park/alert-sweep.js';
 import type { Ctx } from './core/context.js';
 
@@ -57,7 +57,7 @@ const client = new Client({ intents: [GatewayIntentBits.Guilds], allowedMentions
 
 const sender = clientSender(client);
 registerActivityReminders(sender, ctx);
-scheduler.register('world_broadcast', worldBroadcastHandler(sender, ctx));
+registerWorldBroadcast(ctx, sender);
 registerCareSweep(ctx, sender);
 
 // Activity history expires even when care sweeps are disabled or no player logs in.

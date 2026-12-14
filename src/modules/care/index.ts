@@ -195,7 +195,7 @@ export const careModule: ModuleManifest = {
                 : fullness <= REGULAR_MEAL_MAX ? '' : f.tier === 1 ? `, wait for ${REGULAR_MEAL_MAX}%` : ', no care credit';
               // Unicode fallback only: custom emoji tags render as literal text in autocomplete.
               return { value: f.id, valid: affordable && fullness < f.fillTo && (f.tier > 1 || fullness <= REGULAR_MEAL_MAX),
-                label: `${f.fallback} ${f.name} ×${held} — fills ${f.fillTo}${status}${affordable ? '' : ', not enough'}` };
+                label: `${f.fallback} ${f.name} ×${held} — costs ${cost}, fills ${f.fillTo}${status}${affordable ? '' : ', not enough'}` };
             }));
           return;
         }
@@ -208,7 +208,12 @@ export const careModule: ModuleManifest = {
           .filter(({ d, species }) => matches(q, d.id, d.nickname, species.name, species.rarity))
           .sort((a, b) => currentHunger(a.d, now)
                         - currentHunger(b.d, now))
-          .map(({ d, species }) => ({ value: d.id, label: dinoLabel(d, species, now, individualName(d.nickname, species.name)), valid: d.escapedAt === null })));
+          .map(({ d, species }) => {
+            const label = dinoLabel(d, species, now, individualName(d.nickname, species.name));
+            if (d.escapedAt !== null) return { value: d.id, label, valid: false };
+            const cost = feedCostFor(species.rarity, d.traits, now);
+            return { value: d.id, label: `${cost} food · ${label}`, valid: true };
+          }));
       } },
     { data: new SlashCommandBuilder().setName('rescue').setDescription('Open your private rescue list or recapture one dinosaur')
         .addIntegerOption((o) => o.setName('dino').setDescription('Recapture this dinosaur immediately').setAutocomplete(true)),
