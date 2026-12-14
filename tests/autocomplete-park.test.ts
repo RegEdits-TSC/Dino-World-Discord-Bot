@@ -151,8 +151,8 @@ describe('/decorate item autocomplete', () => {
       return i.replies[0] as Array<{ value: string; name: string }>;
     }
     const owner = await choices('u1');
-    expect(owner.find(r => r.value === 'fern')!.name).toContain('already here');
-    expect(owner.find(r => r.value === 'boulder')!.name).toContain('no extra decor rating');
+    expect(owner.find(r => r.value === 'fern')!.name).toContain('already here · no charge');
+    expect(owner.find(r => r.value === 'boulder')!.name).toContain('500 cash · no extra decor rating');
     const visitor = await choices('u2');
     expect(visitor.every(r => r.name.includes('first 5 kinds count'))).toBe(true);
     expect(ctx.db.select().from(schema.users).all()).toHaveLength(1);

@@ -128,6 +128,24 @@ describe('recomputeRating', () => {
     expect(recomputeRating(ctx, 'u1').rating).toBe(322);
   });
 
+  it('rolls back the debit, receipt and resident change if rating cannot commit', () => {
+    getOrCreateUser(ctx, 'u1', 'Reg');
+    ctx.db.update(schema.users).set({ cash: 1000 }).run();
+    const lot = seedPaddock(ctx, []);
+    seedAssignedDino(ctx, lot, 'triceratops', { lastFedAt: ctx.now() });
+    const state = () => ({
+      park: ctx.db.select().from(schema.users).get(),
+      lot: ctx.db.select().from(schema.lots).get(),
+      resident: ctx.db.select().from(schema.dinos).get(),
+      ledger: ctx.db.select().from(schema.txLog).all(),
+    });
+    const before = state();
+    ctx.db.$client.exec(`CREATE TEMP TRIGGER fail_rating BEFORE UPDATE OF park_rating ON users
+      BEGIN SELECT RAISE(ABORT, 'rating unavailable'); END`);
+    expect(() => decorateLot(ctx, 'u1', lot, 'fern')).toThrow('rating unavailable');
+    expect(state()).toEqual(before);
+  });
+
   it('high-water never decreases when rating drops', () => {
     getOrCreateUser(ctx, 'u1', 'Reg');
     ctx.db.insert(schema.dinos).values({ userId: 'u1', speciesId: 'tyrannosaurus', hunger: 100, lastFedAt: 0, hatchedAt: 0 }).run();

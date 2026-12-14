@@ -614,9 +614,9 @@ export const parkModule: ModuleManifest = {
             .filter((d) => matches(String(focused.value), d.name, d.kind, ...d.biomeTags))
             .map((d) => {
               const duplicate = owned.has(d.kind);
-              const note = duplicate ? ' · already here' : capped ? ' · no extra decor rating'
-                : ` · first ${RATING_DECOR_LIMIT} kinds count`;
-              return { value: d.kind, valid: !duplicate, label: `${d.name} — ${d.biomeTags.join('/')} — ${d.cost} cash${note}` };
+              const limit = capped ? 'no extra decor rating' : `first ${RATING_DECOR_LIMIT} kinds count`;
+              const terms = duplicate ? 'already here · no charge' : `${d.cost} cash · ${limit}`;
+              return { value: d.kind, valid: !duplicate, label: `${d.name} — ${d.biomeTags.join('/')} — ${terms}` };
             }));
           return;
         }
