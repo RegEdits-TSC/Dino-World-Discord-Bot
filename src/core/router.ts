@@ -97,8 +97,9 @@ export async function routeInteraction(
           return;
         }
         await interaction.reply({ flags: MessageFlags.Ephemeral,
-          content: isCommand && interaction.commandName === 'daily' && ctx.config.modules.hub
-            ? 'Daily is paused. Open your private /hub to protect an active quest streak today.'
+          content: ctx.config.modules.hub && ((isCommand && interaction.commandName === 'daily')
+            || (isButton && interaction.customId === `daily:claim:${interaction.user.id}`))
+            ? 'Daily is paused. Open or refresh your private /hub to protect an active streak. For completed quests, choose **Claim dailies** before UTC midnight.'
             : 'This feature is paused. No action was taken.' });
       }
       return;

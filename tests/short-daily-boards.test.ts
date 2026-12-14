@@ -6,7 +6,7 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { createDb, schema } from '../src/core/db/index.js';
-import { track } from '../src/core/stats.js';
+import { readStat, track } from '../src/core/stats.js';
 import { collectIncome } from '../src/modules/park/income.js';
 import { ENERGY_REGEN_MS } from '../src/data/battle/constants.js';
 import { feedAll, feedCostFor } from '../src/modules/care/service.js';
@@ -406,6 +406,12 @@ describe('short daily boards', () => {
       preparePausedClaims(ctx, legacy);
       track(ctx, owner, 'expeditions_claimed', 1);
       expect(questProgress(ctx, owner).map(v => [v.progress, v.complete])).toEqual([[1, true], [1, false]]);
+      expect(readStat(ctx, owner, 'expeditions_claimed')).toBe(2);
+      for (const action of ['daily', 'daily:claim:park']) {
+        const hint = await routeVisit(ctx, action);
+        expect(hint.replies[0]).toMatchObject({ content: expect.stringContaining('**Claim dailies** before UTC midnight'), flags: MessageFlags.Ephemeral });
+      }
+      expect(ctx.db.select().from(schema.questChestDates).all()).toHaveLength(0);
       const hub = await routeVisit(ctx);
       const id = JSON.stringify(hub.replies).match(/hubdaily:[^"]+/)?.[0];
       expect(id).toBeDefined();
@@ -423,7 +429,9 @@ describe('short daily boards', () => {
       expect(ctx.db.select().from(schema.seasonProgress).all()).toHaveLength(0);
       ctx.config.modules.daily = true;
       track(ctx, owner, 'expeditions_claimed', 1);
-      expect(claimQuests(ctx, owner)).toMatchObject({ streak: 7, claimDays: 7, chest: null });
+      const resumed = claimQuests(ctx, owner);
+      expect(resumed.claimed.map(q => q.def.id)).toEqual(['expedition_2']);
+      expect(resumed).toMatchObject({ streak: 7, claimDays: 7, chest: null });
     } finally { ctx.db.$client.close(); }
   });
 
