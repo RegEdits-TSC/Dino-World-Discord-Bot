@@ -313,12 +313,12 @@ describe('short daily boards', () => {
     } finally { ctx.db.$client.close(); }
   });
 
-  it('reconciles consecutive private refreshes dispatched in reverse across midnight', async () => {
+  it.each(['hub', 'hub:refresh:park'])('reconciles consecutive private visits dispatched in reverse across midnight (%s)', async action => {
     const ctx = pausedPark();
     try {
       ctx.setNow(2 * DAY_MS + 20);
-      await routeVisit(ctx, 'hub:refresh:park', owner, 2 * DAY_MS + 1);
-      const reconciled = await routeVisit(ctx, 'hub:refresh:park', owner, 2 * DAY_MS - 1);
+      await routeVisit(ctx, action, owner, 2 * DAY_MS + 1);
+      const reconciled = await routeVisit(ctx, action, owner, 2 * DAY_MS - 1);
       expect(reconciled.replies[0]).toMatchObject({ content: expect.stringContaining('1970-01-02 and 1970-01-03') });
       ctx.setNow(3 * DAY_MS);
       ctx.config.modules.daily = true;

@@ -161,8 +161,26 @@ export function protectPausedHubVisit(ctx: Ctx, owner: string, issuedAt: number)
   return promoted.changes ? `${day} and ${nextDay}` : day;
 }
 
-// Hold the writer lock through
-// the UTC day selection, board draw, earned-reward check and protection marker.
+// A first Hub opening can initialize food ordering after midnight before an
+// earlier click arrives. Reconcile only an existing pending visit for this
+// park. Never open or initialize a park through this exception.
+export function reconcileEarlierHubVisit(ctx: Ctx, owner: string, issuedAt: number): string | undefined {
+  if (ctx.config.modules.daily || !ctx.config.modules.hub || !Number.isSafeInteger(issuedAt)) return;
+  const now = ctx.now();
+  if (dayKeyUTC(issuedAt) !== dayKeyUTC(now - DAY_MS)) return;
+  const q = schema.dailyQuests;
+  const pending = ctx.db.select({ id: q.id }).from(q).where(and(eq(q.userId, owner), eq(q.dayKey, dayKeyUTC(now)),
+    eq(q.slot, HUB_VISIT_SLOT), eq(q.questId, PENDING_HUB_VISIT))).get();
+  if (!pending) return;
+  const park = ctx.db.select({ createdAt: schema.users.createdAt, opened: schema.users.hubOpenedAt })
+    .from(schema.users).where(eq(schema.users.discordId, owner)).get();
+  const clock = ctx.db.select({ removed: schema.foodOrderClock.lastLifecycleAt }).from(schema.foodOrderClock).get();
+  if (!park || park.opened == null || issuedAt < park.createdAt || issuedAt >= park.opened
+    || (clock?.removed != null && issuedAt <= clock.removed)) return;
+  return protectPausedHubVisit({ ...ctx, now: () => now }, owner, issuedAt);
+}
+
+// Hold the writer lock through the UTC day selection, board draw, earned-reward check and protection marker.
 export function openDailyBoard(ctx: Ctx, userId: string) {
   return ctx.db.transaction(() => {
     const now = ctx.now();

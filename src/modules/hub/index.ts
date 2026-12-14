@@ -6,7 +6,7 @@ import { settleEscapes } from '../park/escapes.js';
 import { EXPIRED_MEALS, feedFromCard, mealReceiptView } from '../care/service.js';
 import { pausedOffersComponent } from './paused-offers.js';
 import type { Ctx } from '../../core/context.js';
-import { protectPausedHubVisit } from '../daily/service.js';
+import { protectPausedHubVisit, reconcileEarlierHubVisit } from '../daily/service.js';
 import { claimSeason } from '../daily/season.js';
 import { seasonClaimPayload } from '../daily/season-embeds.js';
 import { hubView } from './service.js';
@@ -17,13 +17,14 @@ const EXPIRED_OPEN = 'That Hub request has expired. Open `/hub` again.';
 function visitHub(ctx: Ctx, user: { id: string; displayName: string }, issuedAt: number, opening: boolean) {
   const visit = ctx.db.transaction(() => {
     const valid = opening ? openParkFromHub(ctx, user.id, user.displayName, issuedAt) : currentHubRequest(ctx, user.id, issuedAt, false);
-    if (!valid) return null;
-    return { protectedDay: protectPausedHubVisit(ctx, user.id, issuedAt) };
+    const protectedDay = valid ? protectPausedHubVisit(ctx, user.id, issuedAt) : reconcileEarlierHubVisit(ctx, user.id, issuedAt);
+    return valid || protectedDay ? { protectedDay, valid } : null;
   }, { behavior: 'immediate' });
   if (!visit) return null;
+  const content = visit.protectedDay ? `Daily is paused. Your quest streak is protected for ${visit.protectedDay} (UTC).` : '';
+  if (!visit.valid) return { content };
   settleEscapes(ctx, user.id);
-  return { ...hubCardPayload(hubView(ctx, user.id), user.id),
-    content: visit.protectedDay ? `Daily is paused. Your quest streak is protected for ${visit.protectedDay} (UTC).` : '' };
+  return { ...hubCardPayload(hubView(ctx, user.id), user.id), content };
 }
 
 export const hubModule: ModuleManifest = {
