@@ -85,7 +85,8 @@ function prepareCareMessage(ctx: Ctx, userId: string) {
 
     if (escapes.length === 0 && !income && !season) return null;
 
-    const payload = alertPayload(userId, escapes, income, season, now, ctx.config.modules.hub, parkControlKey(ctx, userId)!);
+    const park = parkControlKey(ctx, userId)!;
+    const payload = alertPayload(userId, escapes, income, season, now, ctx.config.modules.hub, park);
     if (!payload) return null;
 
     const keys: CareAlertKey[] = escapes.map(e => ({
@@ -95,7 +96,7 @@ function prepareCareMessage(ctx: Ctx, userId: string) {
     if (season) keys.push({ kind: 'season_end', refId: 0, tier: '', firedForMs: season.endsAt });
     const reserved = reserveCareDm(ctx, userId, keys, now);
     if (!reserved) return null;
-    return { now, payload, reserved, season, parkInstance: user.parkInstance };
+    return { now, payload, reserved, season, park };
   }, { behavior: 'immediate' });
 }
 
@@ -106,15 +107,13 @@ async function sendCurrentCare(ctx: Ctx, sender: Sender, userId: string): Promis
     const message = prepareCareMessage(ctx, userId);
     if (!message) return false;
     const { now, payload, reserved, season } = message;
-    const nonce = createHash('sha256').update(JSON.stringify([userId, now, reserved])).digest('hex').slice(0, 24);
-    const currentPark = () => ctx.db.select({ instance: schema.users.parkInstance, enabled: schema.users.alertsEnabled })
-      .from(schema.users).where(eq(schema.users.discordId, userId)).get();
+    const nonce = createHash('sha256').update(JSON.stringify([userId, message.park, now, reserved])).digest('hex').slice(0, 24);
     let mutedBeforeSend = false;
     let seasonChanged = false;
     const maySend = () => {
-      const park = currentPark();
-      if (park?.instance !== message.parkInstance) return false;
-      if (!park.enabled) { mutedBeforeSend = true; return false; }
+      if (parkControlKey(ctx, userId) !== message.park) return false;
+      const user = ctx.db.select({ enabled: schema.users.alertsEnabled }).from(schema.users).where(eq(schema.users.discordId, userId)).get();
+      if (!user?.enabled) { mutedBeforeSend = true; return false; }
       if (season) {
         const live = availableSeasonReminder(ctx, userId);
         seasonChanged = !live || live.endsAt !== season.endsAt || live.claimCommand !== season.claimCommand;
@@ -122,8 +121,7 @@ async function sendCurrentCare(ctx: Ctx, sender: Sender, userId: string): Promis
       return !seasonChanged;
     };
     const outcome = await sendCareDm(sender, userId, { ...payload, nonce, enforceNonce: true }, maySend);
-    if (currentPark()?.instance !== message.parkInstance) return true;
-    finishCareDm(ctx, userId, reserved, now, mutedBeforeSend ? 'muted' : outcome);
+    if (!finishCareDm(ctx, userId, reserved, now, mutedBeforeSend ? 'muted' : outcome, message.park)) return true;
     if (outcome !== 'obsolete' || !seasonChanged || reserved.length === 1) return true;
   }
   return true;

@@ -11,7 +11,7 @@ import { parkControlKey } from '../src/modules/park/control-key.js';
 import { track } from '../src/core/stats.js';
 import { routeInteraction } from '../src/core/router.js';
 import { dailyRouterHooks } from '../src/modules/daily/hooks.js';
-import { rollSeason } from '../src/modules/daily/season.js';
+import { rollSeason, seasonPoints, trackSeasonAction } from '../src/modules/daily/season.js';
 import { SEASON_DAYS } from '../src/core/world.js';
 
 const DAY = 86_400_000;
@@ -54,9 +54,10 @@ describe('paused Daily season claims', () => {
     return id!;
   }
   beforeEach(() => {
-    Object.assign(ctx.config.modules, { daily: false, hub: true });
+    Object.assign(ctx.config.modules, { daily: true, hub: true });
     rollSeason(ctx, 'p');
     track(ctx, 'p', 'expeditions_claimed', 10);
+    ctx.config.modules.daily = false;
   });
 
   it('pays privately once up to the last millisecond without enabling other Daily actions', async () => {
@@ -77,6 +78,17 @@ describe('paused Daily season claims', () => {
     expect(ctx.db.select().from(schema.seasonClaims).all()).toHaveLength(1);
     expect(ctx.db.select().from(schema.dailyQuests).all()).toHaveLength(0);
     expect(registry().findCommand('season')).toBeUndefined();
+  });
+
+  it('preserves earned rungs while further gameplay only advances lifetime stats during the pause', async () => {
+    const id = await card();
+    trackSeasonAction(ctx, 'p', 'expeditions_claimed', 40, 'explore');
+    expect(seasonPoints(ctx, 'p')).toBe(50);
+    expect(ctx.db.select().from(schema.userStats).where(eq(schema.userStats.stat, 'expeditions_claimed')).get()?.value).toBe(50);
+    expect(JSON.stringify((await button(id)).replies)).toContain('Claimed 1 reward');
+    ctx.config.modules.daily = true;
+    trackSeasonAction(ctx, 'p', 'expeditions_claimed', 1, 'explore');
+    expect(seasonPoints(ctx, 'p')).toBe(55);
   });
 
   it('expires at rollover and does not open another season', async () => {

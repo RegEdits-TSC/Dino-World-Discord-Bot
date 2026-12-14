@@ -1,4 +1,4 @@
-import { and, desc, eq, gt, isNotNull, isNull, lte, sql } from 'drizzle-orm';
+import { and, desc, eq, gt, gte, isNotNull, isNull, lte, sql } from 'drizzle-orm';
 import { schema } from '../../core/db/index.js';
 import type { Ctx } from '../../core/context.js';
 import { seasonIndexFor, seasonFor, seasonDay, seasonNumberOf, SEASON_DAYS, type Season } from '../../core/world.js';
@@ -241,18 +241,15 @@ export function trackSeasonAction(context: Ctx, userId: string, stat: StatId, de
   const ctx = { ...context, now: () => now };
   const index = seasonIndexFor(now);
   if (delta <= 0) return;
-  if (hasNewerSeason(ctx, userId, index)) {
-    // Points use lifetime count minus baseline. Keep an older action out of every
-    // later season that already captured that count.
+  const paused = !ctx.config.modules.daily;
+  if (paused || hasNewerSeason(ctx, userId, index)) {
+    // Points are lifetime counters minus a baseline. Exclude paused activity from
+    // the open season and exclude backdated activity from later seasons.
     const p = schema.seasonProgress;
     const path = '$.' + stat;
     ctx.db.update(p).set({
       baselines: sql`json_set(${p.baselines}, ${path}, coalesce(json_extract(${p.baselines}, ${path}), 0) + ${delta})`,
-    }).where(and(eq(p.userId, userId), gt(p.seasonIndex, index))).run();
-    track(ctx, userId, stat, delta);
-    return;
-  }
-  if (!ctx.config.modules.daily) {
+    }).where(and(eq(p.userId, userId), paused ? gte(p.seasonIndex, index) : gt(p.seasonIndex, index))).run();
     track(ctx, userId, stat, delta);
     return;
   }
