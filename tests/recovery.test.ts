@@ -120,7 +120,7 @@ describe('Discord controls across a fresh game', () => {
     const game = openGameDb(file());
     game.delete(schema.gameControlEpoch).run();
     game.$client.close();
-    expect(() => openGameDb(file())).toThrow(/control cutoff/);
+    expect(() => openGameDb(file())).toThrow(expect.objectContaining({ code: 'GAME_CONTROL_CUTOFF', message: expect.stringMatching(/control cutoff/) }));
   });
 });
 
@@ -204,7 +204,7 @@ describe('database recovery', () => {
 
   it('opens established parks, and requires explicit initialization for new persistent parks', () => {
     const path = join(root, 'new.db');
-    expect(() => openGameDb(path)).toThrow(/missing/i);
+    expect(() => openGameDb(path)).toThrow(expect.objectContaining({ code: 'GAME_MISSING', message: expect.stringMatching(/missing/i) }));
     expect(existsSync(path)).toBe(false);
     writeFileSync(path + '-wal', 'fixture');
     expect(() => initializeDb(path)).toThrow(/sidecars/i);
@@ -220,7 +220,7 @@ describe('database recovery', () => {
     other.exec('CREATE TABLE unrelated(id INTEGER PRIMARY KEY)');
     other.close();
     const original = readFileSync(unrelated);
-    expect(() => openGameDb(unrelated)).toThrow(/uninitialized/i);
+    expect(() => openGameDb(unrelated)).toThrow(expect.objectContaining({ code: 'GAME_UNINITIALIZED', message: expect.stringMatching(/uninitialized/i) }));
     expect(readFileSync(unrelated)).toEqual(original);
   });
 

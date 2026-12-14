@@ -467,6 +467,12 @@ Then:
 
 8. **Verify** it started: Check logs and confirm the bot is online in your test server.
 
+## Understanding a bot crash
+
+Bot error records use fixed descriptions. Fatal records include a startup phase, and may include an error type, numeric status or a recognized code such as `SQLITE_FULL`. Raw exception text, stack traces and request bodies are omitted from the logger's error field. Other fields may still identify a player or timer. Keep console and file logs private. This filter does not cover external scripts or process-manager output.
+
+For `configuration`, check required settings and module flags without printing their values. For `database`, check the expected path, access, free space and migration compatibility. Check the configured file for `GAME_PATH`, `GAME_MISSING` or `GAME_UNINITIALIZED`. Check the file against the intended release for `GAME_MIGRATION_HISTORY`, `GAME_CONTROL_CUTOFF` or `GAME_SEASON_REWARDS`. Never initialize over a failed startup. For `discord login`, check connectivity and the bot's configured credentials privately. For `setup` or `running`, use the last operation and release revision to reproduce the failure on disposable data.
+
 ## Release Smoke Test
 
 A ~5-minute manual test to run in a development Discord server after each release. This verifies core game flows work end-to-end. The test requires a live bot in a server you control; it cannot be automated.

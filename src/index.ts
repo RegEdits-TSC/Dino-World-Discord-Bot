@@ -27,19 +27,22 @@ import type { Ctx } from './core/context.js';
 //
 // Exit rather than continue: an uncaught throw leaves the process in an unknown state, and a
 // bot that keeps serving interactions from one is worse than a bot that is visibly down.
+let phase = 'configuration';
 process.on('uncaughtException', (err) => {
-  logger.fatal({ err }, 'uncaught exception — exiting');
+  logger.fatal({ phase, err }, 'uncaught exception — exiting');
   process.exit(1);
 });
 process.on('unhandledRejection', (reason) => {
   // `reason` is `unknown` and frequently not an Error, so it is logged under `err` for pino's
   // serialiser without being asserted to be one.
-  logger.fatal({ err: reason }, 'unhandled rejection — exiting');
+  logger.fatal({ phase, err: reason }, 'unhandled rejection — exiting');
   process.exit(1);
 });
 
 const config = loadConfig();
+phase = 'database';
 const db = openGameDb(config.databasePath);
+phase = 'setup';
 const scheduler = new Scheduler(db);
 const ctx: Ctx = {
   db, economy: new EconomyService(db), config, scheduler,
@@ -74,10 +77,12 @@ client.on(Events.InteractionCreate, (i) => {
 });
 client.on('error', (e) => logger.error({ err: e }, 'discord client error'));
 client.once(Events.ClientReady, (c) => {
+  phase = 'running';
   logger.info(`Logged in as ${c.user.tag}`);
   void loadAppEmojis(client);
   armWorldBroadcast(ctx);
   armAlertSweep(ctx);
   scheduler.tick(Date.now()).catch((e) => logger.error({ err: e }, 'scheduler boot scan failed'));
 });
+phase = 'discord login';
 await client.login(config.token);

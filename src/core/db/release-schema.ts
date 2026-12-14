@@ -7,6 +7,14 @@ import { readMigrationFiles } from 'drizzle-orm/migrator';
 
 export const migrationsFolder = fileURLToPath(new URL('../../../drizzle', import.meta.url));
 
+// Static diagnostics for operator logs. Keep paths and SQL out of the code.
+export class GameStartupError extends Error {
+  constructor(readonly code: 'GAME_CONTROL_CUTOFF' | 'GAME_UNINITIALIZED' | 'GAME_MIGRATION_HISTORY'
+    | 'GAME_SEASON_REWARDS' | 'GAME_PATH' | 'GAME_MISSING', message: string) {
+    super(message);
+  }
+}
+
 // ASCII DWLD in SQLite's application_id header. Only fresh game files set it.
 export const DINO_APPLICATION_ID = 0x44574c44;
 
@@ -17,7 +25,7 @@ export function readControlEpoch(db: Database.Database): number | undefined {
   if (!marked && !rows.length) return undefined; // Upgrading an existing game.
   const [row] = rows;
   if (!marked || rows.length !== 1 || row.id !== 1 || !Number.isSafeInteger(row.after_ms) || row.after_ms <= 0) {
-    throw new Error('Missing or invalid Discord control cutoff. Check game initialization.');
+    throw new GameStartupError('GAME_CONTROL_CUTOFF', 'Missing or invalid Discord control cutoff. Check game initialization.');
   }
   return row.after_ms;
 }
@@ -25,10 +33,10 @@ export function readControlEpoch(db: Database.Database): number | undefined {
 export function releaseHistory(db: Database.Database) {
   const known = readMigrationFiles({ migrationsFolder });
   if (!db.prepare("SELECT 1 FROM sqlite_schema WHERE type='table' AND name='__drizzle_migrations'").get()) {
-    throw new Error('Uninitialized game database. Check DATABASE_PATH. Restore existing parks or use init for a new game.');
+    throw new GameStartupError('GAME_UNINITIALIZED', 'Uninitialized game database. Check DATABASE_PATH. Restore existing parks or use init for a new game.');
   }
   const applied = db.prepare('SELECT created_at, hash FROM __drizzle_migrations ORDER BY created_at').all() as Array<{ created_at: number; hash: string }>;
-  if (!applied.length || applied.length > known.length) throw new Error('Missing or newer migration history.');
+  if (!applied.length || applied.length > known.length) throw new GameStartupError('GAME_MIGRATION_HISTORY', 'Missing or newer migration history.');
   for (const [index, row] of applied.entries()) {
     const migration = known[index];
     // Git checkouts can use either LF or CRLF. Drizzle hashes the bytes it reads.
@@ -36,7 +44,7 @@ export function releaseHistory(db: Database.Database) {
     const digest = (sql: string) => createHash('sha256').update(sql).digest('hex');
     if (row.created_at !== migration.folderMillis ||
         ![migration.hash, digest(normalized), digest(normalized.replace(/\n/g, '\r\n'))].includes(row.hash)) {
-      throw new Error('Unrecognized migration history. Check the database and application version.');
+      throw new GameStartupError('GAME_MIGRATION_HISTORY', 'Unrecognized migration history. Check the database and application version.');
     }
   }
   return { applied: known.slice(0, applied.length), current: applied.length === known.length };
@@ -48,7 +56,7 @@ export function verifySeasonRewardSchedule(db: Database.Database): void {
   const rows = db.prepare('SELECT first_season, rungs FROM season_reward_ladders ORDER BY first_season LIMIT 2').all() as
     Array<{ first_season: number; rungs: string }>;
   if (rows.length !== 1 || rows[0].first_season !== 0 || !isDeepStrictEqual(JSON.parse(rows[0].rungs), SEASON_RUNGS)) {
-    throw new Error('Missing or incompatible published season reward schedule.');
+    throw new GameStartupError('GAME_SEASON_REWARDS', 'Missing or incompatible published season reward schedule.');
   }
 }
 

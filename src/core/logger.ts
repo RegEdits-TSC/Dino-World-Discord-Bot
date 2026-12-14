@@ -26,6 +26,34 @@ export function deliveryErrorFields(error: unknown) {
   return fields;
 }
 
+// Error objects can contain request bodies, webhook URLs or nested causes.
+// All runtime log sites pass an explicit, fixed message. Never let Pino use
+// an exception's message or its default stack serializer as a diagnostic.
+const knownCodes = new Set([
+  'GAME_CONTROL_CUTOFF', 'GAME_UNINITIALIZED', 'GAME_MIGRATION_HISTORY',
+  'GAME_SEASON_REWARDS', 'GAME_PATH', 'GAME_MISSING',
+  'EACCES', 'ECONNREFUSED', 'ECONNRESET', 'ENOENT', 'ENOSPC', 'ETIMEDOUT',
+  'SQLITE_BUSY', 'SQLITE_CANTOPEN', 'SQLITE_CONSTRAINT', 'SQLITE_CORRUPT', 'SQLITE_ERROR',
+  'SQLITE_FULL', 'SQLITE_IOERR', 'SQLITE_LOCKED', 'SQLITE_NOTADB', 'SQLITE_READONLY',
+  'TokenInvalid', 'DisallowedIntents', 'UND_ERR_CONNECT_TIMEOUT', 'UND_ERR_SOCKET',
+]);
+
+function runtimeErrorFields(error: unknown) {
+  const fields: { type?: string; status?: number; code?: number | string } = {};
+  if (!error || typeof error !== 'object') return fields;
+  try {
+    if (error instanceof TypeError) fields.type = 'TypeError';
+    else if (error instanceof SyntaxError) fields.type = 'SyntaxError';
+    else if (error instanceof RangeError) fields.type = 'RangeError';
+    else if (error instanceof Error) fields.type = 'Error';
+    const status = Object.getOwnPropertyDescriptor(error, 'status')?.value;
+    const code = Object.getOwnPropertyDescriptor(error, 'code')?.value;
+    if (Number.isSafeInteger(status)) fields.status = status;
+    if (Number.isSafeInteger(code) || knownCodes.has(code)) fields.code = code;
+  } catch { /* A malformed rejection must not break fatal logging. */ }
+  return fields;
+}
+
 /**
  * Logs to the console AND to `logs/bot.log`, so a failure survives the terminal it happened
  * in. On 2026-09-03 the bot stopped and left no record anywhere of why; this file is half
@@ -44,9 +72,10 @@ export function deliveryErrorFields(error: unknown) {
  * Under Vitest there is no second stream at all: `level` is already 'silent', so a file
  * destination would open a real handle per test file to write nothing to it.
  */
+const options = { level, serializers: { err: runtimeErrorFields } };
 export const logger = process.env.VITEST
-  ? pino({ level })
-  : pino({ level }, multistream([
+  ? pino(options)
+  : pino(options, multistream([
     { stream: process.stdout },
     { stream: destination({ dest: 'logs/bot.log', sync: true, mkdir: true }) },
   ]));

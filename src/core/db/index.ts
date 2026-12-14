@@ -4,7 +4,7 @@ import { migrate } from 'drizzle-orm/better-sqlite3/migrator';
 import type { Database as DatabaseType } from 'better-sqlite3';
 import { resolve } from 'node:path';
 import { closeSync, lstatSync, openSync } from 'node:fs';
-import { DINO_APPLICATION_ID, readControlEpoch, migrationsFolder, releaseHistory, verifySeasonRewardSchedule } from './release-schema.js';
+import { GameStartupError, DINO_APPLICATION_ID, readControlEpoch, migrationsFolder, releaseHistory, verifySeasonRewardSchedule } from './release-schema.js';
 import * as schema from './schema.js';
 import { preserveLegacyIncome } from './income-cutover.js';
 
@@ -26,10 +26,10 @@ export function databaseFile(path: string): string {
   // better-sqlite3 trims filenames and interprets URI names. Filesystem reservation
   // and the driver must address exactly the same ordinary file.
   if (!path || path.trim() !== path || path === ':memory:' || /^file:/i.test(path)) {
-    throw new Error('Use a filesystem path with no surrounding whitespace for a persistent game database.');
+    throw new GameStartupError('GAME_PATH', 'Use a filesystem path with no surrounding whitespace for a persistent game database.');
   }
   const resolved = resolve(path);
-  if (resolved.trimEnd() !== resolved) throw new Error('The resolved database filename ends in whitespace.');
+  if (resolved.trimEnd() !== resolved) throw new GameStartupError('GAME_PATH', 'The resolved database filename ends in whitespace.');
   return resolved;
 }
 
@@ -56,7 +56,7 @@ export function openGameDb(input: string): Db {
   const temporary = input === ':memory:';
   const path = temporary ? input : databaseFile(input);
   if (!temporary && !lstatSync(path, { throwIfNoEntry: false })) {
-    throw new Error('Game database missing. Check DATABASE_PATH, restore the existing park, or use init for a new game.');
+    throw new GameStartupError('GAME_MISSING', 'Game database missing. Check DATABASE_PATH, restore the existing park, or use init for a new game.');
   }
   const sqlite = new Database(path, { fileMustExist: !temporary });
   try {
