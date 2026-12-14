@@ -2,6 +2,7 @@ import { ActionRowBuilder, ButtonBuilder, ButtonStyle, EmbedBuilder, MessageFlag
 import { and, desc, eq, gt, lt, or } from 'drizzle-orm';
 import type { Ctx } from '../../core/context.js';
 import { schema } from '../../core/db/index.js';
+import { InteractionFailure } from '../../core/logger.js';
 import type { ComponentDef } from '../../core/modules.js';
 import { TRADE_EXPIRY_MS } from '../../data/trade.js';
 import { parkControlKey } from '../park/control-key.js';
@@ -61,20 +62,23 @@ export const pausedOffersComponent: ComponentDef = {
     const result = ctx.db.transaction(() => {
       if (parkControlKey(ctx, owner) !== key) return;
       let content = '';
+      let closed = false;
       if (action !== 'list') {
         const now = ctx.now();
         const cancel = action === 'cancel';
         const changed = ctx.db.update(t).set({ status: cancel ? 'cancelled' : 'declined', resolvedAt: now })
           .where(and(eq(t.id, id), eq(cancel ? t.fromUser : t.toUser, owner),
             eq(t.status, 'pending'), gt(t.createdAt, now - TRADE_EXPIRY_MS))).run().changes;
-        content = changed ? `Offer #${id} ${cancel ? 'cancelled' : 'declined'}.` : 'That offer is no longer available to close.';
+        closed = changed > 0;
+        content = closed ? `Offer #${id} ${cancel ? 'cancelled' : 'declined'}.` : 'That offer is no longer available to close.';
       }
-      return { content, ...offerPage(ctx, owner, key, action === 'list' ? id : 0) };
+      return { closed, payload: { content, ...offerPage(ctx, owner, key, action === 'list' ? id : 0) } };
     }, { behavior: action === 'list' ? 'deferred' : 'immediate' });
     if (!result) {
       await i.reply({ content: 'That park has changed. Reopen /hub.', flags: MessageFlags.Ephemeral });
       return;
     }
-    await i.update(result);
+    try { await i.update(result.payload); }
+    catch (error) { throw new InteractionFailure('trade.paused', result.closed ? 'confirmation' : 'execute', error); }
   },
 };

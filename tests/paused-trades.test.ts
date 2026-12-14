@@ -73,6 +73,20 @@ describe('closing trades during a pause', () => {
       expect(hooks.postDispatch).not.toHaveBeenCalled();
     });
 
+  it('privately confirms the committed close if Discord fails to update the card', async () => {
+    const { trade, dino } = seed();
+    const close = readId(await open('bob'), 'decline');
+    const i = fakeButton({ customId: close, user: 'bob', ephemeral: true });
+    const interaction = i.asInteraction();
+    if (!interaction.isButton()) throw new Error('Expected a button');
+    vi.spyOn(interaction, 'update').mockRejectedValueOnce(new Error('synthetic update failure'));
+    await routeInteraction(ctx, registry(), interaction, hooks);
+    expect(i.replies[0]).toMatchObject({ flags: MessageFlags.Ephemeral,
+      content: 'Your offer was closed. Reopen /hub to check your remaining offers.' });
+    expect(status(trade.id)?.status).toBe('declined');
+    expect(locksFor(ctx, 'alice').dinos.has(dino)).toBe(false);
+  });
+
   it('filters other players and pages by offer ID across mixed incoming and outgoing offers', async () => {
     const oldest = seed('bob', 'alice');
     seed(); seed(); seed();
