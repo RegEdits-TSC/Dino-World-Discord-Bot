@@ -77,6 +77,7 @@ export async function routeInteraction(
   const logOperation = isButton && interaction.customId.startsWith('hatch:') ? 'hatchery' : expeditionAction ? 'expedition' : eggPurchase ? 'egg.buy'
     : bulkFeed ? 'care.feed' : guestPurchase ? 'guests.buy' : rescueAction ? 'care.rescue'
     : isButton && interaction.customId.startsWith('care:') ? 'care.feed'
+    : isButton && interaction.customId.startsWith('hubdaily:') ? 'quest.claim'
     : isButton && interaction.customId.startsWith('hubseason:') ? 'season.claim'
     : isButton && interaction.customId.startsWith('hubtrade:') ? 'trade.paused'
     : isButton && interaction.customId.startsWith('sell:') ? 'shop.sell' : privateOperation;
@@ -264,6 +265,7 @@ export async function routeInteraction(
     let content = accountAction ? 'Open `/account delete` to check your current account status.'
       : isClockTool ? 'Check the park before requesting another clock preview.'
       : guestPurchase ? 'Check /guests view and your balance before confirming another purchase.'
+      : logOperation === 'quest.claim' ? 'Reopen /hub to check your daily quest rewards.'
       : logOperation === 'season.claim' ? 'Reopen /hub to check your season rewards.'
       : logOperation === 'trade.paused' ? 'Reopen /hub to check your open trade offers.'
       : rescueAction ? 'Check /dino list and your balance before opening /rescue again.'

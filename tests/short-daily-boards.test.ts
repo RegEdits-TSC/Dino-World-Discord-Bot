@@ -1,5 +1,5 @@
 import { QUESTS } from '../src/data/quests.js';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { eq } from 'drizzle-orm';
 import { DAY_MS, ESCAPE_WARN_MS, escapeAt } from '../src/core/clock.js';
 import { mkdtempSync, rmSync } from 'node:fs';
@@ -357,8 +357,10 @@ describe('short daily boards', () => {
   it('preserves an already completed board through a pause and pays it once after same-day reopening', async () => {
     const ctx = pausedPark();
     try {
+      ctx.config.modules.daily = true;
       issue(ctx, 'expedition_1');
       track(ctx, owner, 'expeditions_claimed', 1);
+      ctx.config.modules.daily = false;
       await routeVisit(ctx);
       expect(ctx.db.select().from(schema.txLog).all()).toHaveLength(0);
       ctx.config.modules.daily = true;
@@ -389,6 +391,92 @@ describe('short daily boards', () => {
     ctx.db.insert(schema.dailyQuests).values({ userId: owner, dayKey: '1970-01-02', slot,
       questId, issuedDefinition: legacy ? null : def, baseline: 0, target: Number(def.target) }).run();
   }
+
+  function preparePausedClaims(ctx: ReturnType<typeof park>, legacy: boolean) {
+    ctx.config.modules.daily = true;
+    issue(ctx, 'expedition_1', 0, legacy);
+    issue(ctx, 'expedition_2', 1, legacy);
+    track(ctx, owner, 'expeditions_claimed', 1);
+    ctx.config.modules.daily = false;
+  }
+
+  it.each([false, true])('freezes issued progress and pays only the earned quest and chest (legacy %s)', async legacy => {
+    const ctx = pausedPark();
+    try {
+      preparePausedClaims(ctx, legacy);
+      track(ctx, owner, 'expeditions_claimed', 1);
+      expect(questProgress(ctx, owner).map(v => [v.progress, v.complete])).toEqual([[1, true], [1, false]]);
+      const hub = await routeVisit(ctx);
+      const id = JSON.stringify(hub.replies).match(/hubdaily:[^"]+/)?.[0];
+      expect(id).toBeDefined();
+      expect(ctx.db.select().from(schema.txLog).all()).toHaveLength(0);
+      await routeVisit(ctx, id!, 'another');
+      await routeVisit(ctx, id!, owner, ctx.now(), false);
+      expect(ctx.db.select().from(schema.questChestDates).all()).toHaveLength(0);
+      const receipt = await routeVisit(ctx, id!);
+      expect(receipt.deferOpts).toEqual([{ kind: 'reply', flags: MessageFlags.Ephemeral }]);
+      expect(JSON.stringify(receipt.replies)).toContain('Quests claimed');
+      await routeVisit(ctx, id!);
+      expect(ctx.db.select().from(schema.txLog).all().filter(row => row.foodId === null).map(row => row.reason)).toEqual(['quest:daily', 'quest:chest']);
+      expect(ctx.db.select().from(schema.users).where(eq(schema.users.discordId, owner)).get()).toMatchObject({ questStreak: 7, questChestDays: 7 });
+      expect(ctx.db.select().from(schema.questChestDates).all()).toHaveLength(1);
+      expect(ctx.db.select().from(schema.seasonProgress).all()).toHaveLength(0);
+      ctx.config.modules.daily = true;
+      track(ctx, owner, 'expeditions_claimed', 1);
+      expect(claimQuests(ctx, owner)).toMatchObject({ streak: 7, claimDays: 7, chest: null });
+    } finally { ctx.db.$client.close(); }
+  });
+
+  it.each(['midnight', 'reset', 'reopened', 'disabled Hub'])('expires an old paused quest card after %s', async mode => {
+    const ctx = pausedPark();
+    try {
+      preparePausedClaims(ctx, false);
+      const id = JSON.stringify((await routeVisit(ctx)).replies).match(/hubdaily:[^"]+/)![0];
+      if (mode === 'reset') { adminReset(ctx, owner); preparePausedClaims(ctx, false); }
+      if (mode === 'midnight') ctx.setNow(2 * DAY_MS);
+      if (mode === 'reopened') ctx.config.modules.daily = true;
+      if (mode === 'disabled Hub') ctx.config.modules.hub = false;
+      await routeVisit(ctx, id);
+      expect(ctx.db.select().from(schema.questChestDates).all()).toHaveLength(0);
+      expect(ctx.db.select().from(schema.txLog).all().filter(row => row.reason === 'quest:daily')).toEqual([]);
+    } finally { ctx.db.$client.close(); }
+  });
+
+  it.each(['midnight', 'receipt failure'])('rechecks the paused payout after Discord acknowledgement (%s)', async mode => {
+    const ctx = pausedPark();
+    try {
+      preparePausedClaims(ctx, false);
+      const id = JSON.stringify((await routeVisit(ctx)).replies).match(/hubdaily:[^"]+/)![0];
+      const i = fakeButton({ customId: id, user: owner, ephemeral: true });
+      const click = i.asInteraction();
+      if (!click.isButton()) throw new Error('expected button');
+      if (mode === 'midnight') {
+        const defer = click.deferReply.bind(click);
+        vi.spyOn(click, 'deferReply').mockImplementationOnce(async options => {
+          const receipt = await defer(options);
+          ctx.setNow(2 * DAY_MS);
+          return receipt;
+        });
+      } else vi.spyOn(click, 'editReply').mockRejectedValueOnce(new Error('synthetic edit failure'));
+      await routeInteraction(ctx, new ModuleRegistry([hubModule, dailyModule], ctx.config.modules), click);
+      if (mode === 'receipt failure') {
+        expect(i.replies[0]).toMatchObject({ content: expect.stringContaining('credited'), flags: MessageFlags.Ephemeral });
+        await routeVisit(ctx, id);
+      }
+      expect(ctx.db.select().from(schema.questChestDates).all()).toHaveLength(mode === 'midnight' ? 0 : 1);
+    } finally { ctx.db.$client.close(); }
+  });
+
+  it('rolls frozen quest progress back together with a failed lifetime counter increment', () => {
+    const ctx = pausedPark();
+    try {
+      preparePausedClaims(ctx, false);
+      const before = questProgress(ctx, owner);
+      ctx.db.$client.exec("CREATE TRIGGER fail_paused_count BEFORE UPDATE ON user_stats BEGIN SELECT RAISE(ABORT, 'synthetic failure'); END");
+      expect(() => track(ctx, owner, 'expeditions_claimed', 1)).toThrow('synthetic failure');
+      expect(questProgress(ctx, owner)).toEqual(before);
+    } finally { ctx.db.$client.close(); }
+  });
 
   it.each([false, true])('preserves issued hatch progress and bridges only a personally opened pause (open %s)', async opened => {
     const ctx = park();
@@ -502,6 +590,7 @@ describe('short daily boards', () => {
     const dir = mkdtempSync(join(tmpdir(), 'dino-quest-claim-'));
     const path = join(dir, 'game.db');
     const first = makeCtx({ db: createDb(path), nowMs: 2 * DAY_MS });
+    first.config.modules.daily = true;
     const second = makeCtx({ db: createDb(path), nowMs: first.now() });
     try {
       second.db.$client.pragma('busy_timeout = 0');

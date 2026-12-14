@@ -40,10 +40,11 @@ describe('hubCardPayload', () => {
     const action = (id: string, customId: string) => sig({ id, section: 'claim', text: id,
       control: { customId, label: id, style: ButtonStyle.Secondary } });
     const signals = Array.from({ length: 6 }, (_, i) => action('task' + i, 'task:' + i));
-    signals.push(action('trades-paused', 'hubtrade:list:u:park:0'), action('season-claimable', 'hubseason:u:690:park'));
+    signals.push(action('trades-paused', 'hubtrade:list:u:park:0'), action('season-claimable', 'hubseason:u:690:park'),
+      action('daily-claimable', 'hubdaily:u:2026-12-14:park'));
     const rows = hubCardPayload(signals, 'u').components!.map(r => r.toJSON().components);
-    expect(rows.map(r => r.length)).toEqual([5, 3]);
-    expect(rows[1].map(b => 'custom_id' in b && b.custom_id)).toEqual(['hub:refresh:u', 'hubtrade:list:u:park:0', 'hubseason:u:690:park']);
+    expect(rows.map(r => r.length)).toEqual([5, 4]);
+    expect(rows[1].map(b => 'custom_id' in b && b.custom_id)).toEqual(['hub:refresh:u', 'hubtrade:list:u:park:0', 'hubseason:u:690:park', 'hubdaily:u:2026-12-14:park']);
   });
 
   it('orders the button row by rankSignals, not by input order', () => {

@@ -728,7 +728,7 @@ describe('adminFastForward + daily loop', () => {
     // with it and read as "never claimed" instead of "claimed yesterday".
     const ctx = makeCtx({ nowMs: DAY_MS + 3_600_000 });
     getOrCreateUser(ctx, 'p', 'P');
-    Object.assign(ctx.config.modules, { expeditions: true, hatchery: true });
+    Object.assign(ctx.config.modules, { daily: true, expeditions: true, hatchery: true });
     rollDailyQuests(ctx, 'p');
     const dayKey = dayKeyUTC(ctx.now());
     const rows = ctx.db.select().from(schema.dailyQuests)

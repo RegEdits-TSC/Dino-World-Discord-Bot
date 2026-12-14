@@ -1,5 +1,6 @@
-import { eq, and, sql } from 'drizzle-orm';
+import { eq, and, gt, inArray, isNull, sql } from 'drizzle-orm';
 import { schema } from './db/index.js';
+import { legacyQuestTerms } from '../data/legacy-quest-terms.js';
 import type { Ctx } from './context.js';
 
 // Lifetime action counters. 'count' stats step by 1 per event; 'sum' stats add a
@@ -19,11 +20,27 @@ export type StatId = keyof typeof STATS;
 export function track(ctx: Ctx, userId: string, stat: StatId, delta: number): void {
   if (delta <= 0) return;
   ctx.preparePlayerProgress?.(ctx, userId);
-  ctx.db.insert(schema.userStats).values({ userId, stat, value: delta })
-    .onConflictDoUpdate({
-      target: [schema.userStats.userId, schema.userStats.stat],
-      set: { value: sql`${schema.userStats.value} + ${delta}` },
-    }).run();
+  function increment() {
+    ctx.db.insert(schema.userStats).values({ userId, stat, value: delta })
+      .onConflictDoUpdate({
+        target: [schema.userStats.userId, schema.userStats.stat],
+        set: { value: sql`${schema.userStats.value} + ${delta}` },
+      }).run();
+  }
+  if (ctx.config.modules.daily) {
+    increment();
+    return;
+  }
+  // Quest progress is lifetime count minus the issued baseline. Offset this
+  // increment for retained boards, including legacy terms and clock rollback.
+  ctx.db.transaction(() => {
+    const q = schema.dailyQuests;
+    const rows = ctx.db.select({ id: q.id, questId: q.questId, terms: q.issuedDefinition }).from(q)
+      .where(and(eq(q.userId, userId), isNull(q.claimedAt), gt(q.target, 0))).all();
+    const ids = rows.filter(r => (r.terms ?? legacyQuestTerms(r.questId))?.stat === stat).map(r => r.id);
+    if (ids.length) ctx.db.update(q).set({ baseline: sql`${q.baseline} + ${delta}` }).where(inArray(q.id, ids)).run();
+    increment();
+  }, { behavior: 'immediate' });
 }
 
 export function readStat(ctx: Ctx, userId: string, stat: StatId): number {

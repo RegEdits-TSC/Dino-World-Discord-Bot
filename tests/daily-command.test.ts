@@ -1,7 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import { eq, and } from 'drizzle-orm';
 import { MessageFlags } from 'discord.js';
-import { makeCtx, fakeCommand, fakeButton, replyText, testRegistry } from './harness.js';
+import { makeDailyCtx as makeCtx, fakeCommand, fakeButton, replyText, testRegistry } from './harness.js';
 import { routeInteraction } from '../src/core/router.js';
 import { dailyRouterHooks } from '../src/modules/daily/hooks.js';
 import { schema } from '../src/core/db/index.js';

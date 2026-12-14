@@ -260,6 +260,7 @@ describe('the hub no-write gate', () => {
  */
 describe('the hub no-write gate, with today\'s claim rows already seeded', () => {
   function seedClaimableDay(): void {
+    ctx.config.modules.daily = true;
     // A season boundary the calendar actually reaches, matching tests/hub-service.test.ts's
     // own S1 anchor, rather than the epoch-adjacent index 0 the default clock sits on.
     ctx.setNow(690 * SEASON_DAYS * DAY_MS + 12 * 3_600_000);

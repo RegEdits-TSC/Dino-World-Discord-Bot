@@ -35,6 +35,13 @@ export function makeCtx(overrides: Partial<Ctx> & { nowMs?: number } = {}): Ctx 
   };
 }
 
+// A direct Daily command/service fixture needs the same feature flag as its production route.
+export function makeDailyCtx(options: Parameters<typeof makeCtx>[0] = {}) {
+  const ctx = makeCtx(options);
+  ctx.config.modules.daily = true;
+  return ctx;
+}
+
 export const testRegistry = new ModuleRegistry(
   ALL_MODULES, Object.fromEntries(ALL_MODULES.map((m) => [m.name, true])));
 

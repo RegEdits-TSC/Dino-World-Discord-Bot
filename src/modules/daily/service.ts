@@ -6,6 +6,7 @@ import { readStat, readStats, type StatId } from '../../core/stats.js';
 import { CHURN_STATS, chestFor, type QuestDef, type QuestRequirement, type ChestDef } from '../../data/quests.js';
 import { ACHIEVEMENTS, TIER_REWARDS, type AchievementTrack } from '../../data/achievements.js';
 import { mulberry32, hashSeed, shuffle } from '../../core/rolls.js';
+import { parkControlKey } from '../park/control-key.js';
 import { capHours, toClockDinos } from '../park/service.js';
 import { RARITY } from '../../data/rarity.js';
 import { legacyQuestTerms } from '../../data/legacy-quest-terms.js';
@@ -237,19 +238,21 @@ export interface QuestView {
 
 // Empty-board markers and unrecognized pre-migration rows have no issued terms.
 export function questProgress(ctx: Ctx, userId: string): QuestView[] {
-  const dayKey = dayKeyUTC(ctx.now());
-  const rows = ctx.db.select().from(schema.dailyQuests)
-    .where(and(eq(schema.dailyQuests.userId, userId), eq(schema.dailyQuests.dayKey, dayKey))).all();
-  const stats = readStats(ctx, userId);
-  const out: QuestView[] = [];
-  for (const row of rows) {
-    const def = row.issuedDefinition ?? legacyQuestTerms(row.questId);
-    if (!def) continue;
-    const current = stats[def.stat] ?? 0;
-    const progress = Math.max(0, Math.min(row.target, current - row.baseline));
-    out.push({ row, def, progress, complete: progress >= row.target });
-  }
-  return out;
+  return ctx.db.transaction(() => {
+    const dayKey = dayKeyUTC(ctx.now());
+    const rows = ctx.db.select().from(schema.dailyQuests)
+      .where(and(eq(schema.dailyQuests.userId, userId), eq(schema.dailyQuests.dayKey, dayKey))).all();
+    const stats = readStats(ctx, userId);
+    const out: QuestView[] = [];
+    for (const row of rows) {
+      const def = row.issuedDefinition ?? legacyQuestTerms(row.questId);
+      if (!def) continue;
+      const current = stats[def.stat] ?? 0;
+      const progress = Math.max(0, Math.min(row.target, current - row.baseline));
+      out.push({ row, def, progress, complete: progress >= row.target });
+    }
+    return out;
+  });
 }
 
 export interface ClaimResult {
@@ -266,10 +269,22 @@ export interface ClaimResult {
 // dayKeyUTC(ctx.now())) — a board completed after midnight without being claimed is
 // simply invisible here, forfeited by design, and this function must not roll a new
 // board or touch the streak/user row in that case.
-export function claimQuests(ctx: Ctx, userId: string): ClaimResult {
+// A corrected clock may point to a retained board after a newer board or paid day exists.
+export function currentQuestDay(ctx: Ctx, userId: string, day: string): boolean {
+  const q = schema.dailyQuests;
+  const user = ctx.db.select({ paidAt: schema.users.lastQuestClaimAt }).from(schema.users).where(eq(schema.users.discordId, userId)).get();
+  return !!user && (user.paidAt <= 0 || dayKeyUTC(user.paidAt) <= day)
+    && !ctx.db.select({ id: q.id }).from(q).where(and(eq(q.userId, userId), gt(q.dayKey, day))).get();
+}
+
+export function claimQuests(ctx: Ctx, userId: string): ClaimResult;
+export function claimQuests(ctx: Ctx, userId: string, card: { day: string; park: string }): ClaimResult | null;
+export function claimQuests(ctx: Ctx, userId: string, card?: { day: string; park: string }): ClaimResult | null {
   return ctx.db.transaction(() => {
     const now = ctx.now();
     const dayKey = dayKeyUTC(now);
+    if (card && (ctx.config.modules.daily || !ctx.config.modules.hub || card.day !== dayKey
+      || parkControlKey(ctx, userId) !== card.park || !currentQuestDay(ctx, userId, dayKey))) return null;
     const claimable = questProgress({ ...ctx, now: () => now }, userId)
       .filter((v) => v.row.dayKey === dayKey && v.row.claimedAt === null && v.complete);
     const user = ctx.db.select().from(schema.users).where(eq(schema.users.discordId, userId)).get()!;

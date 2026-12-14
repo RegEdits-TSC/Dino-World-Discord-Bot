@@ -6,7 +6,7 @@ import { eq } from 'drizzle-orm';
 import { routeInteraction } from '../src/core/router.js';
 import { ModuleRegistry } from '../src/core/modules.js';
 import type { CommandDef, ComponentDef } from '../src/core/modules.js';
-import { makeCtx as makeTestCtx, newFoodOrder, fakeCommand, fakeButton, fakeAutocomplete, replyText, testRegistry } from './harness.js';
+import { makeDailyCtx as makeTestCtx, newFoodOrder, fakeCommand, fakeButton, fakeAutocomplete, replyText, testRegistry } from './harness.js';
 import { schema } from '../src/core/db/index.js';
 import { dayKeyUTC } from '../src/core/clock.js';
 import { runFight } from '../src/modules/battles/service.js';

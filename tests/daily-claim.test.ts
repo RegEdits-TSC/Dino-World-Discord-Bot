@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import { eq, and } from 'drizzle-orm';
-import { makeCtx } from './harness.js';
+import { makeDailyCtx as makeCtx } from './harness.js';
 import { schema } from '../src/core/db/index.js';
 import { getOrCreateUser } from '../src/modules/park/service.js';
 import { track, readStat } from '../src/core/stats.js';

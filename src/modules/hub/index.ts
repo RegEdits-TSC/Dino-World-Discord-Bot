@@ -6,7 +6,8 @@ import { settleEscapes } from '../park/escapes.js';
 import { EXPIRED_MEALS, feedFromCard, mealReceiptView } from '../care/service.js';
 import { pausedOffersComponent } from './paused-offers.js';
 import type { Ctx } from '../../core/context.js';
-import { protectPausedHubVisit, reconcileEarlierHubVisit } from '../daily/service.js';
+import { claimPayload } from '../daily/embeds.js';
+import { claimQuests, protectPausedHubVisit, reconcileEarlierHubVisit } from '../daily/service.js';
 import { claimSeason } from '../daily/season.js';
 import { seasonClaimPayload } from '../daily/season-embeds.js';
 import { hubView } from './service.js';
@@ -122,6 +123,29 @@ export const hubModule: ModuleManifest = {
         catch {
           await i.followUp({ content: 'Your season rewards were credited. Reopen /hub to see what remains.', flags: MessageFlags.Ephemeral });
         }
+      },
+    },
+    {
+      prefix: 'hubdaily',
+      canUpdatePlayer: () => false,
+      async execute(ctx, i) {
+        const [, owner, day, park, ...extra] = i.customId.split(':');
+        if (owner !== i.user.id || !i.message.flags.has(MessageFlags.Ephemeral) || !park || extra.length || !/^\d{4}-\d{2}-\d{2}$/.test(day ?? '')) {
+          await i.reply({ content: 'Open your private /hub to claim daily quests.', flags: MessageFlags.Ephemeral });
+          return;
+        }
+        if (ctx.config.modules.daily) {
+          await i.reply({ content: 'Daily has reopened. Open /daily for your current board.', flags: MessageFlags.Ephemeral });
+          return;
+        }
+        await i.deferReply({ flags: MessageFlags.Ephemeral });
+        const result = claimQuests(ctx, owner, { day, park });
+        if (!result || !result.claimed.length) {
+          await i.editReply({ content: result ? 'There are no completed quests left to claim.' : 'This quest card expired. Reopen /hub.' });
+          return;
+        }
+        try { await i.editReply(claimPayload(result, owner)); }
+        catch { await i.followUp({ content: 'Your daily quest rewards were credited. Reopen /hub to check your park.', flags: MessageFlags.Ephemeral }); }
       },
     },
     pausedOffersComponent,
