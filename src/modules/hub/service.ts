@@ -16,6 +16,7 @@ import { incubatingCount, incubatorSlots } from '../hatchery/service.js';
 import { wildHatchBonus } from '../world/embeds.js';
 import { eventMods, seasonIndexFor, SEASON_DAYS } from '../../core/world.js';
 import { TRADE_EXPIRY_MS } from '../../data/trade.js';
+import { previewStoredMeals } from '../care/service.js';
 import { questProgress, achievementsView } from '../daily/service.js';
 import { parkControlKey } from '../park/control-key.js';
 import { seasonView } from '../daily/season.js';
@@ -320,7 +321,17 @@ export function hubView(ctx: Ctx, userId: string): HubSignal[] {
   // what the Refresh button is for. guests:claim is the odd one out: its handler calls
   // i.update with a fresh guestsPayload, so clicking it replaces the hub card with the
   // guests card instead of leaving it up.
-  const claimableQuests = questProgress(ctx, userId)
+  const quests = questProgress(ctx, userId);
+  if (ctx.config.modules.daily && !ctx.config.modules.care && !ctx.config.modules.park
+    && !atRisk.length && hasFood && quests.some(q => q.def.requirement === 'feeding' && !q.complete && q.row.claimedAt === null)
+    && previewStoredMeals(ctx, userId, false).fed > 0) {
+    out.push({
+      id: 'daily-feed', section: 'ready', text: '🍖 Feed hungry housed dinosaurs for your daily quest.',
+      lossAtMs: (Math.floor(now / DAY_MS) + 1) * DAY_MS,
+      control: { customId: `hub:feedall:${userId}:${park}`, label: '🍖 Feed all', style: ButtonStyle.Primary },
+    });
+  }
+  const claimableQuests = quests
     // `complete` alone re-offers a quest that was already claimed, forever.
     .filter((v) => v.complete && v.row.claimedAt === null);
   if (claimableQuests.length > 0) {

@@ -1,7 +1,7 @@
 import { and, count, eq, gt, lt, ne, or } from 'drizzle-orm';
 import { schema } from '../../core/db/index.js';
 import type { Ctx } from '../../core/context.js';
-import { dayKeyUTC, DAY_MS, escapeAt, ESCAPE_WARN_MS } from '../../core/clock.js';
+import { dayKeyUTC, DAY_MS, currentHunger, escapeAt } from '../../core/clock.js';
 import { readStat, readStats, type StatId } from '../../core/stats.js';
 import { CHURN_STATS, chestFor, type QuestDef, type QuestRequirement, type ChestDef } from '../../data/quests.js';
 import { ACHIEVEMENTS, TIER_REWARDS, type AchievementTrack } from '../../data/achievements.js';
@@ -12,7 +12,10 @@ import { legacyQuestTerms } from '../../data/legacy-quest-terms.js';
 import { dailyQuestPool } from './quest-pool.js';
 import { getSpecies } from '../../data/species/index.js';
 import { modProduct } from '../../data/traits.js';
-import type { FoodId } from '../../data/foods.js';
+import { foodsForDiet, type FoodId } from '../../data/foods.js';
+import { REGULAR_MEAL_MAX } from '../../data/care.js';
+import { feedCostFor } from '../care/service.js';
+import { foodPriceAt } from '../shop/service.js';
 
 function pickBoard(pool: QuestDef[], rng: () => number): QuestDef[] {
   const byStat = new Map<StatId, QuestDef[]>();
@@ -86,14 +89,23 @@ function questPaused(ctx: Ctx, owner: string, requirement: QuestRequirement): bo
     case 'spare-dinosaurs': return !flags.shop;
     case 'feeding': {
       if (flags.care || flags.park) return false;
-      if (!flags.hub || (!flags.shop && !Object.values(ctx.economy.getFoodInventory(owner)).some(n => n > 0))) return true;
-      // The Hub's own bulk-feed control requires an at-risk dinosaur. Count an
-      // alert window opening before reset as a route the player can still use.
+      if (!flags.hub) return true;
+      // An older private Hub card can feed even outside an escape warning.
+      // A new Hub also offers Feed all when this is the quest's only route.
       const now = ctx.now();
       const reset = (Math.floor(now / DAY_MS) + 1) * DAY_MS;
-      return !toClockDinos(ctx, owner).clockDinos.some(d => {
-        const at = escapeAt(d);
-        return d.escapedAt === null && at !== null && at > now && at - ESCAPE_WARN_MS < reset;
+      const { dinos, clockDinos, user } = toClockDinos(ctx, owner);
+      const pantry = ctx.economy.getFoodInventory(owner);
+      return !dinos.some((d, i) => {
+        if (d.lotId === null || d.escapedAt !== null) return false;
+        const lastMealTime = Math.min(reset, escapeAt(clockDinos[i]) ?? reset) - 1;
+        if (lastMealTime < now || currentHunger(d, lastMealTime) > REGULAR_MEAL_MAX) return false;
+        const species = clockDinos[i].species;
+        const cost = feedCostFor(species.rarity, d.traits, now);
+        return foodsForDiet(species.diet).some(food => {
+          const missing = cost - (pantry[food.id] ?? 0);
+          return missing <= 0 || (flags.shop && missing * foodPriceAt(food, now) <= user.cash);
+        });
       });
     }
     default: return !flags[requirement];

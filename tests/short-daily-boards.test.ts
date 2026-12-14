@@ -14,7 +14,9 @@ import { dailyQuestPool } from '../src/modules/daily/quest-pool.js';
 import { dailyModule } from '../src/modules/daily/index.js';
 import { rollDailyQuests, questProgress, claimQuests } from '../src/modules/daily/service.js';
 import { getOrCreateUser, toClockDinos } from '../src/modules/park/service.js';
-import { fakeCommand, makeCtx } from './harness.js';
+import { hubModule } from '../src/modules/hub/index.js';
+import { hubView } from '../src/modules/hub/service.js';
+import { fakeButton, fakeCommand, makeCtx } from './harness.js';
 
 const daily = dailyModule.commands.find(c => c.data.name === 'daily')!;
 const owner = 'park';
@@ -323,11 +325,22 @@ describe('short daily boards', () => {
       ctx.config.modules.hub = true;
       expect((await open(ctx)).embeds[0].description).toContain('Paused');
       housed(ctx);
+      const earlierCard = hubView(ctx, owner).find(s => s.id === 'daily-feed')!.control!.customId;
       const until = escapeAt(toClockDinos(ctx, owner).clockDinos[0])!;
       const time = until - ESCAPE_WARN_MS;
       // Keep the issued board on the same UTC day while moving the housing clock.
       ctx.db.update(schema.dinos).set({ lastFedAt: 2 * ctx.now() - time }).run();
       expect((await open(ctx)).embeds[0].description).not.toContain('Paused');
+      // An old escape-warning card and the fresh quest control run the same park-bound action.
+      const warningCard = hubView(ctx, owner).find(s => s.id === 'dinos-at-risk')!.control!.customId;
+      ctx.db.update(schema.dinos).set({ lastFedAt: ctx.now(), hunger: 50 }).run();
+      expect(hubView(ctx, owner).some(s => s.id === 'dinos-at-risk')).toBe(false);
+      expect(hubView(ctx, owner).find(s => s.id === 'daily-feed')?.control?.customId).toBe(warningCard);
+      expect(warningCard).toBe(earlierCard);
+      expect((await open(ctx)).embeds[0].description).not.toContain('Paused');
+      const meal = fakeButton({ customId: warningCard, user: owner, ephemeral: true });
+      await hubModule.components[0].execute(ctx, meal.asInteraction() as import('discord.js').ButtonInteraction);
+      expect(questProgress(ctx, owner)[0].progress).toBe(1);
       ctx.db.delete(schema.foodInventory).run();
       expect((await open(ctx)).embeds[0].description).toContain('Paused');
     } finally { ctx.db.$client.close(); }
