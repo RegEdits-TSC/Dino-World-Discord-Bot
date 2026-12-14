@@ -1,7 +1,7 @@
 import { QUESTS } from '../src/data/quests.js';
 import { describe, expect, it } from 'vitest';
 import { eq } from 'drizzle-orm';
-import { DAY_MS, escapeAt } from '../src/core/clock.js';
+import { DAY_MS, ESCAPE_WARN_MS, escapeAt } from '../src/core/clock.js';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
@@ -227,6 +227,109 @@ describe('short daily boards', () => {
       expect(paid.streak).toBe(secondOpen ? 7 : 1);
       expect(paid.chest?.claimDays).toBe(7);
       expect(claimQuests(ctx, owner).claimed).toEqual([]);
+    } finally { ctx.db.$client.close(); }
+  });
+
+  function issue(ctx: ReturnType<typeof park>, questId: string, slot = 0, legacy = false) {
+    const def = QUESTS.find(q => q.id === questId)!;
+    ctx.db.insert(schema.dailyQuests).values({ userId: owner, dayKey: '1970-01-02', slot,
+      questId, issuedDefinition: legacy ? null : def, baseline: 0, target: Number(def.target) }).run();
+  }
+
+  it.each([false, true])('preserves issued hatch progress and bridges only a personally opened pause (open %s)', async opened => {
+    const ctx = park();
+    try {
+      ctx.db.update(schema.users).set({ lastQuestClaimAt: 1000, questStreak: 6, questStreakBest: 6, questChestDays: 6 }).run();
+      ctx.config.modules.hatchery = true;
+      issue(ctx, 'hatch_3');
+      track(ctx, owner, 'eggs_hatched', 1);
+      const issued = questProgress(ctx, owner)[0];
+      ctx.config.modules.hatchery = false;
+      rollDailyQuests(ctx, owner);
+      if (opened) {
+        const card = await open(ctx);
+        expect(card.embeds[0].description).toContain('Paused · Hatch 3 eggs. 1/3');
+        expect(card.embeds[0].description).toContain('streak is protected');
+        expect(card.components).toEqual([]);
+        await open(ctx);
+        ctx.config.modules.hatchery = true;
+        const restored = await open(ctx);
+        expect(restored.embeds[0].description).not.toContain('Paused');
+        expect(questProgress(ctx, owner)[0]).toEqual(issued);
+        ctx.config.modules.hatchery = false;
+      }
+      expect(claimQuests(ctx, owner).claimed).toEqual([]);
+      expect(ctx.db.select().from(schema.txLog).all()).toEqual([]);
+      expect(ctx.db.select().from(schema.users).get()).toMatchObject({ questStreak: 6, questChestDays: 6 });
+      ctx.setNow(2 * DAY_MS + 1000);
+      ctx.config.modules.expeditions = true;
+      await open(ctx);
+      expect(questProgress(ctx, owner).some(q => q.row.id === issued.row.id)).toBe(false);
+      track(ctx, owner, 'expeditions_claimed', 3);
+      const paid = claimQuests(ctx, owner);
+      expect(paid.streak).toBe(opened ? 7 : 1);
+      expect(paid.chest?.claimDays).toBe(7);
+    } finally { ctx.db.$client.close(); }
+  });
+
+  it('awards the normal single paid day when a paused quest resumes before midnight', async () => {
+    const ctx = park();
+    try {
+      ctx.db.update(schema.users).set({ lastQuestClaimAt: 1000, questStreak: 6, questChestDays: 6 }).run();
+      issue(ctx, 'hatch_3');
+      track(ctx, owner, 'eggs_hatched', 1);
+      expect((await open(ctx)).embeds[0].description).toContain('streak is protected');
+      ctx.config.modules.hatchery = true;
+      track(ctx, owner, 'eggs_hatched', 2);
+      const paid = claimQuests(ctx, owner);
+      expect(paid).toMatchObject({ streak: 7, claimDays: 7, rewards: { cash: 700, shards: 7 } });
+      expect(paid.chest?.claimDays).toBe(7);
+      expect(claimQuests(ctx, owner).claimed).toEqual([]);
+    } finally { ctx.db.$client.close(); }
+  });
+
+  it('keeps a mixed board and pays completed legacy terms once after a module is disabled', async () => {
+    const ctx = park();
+    try {
+      ctx.db.update(schema.users).set({ lastQuestClaimAt: 1000, questStreak: 6 }).run();
+      ctx.config.modules.expeditions = true;
+      issue(ctx, 'hatch_1', 0, true);
+      issue(ctx, 'expedition_1', 1);
+      const mixed = await open(ctx);
+      expect(mixed.embeds[0].description).toContain('Paused · Hatch an egg');
+      expect(mixed.embeds[0].description).not.toContain('streak is protected');
+      ctx.config.modules.hatchery = true;
+      track(ctx, owner, 'eggs_hatched', 1);
+      ctx.config.modules.hatchery = ctx.config.modules.expeditions = false;
+      const ready = await open(ctx);
+      expect(ready.embeds[0].description).toContain('✅ Hatch an egg.');
+      expect(ready.embeds[0].description).toContain('Paused · Claim an expedition');
+      expect(ready.embeds[0].description).not.toContain('streak is protected');
+      expect(ready.components).toHaveLength(1);
+      const paid = claimQuests(ctx, owner);
+      expect(paid.rewards).toMatchObject({ cash: 300, shards: 3 });
+      expect(paid.streak).toBe(7);
+      expect(claimQuests(ctx, owner).claimed).toEqual([]);
+    } finally { ctx.db.$client.close(); }
+  });
+
+  it('keeps feeding playable through the park or a reachable Hub feed control', async () => {
+    const ctx = park();
+    try {
+      issue(ctx, 'feed_3');
+      ctx.config.modules.park = true;
+      expect((await open(ctx)).embeds[0].description).not.toContain('Paused');
+      ctx.config.modules.park = false;
+      ctx.config.modules.hub = true;
+      expect((await open(ctx)).embeds[0].description).toContain('Paused');
+      housed(ctx);
+      const until = escapeAt(toClockDinos(ctx, owner).clockDinos[0])!;
+      const time = until - ESCAPE_WARN_MS;
+      // Keep the issued board on the same UTC day while moving the housing clock.
+      ctx.db.update(schema.dinos).set({ lastFedAt: 2 * ctx.now() - time }).run();
+      expect((await open(ctx)).embeds[0].description).not.toContain('Paused');
+      ctx.db.delete(schema.foodInventory).run();
+      expect((await open(ctx)).embeds[0].description).toContain('Paused');
     } finally { ctx.db.$client.close(); }
   });
 
