@@ -265,10 +265,6 @@ export interface ClaimResult {
   ticked: boolean;
 }
 
-// Reads TODAY's dayKey only (via questProgress, which already scopes its query to
-// dayKeyUTC(ctx.now())) — a board completed after midnight without being claimed is
-// simply invisible here, forfeited by design, and this function must not roll a new
-// board or touch the streak/user row in that case.
 // A corrected clock may point to a retained board after a newer board or paid day exists.
 export function currentQuestDay(ctx: Ctx, userId: string, day: string): boolean {
   const q = schema.dailyQuests;
@@ -277,6 +273,10 @@ export function currentQuestDay(ctx: Ctx, userId: string, day: string): boolean 
     && !ctx.db.select({ id: q.id }).from(q).where(and(eq(q.userId, userId), gt(q.dayKey, day))).get();
 }
 
+// Reads TODAY's dayKey only (via questProgress, which already scopes its query to
+// dayKeyUTC(ctx.now())) — a board completed after midnight without being claimed is
+// simply invisible here, forfeited by design, and this function must not roll a new
+// board or touch the streak/user row in that case.
 export function claimQuests(ctx: Ctx, userId: string): ClaimResult;
 export function claimQuests(ctx: Ctx, userId: string, card: { day: string; park: string }): ClaimResult | null;
 export function claimQuests(ctx: Ctx, userId: string, card?: { day: string; park: string }): ClaimResult | null {
@@ -288,7 +288,11 @@ export function claimQuests(ctx: Ctx, userId: string, card?: { day: string; park
     const claimable = questProgress({ ...ctx, now: () => now }, userId)
       .filter((v) => v.row.dayKey === dayKey && v.row.claimedAt === null && v.complete);
     const user = ctx.db.select().from(schema.users).where(eq(schema.users.discordId, userId)).get()!;
-    if (!claimable.length)
+    // A later paused Hub visit proves this board already expired, even if
+    // Daily reopened after the host clock moved backward.
+    const laterVisit = !card && ctx.db.select({ id: schema.dailyQuests.id }).from(schema.dailyQuests).where(and(
+      eq(schema.dailyQuests.userId, userId), eq(schema.dailyQuests.slot, HUB_VISIT_SLOT), gt(schema.dailyQuests.dayKey, dayKey))).get();
+    if (!claimable.length || laterVisit)
       return { claimed: [], rewards: { cash: 0, shards: 0, foods: {} }, chest: null, streak: user.questStreak,
         bestStreak: user.questStreakBest, claimDays: user.questChestDays, ticked: false };
 

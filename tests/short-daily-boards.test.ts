@@ -410,6 +410,8 @@ describe('short daily boards', () => {
       for (const action of ['daily', 'daily:claim:park']) {
         const hint = await routeVisit(ctx, action);
         expect(hint.replies[0]).toMatchObject({ content: expect.stringContaining('**Claim dailies** before UTC midnight'), flags: MessageFlags.Ephemeral });
+        expect(JSON.stringify(hint.replies)).toContain('private /hub');
+        expect(ctx.db.select().from(schema.dailyQuests).all().map(q => q.slot)).toEqual([0, 1]);
       }
       expect(ctx.db.select().from(schema.questChestDates).all()).toHaveLength(0);
       const hub = await routeVisit(ctx);
@@ -472,6 +474,22 @@ describe('short daily boards', () => {
         await routeVisit(ctx, id);
       }
       expect(ctx.db.select().from(schema.questChestDates).all()).toHaveLength(mode === 'midnight' ? 0 : 1);
+    } finally { ctx.db.$client.close(); }
+  });
+
+  it('keeps an expired board unpaid after reopening Daily across a clock correction', async () => {
+    const ctx = pausedPark();
+    try {
+      preparePausedClaims(ctx, false);
+      await routeVisit(ctx);
+      ctx.setNow(2 * DAY_MS + 1000);
+      await routeVisit(ctx);
+      ctx.setNow(DAY_MS + 2000);
+      expect(hubView(ctx, owner).find(s => s.id === 'daily-claimable')).toBeUndefined();
+      ctx.config.modules.daily = true;
+      await routeVisit(ctx, 'daily');
+      expect(claimQuests(ctx, owner).claimed).toEqual([]);
+      expect(ctx.db.select().from(schema.questChestDates).all()).toHaveLength(0);
     } finally { ctx.db.$client.close(); }
   });
 
