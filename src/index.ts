@@ -12,8 +12,9 @@ import { pruneActivityHistory } from './core/activity-history.js';
 import { Scheduler } from './core/scheduler.js';
 import { ALL_MODULES } from './core/module-list.js';
 import { dailyRouterHooks } from './modules/daily/hooks.js';
-import { armWorldBroadcast, registerWorldBroadcast } from './modules/world/broadcast.js';
-import { armAlertSweep, registerCareSweep } from './modules/park/alert-sweep.js';
+import { initialReminderSetup } from './initial-reminders.js';
+import { registerWorldBroadcast } from './modules/world/broadcast.js';
+import { registerCareSweep } from './modules/park/alert-sweep.js';
 import type { Ctx } from './core/context.js';
 
 // Registered before any other statement so a failure DURING startup is caught too — a throw
@@ -68,7 +69,11 @@ function expireReminderHistory(): void {
 expireReminderHistory();
 setInterval(expireReminderHistory, 15 * 60_000);
 
-setInterval(() => { scheduler.tick(Date.now()).catch((e) => logger.error({ err: e }, 'scheduler tick failed')); }, 30_000);
+let armMissingTimers: (() => void) | undefined;
+setInterval(() => {
+  armMissingTimers?.();
+  scheduler.tick(Date.now()).catch((e) => logger.error({ err: e }, 'scheduler tick failed'));
+}, 30_000);
 
 client.on(Events.InteractionCreate, (i) => {
   routeInteraction(ctx, registry, i, config.modules.daily ? dailyRouterHooks : undefined).catch((e) => logger.error({ err: e }, 'route failed'));
@@ -78,8 +83,8 @@ client.once(Events.ClientReady, (c) => {
   phase = 'running';
   logger.info(`Logged in as ${c.user.tag}`);
   void loadAppEmojis(client);
-  armWorldBroadcast(ctx);
-  armAlertSweep(ctx);
+  armMissingTimers = initialReminderSetup(ctx);
+  armMissingTimers();
   scheduler.tick(Date.now()).catch((e) => logger.error({ err: e }, 'scheduler boot scan failed'));
 });
 phase = 'discord login';
