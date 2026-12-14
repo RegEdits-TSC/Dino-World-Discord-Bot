@@ -1,5 +1,9 @@
 import { describe, it, expect } from 'vitest';
-import { makeCtx, fakeCommand } from './harness.js';
+import { schema } from '../src/core/db/index.js';
+import { makeCtx, fakeCommand, fakeAutocomplete } from './harness.js';
+import { hatcheryModule } from '../src/modules/hatchery/index.js';
+import { hubView } from '../src/modules/hub/service.js';
+import { eggHatchHandler } from '../src/core/notify.js';
 import { worldModule } from '../src/modules/world/index.js';
 import { eventHeaderLine, anyModRelevant } from '../src/modules/world/embeds.js';
 import { NEUTRAL_MODS } from '../src/data/world-events.js';
@@ -113,6 +117,27 @@ describe('eventHeaderLine', () => {
 });
 
 describe('world header lines', () => {
+  it('shows the wild trait bonus and its cutoff on each hatch decision with World off', async () => {
+    const ctx = makeCtx({ nowMs: 27 * DAY });
+    ctx.config.modules.hatchery = true;
+    getOrCreateUser(ctx, 'u1', 'Reg');
+    const egg = ctx.db.insert(schema.eggs).values({ userId: 'u1', source: 'shop', rarity: 'common',
+      obtainedAt: 0, incubationStartedAt: 0, hatchesAt: ctx.now() }).returning().get();
+    const command = hatcheryModule.commands.find(c => c.data.name === 'hatch')!;
+    const hatch = fakeCommand({ name: 'hatch', user: 'u1', options: { egg: egg.id } });
+    await command.execute(ctx, hatch.asChatInput());
+    const bonus = `Wild eggs have better trait odds until <t:${28 * DAY / 1000}:f>`;
+    expect((hatch.replies[0] as EmbedPayload).embeds[0].toJSON().description).toContain(bonus);
+    expect(hubView(ctx, 'u1').find(s => s.id === 'eggs-ready')?.text).toContain(bonus);
+    const sent: unknown[] = [];
+    await eggHatchHandler({ channelSend: async () => {}, dmSend: async (_, p) => { sent.push(p); } }, ctx)(
+      { userId: 'u1', refId: egg.id, originGuildId: null });
+    expect((sent[0] as EmbedPayload).embeds[0].toJSON().description).toContain(bonus);
+    ctx.setNow(31 * DAY);
+    const ready = hubView(ctx, 'u1').find(s => s.id === 'eggs-ready');
+    expect(ready?.text).toContain('ready to hatch');
+    expect(ready?.text).not.toContain('better trait odds');
+  });
   it('appears on /park view with only the income effect', async () => {
     const ctx = makeCtx({ nowMs: 5 * DAY });   // heat_wave
     getOrCreateUser(ctx, 'u1', 'Reg');
@@ -135,7 +160,7 @@ describe('world header lines', () => {
     expect(embed.description).toContain('Food costs 40% less');
   });
 
-  it('appears on /expedition start with the dig effects', async () => {
+  it('quotes a typed dig on Amber Storm with World disabled and charges the selected fee once', async () => {
     const ctx = makeCtx({ nowMs: 10 * DAY });  // amber_storm: expeditionMs + expeditionFee
     getOrCreateUser(ctx, 'u1', 'Reg');
     const i = fakeCommand({ name: 'expedition', sub: 'start', user: 'u1', guild: 'g1', options: { site: 'coastal_dig' } });
@@ -144,9 +169,38 @@ describe('world header lines', () => {
     const embed = payload.embeds[0].toJSON();
     expect(embed.description).toContain('Amber Storm');
     expect(embed.description).toContain('Expeditions finish 25% sooner');
+    expect(embed.description).toContain('400 cash');
+    expect(ctx.db.select().from(schema.expeditions).all()).toHaveLength(0);
+    const before = getOrCreateUser(ctx, 'u1', 'Reg').cash;
+    const picker = fakeAutocomplete({ name: 'expedition', sub: 'start', user: 'u1', focused: { name: 'site', value: 'coastal' } });
+    await expeditionsModule.commands[0].autocomplete!(ctx, picker.asAutocomplete());
+    const [choice] = picker.replies[0] as Array<{ name: string; value: string }>;
+    expect(choice.name).toContain('400 cash');
+    const send = fakeCommand({ name: 'expedition', sub: 'start', user: 'u1', options: { site: choice.value } });
+    await expeditionsModule.commands[0].execute(ctx, send.asChatInput());
+    expect(getOrCreateUser(ctx, 'u1', 'Reg').cash).toBe(before - 400);
+    expect(ctx.db.select().from(schema.expeditions).all()).toHaveLength(1);
   });
 
-  it('/expedition start shows the Fossil Rush terms locked in at departure', async () => {
+  it('prices a typed site and a stale picker choice after acquiring the departure writer lock', async () => {
+    const ctx = makeCtx({ nowMs: 10 * DAY - 1 });
+    const cash = getOrCreateUser(ctx, 'u1', 'Reg').cash;
+    const picker = fakeAutocomplete({ name: 'expedition', sub: 'start', user: 'u1', focused: { name: 'site', value: 'coastal' } });
+    const cmd = expeditionsModule.commands[0];
+    await cmd.autocomplete!(ctx, picker.asAutocomplete());
+    const [old] = picker.replies[0] as Array<{ name: string; value: string }>;
+    expect(old.name).toContain('200 cash');
+    ctx.now = () => ctx.db.$client.inTransaction ? 10 * DAY : 10 * DAY - 1;
+    for (const site of ['coastal_dig', old.value]) {
+      const i = fakeCommand({ name: 'expedition', sub: 'start', user: 'u1', options: { site } });
+      await cmd.execute(ctx, i.asChatInput());
+      expect(JSON.stringify(i.replies)).toContain('400');
+    }
+    expect(ctx.db.select().from(schema.expeditions).all()).toEqual([]);
+    expect(getOrCreateUser(ctx, 'u1', 'Reg').cash).toBe(cash);
+  });
+
+  it('/expedition start quotes Fossil Rush rewards before an unpriced departure', async () => {
     const ctx = makeCtx({ nowMs: 14 * DAY });  // fossil_rush
     getOrCreateUser(ctx, 'u1', 'Reg');
     const i = fakeCommand({ name: 'expedition', sub: 'start', user: 'u1', guild: 'g1', options: { site: 'coastal_dig' } });

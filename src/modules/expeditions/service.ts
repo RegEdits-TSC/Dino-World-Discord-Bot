@@ -15,6 +15,11 @@ import type { ExpeditionRewardTerms } from '../../core/db/schema.js';
 import { eventMods } from '../../core/world.js';
 
 export class ExpeditionError extends Error {}
+export class ExpeditionQuoteRequired extends ExpeditionError {
+  constructor(readonly at: number, readonly fee: number, readonly duration: number, readonly rewards: ExpeditionRewardTerms) {
+    super('Choose the current expedition terms before departure.');
+  }
+}
 export type Expedition = typeof schema.expeditions.$inferSelect;
 // The same one-line `$inferSelect` alias several other services declare for themselves.
 // Enumerate them with `grep -rn "type Egg = typeof schema.eggs" src/`. Declared locally
@@ -105,10 +110,11 @@ interface ExpeditionQuote {
   firstParkKey?: string;
 }
 
-export function startExpedition(ctx: Ctx, userId: string, siteId: string, guildId: string | null, quote?: ExpeditionQuote,
+export function startExpedition(ctx: Ctx, userId: string, siteId: string, guildId: string | null, selection?: ExpeditionQuote | 'typed-site',
   prepareAction?: (at?: number) => Ctx): Expedition {
   const site = EXPEDITION_SITES[siteId];
   if (!Object.hasOwn(EXPEDITION_SITES, siteId)) throw new ExpeditionError('Unknown site.');
+  const quote = selection === 'typed-site' ? undefined : selection;
   return ctx.db.transaction(() => {
     if (activeExpedition(ctx, userId)) throw new ExpeditionError('You already have an expedition out — claim it first.');
     if (quote?.firstParkKey !== undefined && parkControlKey(ctx, userId) !== quote.firstParkKey) {
@@ -132,6 +138,10 @@ export function startExpedition(ctx: Ctx, userId: string, siteId: string, guildI
       throw new ExpeditionError(`${site.name} costs ${fee.toLocaleString('en-US')} cash now, not ${quote.fee.toLocaleString('en-US')} — reopen the expedition preview for the current price.`);
     }
     const rewardTerms = { expeditionCash: mods.expeditionCash, expeditionOddsShift: mods.expeditionOddsShift };
+    if (selection === 'typed-site' && (fee !== site.cost || returnsAt - now !== site.durationMs
+      || rewardTerms.expeditionCash !== 1 || rewardTerms.expeditionOddsShift !== 0)) {
+      throw new ExpeditionQuoteRequired(now, fee, returnsAt - now, rewardTerms);
+    }
     if (quote && quote.rewards !== rewardQuote(rewardTerms)) {
       throw new ExpeditionError('The cash bonus or egg odds changed. Reopen the expedition preview before sending your crew.');
     }

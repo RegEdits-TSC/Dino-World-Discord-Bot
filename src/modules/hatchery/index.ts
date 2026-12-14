@@ -105,7 +105,7 @@ export const hatcheryModule: ModuleManifest = {
         if (!egg) { await i.reply({ content: 'You do not own that egg.', flags: MessageFlags.Ephemeral }); return; }
         if (locksFor(ctx, i.user.id).eggs.has(eggId)) { await i.reply({ content: 'That egg is locked in a pending trade.', flags: MessageFlags.Ephemeral }); return; }
         if (egg.hatchesAt === null || egg.hatchesAt > ctx.now()) { await i.reply({ content: 'That egg is not ready to hatch.', flags: MessageFlags.Ephemeral }); return; }
-        await i.reply(preHatchPayload(egg.rarity, eggId));
+        await i.reply(preHatchPayload(egg.rarity, eggId, ctx.now()));
       },
       async autocomplete(ctx, i) {
         const eggs = ctx.db.select().from(schema.eggs).where(eq(schema.eggs.userId, i.user.id)).all();

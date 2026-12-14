@@ -9,7 +9,7 @@ import { createDb } from '../src/core/db/index.js';
 import { makeCtx } from './harness.js';
 import { schema } from '../src/core/db/index.js';
 import { armAlertSweep } from '../src/modules/park/alert-sweep.js';
-import { worldBroadcastHandler, armWorldBroadcast, WORLD_TIMER } from '../src/modules/world/broadcast.js';
+import { registerWorldBroadcast, worldBroadcastHandler, armWorldBroadcast, WORLD_TIMER } from '../src/modules/world/broadcast.js';
 
 const DAY = 86_400_000;
 
@@ -24,6 +24,32 @@ function fakeSender() {
 }
 
 describe('the world broadcast', () => {
+  it('keeps an opted-in server quiet across a World pause and resumes with only the current day', async () => {
+    const ctx = makeCtx();
+    const sender = fakeSender();
+    ctx.db.insert(schema.guildSettings).values({ guildId: 'g', notifyChannelId: 'c', worldBroadcast: true }).run();
+    armWorldBroadcast(ctx);
+    expect(ctx.db.select().from(schema.timers).all()).toEqual([]);
+    ctx.config.modules.world = true;
+    armWorldBroadcast(ctx);
+    const paused = makeCtx({ db: ctx.db, nowMs: 10 * DAY });
+    paused.config.modules.world = false;
+    registerWorldBroadcast(paused, sender);
+    armWorldBroadcast(paused);
+    expect(await paused.scheduler.tick(paused.now())).toBe(0);
+    expect(sender.channel).toHaveLength(0);
+    expect(paused.db.select().from(schema.timers).all()).toMatchObject([{ firesAt: DAY, handledAt: null }]);
+    expect(paused.db.select().from(schema.guildSettings).get()?.worldNewsAttemptDay).toBe(null);
+    const resumed = makeCtx({ db: ctx.db, nowMs: 11 * DAY });
+    resumed.config.modules.world = true;
+    registerWorldBroadcast(resumed, sender);
+    armWorldBroadcast(resumed);
+    expect(await resumed.scheduler.tick(resumed.now())).toBe(1);
+    expect(await resumed.scheduler.tick(resumed.now())).toBe(0);
+    expect(sender.channel).toHaveLength(1);
+    expect(resumed.db.select().from(schema.guildSettings).get()?.worldNewsAttemptDay).toBe(11);
+    expect(resumed.db.select().from(schema.timers).all().filter(t => t.handledAt === null).map(t => t.firesAt)).toEqual([12 * DAY]);
+  });
   it('can boot already-armed recurring timers while another connection holds the writer lock', () => {
     const dir = mkdtempSync(join(tmpdir(), 'recurring-boot-test-'));
     const file = join(dir, 'game.db');
@@ -31,6 +57,7 @@ describe('the world broadcast', () => {
     try {
       const ctx = makeCtx({ db });
       ctx.config.modules.park = true;
+      ctx.config.modules.world = true;
       armWorldBroadcast(ctx);
       armAlertSweep(ctx);
       db.$client.pragma('busy_timeout=0');
@@ -49,6 +76,7 @@ describe('the world broadcast', () => {
     const sender = fakeSender();
     ctx.db.insert(schema.guildSettings).values({ guildId: 'g1', notifyChannelId: 'c1', worldBroadcast: true }).run();
     ctx.scheduler.register(WORLD_TIMER, worldBroadcastHandler(sender, ctx));
+    ctx.config.modules.world = true;
     armWorldBroadcast(ctx);
     ctx.setNow(6 * DAY);
     ctx.db.$client.exec("CREATE TRIGGER unavailable BEFORE INSERT ON timers BEGIN SELECT RAISE(ABORT, 'simulated'); END");
@@ -254,6 +282,7 @@ describe('the world broadcast', () => {
     // routinely has other pending kinds (egg_hatch, expedition_return,
     // breeding_ready) at boot, so seed one to make that failure mode real.
     const ctx = makeCtx({ nowMs: 5 * DAY });
+    ctx.config.modules.world = true;
     ctx.scheduler.enqueue({ kind: 'egg_hatch', userId: 'u1', refId: 7, originGuildId: null, firesAt: 6 * DAY });
     armWorldBroadcast(ctx);
     armWorldBroadcast(ctx);
@@ -267,6 +296,7 @@ describe('the world broadcast', () => {
 
   it('survives adminReset of an arbitrary player', async () => {
     const ctx = makeCtx({ nowMs: 5 * DAY });
+    ctx.config.modules.world = true;
     armWorldBroadcast(ctx);
     const { getOrCreateUser } = await import('../src/modules/park/service.js');
     const { adminReset } = await import('../src/modules/admin/service.js');

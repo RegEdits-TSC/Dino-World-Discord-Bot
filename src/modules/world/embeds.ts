@@ -33,6 +33,13 @@ export function eventHeaderLine(now: number, keys: ReadonlyArray<keyof EventMods
   return `${tag} **${e.name}** — ${e.effects.join(' · ')}`;
 }
 
+// Long-lived hatch cards identify the UTC cutoff and disclose only the general rule.
+export function wildHatchBonus(now: number): string {
+  if (!eventMods(now).hatchTraitOdds) return '';
+  const until = (dayIndex(now) + 1) * DAY_MS / 1000;
+  return ` Wild eggs have better trait odds until <t:${until}:f>.`;
+}
+
 export function worldPayload(now: number): Payload {
   const e = worldEventFor(now);
   const season = seasonFor(now);

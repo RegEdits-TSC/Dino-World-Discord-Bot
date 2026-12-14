@@ -6,7 +6,7 @@ import { eq } from 'drizzle-orm';
 import type { ModuleManifest } from '../../core/modules.js';
 import { getOrCreateUser } from '../park/service.js';
 import type { ExpeditionRewardTerms } from '../../core/db/schema.js';
-import { repeatDigKey, rewardQuote, startExpedition, claimExpedition, activeExpedition, expeditionFeeFor, ExpeditionError } from './service.js';
+import { repeatDigKey, rewardQuote, startExpedition, claimExpedition, activeExpedition, expeditionFeeFor, ExpeditionError, ExpeditionQuoteRequired } from './service.js';
 import { EXPEDITION_SITES } from '../../data/sites.js';
 import { InsufficientFundsError, shortfallLine } from '../../core/economy.js';
 import { schema } from '../../core/db/index.js';
@@ -106,7 +106,7 @@ export const expeditionsModule: ModuleManifest = {
             if (terms[0] === 'locked') throw new ExpeditionError('That site was locked when selected. Choose an unlocked site to see its terms.');
             if (terms.length && terms.length !== 3) throw new ExpeditionError('Choose a dig site again to see the current terms.');
             const quote = terms.length ? { fee: Number(terms[0]), duration: Number(terms[1]), rewards: terms[2] } : undefined;
-            const exp = startExpedition(ctx, i.user.id, siteId, i.guildId, quote);
+            const exp = startExpedition(ctx, i.user.id, siteId, i.guildId, quote ?? 'typed-site');
             const header = eventHeaderLine(exp.departedAt, EXPEDITION_START_HEADER_KEYS);
             await i.reply({ ...sitePayload(exp.siteId, `${header}\n\nCrew dispatched — back <t:${Math.floor(exp.returnsAt / 1000)}:R>.`), flags: MessageFlags.Ephemeral });
           } else if (sub === 'status') {
@@ -147,7 +147,11 @@ export const expeditionsModule: ModuleManifest = {
             await i.reply({ ...payload, flags: MessageFlags.Ephemeral });
           }
         } catch (e) {
-          if (e instanceof ExpeditionError) await i.reply({ content: e.message, flags: MessageFlags.Ephemeral });
+          if (e instanceof ExpeditionQuoteRequired) {
+            const terms = `${e.fee.toLocaleString('en-US')} cash · ${fmtDuration(e.duration)} · ${rewardSummary(e.rewards)}`;
+            const header = eventHeaderLine(e.at, EXPEDITION_START_HEADER_KEYS);
+            await i.reply({ ...sitePayload(siteId, `${header}\n\n${terms}. Choose this site from the \`/expedition start\` suggestions to send your crew.`), flags: MessageFlags.Ephemeral });
+          } else if (e instanceof ExpeditionError) await i.reply({ content: e.message, flags: MessageFlags.Ephemeral });
           else if (e instanceof InsufficientFundsError) {
             const what = EXPEDITION_SITES[siteId]?.name ?? 'that expedition';
             await i.reply({ content: `Not enough cash — ${what} ${shortfallLine(e)}.`, flags: MessageFlags.Ephemeral });

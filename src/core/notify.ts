@@ -1,3 +1,4 @@
+import { wildHatchBonus } from '../modules/world/embeds.js';
 import { and, eq, isNotNull, isNull } from 'drizzle-orm';
 import { EmbedBuilder, ActionRowBuilder, ButtonBuilder, ButtonStyle, ChannelType, PermissionFlagsBits, MessagePayload, RESTEvents, SnowflakeUtil, Routes } from 'discord.js';
 import type { Client, AttachmentBuilder, APIRequest, ResponseLike } from 'discord.js';
@@ -256,7 +257,7 @@ export function eggHatchHandler(sender: Sender, ctx: Ctx) {
     await recordActivityDelivery(ctx, t, 'egg_hatch', currentReadyAt, readyAt => {
       const embed = new EmbedBuilder().setColor(0xf1c40f)
         .setTitle('🥚 Egg ready')
-        .setDescription(`Your ${egg.rarity} egg is ready to hatch! Use \`/hatch egg:${egg.id}\`.`);
+        .setDescription(`Your ${egg.rarity} egg is ready to hatch! Use \`/hatch egg:${egg.id}\`.${wildHatchBonus(ctx.now())}`);
       const payload: NotifyPayload & { embeds: EmbedBuilder[] } = { embeds: [embed] };
       attach(embed, payload, 'thumbnail', assetImage('eggs', egg.rarity, String(egg.id)));
       payload.components = [new ActionRowBuilder<ButtonBuilder>().addComponents(

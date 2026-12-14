@@ -33,6 +33,13 @@ describe('/settings channel', () => {
 });
 
 describe('/settings world-news', () => {
+  it('saves a preference privately and explains a bot-wide pause', async () => {
+    const ctx = makeCtx();
+    const on = fakeCommand({ name: 'settings', sub: 'world-news', user: 'u1', guild: 'g', options: { state: 'on' } });
+    await cmd.execute(ctx, on.asChatInput());
+    expect(on.replies[0]).toMatchObject({ content: expect.stringContaining('paused'), flags: MessageFlags.Ephemeral });
+    expect(ctx.db.select().from(schema.guildSettings).get()?.worldBroadcast).toBe(true);
+  });
   it('refuses outside a guild, ephemeral', async () => {
     const ctx = makeCtx();
     const i = fakeCommand({ name: 'settings', sub: 'world-news', user: 'u1', options: { state: 'on' } });
@@ -43,6 +50,7 @@ describe('/settings world-news', () => {
   });
   it('turns the daily bulletin on without touching a channel that was never set', async () => {
     const ctx = makeCtx();
+    ctx.config.modules.world = true;
     const on = fakeCommand({ name: 'settings', sub: 'world-news', user: 'u1', guild: 'g1', options: { state: 'on' } });
     await cmd.execute(ctx, on.asChatInput());
     expect(replyText(on.replies[0])).toContain('bulletin');
@@ -53,6 +61,7 @@ describe('/settings world-news', () => {
   });
   it('toggling world-news does not clobber a previously-set notify channel', async () => {
     const ctx = makeCtx();
+    ctx.config.modules.world = true;
     const chan = fakeCommand({ name: 'settings', sub: 'channel', user: 'u1', guild: 'g1', options: { channel: 'chanA' } });
     await cmd.execute(ctx, chan.asChatInput());
     const on = fakeCommand({ name: 'settings', sub: 'world-news', user: 'u1', guild: 'g1', options: { state: 'on' } });

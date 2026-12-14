@@ -38,6 +38,8 @@ New roster replies and confirmations for changing a name, motto or featured dino
 
 If expeditions, hatching or breeding is paused, you can check its status in your private Hub if the Hub is enabled. Work already started keeps its finish time. Your result stays saved until the feature reopens, and its reminders stop during the pause.
 
+World events still affect gameplay while `/world` and its bulletin are paused. The expedition site picker shows the current price, trip time and any reward changes. Select a site there to accept those terms. The food picker shows how many units a meal costs.
+
 ## 🥚 Eggs and hatching
 
 When a server has a reminder channel, an egg-ready post can show your egg's rarity and ID. Hatching there reveals the dinosaur publicly. Use the private Hub to crack it privately. This does not remove a reminder already posted.
