@@ -54,9 +54,11 @@ it('explains a paused pairing and keeps its parents reserved until the owner cla
   };
   ctx.config.modules.genelab = false;
   expect(await readHub()).toContain('until you claim its egg after the Lab reopens');
+  checkParents(true);
   ctx.setNow(pairing.readyAt + 48 * 3_600_000);
   const paused = await readHub();
-  expect(paused).toContain('1 egg is ready. Claim each egg when the Lab reopens to free its parents for sale or trade.');
+  expect(paused).toContain("1 egg is ready. Each pairing's parents stay reserved");
+  expect(paused).toContain('Then you can sell or trade them.');
   const claim = `breed:claim:${pairing.id}`;
   expect(paused).not.toContain(claim);
   checkParents(true);
