@@ -1,7 +1,7 @@
 import { eq } from 'drizzle-orm';
 import { describe, it, expect } from 'vitest';
 import { ChannelType, MessageFlags, EmbedBuilder, PermissionFlagsBits, AttachmentBuilder } from 'discord.js';
-import { fakeButton, makeCtx } from './harness.js';
+import { fakeButton, fakeCommand, makeCtx } from './harness.js';
 import { DAY_MS } from '../src/core/clock.js';
 import { Scheduler } from '../src/core/scheduler.js';
 import { ModuleRegistry } from '../src/core/modules.js';
@@ -51,7 +51,12 @@ describe('paused activities across a restart', () => {
         await routeInteraction(run, registry, i.asInteraction());
         return i.replies[0];
       };
-      return { run, click };
+      const command = async (name: string, sub?: string) => {
+        const i = fakeCommand({ user: 'u1', name, sub });
+        await routeInteraction(run, registry, i.asInteraction());
+        return i.replies[0];
+      };
+      return { run, click, command };
     }
     return { ctx, due, actions, dms, boot };
   }
@@ -61,7 +66,7 @@ describe('paused activities across a restart', () => {
     const before = () => [schema.expeditions, schema.eggs, schema.breedings, schema.users, schema.timers]
       .map(table => ctx.db.select().from(table).all());
     const paid = before();
-    const { run: off, click } = boot({});
+    const { run: off, click, command } = boot({ hub: true });
     expect(hubView(off, 'u1').filter(s => /paused/i.test(s.text)).map(s => s.id).sort())
       .toEqual(['waiting-breeding', 'waiting-dig', 'waiting-eggs']);
     ctx.setNow(due + days * DAY_MS);
@@ -72,9 +77,16 @@ describe('paused activities across a restart', () => {
     for (const id of actions) {
       expect(await click(id)).toMatchObject({ content: expect.stringMatching(/paused/i), flags: MessageFlags.Ephemeral });
     }
+    for (const [name, sub] of [['expedition', 'start'], ['incubate'], ['breed', 'start']])
+      expect(await command(name, sub)).toMatchObject({ content: expect.stringMatching(/paused/i), flags: MessageFlags.Ephemeral });
     expect(before()).toEqual(paid);
     expect(ctx.db.select().from(schema.alertsSent).all()).toEqual([]);
     expect(dms).toHaveLength(0);
+
+    const privateHub = await command('hub') as { flags: number; embeds: EmbedBuilder[] };
+    expect(privateHub.flags).toBe(MessageFlags.Ephemeral);
+    const waiting = privateHub.embeds[0].toJSON().fields?.find(f => f.name === 'Waiting on');
+    expect(waiting?.value.match(/paused/g)).toHaveLength(3);
 
     const { run, click: collect } = boot({ hatchery: true, expeditions: true, genelab: true });
     expect(hubView(run, 'u1').filter(s => s.section === 'ready').map(s => s.control?.customId))

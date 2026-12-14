@@ -36,7 +36,7 @@ New roster replies and confirmations for changing a name, motto or featured dino
 | `/dino unassign` | Take a dino out of its paddock | Autocomplete: dino |
 | `/dino rename` | Give a dino a nickname | Autocomplete: dino. Up to 32 characters; leave the nickname blank to clear it |
 
-If expeditions, hatching or breeding is paused, check your private Hub. Work already started keeps its finish time. Your result stays saved until the feature reopens, and its reminders stop during the pause.
+If expeditions, hatching or breeding is paused, you can check its status in your private Hub if the Hub is enabled. Work already started keeps its finish time. Your result stays saved until the feature reopens, and its reminders stop during the pause.
 
 ## 🥚 Eggs and hatching
 

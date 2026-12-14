@@ -257,7 +257,7 @@ Admin commands are gated to the OWNER_ID user and hidden from non-admins in the 
 
 When the bot starts, only optional modules whose flag is `true` have active commands and controls. A missing option also disables those routes. Account privacy is always available. Disabling a route alone does not guarantee that background work or shared game rules stop.
 
-Disabling `expeditions`, `hatchery` or `genelab` holds that feature's outstanding activities. Their clocks still run. A finished result stays available to its owner when the feature returns. While paused, the Hub shows the hold and offers no collection button. No activity reminders for that feature run. After re-enabling, a still-relevant reminder can be sent up to 24 hours after the original ready time. Older results remain collectible without a ping. Apply the same flags to every bot process and stop old workers before the new configuration takes effect.
+Disabling `expeditions`, `hatchery` or `genelab` holds that feature's outstanding activities. Their clocks still run. A finished result stays available to its owner when the feature returns. While an activity is paused, an enabled Hub shows the hold and offers no collection button. If the Hub is also disabled, players can check their results when the activity reopens. No activity reminders for that feature run. After re-enabling, a still-relevant reminder can be sent up to 24 hours after the original ready time. Older results remain collectible without a ping. Apply the same flags to every bot process and stop old workers before the new configuration takes effect.
 
 ### After Changing modules.json
 
