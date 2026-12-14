@@ -81,6 +81,23 @@ export async function routeInteraction(
   try {
     const cmd = isCommand ? registry.findCommand(interaction.commandName) : undefined;
     const comp = isButton ? registry.findComponent(interaction.customId) : undefined;
+    const sel = isSelect ? registry.findSelect(interaction.customId) : undefined;
+    if (!cmd && !comp && !sel) {
+      // Old command registrations and messages may survive a flag change.
+      // Never refresh a player or a quest board for an unavailable action.
+      const paused = isCommand ? registry.disabledRoute('command', interaction.commandName)
+        : registry.disabledRoute(isSelect ? 'select' : 'button', interaction.customId);
+      if (paused) {
+        if (!isCommand && (!clickedIdIsOnMessage(interaction)
+          || (isSelect && !submittedValuesAreOnMessage(interaction)))) {
+          await interaction.deferUpdate();
+          return;
+        }
+        await interaction.reply({ flags: MessageFlags.Ephemeral,
+          content: 'This feature is paused. No action was taken.' });
+      }
+      return;
+    }
     const canUpdatePlayer = () => {
       if (isCommand) return cmd?.canUpdatePlayer?.(ctx, interaction) ?? true;
       if (isButton && comp?.canUpdatePlayer) {
@@ -137,7 +154,6 @@ export async function routeInteraction(
         else await waitForReply(cmd.execute(ctx, interaction as ChatInputCommandInteraction));
       }
     } else if (isSelect) {
-      const sel = registry.findSelect((interaction as StringSelectMenuInteraction).customId);
       if (sel) {
         operation = sel.prefix;
         const s = interaction as StringSelectMenuInteraction;

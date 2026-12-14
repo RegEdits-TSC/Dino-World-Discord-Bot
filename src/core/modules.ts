@@ -42,8 +42,10 @@ export interface ModuleManifest {
 
 export class ModuleRegistry {
   private enabled: ModuleManifest[];
+  private readonly disabled: ModuleManifest[];
   constructor(manifests: ModuleManifest[], flags: Record<string, boolean>) {
     this.enabled = manifests.filter((m) => m.name === 'account' || flags[m.name] === true);
+    this.disabled = manifests.filter((m) => !this.enabled.includes(m));
     const names = this.enabled.flatMap((m) => m.commands).map((c) => c.data.name);
     const dupName = names.find((n, idx) => names.indexOf(n) !== idx);
     if (dupName) throw new Error(`Duplicate command name across modules: ${dupName}`);
@@ -56,6 +58,14 @@ export class ModuleRegistry {
     const selectPrefixes = this.enabled.flatMap((m) => m.selects ?? []).map((s) => s.prefix);
     const dupSelect = selectPrefixes.find((p, idx) => selectPrefixes.indexOf(p) !== idx);
     if (dupSelect) throw new Error(`Duplicate select prefix across modules: ${dupSelect}`);
+  }
+  // Check only after enabled lookup. A disabled prefix must never shadow a
+  // current route, and buttons and selects have independent namespaces.
+  disabledRoute(kind: 'command' | 'button' | 'select', id: string): boolean {
+    if (kind === 'command') return this.disabled.some(m => m.commands.some(c => c.data.name === id));
+    const prefix = id.split(':')[0];
+    return this.disabled.some(m => (kind === 'button' ? m.components : m.selects ?? [])
+      .some(c => c.prefix === prefix));
   }
   commands(): CommandDef[] { return this.enabled.flatMap((m) => m.commands); }
   findCommand(name: string): CommandDef | undefined {
