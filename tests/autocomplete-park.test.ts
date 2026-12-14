@@ -141,6 +141,23 @@ describe('/decorate lot autocomplete', () => {
 });
 
 describe('/decorate item autocomplete', () => {
+  it('shows duplicates and the rating cap only to the paddock owner', async () => {
+    const ctx = makeCtx();
+    getOrCreateUser(ctx, 'u1', 'u1');
+    const lot = seedLot(ctx, { decor: ['fern', 'ice_block', 'tide_pool', 'grass_tuft', 'palm_tree'] });
+    async function choices(user: string) {
+      const i = fakeAutocomplete({ name: 'decorate', user, focused: { name: 'item', value: '' }, options: { lot: lot.id } });
+      await cmd('decorate').autocomplete!(ctx, i.asAutocomplete());
+      return i.replies[0] as Array<{ value: string; name: string }>;
+    }
+    const owner = await choices('u1');
+    expect(owner.find(r => r.value === 'fern')!.name).toContain('already here');
+    expect(owner.find(r => r.value === 'boulder')!.name).toContain('no extra decor rating');
+    const visitor = await choices('u2');
+    expect(visitor.every(r => r.name.includes('first 5 kinds count'))).toBe(true);
+    expect(ctx.db.select().from(schema.users).all()).toHaveLength(1);
+  });
+
   it('suggests decor kinds with their biomes and cost', async () => {
     const ctx = makeCtx();
     getOrCreateUser(ctx, 'u1', 'u1');

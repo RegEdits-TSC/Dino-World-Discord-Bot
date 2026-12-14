@@ -11,8 +11,8 @@ export interface LandmarkDef { tier: number; name: string; cost: number; band: L
  *
  * Purely cosmetic, and structurally so: the tier lives on users.landmark_tier, which
  * nothing in rating.ts, clock.ts, lotSlots or matchedKindCount reads. It deliberately
- * does NOT ship as DECOR kinds — recomputeRating sums `l.level + l.decor.length` as a
- * flat length, so a decor-shaped cosmetic would be worth +8.75 rating per tile to a
+ * does NOT ship as DECOR kinds — recomputeRating counts up to five kinds per paddock,
+ * so a decor-shaped cosmetic could be worth +8.75 rating to a
  * park below saturation and exactly 0 to a maxed one: power for the mid-game, nothing
  * for the endgame, precisely inverted.
  *

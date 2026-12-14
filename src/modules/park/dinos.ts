@@ -139,7 +139,9 @@ export function decorateLot(ctx: Ctx, userId: string, lotId: number, decorKind: 
   withIncomeChange(ctx, [userId], now => {
     const lot = ownedPaddock(ctx, userId, lotId);
     const def = DECOR[decorKind];
-    if (!def) throw new AssignError('Unknown decoration.');
+    if (!Object.hasOwn(DECOR, decorKind)) throw new AssignError('Unknown decoration.');
+    // Check the current lot inside the same transaction as the charge and edit.
+    if (lot.decor.includes(decorKind)) throw new AssignError(`This paddock already has a ${def.name}. No cash spent.`);
     ctx.economy.apply(userId, { cash: -def.cost }, `decorate:${decorKind}`, ctx.now());
     settleEscapes(ctx, userId, now);
     const residents = ctx.db.select().from(schema.dinos).where(and(eq(schema.dinos.userId, userId), eq(schema.dinos.lotId, lotId))).all();

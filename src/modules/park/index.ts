@@ -22,7 +22,7 @@ import { escapeAt, ESCAPE_WARN_MS } from '../../core/clock.js';
 import { PADDOCKS } from '../../data/paddocks.js';
 import { replacementButton, replacementSelect, replacementMenu } from './replacement-ui.js';
 import { FACILITIES } from '../../data/facilities.js';
-import { DECOR } from '../../data/decor.js';
+import { DECOR, ratedDecorCount, RATING_DECOR_LIMIT } from '../../data/decor.js';
 import { FOODS, type FoodId } from '../../data/foods.js';
 import { getSpecies } from '../../data/species/index.js';
 import { matches, respondRanked, emptyRow, dinoLabel } from '../../core/autocomplete.js';
@@ -592,7 +592,7 @@ export const parkModule: ModuleManifest = {
         const item = i.options.getString('item', true);
         try {
           decorateLot(ctx, i.user.id, i.options.getInteger('lot', true), item);
-          await i.reply({ content: '🌴 Decoration added.' });
+          await i.reply({ content: `🌴 Decoration added. Up to ${RATING_DECOR_LIMIT} kinds per paddock count toward the park score.` });
         } catch (e) {
           if (e instanceof AssignError) await i.reply({ content: e.message, flags: MessageFlags.Ephemeral });
           else if (e instanceof InsufficientFundsError) await i.reply({
@@ -605,16 +605,19 @@ export const parkModule: ModuleManifest = {
       async autocomplete(ctx, i) {
         const focused = i.options.getFocused(true);
         if (focused.name === 'item') {
-          // Static data only — no DB read, no user row. Biomes and cost are in the
-          // label because the purchase is permanent: there is no removal or refund
-          // path short of adminReset, so the buying surface is the only place a
-          // mistake can be prevented.
+          const id = Number(i.options.get('lot')?.value);
+          const lot = Number.isSafeInteger(id) ? ctx.db.select({ decor: schema.lots.decor }).from(schema.lots)
+            .where(and(eq(schema.lots.userId, i.user.id), eq(schema.lots.id, id), eq(schema.lots.type, 'paddock'))).get() : undefined;
+          const owned = new Set(lot?.decor);
+          const capped = lot && ratedDecorCount(lot.decor) === RATING_DECOR_LIMIT;
           await respondRanked(i, Object.values(DECOR)
             .filter((d) => matches(String(focused.value), d.name, d.kind, ...d.biomeTags))
-            .map((d) => ({
-              value: d.kind, valid: true,
-              label: `${d.name} — ${d.biomeTags.join('/')} — ${d.cost} cash`,
-            })));
+            .map((d) => {
+              const duplicate = owned.has(d.kind);
+              const note = duplicate ? ' · already here' : capped ? ' · no extra decor rating'
+                : ` · first ${RATING_DECOR_LIMIT} kinds count`;
+              return { value: d.kind, valid: !duplicate, label: `${d.name} — ${d.biomeTags.join('/')} — ${d.cost} cash${note}` };
+            }));
           return;
         }
         const paddocks = ctx.db.select().from(schema.lots).where(eq(schema.lots.userId, i.user.id)).all()

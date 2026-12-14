@@ -223,10 +223,15 @@ Only **distinct** kinds count toward habitat fit, so three Grass Tufts on one
 paddock are worth no more than one — it takes three *different* matching
 kinds to reach the ceiling.
 
-Decor can only be placed on paddocks, not facilities. You can stack as many
-pieces on a paddock as you like — there's no per-paddock limit. Decorations stay on that paddock until it is replaced. Every piece of decor you own raises your park rating's
-build-out term, alongside your lot levels — until that term saturates at 40
-(see Rating and leaderboards, below). Lot levels alone can reach that cap with
+Buy each kind once per paddock. If you select one already there, you keep
+your cash. Up to five different kinds per paddock count alongside lot
+levels for the park component of your rating. Further kinds can still
+improve habitat fit or enrichment. Decorations stay until you replace
+that paddock. Previously purchased duplicates stay too. Your current
+rating can drop when it next updates, but you keep best-ever unlocks.
+Both trade partners still need a current rating of at least 4★.
+The park component caps at 40 (see Rating and leaderboards, below).
+Lot levels alone can reach that cap with
 no decor at all: nine level-4 paddocks and a level-5 Visitor Center already
 total 41, so a maxed-out build-out term is never proof that any decor was
 bought.
@@ -968,7 +973,7 @@ Park rating is built from three weighted components, each capped at 1 (100%):
 | Component | Weight | What raises it |
 | --- | --- | --- |
 | Collection | 40% | The summed rarity value of the **distinct** species you own, out of a frozen target of 190. That target does not move as new species ship — it's fixed at the rarity-weight sum of the roster the game shipped with, not a live count of every species that exists today, so new species only ever open more paths to the same target. Owning duplicates of a species you already have adds nothing further. |
-| Park | 35% | The combined levels of all your lots plus the total number of decor pieces you've placed, out of a maximum of 40. |
+| Park | 35% | The combined levels of all your lots plus up to five different decoration kinds per paddock, to a combined maximum of 40. |
 | Comfort | 25% | The average comfort of dinos that are currently assigned to a paddock and haven't escaped, measured **before** any enrichment bonus (see Comfort and habitat fit, above) — decorating a paddock past its first matching kind pays more income and buys more time before an escape, but never moves this component. Unassigned or escaped dinos are simply left out of the average — they don't drag it down, but they also don't help. |
 
 The three components combine into a score out of 1000, which is what's

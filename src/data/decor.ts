@@ -1,5 +1,17 @@
 import type { Species } from './types.js';
 
+// Decoration credit is per paddock. Additional kinds still affect habitat fit.
+export const RATING_DECOR_LIMIT = 5;
+
+export function ratedDecorCount(decor: readonly string[]): number {
+  const kinds = new Set<string>();
+  for (const kind of decor) {
+    if (Object.hasOwn(DECOR, kind)) kinds.add(kind);
+    if (kinds.size === RATING_DECOR_LIMIT) break;
+  }
+  return kinds.size;
+}
+
 export interface DecorDef { kind: string; name: string; biomeTags: string[]; cost: number }
 export const DECOR: Record<string, DecorDef> = {
   palm_tree:  { kind: 'palm_tree', name: 'Palm Tree', biomeTags: ['forest'], cost: 500 },
