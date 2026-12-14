@@ -12,18 +12,36 @@ export class InteractionFailure extends Error {
   }
 }
 
-// Discord request errors can carry private messages, attachments and webhook URLs.
+// Read diagnostic data once. Never call an SDK error's getters or stringify its payload.
+function ownField(value: unknown, key: string): unknown {
+  if (!value || typeof value !== 'object') return undefined;
+  try { return Object.getOwnPropertyDescriptor(value, key)?.value; }
+  catch { return undefined; }
+}
+
+// Unknown channel/message/interaction, rate limits, duplicate acknowledgement,
+// access, DM refusal, permissions and invalid form. Arbitrary numbers can be IDs.
+const discordCodes = new Set([10003, 10008, 10062, 20028, 20029, 40060, 50001, 50007, 50013, 50035]);
+function providerCodes(error: unknown, code: unknown) {
+  const fields: { status?: number; code?: number } = {};
+  const status = ownField(error, 'status');
+  if (typeof status === 'number' && Number.isInteger(status) && status >= 100 && status <= 599) fields.status = status;
+  if (typeof code === 'number' && discordCodes.has(code)) fields.code = code;
+  return fields;
+}
+
 export function deliveryErrorFields(error: unknown) {
   const fields: { operation?: string; stage?: string; status?: number; code?: number } = {};
-  if (error instanceof InteractionFailure) {
-    fields.operation = error.operation;
-    fields.stage = error.stage;
-    error = error.cause;
-  }
-  if (!error || typeof error !== 'object') return fields;
-  if ('status' in error && typeof error.status === 'number' && Number.isSafeInteger(error.status)) fields.status = error.status;
-  if ('code' in error && typeof error.code === 'number' && Number.isSafeInteger(error.code)) fields.code = error.code;
-  return fields;
+  try {
+    if (error instanceof InteractionFailure) {
+      const operation = ownField(error, 'operation');
+      const stage = ownField(error, 'stage');
+      if (typeof operation === 'string' && /^trade(?:\.(?:offer|accept|decline|cancel|list|availability))?$/.test(operation)) fields.operation = operation;
+      if (stage === 'execute' || stage === 'confirmation' || stage === 'rejection') fields.stage = stage;
+      error = ownField(error, 'cause');
+    }
+  } catch { return fields; }
+  return { ...fields, ...providerCodes(error, ownField(error, 'code')) };
 }
 
 // Error objects can contain request bodies, webhook URLs or nested causes.
@@ -46,10 +64,9 @@ function runtimeErrorFields(error: unknown) {
     else if (error instanceof SyntaxError) fields.type = 'SyntaxError';
     else if (error instanceof RangeError) fields.type = 'RangeError';
     else if (error instanceof Error) fields.type = 'Error';
-    const status = Object.getOwnPropertyDescriptor(error, 'status')?.value;
-    const code = Object.getOwnPropertyDescriptor(error, 'code')?.value;
-    if (Number.isSafeInteger(status)) fields.status = status;
-    if (Number.isSafeInteger(code) || knownCodes.has(code)) fields.code = code;
+    const code = ownField(error, 'code');
+    Object.assign(fields, providerCodes(error, code));
+    if (typeof code === 'string' && knownCodes.has(code)) fields.code = code;
   } catch { /* A malformed rejection must not break fatal logging. */ }
   return fields;
 }
