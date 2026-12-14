@@ -390,7 +390,7 @@ describe('claimBreeding', () => {
       db.$client.exec('DROP TRIGGER reject_claim');
 
       const reopened = makeCtx({ db: peer, nowMs: pair.readyAt });
-      db.$client.exec("CREATE TEMP TRIGGER reject_credit BEFORE INSERT ON user_stats WHEN NEW.stat = 'breedings_claimed' BEGIN SELECT RAISE(ABORT, 'synthetic credit failure'); END");
+      db.$client.exec("CREATE TEMP TRIGGER reject_credit AFTER INSERT ON user_stats WHEN NEW.stat = 'breedings_claimed' BEGIN SELECT RAISE(FAIL, 'synthetic credit failure'); END");
       expect(() => claimBreeding(ctx, 'u1', pair.id)).toThrow(/synthetic credit failure/);
       expect(peer.select().from(schema.eggs).all()).toHaveLength(0);
       expect(peer.select().from(schema.breedings).get()?.claimedAt).toBeNull();
