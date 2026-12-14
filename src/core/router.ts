@@ -254,6 +254,6 @@ export async function routeInteraction(
     const payload: InteractionReplyOptions = { content, flags: MessageFlags.Ephemeral };
     if (i.deferred || i.replied) await i.followUp(payload).catch(() => {});
     else await i.reply(payload).catch(() => {});
-    logger.error(rescueAction || guestPurchase || eggPurchase || expeditionAction || eggAction ? { operation: logOperation, stage: 'dispatch' } : privateOperation ? { operation: privateOperation } : { operation, stage: 'dispatch', ...deliveryErrorFields(err) }, 'interaction handling failed');
+    logger.error(rescueAction || guestPurchase || eggPurchase || expeditionAction || logOperation === 'hatchery' ? { operation: logOperation, stage: 'dispatch' } : privateOperation ? { operation: privateOperation } : { operation, stage: 'dispatch', ...deliveryErrorFields(err) }, 'interaction handling failed');
   }
 }

@@ -61,8 +61,7 @@ function withoutArtwork(payload: NotifyPayload): NotifyPayload {
 // SDK errors can carry the private message body and uploaded files.
 function deliveryStatus(error: unknown): number | undefined {
   const cause = error instanceof ChannelNotSent || error instanceof DmSetupError || error instanceof DmRejected ? error.cause : error;
-  return typeof cause === 'object' && cause !== null && 'status' in cause && typeof cause.status === 'number'
-    ? cause.status : undefined;
+  return deliveryErrorFields(cause).status;
 }
 
 export async function deliverNotification(sender: Sender, ctx: Ctx, userId: string, originGuildId: string | null, payload: NotifyPayload, maySendActivity?: () => boolean): Promise<void> {

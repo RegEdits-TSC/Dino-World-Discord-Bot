@@ -38,6 +38,8 @@ New roster replies and confirmations for changing a name, motto or featured dino
 
 ## 🥚 Eggs and hatching
 
+When a server has a reminder channel, an egg-ready post can show your egg's rarity and ID. Hatching there reveals the dinosaur publicly. Use the private Hub to crack it privately. This does not remove a reminder already posted.
+
 | Command | What it does | Notes |
 | --- | --- | --- |
 | `/eggs` | Private egg inventory and incubator status | Paginated, 10 per page |
@@ -63,6 +65,8 @@ New roster replies and confirmations for changing a name, motto or featured dino
 | `/splice` | Re-roll one trait slot on a dino | Autocomplete: dino. Costs 15 shards; shows a confirm button — the replacement is random and can be worse than what you had |
 
 ## 🗺️ Expeditions
+
+A return reminder can name the dig site and mention you in the server's configured channel. Your loot receipt remains private.
 
 | Command | What it does | Notes |
 | --- | --- | --- |

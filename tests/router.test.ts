@@ -2,9 +2,15 @@ import { QUESTS } from '../src/data/quests.js';
 import { shareId } from './leaderboard-guild.js';
 import { describe, it, expect, vi } from 'vitest';
 import { SlashCommandBuilder, MessageFlags } from 'discord.js';
-import type { Interaction } from 'discord.js';
+import type { Interaction, ButtonInteraction } from 'discord.js';
+import { execFileSync } from 'node:child_process';
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { createRequire } from 'node:module';
+import { pathToFileURL } from 'node:url';
 import { shopModule } from '../src/modules/shop/index.js';
-import { logger } from '../src/core/logger.js';
+import { logger, deliveryErrorFields } from '../src/core/logger.js';
 import { routeInteraction } from '../src/core/router.js';
 import { ModuleRegistry } from '../src/core/modules.js';
 import type { ComponentDef } from '../src/core/modules.js';
@@ -29,7 +35,63 @@ import { eggListPayload } from '../src/modules/hatchery/embeds.js';
 import { guestsPayload } from '../src/modules/guests/embeds.js';
 import { leaderboardsModule } from '../src/modules/leaderboards/index.js';
 
+describe('runtime error logging', () => {
+  it('does not invoke provider getters or copy numeric identifiers', () => {
+    const read = vi.fn(() => { throw Error('private'); });
+    const value = Object.defineProperties({}, { code: { get: read }, status: { get: read } });
+    expect(deliveryErrorFields(value)).toEqual({});
+    expect(read).not.toHaveBeenCalled();
+    expect(deliveryErrorFields({ code: 123456789, status: 123456789 })).toEqual({});
+    expect(deliveryErrorFields({ code: 50007, status: 403 })).toEqual({ code: 50007, status: 403 });
+  });
+
+  it('keeps request fields out of stdout and the production file sink', () => {
+    // Load only the logger, with no credentials or game database and an isolated cwd.
+    const cwd = mkdtempSync(join(tmpdir(), 'dw-log-'));
+    try {
+      const loader = pathToFileURL(createRequire(import.meta.url).resolve('tsx')).href;
+      const moduleUrl = new URL('../src/core/logger.ts', import.meta.url).href;
+      const probe = `
+        import { logger } from ${JSON.stringify(moduleUrl)};
+        const secret = 'SYNTHETIC-PRIVATE-MARKER';
+        const err = Object.assign(new TypeError(secret, { cause: new Error(secret) }),
+          { url: secret, requestBody: { content: secret }, code: 'SQLITE_FULL' });
+        logger.fatal({ phase: 'database', err }, 'fixed label');
+        logger.error({ err: { status: 403, code: 50013, stack: secret } }, 'client error');
+        logger.warn({ err: { code: secret, get status() { throw Error(secret); } } }, 'warning');
+        logger.fatal({ err: secret }, 'rejected');
+        logger.error({ err: { code: 9876543210123, status: 9876543210123 } }, 'unknown');
+      `;
+      const stdout = execFileSync(process.execPath, ['--import', loader, '--input-type=module', '-e', probe], {
+        cwd, encoding: 'utf8', env: { SystemRoot: process.env.SystemRoot, LOG_LEVEL: 'info' },
+      });
+      for (const output of [stdout, readFileSync(join(cwd, 'logs/bot.log'), 'utf8')]) {
+        expect(output).not.toContain('SYNTHETIC-PRIVATE-MARKER');
+        expect(output).not.toContain('9876543210123');
+        const rows = output.trim().split('\n').map(line => JSON.parse(line));
+        expect(rows.map(row => row.err)).toEqual([{ type: 'TypeError', code: 'SQLITE_FULL' },
+          { status: 403, code: 50013 }, {}, {}, {}]);
+        expect(rows[0]).toMatchObject({ phase: 'database', msg: 'fixed label' });
+      }
+    } finally { rmSync(cwd, { recursive: true, force: true }); }
+  });
+});
+
 describe('routeInteraction', () => {
+  it('labels failed private pager acknowledgments without logging identifiers', async () => {
+    const ctx = makeCtx();
+    const registry = new ModuleRegistry([{ name: 'm', commands: [], components: [
+      { prefix: 'hatch', execute: async () => { throw Error('unreachable'); } },
+    ] }], { m: true });
+    const b = fakeButton({ customId: 'hatch:eggs:private:2', user: 'private', componentIds: [] });
+    const click = b.asInteraction() as ButtonInteraction;
+    vi.spyOn(click, 'deferUpdate').mockRejectedValueOnce(new Error('private'));
+    const log = vi.spyOn(logger, 'error');
+    try {
+      await routeInteraction(ctx, registry, click);
+      expect(log).toHaveBeenCalledWith({ operation: 'hatchery', stage: 'dispatch' }, 'interaction handling failed');
+    } finally { log.mockRestore(); ctx.db.$client.close(); }
+  });
   it('records the registered operation when ordinary command errors have no numeric codes', async () => {
     const ctx = makeCtx();
     const log = vi.spyOn(logger, 'error');

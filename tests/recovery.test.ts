@@ -120,7 +120,7 @@ describe('Discord controls across a fresh game', () => {
     const game = openGameDb(file());
     game.delete(schema.gameControlEpoch).run();
     game.$client.close();
-    expect(() => openGameDb(file())).toThrow(/control cutoff/);
+    expect(() => openGameDb(file())).toThrow(expect.objectContaining({ code: 'GAME_CONTROL_CUTOFF', message: expect.stringMatching(/control cutoff/) }));
   });
 });
 
@@ -189,14 +189,17 @@ describe('database recovery', () => {
     expect(existsSync(join(out, 'park.db'))).toBe(false);
   });
 
-  it.each(['missing', 'repriced', 'superseded'])('refuses a %s opening ladder at startup and restore', async damage => {
+  it.each(['missing', 'repriced', 'superseded', 'malformed'])('refuses a %s opening ladder at startup and restore', async damage => {
     // Arrange damaged data before the synthetic first season. Keep the release schema and triggers intact.
     db.$client.function('unixepoch', (_now: string) => -2_592_000);
     if (damage === 'missing') db.$client.exec('DELETE FROM season_reward_ladders WHERE first_season = 0');
+    else if (damage === 'malformed') db.$client.exec("UPDATE season_reward_ladders SET rungs = '[unfinished' WHERE first_season = 0");
     else if (damage === 'repriced') db.$client.exec(`UPDATE season_reward_ladders SET rungs = json_set(rungs, '$[0].rewards.cash', 1) WHERE first_season = 0`);
     else db.$client.exec(`INSERT INTO season_reward_ladders SELECT 1, json_set(rungs, '$[0].rewards.cash', 1) FROM season_reward_ladders WHERE first_season = 0`);
     expect(db.$client.pragma('integrity_check', { simple: true })).toBe('ok');
-    expect(() => openGameDb(source())).toThrow(/published season reward schedule/i);
+    expect(() => openGameDb(source())).toThrow(expect.objectContaining({
+      code: 'GAME_SEASON_REWARDS', message: expect.stringMatching(/published season reward schedule/i),
+    }));
     const out = join(root, 'candidate');
     await expect(prepareDatabase('restore', source(), out)).rejects.toThrow(/published season reward schedule/i);
     expect(existsSync(join(out, 'park.db'))).toBe(false);
@@ -204,7 +207,7 @@ describe('database recovery', () => {
 
   it('opens established parks, and requires explicit initialization for new persistent parks', () => {
     const path = join(root, 'new.db');
-    expect(() => openGameDb(path)).toThrow(/missing/i);
+    expect(() => openGameDb(path)).toThrow(expect.objectContaining({ code: 'GAME_MISSING', message: expect.stringMatching(/missing/i) }));
     expect(existsSync(path)).toBe(false);
     writeFileSync(path + '-wal', 'fixture');
     expect(() => initializeDb(path)).toThrow(/sidecars/i);
@@ -220,7 +223,7 @@ describe('database recovery', () => {
     other.exec('CREATE TABLE unrelated(id INTEGER PRIMARY KEY)');
     other.close();
     const original = readFileSync(unrelated);
-    expect(() => openGameDb(unrelated)).toThrow(/uninitialized/i);
+    expect(() => openGameDb(unrelated)).toThrow(expect.objectContaining({ code: 'GAME_UNINITIALIZED', message: expect.stringMatching(/uninitialized/i) }));
     expect(readFileSync(unrelated)).toEqual(original);
   });
 
