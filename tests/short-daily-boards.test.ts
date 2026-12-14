@@ -316,6 +316,7 @@ describe('short daily boards', () => {
   it.each(['hub', 'hub:refresh:park'])('reconciles consecutive private visits dispatched in reverse across midnight (%s)', async action => {
     const ctx = pausedPark();
     try {
+      expect(ctx.db.select().from(schema.users).where(eq(schema.users.discordId, owner)).get()).toMatchObject({ hubOpenedAt: null, foodOrdersAfter: null });
       ctx.setNow(2 * DAY_MS + 20);
       await routeVisit(ctx, action, owner, 2 * DAY_MS + 1);
       const reconciled = await routeVisit(ctx, action, owner, 2 * DAY_MS - 1);
@@ -325,6 +326,18 @@ describe('short daily boards', () => {
       await routeVisit(ctx, 'daily');
       track(ctx, owner, 'expeditions_claimed', 2);
       expect(claimQuests(ctx, owner)).toMatchObject({ streak: 7, chest: { claimDays: 7 } });
+    } finally { ctx.db.$client.close(); }
+  });
+
+  it('acknowledges a reconciled Back to Hub click privately without editing its receipt', async () => {
+    const ctx = pausedPark();
+    try {
+      ctx.setNow(2 * DAY_MS + 20);
+      await routeVisit(ctx, 'hub', owner, 2 * DAY_MS + 1);
+      const old = await routeVisit(ctx, 'hub:refresh:park', owner, 2 * DAY_MS - 1);
+      expect(old.replyKinds).toEqual(['reply']);
+      expect(old.replies[0]).toMatchObject({ content: expect.stringContaining('1970-01-02 and 1970-01-03'), flags: MessageFlags.Ephemeral });
+      expect(old.replies[0]).not.toHaveProperty('attachments');
     } finally { ctx.db.$client.close(); }
   });
 

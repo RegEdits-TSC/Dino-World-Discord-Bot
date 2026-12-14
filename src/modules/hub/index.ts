@@ -86,7 +86,7 @@ export const hubModule: ModuleManifest = {
           else await i.reply({ content: EXPIRED_OPEN, flags: MessageFlags.Ephemeral });
           return;
         }
-        if (action === 'open') {
+        if (action === 'open' || !('embeds' in payload)) {
           // A REPLY, never an update: this id is minted on the park card and on the alert
           // DM, and updating would replace the surface the player clicked from.
           await i.reply({ ...payload, flags: MessageFlags.Ephemeral });
