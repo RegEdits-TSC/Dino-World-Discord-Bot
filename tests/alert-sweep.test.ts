@@ -347,7 +347,7 @@ describe('alert sweep', () => {
     expect(ctx.db.select().from(schema.alertsSent).all().map(r => r.deliveryState)).toEqual(['delivered', 'delivered']);
   });
 
-  it('recovers an unsent result after a second SQLite connection blocks its finalization', async () => {
+  it('recovers a locked delivery result while other parks can still send in the same sweep', async () => {
     const dir = mkdtempSync(join(tmpdir(), 'dw-care-outcome-'));
     const path = join(dir, 'test.db');
     const ctx = makeCtx({ db: createDb(path), nowMs: ESCAPE_AT - ESCAPE_WARN_MS });
@@ -368,10 +368,20 @@ describe('alert sweep', () => {
       expect(ctx.db.select().from(schema.alertsSent).all().map(r => r.deliveryState)).toEqual(['uncertain', 'uncertain']);
       other.$client.exec('ROLLBACK');
       ctx.setNow(ctx.now() + SWEEP_MS);
-      await handler(timer(ctx.now()));
+      seedAtRiskPlayer(ctx, 'u2');
+      // The successor is installed, then finalization sees one more lock. It
+      // clears in time for the other park to send during this same sweep.
+      const transaction = ctx.db.transaction.bind(ctx.db);
+      vi.spyOn(ctx.db, 'transaction').mockImplementationOnce(transaction).mockImplementationOnce(() => {
+        throw Object.assign(new Error('temporary SQLite contention'), { code: 'SQLITE_BUSY' });
+      });
       await handler(timer(ctx.now()));
       expect(sends).toBe(1);
-      expect(ctx.db.select().from(schema.alertsSent).all().map(r => [r.attempts, r.deliveryState]))
+      expect(ctx.db.select().from(schema.alertsSent).where(eq(schema.alertsSent.userId, 'u2')).all().map(r => r.deliveryState))
+        .toEqual(['delivered', 'delivered']);
+      await handler(timer(ctx.now()));
+      expect(sends).toBe(2);
+      expect(ctx.db.select().from(schema.alertsSent).where(eq(schema.alertsSent.userId, 'u1')).all().map(r => [r.attempts, r.deliveryState]))
         .toEqual([[2, 'delivered'], [2, 'delivered']]);
     } finally {
       other.$client.close();
