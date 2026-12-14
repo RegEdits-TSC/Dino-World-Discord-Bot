@@ -248,9 +248,10 @@ describe('keeper badge', () => {
     collect(c);
     const open = fakeCommand({ name: 'season', user: 'p' });
     await routeInteraction(c, testRegistry, open.asInteraction());
-    const publicCard = JSON.stringify(open.replies[0]);
-    const id = publicCard.match(/season:keeper:p:700:[a-zA-Z0-9_-]+/)![0];
-    expect(publicCard).not.toMatch(/keeper days|Done —/);
+    expect(open.replies[0]).toMatchObject({ flags: MessageFlags.Ephemeral });
+    const seasonCard = JSON.stringify(open.replies[0]);
+    const id = seasonCard.match(/season:keeper:p:700:[a-zA-Z0-9_-]+/)![0];
+    expect(seasonCard).not.toMatch(/keeper days|Done —/);
     async function click(user: string) {
       const i = fakeButton({ user, customId: id });
       await routeInteraction(c, testRegistry, i.asInteraction(), dailyRouterHooks);
