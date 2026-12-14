@@ -1,4 +1,5 @@
 import type { AutocompleteInteraction, ApplicationCommandOptionChoiceData } from 'discord.js';
+import { REGULAR_MEAL_MAX } from '../data/care.js';
 import { currentHunger } from './clock.js';
 import { schema } from './db/index.js';
 import type { Species } from '../data/types.js';
@@ -65,7 +66,10 @@ export const VERY_HUNGRY_MS = 36 * 3_600_000;
 export function dinoLabel(dino: DinoRow, species: Species, now: number, displayName = species.name): string {
   const base = `🦖 #${dino.id} ${displayName}`;
   if (dino.escapedAt !== null) return `${base} — ESCAPED, rescue first`;
-  const percent = Math.floor(currentHunger(dino, now));
+  const fullness = currentHunger(dino, now);
+  // Do not round a still-ineligible meal down to the threshold.
+  const percent = fullness > REGULAR_MEAL_MAX && fullness < REGULAR_MEAL_MAX + 1
+    ? `>${REGULAR_MEAL_MAX}` : Math.floor(fullness);
   if (dino.lotId === null) return `${base} — unassigned · hunger paused at ${percent}%`;
   const loc = `(lot ${dino.lotId})`;
   const sinceFed = now - dino.lastFedAt;

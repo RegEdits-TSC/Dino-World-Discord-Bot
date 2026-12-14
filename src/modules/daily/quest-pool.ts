@@ -2,6 +2,7 @@ import { eq } from 'drizzle-orm';
 import type { Ctx } from '../../core/context.js';
 import { schema } from '../../core/db/index.js';
 import { locksFor } from '../../core/locks.js';
+import { REGULAR_MEAL_MAX } from '../../data/care.js';
 import { DAY_MS, currentHunger, drainMsFor, escapeAt, escapeMoment, ESCAPE_WARN_MS } from '../../core/clock.js';
 import { foodsForDiet } from '../../data/foods.js';
 import { settleEnergy } from '../../data/battle/energy.js';
@@ -48,11 +49,11 @@ export function dailyQuestPool(ctx: Ctx, user: User, incomeTarget: number) {
       const species = getSpecies(d.speciesId);
       const drain = drainMsFor(d.traits);
       const fullness = currentHunger(d, now);
-      const ready = fullness < 100 ? now : Math.floor(now + (fullness - 100) * drain / 100) + 1;
-      // The care clock determines whether a fresh meal will drain while stored.
-      const afterMeal = { ...d, hunger: 100, lastFedAt: now, storedHungerAgeMs: 0, hungerHistory: [] };
-      return { ready: currentHunger(d, reset - 1) < 100 ? ready : Infinity, drain, fullness,
-        deadline: escapeTimes.get(d.id)!, repeats: currentHunger(afterMeal, now + 1) < 100, housed: d.lotId !== null,
+      const ready = fullness <= REGULAR_MEAL_MAX ? now
+        : currentHunger(d, reset - 1) > REGULAR_MEAL_MAX ? Infinity
+        : Math.ceil(Math.max(now, d.lastFedAt) + (fullness - REGULAR_MEAL_MAX) * drain / 100);
+      return { ready, drain, fullness,
+        deadline: escapeTimes.get(d.id)!, housed: d.lotId !== null,
         cost: feedCostFor(species.rarity, d.traits, now), foods: foodsForDiet(species.diet) };
     }).filter(d => flags.care || d.housed)
       .sort((a, b) => flags.care ? a.cost - b.cost : a.fullness - b.fullness);
@@ -81,9 +82,10 @@ export function dailyQuestPool(ctx: Ctx, user: User, incomeTarget: number) {
           budget -= Math.max(0, d.cost - held) * foodPriceAt(food, now);
           stock[food.id] = Math.max(0, held - d.cost);
           const fedAt = flags.care ? d.ready : clock;
-          d.ready = d.repeats && !hubFeed ? fedAt + Math.floor((food.fillTo - 100) * d.drain / 100) + 1 : Infinity;
+          d.ready = d.housed && !hubFeed
+            ? fedAt + Math.ceil((food.fillTo - REGULAR_MEAL_MAX) * d.drain / 100) : Infinity;
           d.fullness = food.fillTo + 100 * (fedAt - now) / d.drain;
-          d.deadline = Infinity; // A successful meal restarts care; repeated meals occur as fullness crosses 100.
+          d.deadline = Infinity; // A successful meal restarts care. Stored dinosaurs stay full.
           meals++;
           served = true;
           if (flags.care || meals === 8) break;

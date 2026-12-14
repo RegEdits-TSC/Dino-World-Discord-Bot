@@ -10,6 +10,7 @@ import { getOrCreateUser, toClockDinos } from '../park/service.js';
 import { settleEscapes } from '../park/escapes.js';
 import { feedDino, feedAll, feedFromCard, mealRequestState, EXPIRED_MEALS, previewStoredMeals, feedSkipReport, rescueDino, feedCostFor, CareError } from './service.js';
 import { InsufficientFundsError, shortfallLine } from '../../core/economy.js';
+import { REGULAR_MEAL_MAX } from '../../data/care.js';
 import { currentHunger, escapeMoment, hungerAgeMs } from '../../core/clock.js';
 import { getSpecies } from '../../data/species/index.js';
 import { FOODS, foodsForDiet, type FoodId } from '../../data/foods.js';
@@ -128,7 +129,7 @@ export const careModule: ModuleManifest = {
               const { quote } = meal;
               if (!includeStored && !quote.fed) {
                 await i.editReply(carePayload(ctx, owner, quote.shortage
-                  || 'No hungry housed dinosaurs. To include stored dinosaurs, choose include_stored.', meal.neglected));
+                  || `No hungry housed dinosaurs. Meals start at ${REGULAR_MEAL_MAX}% or lower. To include stored dinosaurs, choose include_stored.`, meal.neglected));
                 return;
               }
               const button = new ButtonBuilder().setCustomId(`care:bulk:${i.user.id}:${quote.key}`)
@@ -142,15 +143,15 @@ export const careModule: ModuleManifest = {
             const { fed, skipped, spent } = meal.result;
             const spentText = Object.entries(spent)
               .map(([id, q]) => `−${q} ${FOODS[id as FoodId].name}`).join(', ');
-            const msg = fed.length ? `Fed ${fed.length} dino(s) (${spentText}).` : (skipped.length ? 'No housed meals could be served.' : 'No hungry housed dinosaurs. To include stored dinosaurs, choose include_stored.');
+            const msg = fed.length ? `Fed ${fed.length} dino(s) (${spentText}).` : (skipped.length ? 'No housed meals could be served.' : `No hungry housed dinosaurs. Meals start at ${REGULAR_MEAL_MAX}% or lower. To include stored dinosaurs, choose include_stored.`);
             const { report } = meal;
             await i.editReply(carePayload(ctx, i.user.id, report ? `${msg}\n\n${report}` : msg, meal.neglected));
           } else {
             getOrCreateUser(ctx, i.user.id, i.user.displayName);
             settleEscapes(ctx, i.user.id);
-            const { name, food, cost } = feedDino(ctx, i.user.id,
+            const { name, food, cost, topUp } = feedDino(ctx, i.user.id,
               i.options.getInteger('dino', true), i.options.getString('food') ?? undefined);
-            await i.reply({ ...carePayload(ctx, i.user.id, `Fed your ${escapeMarkdown(name)} (−${cost} ${food.name}).`), flags: MessageFlags.Ephemeral });
+            await i.reply({ ...carePayload(ctx, i.user.id, `Fed your ${escapeMarkdown(name)} (−${cost} ${food.name}).${topUp ? ' Premium top-up without care credit.' : ''}`), flags: MessageFlags.Ephemeral });
           }
         } catch (e) {
           let content: string;
@@ -180,7 +181,9 @@ export const careModule: ModuleManifest = {
           // feedDino — which DOES call feedCostFor — then disagrees with what
           // this menu just showed. Pure and read-only: safe in an autocomplete
           // provider.
-          const cost = feedCostFor(species.rarity, dino.traits, ctx.now());
+          const now = ctx.now();
+          const cost = feedCostFor(species.rarity, dino.traits, now);
+          const fullness = currentHunger(dino, now);
           const inv = ctx.economy.getFoodInventory(i.user.id);
           const q = String(focused.value);
           await respondRanked(i, foodsForDiet(species.diet)
@@ -188,9 +191,11 @@ export const careModule: ModuleManifest = {
             .map((f) => {
               const held = inv[f.id] ?? 0;
               const affordable = held >= cost;
+              const status = fullness >= f.fillTo ? ', already full'
+                : fullness <= REGULAR_MEAL_MAX ? '' : f.tier === 1 ? `, wait for ${REGULAR_MEAL_MAX}%` : ', no care credit';
               // Unicode fallback only: custom emoji tags render as literal text in autocomplete.
-              return { value: f.id, valid: affordable,
-                label: `${f.fallback} ${f.name} ×${held} — fills ${f.fillTo}${affordable ? '' : ', not enough'}` };
+              return { value: f.id, valid: affordable && fullness < f.fillTo && (f.tier > 1 || fullness <= REGULAR_MEAL_MAX),
+                label: `${f.fallback} ${f.name} ×${held} — fills ${f.fillTo}${status}${affordable ? '' : ', not enough'}` };
             }));
           return;
         }
@@ -282,14 +287,16 @@ export const careModule: ModuleManifest = {
         // player's own /rescue reply, so the row exists. settleEscapes matches what /feed one
         // does, and it only ever stamps an escape — it never clears one.
         settleEscapes(ctx, i.user.id);
-        // The rescue shortcut uses the same 100% threshold as Feed all. An explicit
+        // The rescue shortcut uses the same regular meal threshold as Feed all. An explicit
         // premium meal in /feed one can still improve fullness above that threshold.
         const dino = ctx.db.select().from(schema.dinos)
           .where(and(eq(schema.dinos.id, dinoId), eq(schema.dinos.userId, i.user.id))).get();
-        if (dino && dino.escapedAt === null
-            && currentHunger(dino, ctx.now()) >= 100) {
+        const fullness = dino && currentHunger(dino, ctx.now());
+        if (dino && dino.escapedAt === null && fullness !== undefined && fullness > REGULAR_MEAL_MAX) {
+          const name = escapeMarkdown(individualName(dino.nickname, getSpecies(dino.speciesId).name));
           await i.update({
-            ...carePayload(ctx, i.user.id, `Your ${escapeMarkdown(individualName(dino.nickname, getSpecies(dino.speciesId).name))} is already full.`),
+            ...carePayload(ctx, i.user.id, fullness >= 100 ? `Your ${name} is already full.`
+              : `Your ${name} is above ${REGULAR_MEAL_MAX}% fullness. No food spent.`),
             content: '', components: [], attachments: [],
           });
           return;

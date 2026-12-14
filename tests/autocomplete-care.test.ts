@@ -42,10 +42,26 @@ describe('/feed one autocomplete', () => {
 });
 
 describe('/feed one food autocomplete', () => {
+  it('shows the 95% boundary honestly and names the cost of a premium top-up', async () => {
+    const ctx = makeCtx();
+    getOrCreateUser(ctx, 'u1', 'u1');
+    ctx.economy.apply('u1', { foods: { fruit_basket: 5 } }, 'test', ctx.now());
+    const d = seedDino(ctx, { speciesId: 'triceratops', storedHungerAgeMs: 2.4 * H - 1 });
+    const dino = fakeAutocomplete({ name: 'feed', sub: 'one', user: 'u1', focused: { name: 'dino', value: '' } });
+    await cmd('feed').autocomplete!(ctx, dino.asAutocomplete());
+    expect(JSON.stringify(dino.replies)).toContain('>95%');
+    const i = fakeAutocomplete({ name: 'feed', sub: 'one', user: 'u1',
+      focused: { name: 'food', value: '' }, options: { dino: d.id } });
+    await cmd('feed').autocomplete!(ctx, i.asAutocomplete());
+    const rows = i.replies[0] as Array<{ name: string; value: string }>;
+    expect(rows[0]).toMatchObject({ value: 'fruit_basket', name: expect.stringContaining('no care credit') });
+    expect(rows.find(f => f.value === 'ferns')?.name).toContain('wait for 95%');
+  });
+
   it('lists only the target dino\'s diet, affordable first, with unicode labels', async () => {
     const ctx = makeCtx();
     getOrCreateUser(ctx, 'u1', 'u1');                          // starter: 10 ferns, 10 fish
-    const d = seedDino(ctx, { speciesId: 'triceratops' });     // herbivore, feedCost 5
+    const d = seedDino(ctx, { speciesId: 'triceratops', hunger: 95 }); // herbivore, feedCost 5
     const i = fakeAutocomplete({ name: 'feed', sub: 'one', user: 'u1',
       focused: { name: 'food', value: '' }, options: { dino: d.id } });
     await cmd('feed').autocomplete!(ctx, i.asAutocomplete());
@@ -65,7 +81,7 @@ describe('/feed one food autocomplete', () => {
     const ctx = makeCtx({ nowMs: 5 * DAY });
     getOrCreateUser(ctx, 'u1', 'u1');                          // starter: 10 ferns, 10 fish
     ctx.economy.apply('u1', { foods: { ferns: -4 } }, 'test', ctx.now());   // 10 -> 6
-    const d = seedDino(ctx, { speciesId: 'triceratops', lastFedAt: ctx.now(), hatchedAt: ctx.now() });
+    const d = seedDino(ctx, { speciesId: 'triceratops', hunger: 95, lastFedAt: ctx.now(), hatchedAt: ctx.now() });
     const i = fakeAutocomplete({ name: 'feed', sub: 'one', user: 'u1',
       focused: { name: 'food', value: '' }, options: { dino: d.id } });
     await cmd('feed').autocomplete!(ctx, i.asAutocomplete());

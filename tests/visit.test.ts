@@ -232,6 +232,27 @@ describe('private owner dashboard and deliberate showcase post', () => {
   const dispatch = (i: ReturnType<typeof fakeCommand>) =>
     routeInteraction(ctx, testRegistry, i.asInteraction(), dailyRouterHooks);
 
+  it('keeps the roster and every editing receipt private, even in a shared park', async () => {
+    player('a', 300); share('a');
+    const dino = ctx.db.insert(schema.dinos).values({
+      userId: 'a', speciesId: 'triceratops', hunger: 100, lastFedAt: 0, hatchedAt: 0,
+    }).returning().get().id;
+    const check = async (name: string, sub: string, options: Record<string, string | number>, expected: string) => {
+      const cmd = fakeCommand({ user: 'a', guild: 'g', name, sub, options });
+      await dispatch(cmd);
+      expect(cmd.replies[0]).toMatchObject({ flags: MessageFlags.Ephemeral });
+      expect(JSON.stringify(cmd.replies[0])).toContain(expected);
+    };
+    await check('park', 'rename', { name: 'Willow Park' }, 'Willow Park');
+    await check('park', 'motto', { text: 'Welcome home' }, 'Welcome home');
+    await check('dino', 'rename', { dino, nickname: 'Clove' }, 'Clove');
+    await check('park', 'feature', { dino }, 'Triceratops');
+    await check('dino', 'list', {}, 'Clove');
+    await check('park', 'feature', {}, 'cleared');
+    await check('park', 'motto', {}, 'cleared');
+    await check('dino', 'rename', { dino }, 'cleared');
+  });
+
   it('keeps both ways of opening your own dashboard private, even after sharing', async () => {
     player('a', 300); share('a');
     for (const explicitSelf of [false, true]) {
@@ -248,7 +269,7 @@ describe('private owner dashboard and deliberate showcase post', () => {
     const changes = () => ctx.db.$client.prepare('SELECT total_changes() AS n').get();
     const before = changes();
     const clicks = [
-      ...['tab:a:animals', 'tab:a:park', 'feedall:a', 'construct:a:visitor_center:0', 'upgyes:a:1:1', 'buildno:a', 'upgno:a',
+      ...['dinos:a:2', 'tab:a:animals', 'tab:a:park', 'feedall:a', 'construct:a:visitor_center:0', 'upgyes:a:1:1', 'buildno:a', 'upgno:a',
         'goto:roster:a', 'goto:landmark:a', 'goto:guests:a']
         .map(id => fakeButton({ customId: `park:${id}`, user: 'a', guild: 'g', ephemeral: false })),
       fakeButton({ customId: 'hub:open:a', componentIds: ['park:collect', 'hub:open:a'], user: 'a', guild: 'g', ephemeral: false }),

@@ -63,7 +63,7 @@ export const HELP_TOPICS: Record<string, HelpTopic> = {
     'A dino you have offered in a trade is locked 🔒 — /sell is blocked until the trade resolves.',
   ].join('\n') },
   care: { title: '🍖 Care', art: { kind: 'banners', name: 'care' }, body: [
-    '`/feed one dino:<id> [food:<item>]` or `/feed all` — feeding resets hunger; costs food by rarity.',
+    '`/feed one dino:<id> [food:<item>]` or `/feed all` — regular meals start at 95% fullness or lower. Choose premium food to top up sooner without care credit.',
     'Dinos only eat their diet: herbivores get Ferns/Fruit Basket/Royal Greens, carnivores get Fish/Goat/Prime Steak.',
     'Premium food overfills hunger (up to 150) so dinos stay fed longer.',
     'Hunger drains over 48h. Low comfort long enough → the dino escapes and stops earning.',

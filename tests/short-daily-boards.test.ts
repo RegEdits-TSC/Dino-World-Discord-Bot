@@ -60,6 +60,21 @@ describe('short daily boards', () => {
     } finally { ctx.db.$client.close(); }
   });
 
+  it('only counts a third regular meal if the 95% crossing occurs before midnight', () => {
+    const ctx = park();
+    try {
+      ctx.config.modules.care = true;
+      housed(ctx);
+      ctx.economy.apply(owner, { foods: { ferns: 500 } }, 'fixture', ctx.now());
+      const twoIntervals = 2 * 2.4 * 3_600_000;
+      ctx.setNow(DAY_MS * 2 - twoIntervals - 1);
+      ctx.db.update(schema.dinos).set({ lastFedAt: ctx.now() }).run();
+      expect(candidates(ctx)).toContain('feed_3');
+      ctx.setNow(ctx.now() + 1);
+      expect(candidates(ctx)).not.toContain('feed_3');
+    } finally { ctx.db.$client.close(); }
+  });
+
   it('can reserve cash for another diet by feeding already-owned premium food', () => {
     const ctx = park();
     try {
@@ -250,7 +265,7 @@ describe('short daily boards', () => {
       ctx.db.update(schema.dinos).set({ hunger: 100 }).run();
       ctx.economy.apply(owner, { foods: { ferns: 30 } }, 'fixture', ctx.now());
       expect(candidates(ctx)).toContain('feed_3');
-      ctx.setNow(ctx.now() + 60_000);
+      ctx.setNow(ctx.now() + 2.4 * 3_600_000);
       expect(feedAll(ctx, owner).fed).toHaveLength(3);
     } finally { ctx.db.$client.close(); }
   });

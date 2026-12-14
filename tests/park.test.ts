@@ -983,6 +983,23 @@ describe('gene lab', () => {
 });
 
 describe('renameDino', () => {
+  it('rejects an ownership transfer immediately before the nickname write', () => {
+    const ctx = makeCtx();
+    try {
+      for (const player of ['u1', 'u2']) getOrCreateUser(ctx, player, player);
+      const dino = ctx.db.insert(schema.dinos).values({
+        userId: 'u1', speciesId: 'triceratops', nickname: 'Fern', lastFedAt: 0, hatchedAt: 0,
+      }).returning().get();
+      const update = ctx.db.update.bind(ctx.db);
+      Object.defineProperty(ctx.db, 'update', { get() {
+        update(schema.dinos).set({ userId: 'u2' }).where(eq(schema.dinos.id, dino.id)).run();
+        return update;
+      } });
+      expect(() => renameDino(ctx, 'u1', dino.id, null)).toThrow(/own/);
+      expect(ctx.db.select().from(schema.dinos).get()).toMatchObject({ userId: 'u2', nickname: 'Fern' });
+    } finally { ctx.db.$client.close(); }
+  });
+
   it('sets and clears a nickname', () => {
     const ctx = makeCtx({ nowMs: 0 });
     getOrCreateUser(ctx, 'u1', 'u1');

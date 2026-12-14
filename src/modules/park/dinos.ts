@@ -155,17 +155,16 @@ export function decorateLot(ctx: Ctx, userId: string, lotId: number, decorKind: 
 export const MAX_NICKNAME = 32;
 
 export function renameDino(ctx: Ctx, userId: string, dinoId: number, nickname: string | null): void {
-  const dino = ctx.db.select().from(schema.dinos)
-    .where(and(eq(schema.dinos.id, dinoId), eq(schema.dinos.userId, userId))).get();
-  if (!dino) throw new AssignError('You do not own that dino.');
   // Defanged between the trim and the length check, the same way setMotto is: a nickname
   // reaches public battle embeds, where `[text](url)` renders as a masked link. Defanging
   // only lengthens, so running it before the guard is what keeps MAX_NICKNAME true of what
   // is stored.
   const trimmed = defangLinks(nickname?.trim() ?? '');
   if (trimmed.length > MAX_NICKNAME) throw new AssignError(`Nicknames are at most ${MAX_NICKNAME} characters.`);
-  ctx.db.update(schema.dinos).set({ nickname: trimmed === '' ? null : trimmed })
-    .where(eq(schema.dinos.id, dinoId)).run();
+  // A trade can transfer the same ID. Check ownership in the write itself.
+  const renamed = ctx.db.update(schema.dinos).set({ nickname: trimmed === '' ? null : trimmed })
+    .where(and(eq(schema.dinos.id, dinoId), eq(schema.dinos.userId, userId))).run();
+  if (!renamed.changes) throw new AssignError('You do not own that dino.');
 }
 
 export function listDinos(ctx: Ctx, userId: string) {
