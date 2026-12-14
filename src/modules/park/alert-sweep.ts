@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import { and, eq, gt, isNull, ne } from 'drizzle-orm';
-import { schema } from '../../core/db/index.js';
+import { isSqliteBusy, schema } from '../../core/db/index.js';
 import { logger } from '../../core/logger.js';
 import type { Ctx } from '../../core/context.js';
 import { SuccessorUnavailable, type Timer } from '../../core/scheduler.js';
@@ -100,17 +100,17 @@ function prepareCareMessage(ctx: Ctx, userId: string, includeSeason: boolean) {
   }, { behavior: 'immediate' });
 }
 
-async function sendCurrentCare(ctx: Ctx, sender: Sender, userId: string): Promise<boolean> {
+async function sendCurrentCare(ctx: Ctx, sender: Sender, userId: string, pendingResults: Set<() => boolean>): Promise<boolean> {
   // Refresh a changing season once. If it changes again, give urgent care
   // warnings their own message before the next sweep.
   for (let pass = 0; pass < 3; pass++) {
     const message = prepareCareMessage(ctx, userId, pass < 2);
     if (!message) return false;
-    const { now, payload, reserved, season } = message;
+    const { now, payload, reserved, season, park } = message;
     const nonce = createHash('sha256').update(JSON.stringify([userId, message.park, now, reserved])).digest('hex').slice(0, 24);
     let mutedBeforeSend = false;
     let seasonChanged = false;
-    const maySend = () => {
+    const maySend = () => ctx.db.transaction(() => {
       if (parkControlKey(ctx, userId) !== message.park) return false;
       const user = ctx.db.select({ enabled: schema.users.alertsEnabled }).from(schema.users).where(eq(schema.users.discordId, userId)).get();
       if (!user?.enabled) { mutedBeforeSend = true; return false; }
@@ -119,15 +119,26 @@ async function sendCurrentCare(ctx: Ctx, sender: Sender, userId: string): Promis
         seasonChanged = !live || live.endsAt !== season.endsAt || live.claimCommand !== season.claimCommand || live.unclaimed !== season.unclaimed;
       }
       return !seasonChanged;
-    };
+    }, { behavior: 'immediate' });
     const outcome = await sendCareDm(sender, userId, { ...payload, nonce, enforceNonce: true }, maySend);
-    if (!finishCareDm(ctx, userId, reserved, now, mutedBeforeSend ? 'muted' : outcome, message.park)) return true;
+    const finishedAt = ctx.now();
+    const finish = () => finishCareDm({ ...ctx, now: () => finishedAt }, userId, reserved, now, mutedBeforeSend ? 'muted' : outcome, park);
+    try { if (!finish()) return true; }
+    catch (error) {
+      if (!isSqliteBusy(error)) throw error;
+      // Persist only this known result when SQLite recovers. A process restart
+      // leaves the original uncertain reservation in place.
+      pendingResults.add(finish);
+      logger.warn('database busy while recording a care alert result');
+      return true;
+    }
     if (outcome !== 'obsolete' || !seasonChanged) return true;
   }
   return true;
 }
 
 export function alertSweepHandler(sender: Sender, ctx: Ctx) {
+  const pendingResults = new Set<() => boolean>();
   return async (t: Timer): Promise<void> => {
     if (!ctx.config.modules.park) return;
     const sweepStart = ctx.now();
@@ -136,6 +147,15 @@ export function alertSweepHandler(sender: Sender, ctx: Ctx) {
     // safe to retry because no player or delivery record has been touched.
     try { ensureSweep(ctx, sweepStart, t.id); }
     catch { throw new SuccessorUnavailable(); }
+
+    for (const finish of pendingResults) {
+      try { finish(); pendingResults.delete(finish); }
+      catch (error) {
+        if (!isSqliteBusy(error)) throw error;
+        logger.warn('database still busy while recording a care alert result');
+        return;
+      }
+    }
 
     let targets: Array<typeof schema.users.$inferSelect> = [];
     try {
@@ -148,7 +168,7 @@ export function alertSweepHandler(sender: Sender, ctx: Ctx) {
     for (const u of targets) {
       // One bad species or player record must not abort the rest of the sweep.
       try {
-        if (!await sendCurrentCare(ctx, sender, u.discordId)) continue;
+        if (!await sendCurrentCare(ctx, sender, u.discordId, pendingResults)) continue;
 
         // Throttle only AFTER the send is fully recorded, never before the first send and
         // never for a skipped user (the `continue`s above never reach this line). This

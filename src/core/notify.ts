@@ -2,7 +2,7 @@ import { wildHatchBonus } from '../modules/world/embeds.js';
 import { and, eq, isNotNull, isNull } from 'drizzle-orm';
 import { EmbedBuilder, ActionRowBuilder, ButtonBuilder, ButtonStyle, ChannelType, PermissionFlagsBits, MessagePayload, RESTEvents, SnowflakeUtil, Routes } from 'discord.js';
 import type { Client, AttachmentBuilder, APIRequest, ResponseLike } from 'discord.js';
-import { schema } from './db/index.js';
+import { isSqliteBusy, schema } from './db/index.js';
 import type { Ctx } from './context.js';
 import { closeMissingRetry, recordActivityDelivery, type ActivityOutcome } from './activity-history.js';
 import { DAY_MS } from './clock.js';
@@ -122,8 +122,7 @@ export async function sendCareDm(sender: Sender, userId: string, payload: Notify
     if (maySend) await sender.dmSend(userId, payload, () => {
       try { return maySend(); }
       catch (cause) {
-        const code = typeof cause === 'object' && cause !== null && 'code' in cause ? cause.code : undefined;
-        eligibilityBusy = typeof code === 'string' && /^SQLITE_(BUSY|LOCKED)(_|$)/.test(code);
+        eligibilityBusy = isSqliteBusy(cause);
         throw cause;
       }
     });

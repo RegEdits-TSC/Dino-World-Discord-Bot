@@ -11,6 +11,11 @@ import { preserveLegacyIncome } from './income-cutover.js';
 export type Db = BetterSQLite3Database<typeof schema> & { $client: DatabaseType; readonly controlsAfterMs?: number };
 export { schema, migrationsFolder };
 
+export function isSqliteBusy(cause: unknown): boolean {
+  const code = typeof cause === 'object' && cause !== null && 'code' in cause ? cause.code : undefined;
+  return typeof code === 'string' && /^SQLITE_(BUSY|LOCKED)(_|$)/.test(code);
+}
+
 function connect(sqlite: DatabaseType): Db {
   sqlite.pragma('journal_mode = WAL');
   sqlite.pragma('foreign_keys = ON');

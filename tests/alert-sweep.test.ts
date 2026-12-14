@@ -347,6 +347,39 @@ describe('alert sweep', () => {
     expect(ctx.db.select().from(schema.alertsSent).all().map(r => r.deliveryState)).toEqual(['delivered', 'delivered']);
   });
 
+  it('recovers an unsent result after a second SQLite connection blocks its finalization', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'dw-care-outcome-'));
+    const path = join(dir, 'test.db');
+    const ctx = makeCtx({ db: createDb(path), nowMs: ESCAPE_AT - ESCAPE_WARN_MS });
+    const other = createDb(path);
+    try {
+      seedAtRiskPlayer(ctx);
+      ctx.db.$client.pragma('busy_timeout = 0');
+      let opens = 0;
+      let sends = 0;
+      const sender = clientSender({ rest: new EventEmitter(), users: { createDM: async () => {
+        if (++opens === 1) other.$client.exec('BEGIN IMMEDIATE');
+        return { id: 'synthetic-dm', client: { options: { allowedMentions: { parse: [] } } },
+          send: async () => { sends++; } };
+      } } } as never);
+      const handler = alertSweepHandler(sender, ctx);
+      await handler(timer(ctx.now()));
+      expect(sends).toBe(0);
+      expect(ctx.db.select().from(schema.alertsSent).all().map(r => r.deliveryState)).toEqual(['uncertain', 'uncertain']);
+      other.$client.exec('ROLLBACK');
+      ctx.setNow(ctx.now() + SWEEP_MS);
+      await handler(timer(ctx.now()));
+      await handler(timer(ctx.now()));
+      expect(sends).toBe(1);
+      expect(ctx.db.select().from(schema.alertsSent).all().map(r => [r.attempts, r.deliveryState]))
+        .toEqual([[2, 'delivered'], [2, 'delivered']]);
+    } finally {
+      other.$client.close();
+      ctx.db.$client.close();
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
   it('records a care alert withheld during DM setup and can send it after the player unmutes', async () => {
     const ctx = makeCtx({ nowMs: ESCAPE_AT - ESCAPE_WARN_MS });
     seedAtRiskPlayer(ctx);
@@ -552,6 +585,37 @@ describe('season-ending nudge', () => {
     expect(ctx.db.select().from(schema.alertsSent).where(eq(schema.alertsSent.kind, 'season_end')).get()?.deliveryState).toBe('obsolete');
     await sweep(ctx, sender);
     expect(messages).toHaveLength(mixed ? 1 : 0);
+  });
+
+  it('checks the park, consent and season under one lock and releases it before Discord submission', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'dw-care-preflight-'));
+    const path = join(dir, 'test.db');
+    const ctx = makeCtx({ db: createDb(path), nowMs: S1 + 28 * DAY });
+    const other = createDb(path);
+    try {
+      seedQuietPark(ctx); rollSeason(ctx, 'u1'); track(ctx, 'u1', 'expeditions_claimed', 10);
+      other.$client.pragma('busy_timeout = 0');
+      let writeError: unknown;
+      let submitted = 0;
+      const mute = () => other.update(schema.users).set({ alertsEnabled: false }).run();
+      const now = ctx.now;
+      const sender = clientSender({ rest: new EventEmitter(), users: { createDM: async () => {
+        vi.spyOn(ctx, 'now').mockImplementationOnce(() => {
+          try { mute(); } catch (error) { writeError = error; }
+          return now();
+        });
+        return { id: 'synthetic-dm', client: { options: { allowedMentions: { parse: [] } } },
+          send: async () => { mute(); submitted++; } };
+      } } } as never);
+      await sweep(ctx, sender);
+      expect(writeError).toMatchObject({ code: 'SQLITE_BUSY' });
+      expect(submitted).toBe(1);
+      expect(other.select().from(schema.users).get()?.alertsEnabled).toBe(false);
+    } finally {
+      other.$client.close();
+      ctx.db.$client.close();
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 
   it('updates a season-only reminder if another reward unlocks while opening the DM', async () => {
