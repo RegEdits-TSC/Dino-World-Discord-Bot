@@ -173,6 +173,8 @@ describe('/help', () => {
     for (const sub of ['ghost', 'challenge', 'squad', 'record']) {
       expect(body, `HELP_TOPICS.duel should mention /duel ${sub}`).toContain(`/duel ${sub}`);
     }
+    expect(body).toContain('Only accepted live challenges');
+    expect(body).toContain('no notification');
     // The duel topic shipped art-less in 3b because that branch added no image files.
     // It has its own banner now, so it must also appear in the hard-coded sorted list
     // in the art test above — that list is what fails a PARTIAL regression.

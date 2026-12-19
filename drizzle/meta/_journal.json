@@ -330,6 +330,27 @@
       "when": 1797211583353,
       "tag": "0046_game_control_epoch",
       "breakpoints": true
+    },
+    {
+      "idx": 47,
+      "version": "6",
+      "when": 1797687012747,
+      "tag": "0047_owner_actions",
+      "breakpoints": true
+    },
+    {
+      "idx": 48,
+      "version": "6",
+      "when": 1797699420590,
+      "tag": "0048_hatch_receipts",
+      "breakpoints": true
+    },
+    {
+      "idx": 49,
+      "version": "6",
+      "when": 1797702589586,
+      "tag": "0049_practice_cooldowns",
+      "breakpoints": true
     }
   ]
 }

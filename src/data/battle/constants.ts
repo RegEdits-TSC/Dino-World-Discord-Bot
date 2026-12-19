@@ -10,8 +10,8 @@ export const FIGHT_FRAME_DELAY_MS = 2500; // pause between /battle fight cinemat
 export const DUEL_K = 32;
 export const DUEL_START_RATING = 1000;
 // Directional, ghost-path only: you cannot re-ghost the same defender inside this
-// window; they can counter-attack you instantly. Derived from the duels log at read
-// time — nothing sweeps.
+// window; they can counter-attack you instantly. Ranked history and the most recent
+// practice timer both count.
 export const DUEL_PAIR_COOLDOWN_MS = 6 * 3_600_000;
 // How long a posted /duel challenge stays clickable. The expiry instant is baked
 // into the button's customId, so no pending-challenge row is ever stored.

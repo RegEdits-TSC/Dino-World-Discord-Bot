@@ -34,6 +34,55 @@ it('0044 attaches the opening ladder to existing seasons without changing claim 
   } finally { db.close(); }
 });
 
+it('0049 starts with no practice timers and preserves prior ranked ghost and live results', () => {
+  const db = new Database(':memory:');
+  try {
+    for (const file of sqlFiles.filter(f => f < '0049')) execFile(db, file);
+    db.exec(`INSERT INTO users(discord_id,last_collect_at_ms,created_at_ms,duel_rating)
+      VALUES ('a',0,0,1016),('b',0,0,984);
+      INSERT INTO duels(challenger_id,defender_id,mode,result,elo_delta,created_at_ms)
+      VALUES ('a','b','ghost','win',16,1),('b','a','live','draw',0,2)`);
+    const history = () => db.prepare('SELECT * FROM duels ORDER BY id').all();
+    const before = history();
+    execFile(db, '0049_practice_cooldowns.sql');
+    expect(history()).toEqual(before);
+    expect(db.prepare('SELECT duel_rating FROM users ORDER BY discord_id').pluck().all()).toEqual([1016, 984]);
+    expect(db.prepare('SELECT * FROM practice_cooldowns').all()).toEqual([]);
+    expect(db.pragma('foreign_key_check')).toEqual([]);
+  } finally { db.close(); }
+});
+
+it('0048 preserves existing animals, eggs and owner history without guessing historical hatch links', () => {
+  const db = new Database(':memory:');
+  try {
+    for (const file of sqlFiles.filter(f => f < '0048')) execFile(db, file);
+    db.exec(`INSERT INTO users(discord_id,last_collect_at_ms,created_at_ms) VALUES ('p',1,1);
+      INSERT INTO dinos(user_id,species_id,last_fed_at_ms,hatched_at_ms) VALUES ('p','triceratops',1,1);
+      INSERT INTO eggs(user_id,rarity,source,obtained_at_ms) VALUES ('p','common','admin',1);
+      INSERT INTO owner_actions(user_id,role,action,created_at_ms,changes) VALUES ('p','owner','give',1,'{}');`);
+    execFile(db, '0048_hatch_receipts.sql');
+    expect(db.prepare('SELECT species_id FROM dinos').pluck().get()).toBe('triceratops');
+    expect(db.prepare('SELECT source FROM eggs').pluck().get()).toBe('admin');
+    expect(db.prepare('SELECT action FROM owner_actions').pluck().get()).toBe('give');
+    expect(db.prepare('SELECT count(*) FROM hatch_receipts').pluck().get()).toBe(0);
+    expect(db.pragma('foreign_key_check')).toEqual([]);
+  } finally { db.close(); }
+});
+
+it('0047 adds empty owner history without changing a populated park or its ledger', () => {
+  const db = new Database(':memory:');
+  try {
+    for (const file of sqlFiles.filter(f => f < '0047')) execFile(db, file);
+    db.exec(`INSERT INTO users(discord_id,last_collect_at_ms,created_at_ms,cash) VALUES ('p',1,1,701);
+      INSERT INTO tx_log(user_id,reason,cash_delta,created_at_ms) VALUES ('p','admin:give',201,1);`);
+    execFile(db, '0047_owner_actions.sql');
+    expect(db.prepare('SELECT cash FROM users').pluck().get()).toBe(701);
+    expect(db.prepare('SELECT cash_delta FROM tx_log').pluck().get()).toBe(201);
+    expect(db.prepare('SELECT count(*) FROM owner_actions').pluck().get()).toBe(0);
+    expect(db.pragma('foreign_key_check')).toEqual([]);
+  } finally { db.close(); }
+});
+
 it('0043 preserves existing board progress and claim stamps for reading with the pre-0043 catalogue', () => {
   const db = new Database(':memory:');
   try {
@@ -1038,9 +1087,15 @@ describe('0018 read indexes via the real drizzle migrator (production path)', ()
         'dinos_user_lot',
         'eggs_user',
         'expeditions_user_claimed',
+        'hatch_receipts_expiry',
+        'hatch_receipts_park',
         'lots_user',
+        'owner_actions_expiry',
+        'owner_actions_park',
         'park_tour_shares_user',
         'personal_duels_user',
+        'practice_defender',
+        'practice_expiry',
         'season_progress_season_user',
         'timers_due',
         'trades_status_from',

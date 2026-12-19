@@ -314,7 +314,7 @@ After `npm run deploy-commands`, confirm the new command set is live by exercisi
 - `/top metric:rating` and `/top metric:collection scope:global` — leaderboards render.
 - `/guests view` — attendance and the attraction catalog render; `/guests build attraction:picnic_lawn` responds.
 - `/admin reminders user:@player` shows the latest recorded outcome and attempt count per egg, expedition or breeding reminder. Use the optional page number for earlier results. The bot owner receives a private response. Discord acceptance confirms submission, and an interrupted or ambiguous send appears as unconfirmed. Earlier releases have no activity delivery evidence. Support lookup hides records at 30 days. Cleanup runs at startup and every 15 minutes while the bot is running. A player reset removes their records. The existing timer queue and previously created backups have separate lifetimes.
-- `/admin inspect user:@you` — returns your raw state (owner only).
+- `/admin inspect user:@you` shows your park state. Choose **History** to check recorded owner adjustments. Only the bot owner can use these controls. Reopen the inspection for the latest change. Use the transaction numbers shown for reversals with `/admin ledger`. A history entry is never a refund target.
 - `/world` — today's event, season, and turnover countdown render, with the event banner image; `/settings world-news state:on` — confirms the opt-in bulletin toggle (run as a user with Manage Guild permission).
 
 All commands should reply without an "application did not respond" timeout. If a command is missing, re-run `npm run deploy-commands` (guild deploys are instant; global takes up to ~1h).
@@ -679,6 +679,26 @@ WHERE claimed_at_ms IS NULL AND reward_terms IS NOT NULL;
 ```
 
 If the count is positive, keep the snapshot-aware claim handler available so those players can collect their promised rewards. An older handler would price those trips using the collection-day event.
+
+## Ghost duel practice
+
+Migration 0049 adds an empty table for six-hour practice cooldowns. Stop older writers before migrating so they cannot continue ranking ghost fights or notifying defenders. Preserve existing ranked results and ratings. Use the matching build and [restore a compatible snapshot](#restore-and-verify) if rollback is required. Refresh command registration to show the updated descriptions.
+
+Each practice timer stores only the challenger, defender and expiry. The limit ends at expiry even if cleanup is late. Cleanup runs at startup and every 15 minutes, including when duels are paused. Resetting or deleting either park removes the timer. The private owner clock preview includes the count of affected practice timers, and confirmation checks that the pairs and deadlines still match.
+
+## Hatch receipts
+
+Before applying migration 0048, stop every older bot process and database writer. Keep them stopped during migration and rollback. An already-running 0047 writer can hatch without a receipt or reset a park without clearing its receipts. Start only the matching build after migration. For rollback, [restore and verify](#restore-and-verify) a compatible database and build together. Reconcile resets, deletions and subsequent writes before restarting a single instance.
+
+Migration 0048 starts with no receipts. Do not infer links for past hatches from timer or trade records. A receipt records the hatching park, egg and dinosaur numbers, species, egg source, trade flag and hatch time. A parent can pass on the trade flag. A later sale or transfer leaves the receipt with the hatching park. Resetting or deleting that park removes its receipts from the active game in the same transaction.
+
+The hatching player can open receipts from their private `/eggs` list. Only the bot owner can open them from `/admin inspect`. Neither trading partners nor server administrators gain access. Opening a receipt leaves the original private list in place. **Older** and **Newer** update the receipt. A previously delivered Discord message can outlast its database record.
+
+The lookup excludes receipts at exactly 30 days. Cleanup runs at startup and every 15 minutes, even with the hatchery paused. Expired rows can remain until the next successful sweep. Downtime and cleanup failures extend that interval. If the log reports **Hatch receipt cleanup failed**, check storage health and confirm the next sweep succeeds. Existing backups have their own retention schedule.
+
+## Owner adjustment history
+
+Migration 0047 starts with an empty support history. Use the matching build and stop older writers before migrating. Older actions are unavailable. The history entry and the adjustment commit together. If a private reply fails, check History before repeating a grant. Existing ledger notes and their delivery rules are separate. Records become unreadable in the bot at 30 days. Cleanup runs at startup and every 15 minutes, including when Admin is disabled. If cleanup fails, check storage health and confirm that the next sweep succeeds. Account deletion removes the park’s history in the same transaction. A progress reset keeps it. Existing backup retention still applies.
 
 ## Stalled reminders
 

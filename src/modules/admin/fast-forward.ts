@@ -15,7 +15,7 @@ const DUEL_SQL = 'SELECT id, challenger_id AS a, defender_id AS b, created_at_ms
 interface HistoryRow { id: number; a: string; b: string; at: number }
 interface PageRef { key: string; trades: number[]; duels: number[] }
 const emptyPage = (): PageRef => ({ key: '', trades: [], duels: [] });
-interface Counts { offers: number; records: number }
+interface Counts { offers: number; records: number; practice: number }
 
 function parkIdentity(ctx: Ctx, target: string) {
   const key = parkControlKey(ctx, target);
@@ -23,7 +23,7 @@ function parkIdentity(ctx: Ctx, target: string) {
   return key;
 }
 
-function sharedState(ctx: Ctx, target: string, savePages: boolean) {
+function sharedState(ctx: Ctx, target: string, savePages: boolean, practiceAt = ctx.now()) {
   const identity = parkIdentity(ctx, target);
   const hash = createHash('sha256').update(identity);
   const pages: PageRef[] = [];
@@ -52,11 +52,21 @@ function sharedState(ctx: Ctx, target: string, savePages: boolean) {
   };
   const offers = count(TRADE_SQL, 'trade');
   const records = count(DUEL_SQL, 'duel');
+  // Bind the affected practice timers to confirmation too. Only their count
+  // is displayed or kept in owner history. No new list of practice partners.
+  let practice = 0;
+  const locks = ctx.db.$client.prepare(`SELECT challenger_id, defender_id, until_ms FROM practice_cooldowns
+    WHERE (challenger_id = ? OR defender_id = ?) AND until_ms > ?
+    ORDER BY challenger_id, defender_id`);
+  for (const lock of locks.iterate(target, target, practiceAt)) {
+    hash.update(JSON.stringify(['practice', lock]));
+    practice++;
+  }
   if (savePages && (size || !pages.length)) {
     ref.key = page.digest('hex');
     pages.push(ref);
   }
-  return { offers, records, pages, identity, digest: hash.digest('hex') };
+  return { offers, records, practice, pages, identity, digest: hash.digest('hex') };
 }
 
 function samePark(ctx: Ctx, p: Preview): boolean {
@@ -119,6 +129,7 @@ function pagePayload(p: Preview, rows: string[], page: number) {
     `Advance <@${p.target}> by **${p.hours} hours**? Personal timers will shift and hungry dinosaurs may escape.`,
     `**${p.offers} pending trades** may expire earlier and free daily offer slots for their senders. **${p.records} duel records** move earlier for both players and can shorten pair cooldowns.`,
   ];
+  if (p.practice) lines.push(`**${p.practice} practice ${p.practice === 1 ? 'cooldown' : 'cooldowns'}** involving this park will also move earlier.`);
   lines.push(...rows);
   lines.push(`Page ${page + 1}/${pages} · Preview expires <t:${Math.floor(p.expiresAt / 1000)}:R>.`);
   const row = new ActionRowBuilder<ButtonBuilder>();
@@ -186,11 +197,14 @@ export async function fastForwardButton(ctx: Ctx, i: ButtonInteraction) {
     try {
       p.result = ctx.db.transaction(() => {
         if (expired()) return 'Preview expired. Run /admin fast-forward again.';
-        if (sharedState(ctx, p.target, false).digest !== p.digest) {
-          return 'The park, pending trades or duel records changed. Run /admin fast-forward for a fresh preview.';
+        // A timer can expire while this transaction is applying other changes.
+        // Use one instant for the confirmed set and its corresponding UPDATE.
+        const practiceAt = ctx.now();
+        if (sharedState(ctx, p.target, false, practiceAt).digest !== p.digest) {
+          return 'The park, pending trades, duel records or practice cooldowns changed. Run /admin fast-forward for a fresh preview.';
         }
         if (expired()) return 'Preview expired. Run /admin fast-forward again.';
-        const escaped = adminFastForward(ctx, p.target, p.hours);
+        const escaped = adminFastForward(ctx, p.target, p.hours, practiceAt);
         return `Fast-forwarded <@${p.target}> by ${p.hours} hours. ${escaped} dino(s) escaped.`;
       }, { behavior: 'immediate' });
     } catch (err) {

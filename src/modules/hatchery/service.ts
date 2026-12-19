@@ -13,6 +13,7 @@ import { recomputeRating } from '../park/rating.js';
 import { buildLot, LotLimitError, facilityLevel, levelValue, type Lot } from '../park/service.js';
 import { track } from '../../core/stats.js';
 import { trackSeasonAction } from '../daily/season.js';
+import { recordHatch } from '../../core/hatch-receipts.js';
 import { recordSpeciesSeen } from '../../core/species-seen.js';
 
 export class HatcheryError extends Error {}
@@ -106,6 +107,7 @@ export function hatchEgg(context: Ctx, userId: string, eggId: number, prepareAct
       try { starterLot = buildLot(ctx, userId, kind, { requireFree: true }); }
       catch (error) { if (!(error instanceof LotLimitError)) throw error; }
     }
+    recordHatch(ctx, egg, dino);
     return { species, dinoId: dino.id, traits, firstDiscovery, starterLot,
       reservedPaddock: reserved.changes && !starterLot ? PADDOCKS[kind].name : undefined };
   }, { behavior: 'immediate' });

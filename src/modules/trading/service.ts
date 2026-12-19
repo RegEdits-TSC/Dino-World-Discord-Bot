@@ -2,7 +2,8 @@ import { escapeMoment, hungerAgeMs } from '../../core/clock.js';
 import { dayIndex } from '../../core/world.js';
 import { clockDino, habitatChange } from '../park/clock-state.js';
 import { withIncomeChange } from '../park/income.js';
-import { sum, and, eq, gt, inArray, lt, lte, or } from 'drizzle-orm';
+import { outgoingOffersUsed } from './usage.js';
+import { and, eq, inArray, lt, lte, or } from 'drizzle-orm';
 import { schema } from '../../core/db/index.js';
 import type { TradeSide } from '../../core/db/schema.js';
 import type { Ctx } from '../../core/context.js';
@@ -92,13 +93,7 @@ export function createTrade(ctx: Ctx, fromUser: string, toUser: string, offer: T
     if (fromUser === toUser) throw new TradeError('You cannot trade with yourself.');
     if (liveRating(ctx, fromUser) < TRADE_MIN_RATING) throw new TradeError('You need a 4★ park rating to trade.');
     if (liveRating(ctx, toUser) < TRADE_MIN_RATING) throw new TradeError('That player needs a 4★ park rating to trade.');
-    const since = ctx.now() - TRADE_EXPIRY_MS;
-    const recent = ctx.db.select().from(schema.trades)
-      .where(and(eq(schema.trades.fromUser, fromUser), gt(schema.trades.createdAt, since))).all().length;
-    const usage = schema.personalOfferUsage;
-    const former = ctx.db.select({ n: sum(usage.quantity) }).from(usage)
-      .where(and(eq(usage.userId, fromUser), gt(usage.offeredAt, since))).get();
-    if (recent + Number(former?.n ?? 0) >= TRADE_DAILY_CAP) throw new TradeError(`You can only start ${TRADE_DAILY_CAP} trades per day.`);
+    if (outgoingOffersUsed(ctx, fromUser) >= TRADE_DAILY_CAP) throw new TradeError(`You can only start ${TRADE_DAILY_CAP} trades per day.`);
     verifySide(ctx, fromUser, offer);
     requireListings(ctx, toUser, request);
     // Inserting the pending row IS the lock: locksFor (src/core/locks.ts) derives escrow

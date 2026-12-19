@@ -8,6 +8,9 @@ import { logger } from './core/logger.js';
 import { ModuleRegistry } from './core/modules.js';
 import { clientSender, deliverNotification, registerActivityReminders } from './core/notify.js';
 import { routeInteraction } from './core/router.js';
+import { prunePracticeCooldowns } from './modules/duels/service.js';
+import { pruneHatchReceipts } from './core/hatch-receipts.js';
+import { pruneOwnerHistory } from './modules/admin/history.js';
 import { pruneActivityHistory } from './core/activity-history.js';
 import { Scheduler } from './core/scheduler.js';
 import { ALL_MODULES } from './core/module-list.js';
@@ -62,12 +65,18 @@ registerWorldBroadcast(ctx, sender);
 registerCareSweep(ctx, sender);
 
 // Activity history expires even when care sweeps are disabled or no player logs in.
-function expireReminderHistory(): void {
+function expireSupportHistory(): void {
+  try { prunePracticeCooldowns(ctx); }
+  catch { logger.error('Practice cooldown cleanup failed'); }
+  try { pruneHatchReceipts(ctx); }
+  catch { logger.error('Hatch receipt cleanup failed'); }
+  try { pruneOwnerHistory(ctx); }
+  catch { logger.error('Owner history cleanup failed'); }
   try { pruneActivityHistory(ctx); }
   catch { logger.error('Activity reminder history cleanup failed'); }
 }
-expireReminderHistory();
-setInterval(expireReminderHistory, 15 * 60_000);
+expireSupportHistory();
+setInterval(expireSupportHistory, 15 * 60_000);
 
 let armMissingTimers: (() => void) | undefined;
 setInterval(() => {
