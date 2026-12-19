@@ -87,6 +87,33 @@ describe('private owner action history', () => {
     expect(JSON.stringify(records(ctx))).not.toMatch(/nickname|Secret|Private name|operatorId|itemId|dinoId|eggId|trait/i);
   });
 
+  it('counts saved squad choices and tour shares without keeping their identifiers', () => {
+    const ctx = park();
+    // A saved choice may outlive the dinosaur. This is not a battle-ready roster.
+    ctx.db.update(schema.users).set({ duelSquad: [87432] }).run();
+    for (const guildId of ['guildA', 'guildB']) {
+      ctx.db.insert(schema.parkTourShares).values({ userId: 'park1', guildId, grantId: 'share' + guildId }).run();
+    }
+    adminReset(ctx, 'park1');
+    expect(records(ctx)[0].changes).toMatchObject({
+      'Saved duel picks': [1, 0], 'Tour shares': [2, 0],
+    });
+    expect(JSON.stringify(records(ctx))).not.toMatch(/87432|guild/i);
+  });
+
+  it('reports the three permanent clocks advanced even in an empty park', () => {
+    const ctx = park();
+    const before = ctx.db.select().from(schema.users).get()!;
+    adminFastForward(ctx, 'park1', 2);
+    const after = ctx.db.select().from(schema.users).get()!;
+    for (const key of ['lastCollectAt', 'shardsWindowStart', 'energyUpdatedAt'] as const) {
+      expect(before[key] - after[key]).toBe(7_200_000);
+    }
+    expect(records(ctx)[0].changes).toMatchObject({
+      'Hours advanced': 2, 'Collection clocks shifted': 1, 'Shard windows shifted': 1, 'Energy clocks shifted': 1,
+    });
+  });
+
   it('keeps park-wide upgrade progress and counts pending work without retaining timer details', () => {
     const ctx = park();
     for (const level of [2, 5]) ctx.db.insert(schema.lots).values({
@@ -105,6 +132,7 @@ describe('private owner action history', () => {
 
   it.each([null, -1, 0, 1])('reports active daily credit gates without retaining marker dates (%s)', offset => {
     const ctx = park();
+    ctx.config.modules.daily = true;
     const day = 20_123;
     ctx.setNow(day * DAY_MS + 1000);
     ctx.db.update(schema.users).set({

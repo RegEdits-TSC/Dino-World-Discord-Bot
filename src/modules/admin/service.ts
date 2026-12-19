@@ -223,9 +223,10 @@ export function adminReset(ctx: Ctx, targetId: string, issuedAt = ctx.now()): vo
     // Only reset clears this cosmetic. Keep its read local to this operation.
     const u = schema.users;
     const resetState = ctx.db.select({
-      tier: u.landmarkTier, shop: u.lastShopCreditDay, collection: u.lastCollectionCreditDay,
+      tier: u.landmarkTier, squad: u.duelSquad, shop: u.lastShopCreditDay, collection: u.lastCollectionCreditDay,
     }).from(u).where(eq(u.discordId, targetId)).get()!;
     before['Landmark tier'] = resetState.tier;
+    before['Saved duel picks'] = resetState.squad.length;
     // Match daily/action-credit. Paused Daily ignores both markers.
     if (ctx.config.modules.daily) {
       const today = dayIndex(ctx.now());
@@ -338,7 +339,10 @@ export function adminFastForward(ctx: Ctx, targetId: string, hours: number): num
     // SQLite counts updated rows even for NULL - shift. Capture which
     // optional clocks actually exist before settlement stamps new escapes.
     const u = schema.users;
-    const optionalClocks = ctx.db.select({
+    const parkClocks = ctx.db.select({
+      'Collection clocks shifted': count(u.lastCollectAt),
+      'Shard windows shifted': count(u.shardsWindowStart),
+      'Energy clocks shifted': count(u.energyUpdatedAt),
       'Income settlements shifted': count(u.incomeSettledAt),
       'Legacy deadlines shifted': count(u.legacyIncomeUntil),
       'Income windows shifted': count(u.incomeWindowStart),
@@ -434,7 +438,7 @@ export function adminFastForward(ctx: Ctx, targetId: string, hours: number): num
     const escaped = settleEscapes(ctx, targetId).length;
     recordOwnerAction(ctx, targetId, 'fast-forward', {
       'Hours advanced': hours, 'Quest claim clocks shifted': questClock.changes,
-      ...optionalClocks, 'Previous escapes shifted': previousEscapes, 'Hatch deadlines shifted': hatchDeadlines,
+      ...parkClocks, 'Previous escapes shifted': previousEscapes, 'Hatch deadlines shifted': hatchDeadlines,
       'Dinosaur clocks': dinos.changes, 'Incubations': eggs.changes,
       'Expeditions': expeditions.changes, 'Timers': timers.changes, 'Pairings': breedings.changes,
       'Pending offers shifted': offers.changes,

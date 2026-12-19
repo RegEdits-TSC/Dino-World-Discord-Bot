@@ -71,6 +71,7 @@ export function ownerTotals(ctx: Ctx, target: string, scope: 'give' | 'reverse' 
   const { seasonProgress, battleProgress, personalDuelResults, userStats } = schema;
   for (const row of ctx.db.select({ key: userStats.stat, value: userStats.value }).from(userStats)
     .where(eq(userStats.userId, target)).all()) add('Lifetime', row.key, row.value);
+  totals['Tour shares'] = rows(schema.parkTourShares, eq(schema.parkTourShares.userId, target));
   totals['Keeper days'] = ctx.db.select({ value: sql<number>`coalesce(sum(${seasonProgress.keeperDays}), 0)` })
     .from(seasonProgress).where(eq(seasonProgress.userId, target)).get()!.value;
   // Count installed upgrades across the park, separately from lifetime
