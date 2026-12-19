@@ -249,7 +249,7 @@ function messageFlags(opts: { customId: string; ephemeral?: boolean }) {
 }
 
 export function fakeButton(opts: {
-  ephemeral?: boolean;
+  ephemeral?: boolean; createdTimestamp?: number;
   customId: string; user: string; guild?: string; posterId?: string; componentIds?: string[]; messageId?: string;
 }): FakeInteraction {
   const replies: unknown[] = [];
@@ -262,7 +262,7 @@ export function fakeButton(opts: {
   const deferOpts: unknown[] = [];
   const label = `button ${opts.customId}`;
   const raw = {
-    createdTimestamp: Date.UTC(2026, 11, 1) + ++nextCommandId,
+    createdTimestamp: opts.createdTimestamp ?? Date.UTC(2026, 11, 1) + ++nextCommandId,
     customId: opts.customId,
     user: { id: opts.user, displayName: opts.user },
     guildId: opts.guild ?? null,

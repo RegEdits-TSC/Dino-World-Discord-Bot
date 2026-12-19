@@ -56,7 +56,7 @@ export const dailyModule: ModuleManifest = {
         if (action !== 'claim') { await i.deferUpdate(); return; }
         if (i.user.id !== uid) { await i.reply({ content: 'Not your quests.', flags: MessageFlags.Ephemeral }); return; }
         const result = i.message.flags.has(MessageFlags.Ephemeral)
-          ? claimQuests(ctx, uid, { customId: i.customId, prepareAction }) : null;
+          ? claimQuests(ctx, uid, { customId: i.customId, clickedAt: i.createdTimestamp, prepareAction }) : null;
         if (!result) {
           await i.reply({ content: 'This quest card expired. Reopen /daily for your current board.', flags: MessageFlags.Ephemeral });
           return;

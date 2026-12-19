@@ -149,20 +149,18 @@ export function protectPausedHubVisit(ctx: Ctx, owner: string, issuedAt: number)
   if (ctx.db.select({ id: q.id }).from(q).where(and(eq(q.userId, owner), gt(q.dayKey, dayKeyUTC(now)))).get()) return;
   // Remember a later visit even without a streak so a clock correction
   // cannot resurrect yesterday's quests. Keep the continuity markers.
-  const expired = ctx.db.delete(q).where(and(eq(q.userId, owner), lt(q.dayKey, day), gt(q.slot, -1))).run();
+  ctx.db.delete(q).where(and(eq(q.userId, owner), lt(q.dayKey, day), gt(q.slot, -1))).run();
+  ctx.db.delete(q).where(and(eq(q.userId, owner), eq(q.slot, HUB_VISIT_SLOT), lt(q.dayKey, dayKeyUTC(issuedAt - DAY_MS)))).run();
   if (!protectActiveStreak(ctx, owner, issuedAt, HUB_VISIT_SLOT)) {
     // A provisional visit pays nothing. Only an eligible earlier visit
     // arriving out of order can promote it to streak protection.
-    if (expired.changes || (day === dayKeyUTC(now) && canBridgeStreak(ctx, owner, issuedAt - DAY_MS))) {
-      ctx.db.insert(q).values({ userId: owner, dayKey: day, slot: HUB_VISIT_SLOT, questId: PENDING_HUB_VISIT, baseline: 0, target: 0 })
-        .onConflictDoNothing().run();
-    }
+    ctx.db.insert(q).values({ userId: owner, dayKey: day, slot: HUB_VISIT_SLOT, questId: PENDING_HUB_VISIT, baseline: 0, target: 0 })
+      .onConflictDoNothing().run();
     return;
   }
   const nextDay = dayKeyUTC(issuedAt + DAY_MS);
   const promoted = ctx.db.update(q).set({ questId: PROTECTED_BOARD }).where(and(eq(q.userId, owner), eq(q.slot, HUB_VISIT_SLOT),
     eq(q.dayKey, nextDay), eq(q.questId, PENDING_HUB_VISIT))).run();
-  ctx.db.delete(q).where(and(eq(q.userId, owner), eq(q.slot, HUB_VISIT_SLOT), lt(q.dayKey, dayKeyUTC(issuedAt - DAY_MS)))).run();
   return promoted.changes ? `${day} and ${nextDay}` : day;
 }
 
@@ -274,6 +272,7 @@ export function questClaimId(owner: string, park: string, quests: QuestView[], d
 
 interface QuestCard {
   customId: string;
+  clickedAt: number;
   prepareAction?: (at?: number) => Ctx;
 }
 
@@ -305,6 +304,9 @@ export function claimQuests(ctx: Ctx, userId: string, card?: QuestCard): ClaimRe
     const dayKey = dayKeyUTC(now);
     const quests = readQuestRows(ctx, userId, dayKey);
     if (card) {
+      // Discord dates the click, the writer dates the payment. Both must
+      // still be on the issued day, even if the host clock stepped back.
+      if (!Number.isSafeInteger(card.clickedAt) || Math.floor(card.clickedAt / DAY_MS) !== Math.floor(now / DAY_MS)) return null;
       const park = parkControlKey(ctx, userId);
       const { daily, hub } = ctx.config.modules;
       if (!park || !quests.length || (!daily && !hub) || !currentQuestDay(ctx, userId, dayKey)

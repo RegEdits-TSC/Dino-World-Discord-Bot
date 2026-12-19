@@ -139,7 +139,7 @@ export const hubModule: ModuleManifest = {
           return;
         }
         await i.deferReply({ flags: MessageFlags.Ephemeral });
-        const result = claimQuests(ctx, owner, { customId: i.customId });
+        const result = claimQuests(ctx, owner, { customId: i.customId, clickedAt: i.createdTimestamp });
         if (!result || !result.claimed.length) {
           await i.editReply({ content: result ? 'There are no completed quests left to claim.' : 'This quest card expired. Reopen /hub.' });
           return;

@@ -144,7 +144,7 @@ describe('/daily claim button', () => {
     const board = fakeCommand({ name: 'daily', user: 'u1' });
     await dailyCmd.execute(ctx, board.asChatInput());
     const payload = board.replies[0] as PagedPayload;
-    return fakeButton({ customId: payload.components[0].toJSON().components[0].custom_id, user: 'u1', ephemeral: true });
+    return fakeButton({ customId: payload.components[0].toJSON().components[0].custom_id, user: 'u1', ephemeral: true, createdTimestamp: ctx.now() });
   }
 
   it('rejects a click from another user, ephemeral, with no writes', async () => {
