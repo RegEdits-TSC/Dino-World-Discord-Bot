@@ -1412,6 +1412,17 @@ describe('/admin ledger zero-movement filter', () => {
 // That flag is the whole reason /admin ledger is safe to run in a live channel: without it a
 // player's complete financial history posts publicly, and the entire suite stayed green.
 describe('/admin ledger command', () => {
+  it('redacts rejected controls when a ledger page is stale', async () => {
+    const ctx = makeCtx();
+    const stale = fakeButton({ customId: 'admin:ledger:private-target:2:-', user: 'owner', componentIds: [] });
+    const warn = vi.spyOn(logger, 'warn');
+    try {
+      await routeInteraction(ctx, testRegistry, stale.asInteraction());
+      expect(warn.mock.calls).toEqual([[{ operation: 'admin.ledger', stage: 'stale-control' }, 'component id not present on its message']]);
+      expect(stale.deferOpts).toEqual([{ kind: 'update' }]);
+    } finally { warn.mockRestore(); }
+  });
+
   it('keeps failed private replies and page edits out of the logs', async () => {
     const ctx = makeCtx();
     getOrCreateUser(ctx, 'private-target', 'private-name');
