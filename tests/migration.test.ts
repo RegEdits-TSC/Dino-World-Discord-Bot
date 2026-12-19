@@ -34,6 +34,26 @@ it('0044 attaches the opening ladder to existing seasons without changing claim 
   } finally { db.close(); }
 });
 
+it('0050 preserves existing duel identities, ratings, history and practice timers', () => {
+  const db = new Database(':memory:');
+  try {
+    for (const file of sqlFiles.filter(f => f < '0050')) execFile(db, file);
+    db.exec(`INSERT INTO users(discord_id,park_instance,last_collect_at_ms,created_at_ms,duel_rating)
+      VALUES ('a','park-a',0,0,1016),('b',NULL,0,0,984);
+      INSERT INTO duels(challenger_id,defender_id,mode,result,elo_delta,created_at_ms)
+      VALUES ('a','b','live','win',16,1);
+      INSERT INTO practice_cooldowns VALUES ('b','a',5000)`);
+    const history = () => db.prepare('SELECT * FROM duels').all();
+    const before = history();
+    execFile(db, '0050_duel_instance.sql');
+    expect(db.prepare('SELECT park_instance,duel_instance,duel_rating FROM users ORDER BY discord_id').raw().all())
+      .toEqual([['park-a', null, 1016], [null, null, 984]]);
+    expect(history()).toEqual(before);
+    expect(db.prepare('SELECT * FROM practice_cooldowns').raw().all()).toEqual([['b', 'a', 5000]]);
+    expect(db.pragma('foreign_key_check')).toEqual([]);
+  } finally { db.close(); }
+});
+
 it('0049 starts with no practice timers and preserves prior ranked ghost and live results', () => {
   const db = new Database(':memory:');
   try {

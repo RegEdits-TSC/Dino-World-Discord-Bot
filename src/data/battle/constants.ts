@@ -9,9 +9,8 @@ export const FIGHT_FRAME_DELAY_MS = 2500; // pause between /battle fight cinemat
 // --- Duels (spec 3b). Duels are free: no energy constant belongs here. ---
 export const DUEL_K = 32;
 export const DUEL_START_RATING = 1000;
-// Directional, ghost-path only: you cannot re-ghost the same defender inside this
-// window; they can counter-attack you instantly. Ranked history and the most recent
-// practice timer both count.
+// Ranked history and the most recent practice timer limit this challenger's
+// practice against the same defender. The reverse direction has its own timer.
 export const DUEL_PAIR_COOLDOWN_MS = 6 * 3_600_000;
 // How long a posted /duel challenge stays clickable. The expiry instant is baked
 // into the button's customId, so no pending-challenge row is ever stored.

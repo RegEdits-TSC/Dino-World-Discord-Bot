@@ -13,7 +13,7 @@ import type { BattleResult } from '../src/data/battle/resolve.js';
 import { DUEL_PAIR_COOLDOWN_MS, DUEL_CHALLENGE_TTL_MS } from '../src/data/battle/constants.js';
 import { duelResultPayload, challengePayload, recordPayload, DUEL_PREFIX } from '../src/modules/duels/embeds.js';
 import { beginDeletion, resolveDeletion } from '../src/modules/account/service.js';
-import { adminReset } from '../src/modules/admin/service.js';
+import { adminFastForward, adminReset } from '../src/modules/admin/service.js';
 import { duelsModule } from '../src/modules/duels/index.js';
 
 let ctx: ReturnType<typeof makeCtx>;
@@ -699,6 +699,76 @@ describe('/duel challenge', () => {
     ctx.db.update(schema.users).set({ parkInstance: null }).run();
     addDino('a', weak.id, 0); addDino('b', weak.id, 0);
   }
+
+  async function liveButtons() {
+    const i = await challenge('a', 'b');
+    const payload = i.replies[0] as { components: Array<{ toJSON(): { components: Array<{ custom_id: string }> } }> };
+    return payload.components[0].toJSON().components.map(c => c.custom_id);
+  }
+
+  for (const target of ['a', 'b']) {
+    for (const action of ['reset', 'advance']) {
+      it(`expires outstanding ranked challenges on ${action} of ${target} and accepts a fresh one`, async () => {
+        ctx.setNow(1_797_687_300_000);
+        getOrCreateUser(ctx, 'a', 'A'); getOrCreateUser(ctx, 'b', 'B');
+        addDino('a', weak.id, 3200); addDino('b', weak.id, 0);
+        const original = ctx.db.select().from(schema.users).all().map(p => p.parkInstance);
+        const [first] = await liveButtons();
+        ctx.setNow(ctx.now() + 1000);
+        const [overlap, decline] = await liveButtons();
+        ctx.setNow(ctx.now() + 1000);
+        await click(first, 'b');
+        expect(duelRows()).toHaveLength(1);
+        if (action === 'reset') {
+          adminReset(ctx, target);
+          addDino(target, weak.id, 0);
+        } else adminFastForward(ctx, target, 1);
+        const prior = ['a', 'b'].map(id => duelRecord(ctx, id));
+        expect(prior[target === 'a' ? 1 : 0].recent).toHaveLength(1);
+        for (const id of [first, overlap, decline]) {
+          const b = await click(id, 'b');
+          expect(b.replies[0]).toMatchObject({ flags: MessageFlags.Ephemeral, content: expect.stringMatching(/fresh challenge/i) });
+        }
+        expect(['a', 'b'].map(id => duelRecord(ctx, id))).toEqual(prior);
+        expect(ctx.db.select().from(schema.users).all().map(p => p.parkInstance)).toEqual(original);
+        const [fresh] = await liveButtons();
+        await click(fresh, 'b');
+        expect(duelRows()).toHaveLength(action === 'reset' ? 1 : 2);
+      });
+    }
+  }
+
+  it('expires outstanding ranked challenges for legacy parks at the same instant and rechecks in the transaction', async () => {
+    pairWithDinos();
+    const [old] = await liveButtons();
+    adminFastForward(ctx, 'b', 1);
+    expect(() => resolveDuel(ctx, 'a', 'b', 'live', DUEL_CHALLENGE_TTL_MS, '')).toThrow(/fresh challenge/i);
+    expect((await click(old, 'b')).replyKinds).toEqual(['reply']);
+    const [replacement] = await liveButtons();
+    expect(replacement).not.toEqual(old);
+    adminFastForward(ctx, 'b', 1);
+    expect((await click(replacement, 'b')).replyKinds).toEqual(['reply']);
+    const [fresh] = await liveButtons();
+    expect(fresh).not.toEqual(replacement);
+    await click(fresh, 'b');
+    expect(duelRows()).toHaveLength(1);
+  });
+
+  it('keeps outstanding ranked challenges through rollback, unrelated changes and restart', async () => {
+    pairWithDinos();
+    const [old] = await liveButtons();
+    getOrCreateUser(ctx, 'c', 'C');
+    adminFastForward(ctx, 'c', 1);
+    adminReset(ctx, 'c');
+    expect(() => ctx.db.transaction(() => {
+      adminFastForward(ctx, 'a', 1);
+      adminReset(ctx, 'b');
+      throw new Error('rollback');
+    })).toThrow('rollback');
+    ctx = makeCtx({ db: ctx.db });
+    await click(old, 'b');
+    expect(duelRows()).toHaveLength(1);
+  });
 
   it('posts a public card whose buttons carry the pair and the expiry', async () => {
     pairWithDinos();
