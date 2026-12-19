@@ -11,7 +11,7 @@ import { settleEscapes } from '../park/escapes.js';
 import { traitDefs } from '../../data/traits.js';
 import { BREED_FEE, BREED_UPGRADE_CHANCE, SPLICE_SHARD_COST, breedableRarity } from '../../data/breeding.js';
 import {
-  startBreeding, claimBreeding, activeBreedings, breedCooldowns, BreedError, spliceDino,
+  startBreeding, claimBreeding, activeBreedings, breedCooldowns, BreedError, spliceDino, escapedForSplice,
 } from './service.js';
 import { confirmPayload, statusPayload, claimPayload, splicePreviewPayload, splicedPayload } from './embeds.js';
 import { incubateRow } from '../hatchery/embeds.js';
@@ -195,7 +195,7 @@ export const geneLabModule: ModuleManifest = {
           await i.reply({ content: 'That dino is busy — it is locked in a trade or breeding.', flags: MessageFlags.Ephemeral });
           return;
         }
-        if (d.escapedAt !== null) {
+        if (escapedForSplice(ctx, d, ctx.now())) {
           await i.reply({ content: 'That dino has escaped — rescue it first.', flags: MessageFlags.Ephemeral });
           return;
         }
