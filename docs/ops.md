@@ -679,7 +679,7 @@ The bot operator should check the private bot logs for `reminder timers stalled`
 
 A long care sweep can be busy sending messages. Check for Discord errors, storage problems and earlier `timer failed` entries before intervening. Preserve delivery records. Never replay a reminder solely because of this warning. The monitor sends no Discord messages and changes no retries.
 
-The first successful scan with no timers over the threshold for that kind logs `reminder backlog cleared` at info level. A reschedule or cancellation can also clear a delay. Check delivery history separately to determine whether a reminder reached the player. If the process or scheduler stops entirely, these logs cannot detect the outage.
+The first successful scan with no timers over the threshold for that kind logs `reminder backlog cleared` at info level. A reschedule or cancellation can also clear a delay. Check delivery history separately to determine whether a reminder reached the player. The bot attempts each log entry once because a failed write may already have reached one log destination. A broken log destination can miss a warning or recovery. If the process or scheduler stops entirely, these logs cannot detect the outage.
 
 ## Daily world news after an upgrade or restore
 

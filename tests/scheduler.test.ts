@@ -107,6 +107,22 @@ describe('stalled reminder reporting', () => {
     expect(recovered).toHaveBeenCalledOnce();
   });
 
+  it('keeps a single incident when a revised deadline was already due at the previous scan', async () => {
+    const { db, scheduler: s } = makeCtx();
+    const warn = vi.spyOn(logger, 'warn');
+    const recovered = vi.spyOn(logger, 'info');
+    s.register('egg_hatch', async () => { throw new Error('failed'); });
+    enqueue(s, 'egg_hatch', 1);
+    const start = 3_600_000;
+    await s.tick(start, 0);
+    await s.tick(start + fiveMinutes, fiveMinutes);
+    db.update(schema.timers).set({ firesAt: 60_000 }).run();
+    await s.tick(start + fiveMinutes + 30_000, fiveMinutes + 30_000);
+    await s.tick(start + 3 * fiveMinutes, 3 * fiveMinutes);
+    expect(warn).toHaveBeenCalledOnce();
+    expect(recovered).not.toHaveBeenCalled();
+  });
+
   it('does not age a future occurrence from an earlier pending one', async () => {
     const { db, scheduler: s } = makeCtx();
     const warn = vi.spyOn(logger, 'warn');

@@ -17,7 +17,8 @@ export class Scheduler {
   private serial = new Set<string>();
   private running = new Set<string>();
   private tickNumber = 0;
-  private pending = new Map<number, { since: number; firesAt: number }>();
+  private lastScanAt = -Infinity;
+  private pending = new Map<number, number>();
   private warned = new Set<string>();
   private failedSchedule = new Map<string, number>();
   // ids of timers attempted this process but NOT completed (running or failed handler);
@@ -38,14 +39,15 @@ export class Scheduler {
   // Observe only the enabled, due rows from the current scan. No extra timer,
   // database query or delivery attempt. An older tick can resume after an
   // await, so update this state once, before dispatching any handlers.
-  private observeBacklog(elapsedMs: number, due: Pick<Timer, 'id' | 'kind' | 'firesAt'>[]): void {
-    const pending = new Map<number, { since: number; firesAt: number }>();
+  private observeBacklog(now: number, elapsedMs: number, due: Pick<Timer, 'id' | 'kind' | 'firesAt'>[]): void {
+    const pending = new Map<number, number>();
     const delayed = new Map<string, { stalled: number; oldestMs: number }>();
     for (const { id, kind, firesAt } of due) {
       // Exclude downtime and time spent waiting for a future reschedule.
-      const previous = this.pending.get(id);
-      const since = previous && firesAt <= previous.firesAt ? previous.since : elapsedMs;
-      pending.set(id, { since, firesAt });
+      // Moving an already overdue deadline within the past is still one incident.
+      const previous = firesAt <= this.lastScanAt ? this.pending.get(id) : undefined;
+      const since = previous ?? elapsedMs;
+      pending.set(id, since);
       const age = Math.floor(elapsedMs - since);
       if (age < STALL_MS) continue;
       const group = delayed.get(kind) ?? { stalled: 0, oldestMs: 0 };
@@ -53,6 +55,7 @@ export class Scheduler {
       group.oldestMs = Math.max(group.oldestMs, age);
       delayed.set(kind, group);
     }
+    this.lastScanAt = now;
     this.pending = pending;
     for (const [kind, counts] of delayed) {
       if (this.warned.has(kind)) continue;
@@ -75,7 +78,7 @@ export class Scheduler {
     const due = this.db.select({ id: timers.id, kind: timers.kind, firesAt: timers.firesAt }).from(timers)
       .where(and(isDue, inArray(timers.kind, [...this.handlers.keys()])))
       .orderBy(timers.firesAt, timers.id).all();
-    this.observeBacklog(elapsedMs, due);
+    this.observeBacklog(now, elapsedMs, due);
     let fired = 0;
     for (const { id } of due) {
       if (this.attempted.has(id)) continue;
