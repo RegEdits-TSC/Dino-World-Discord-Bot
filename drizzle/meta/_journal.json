@@ -344,6 +344,13 @@
       "when": 1797699420590,
       "tag": "0048_hatch_receipts",
       "breakpoints": true
+    },
+    {
+      "idx": 49,
+      "version": "6",
+      "when": 1797702589586,
+      "tag": "0049_practice_cooldowns",
+      "breakpoints": true
     }
   ]
 }

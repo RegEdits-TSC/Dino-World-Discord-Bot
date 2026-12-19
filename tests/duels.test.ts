@@ -5,12 +5,14 @@ import type { ButtonInteraction } from 'discord.js';
 import { makeCtx, fakeCommand, fakeButton, fakeAutocomplete, replyText } from './harness.js';
 import { schema } from '../src/core/db/index.js';
 import { getOrCreateUser } from '../src/modules/park/service.js';
-import { duelSquad, setDuelSquad, DuelError, resolveDuel, cooldownUntil, duelRecord } from '../src/modules/duels/service.js';
+import { duelSquad, setDuelSquad, DuelError, resolveDuel, cooldownUntil, duelRecord, prunePracticeCooldowns } from '../src/modules/duels/service.js';
 import { allSpecies } from '../src/data/species/index.js';
 import { outcomeFor } from '../src/data/battle/duel.js';
 import type { BattleResult } from '../src/data/battle/resolve.js';
 import { DUEL_PAIR_COOLDOWN_MS, DUEL_CHALLENGE_TTL_MS } from '../src/data/battle/constants.js';
 import { duelResultPayload, challengePayload, recordPayload, DUEL_PREFIX } from '../src/modules/duels/embeds.js';
+import { beginDeletion, resolveDeletion } from '../src/modules/account/service.js';
+import { adminReset } from '../src/modules/admin/service.js';
 import { duelsModule } from '../src/modules/duels/index.js';
 
 let ctx: ReturnType<typeof makeCtx>;
@@ -177,7 +179,7 @@ describe('resolveDuel', () => {
     pair();
     addDino('a', strong.id, 3200);
     addDino('b', weak.id, 0);
-    const out = resolveDuel(ctx, 'a', 'b', 'ghost');
+    const out = resolveDuel(ctx, 'a', 'b', 'live');
     expect(out.ratingAfter.challenger + out.ratingAfter.defender)
       .toBe(out.ratingBefore.challenger + out.ratingBefore.defender);
     expect(out.ratingAfter.challenger - out.ratingBefore.challenger).toBe(out.eloDelta);
@@ -194,7 +196,7 @@ describe('resolveDuel', () => {
       }
       c.db.update(schema.users).set({ duelRating: ra }).where(eq(schema.users.discordId, 'a')).run();
       c.db.update(schema.users).set({ duelRating: rb }).where(eq(schema.users.discordId, 'b')).run();
-      resolveDuel(c, 'a', 'b', 'ghost');
+      resolveDuel(c, 'a', 'b', 'live');
       const after = c.db.select().from(schema.users).all()
         .reduce((sum, u) => sum + u.duelRating, 0);
       expect(after, `ratings ${ra}/${rb}`).toBe(ra + rb);
@@ -205,7 +207,7 @@ describe('resolveDuel', () => {
     pair();
     addDino('a', strong.id, 3200);
     addDino('b', weak.id, 0);
-    const out = resolveDuel(ctx, 'a', 'b', 'ghost');
+    const out = resolveDuel(ctx, 'a', 'b', 'live');
     const rowA = ctx.db.select().from(schema.users).where(eq(schema.users.discordId, 'a')).get()!;
     const rowB = ctx.db.select().from(schema.users).where(eq(schema.users.discordId, 'b')).get()!;
     expect(rowA.duelRating).toBe(out.ratingAfter.challenger);
@@ -213,7 +215,7 @@ describe('resolveDuel', () => {
     const log = ctx.db.select().from(schema.duels).all();
     expect(log).toHaveLength(1);
     expect(log[0]).toMatchObject({
-      challengerId: 'a', defenderId: 'b', mode: 'ghost',
+      challengerId: 'a', defenderId: 'b', mode: 'live',
       result: out.result, eloDelta: out.eloDelta,
     });
   });
@@ -312,6 +314,83 @@ describe('duel pacing', () => {
     addDino('b', weak.id, 0);
   }
 
+  it('keeps an idle defender and ten challengers out of ranked results', () => {
+    getOrCreateUser(ctx, 'idle', 'Idle');
+    addDino('idle', 'triceratops');
+    for (let i = 0; i < 10; i++) {
+      const user = 'challenger' + i;
+      getOrCreateUser(ctx, user, user);
+      for (let n = 0; n < 3; n++) addDino(user, 'triceratops', 3200);
+      const match = resolveDuel(ctx, user, 'idle', 'ghost');
+      expect(match.result).toBe('win');
+      expect(match.ratingAfter).toEqual(match.ratingBefore);
+      expect(match.eloDelta).toBe(0);
+      expect(duelRecord(ctx, user)).toMatchObject({ rating: 1000, wins: 0, recent: [] });
+    }
+    expect(duelRecord(ctx, 'idle')).toEqual({ rating: 1000, wins: 0, losses: 0, draws: 0, recent: [] });
+    expect(ctx.db.select().from(schema.duels).all()).toEqual([]);
+  });
+
+  it('retains ranked ghosts and honors their cooldown through the last millisecond', () => {
+    pairWithDinos();
+    ctx.db.insert(schema.duels).values({ challengerId: 'a', defenderId: 'b',
+      mode: 'ghost', result: 'win', eloDelta: 16, createdAt: 0 }).run();
+    ctx.db.update(schema.users).set({ duelRating: 1016 }).where(eq(schema.users.discordId, 'a')).run();
+    ctx.db.update(schema.users).set({ duelRating: 984 }).where(eq(schema.users.discordId, 'b')).run();
+    const record = () => ['a', 'b'].map(id => duelRecord(ctx, id));
+    const original = record();
+    ctx.setNow(DUEL_PAIR_COOLDOWN_MS - 1);
+    expect(() => resolveDuel(ctx, 'a', 'b', 'ghost')).toThrow(/recently/);
+    ctx.setNow(DUEL_PAIR_COOLDOWN_MS);
+    resolveDuel(ctx, 'a', 'b', 'ghost');
+    expect(record()).toEqual(original);
+    expect(cooldownUntil(ctx, 'a', 'b')).toBe(2 * DUEL_PAIR_COOLDOWN_MS);
+    resolveDuel(ctx, 'a', 'b', 'live', ctx.now() + DUEL_CHALLENGE_TTL_MS);
+    expect(duelRecord(ctx, 'a').recent.map(match => match.mode)).toEqual(['live', 'ghost']);
+  });
+
+  it('reuses the pair timer and expires at six hours with or without cleanup', () => {
+    pairWithDinos();
+    resolveDuel(ctx, 'a', 'b', 'ghost');
+    ctx.setNow(DUEL_PAIR_COOLDOWN_MS - 1);
+    prunePracticeCooldowns(ctx);
+    expect(cooldownUntil(ctx, 'a', 'b')).toBe(DUEL_PAIR_COOLDOWN_MS);
+    ctx.setNow(DUEL_PAIR_COOLDOWN_MS);
+    resolveDuel(ctx, 'a', 'b', 'ghost');
+    const timers = () => ctx.db.select().from(schema.practiceCooldowns).all();
+    expect(timers()).toEqual([{ challengerId: 'a', defenderId: 'b', until: 2 * DUEL_PAIR_COOLDOWN_MS }]);
+    ctx.setNow(2 * DUEL_PAIR_COOLDOWN_MS);
+    expect(cooldownUntil(ctx, 'a', 'b')).toBeNull();
+    prunePracticeCooldowns(ctx);
+    expect(timers()).toEqual([]);
+  });
+
+  it.each(['reset', 'delete'])('clears both practice directions on %s without inventing partner results', action => {
+    pairWithDinos();
+    getOrCreateUser(ctx, 'c', 'C');
+    addDino('c', weak.id);
+    resolveDuel(ctx, 'a', 'b', 'ghost');
+    resolveDuel(ctx, 'b', 'a', 'ghost');
+    resolveDuel(ctx, 'b', 'c', 'ghost');
+    if (action === 'reset') {
+      adminReset(ctx, 'a');
+      expect(ctx.db.select().from(schema.ownerActions).get()?.changes['Practice cooldowns']).toEqual([2, 0]);
+    } else expect(resolveDeletion(ctx, 'a', beginDeletion(ctx, 'a')!, true)).toBe('deleted');
+    expect(ctx.db.select().from(schema.practiceCooldowns).all()).toEqual([
+      { challengerId: 'b', defenderId: 'c', until: DUEL_PAIR_COOLDOWN_MS },
+    ]);
+    expect(duelRecord(ctx, 'b')).toMatchObject({ rating: 1000, recent: [] });
+    expect(ctx.db.select().from(schema.personalDuelResults).all()).toEqual([]);
+  });
+
+  it('does not record a match or change ratings if a practice timer fails to commit', () => {
+    pairWithDinos();
+    ctx.db.$client.exec("CREATE TRIGGER offline BEFORE INSERT ON practice_cooldowns BEGIN SELECT RAISE(ABORT,'offline'); END");
+    expect(() => resolveDuel(ctx, 'a', 'b', 'ghost')).toThrow(/offline/);
+    expect(cooldownUntil(ctx, 'a', 'b')).toBeNull();
+    for (const id of ['a', 'b']) expect(duelRecord(ctx, id)).toMatchObject({ rating: 1000, recent: [] });
+  });
+
   it('refuses a second ghost duel against the same defender inside the window', () => {
     pairWithDinos();
     resolveDuel(ctx, 'a', 'b', 'ghost');
@@ -402,7 +481,7 @@ describe('duel embeds', () => {
     getOrCreateUser(ctx, 'b', 'B');
     addDino('a', strong.id, 3200);
     addDino('b', weak.id, 0);
-    return resolveDuel(ctx, 'a', 'b', 'ghost');
+    return resolveDuel(ctx, 'a', 'b', 'live');
   }
 
   it('names both players, both ratings and both squads', () => {
@@ -505,14 +584,18 @@ describe('/duel ghost', () => {
     return i;
   };
 
-  it('posts a public result and writes the log row', async () => {
+  it('posts public practice without ranked results or rating numbers', async () => {
     getOrCreateUser(ctx, 'a', 'A'); getOrCreateUser(ctx, 'b', 'B');
     addDino('a', strong.id, 3200); addDino('b', weak.id, 0);
     const i = await run('a', 'b');
     const payload = i.replies[0] as { embeds: Array<{ toJSON(): { title?: string } }>; flags?: number };
     expect(payload.embeds[0].toJSON().title).toContain('⚔️');
     expect(payload.flags).toBeUndefined();          // public, not ephemeral
-    expect(ctx.db.select().from(schema.duels).all()).toHaveLength(1);
+    expect(ctx.db.select().from(schema.duels).all()).toHaveLength(0);
+    const result = JSON.stringify(payload.embeds[0].toJSON());
+    expect(result).toMatch(/practice/i);
+    expect(result).toMatch(/no rating/i);
+    expect(result).not.toContain('1000');
   });
 
   it('refuses duelling yourself', async () => {
@@ -998,22 +1081,12 @@ describe('duel notification', () => {
     return i;
   };
 
-  it('tells the absent defender what happened, from the attacker\'s guild', async () => {
+  it('sends no defender notification even when alerts are enabled', async () => {
     getOrCreateUser(ctx, 'a', 'A'); getOrCreateUser(ctx, 'b', 'B');
-    addDino('a', strong.id, 3200); addDino('b', weak.id, 0);
+    addDino('a', 'triceratops'); addDino('b', 'triceratops');
+    ctx.db.update(schema.users).set({ alertsEnabled: true }).run();
     await ghost('a', 'b');
-    expect(ctx.notifications).toHaveLength(1);
-    expect(ctx.notifications[0].userId).toBe('b');
-    expect(ctx.notifications[0].originGuildId).toBe('g1');
-    expect(ctx.notifications[0].message).toContain('A');
-    expect(typeof ctx.notifications[0].message).toBe('string');
-  });
-
-  it('names the rating move in the message', async () => {
-    getOrCreateUser(ctx, 'a', 'A'); getOrCreateUser(ctx, 'b', 'B');
-    addDino('a', strong.id, 3200); addDino('b', weak.id, 0);
-    await ghost('a', 'b');
-    expect(ctx.notifications[0].message).toMatch(/1000/);
+    expect(ctx.notifications).toEqual([]);
   });
 
   it('respects a defender who muted alerts', async () => {

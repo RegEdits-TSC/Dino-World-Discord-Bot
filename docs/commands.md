@@ -25,7 +25,7 @@ New roster replies and confirmations for changing a name, motto or featured dino
 | `/park tour [action]` | Browse this server’s tour privately | Choose **Share my park here** to list your rated park, or **Stop sharing here** to remove it. Each server has its own opt-in. Leaving closes future visits there. Share again if you rejoin. Earlier channel posts stay visible. When commands are registered globally, **Stop sharing in all servers** is also available in bot DMs. |
 | `/park view` | Your private park dashboard, across four tabs — Park, Animals, Lots, Prestige | Tab buttons switch the same message in place (nothing new gets posted); the tab you're on shows as a disabled button. The Park tab opens by default and renders a map of your lots, falling back to a text-only embed if the map can't render. The Lots tab offers **Build…**/**Upgrade…** dropdowns, priced per option, behind a confirm — see `/build`/`/upgrade` below. Add `user:` to open a private showcase if the player shares in this server. Visitors see the grounds, motto, rating and featured dinosaur. |
 | `/park rename` | Rename your park | Up to 60 characters |
-| `/park alerts` | Turn proactive park alerts on or off | DM-only warnings before a dino escapes and when your park's income hits its cap. On by default; also turned off by the 🔕 Mute button on an alert itself |
+| `/park alerts` | Turn proactive park alerts on or off | DM-only warnings before a dino escapes, when park income caps and before the season ends. On by default; also turned off by the 🔕 Mute button on an alert itself |
 | `/park claim-paddock` | Claim the matching paddock saved at your first hatch | Free. Requires an open lot. Repeat claims cannot spend cash. |
 | `/park landmark` | Your park's prestige monument — the six-rung cash-sink ladder | Shows the built and next rungs with a Build button. Purely cosmetic. Also reachable from the Prestige tab of `/park view` |
 | `/park motto` | The line visitors see on the Park tab of your park card | Up to 80 characters. Leave the option blank to clear it |
@@ -138,8 +138,8 @@ A return reminder can name the dig site and mention you in the server's configur
 
 | Command | What it does | Notes |
 | --- | --- | --- |
-| `/duel ghost` | Fight a snapshot of another player's squad | Free — no energy, no rewards. Once per opponent every 6 hours |
-| `/duel challenge` | Post a live duel challenge with Accept / Decline | Expires after 15 minutes; squads and ratings resolve when it is clicked |
+| `/duel ghost` | Practice against a snapshot of another squad | Public result, no defender alert, rewards, rating or record changes. Wait 6 hours after challenging that opponent in either format before practicing again. |
+| `/duel challenge` | Post a ranked live challenge with Accept / Decline | Expires after 15 minutes. Acceptance resolves the current squads and updates both records and ratings. |
 | `/duel squad` | Pick the dinos you field in duels | Up to 3. Run with no options to go back to your top three by level |
 | `/duel record` | Duel rating, win-loss-draw record and recent opponents | Add `player:` to read someone else's |
 
@@ -171,6 +171,6 @@ A return reminder can name the dig site and mention you in the server's configur
 | `/admin ledger` | Read a player's transaction ledger | Rows that moved nothing — every feed writes one alongside its food row — are hidden by default and the footer says how many; `show-all: true` lists them. Hiding is display only: `/admin reverse` still takes a hidden row's id. **Bot owner only** |
 | `/admin reverse` | Reverse one ledger transaction | Review the player, row, signed balance change and remaining effects privately. Choose Confirm within five minutes or Cancel. Opening a new reversal preview replaces the previous one. Only that row is reversed. Eggs and dinosaurs stay with their current owners. A credit reversal takes resources back, including food for a food credit. Rows before a recorded reset are ineligible. An optional note is queued to the player only after confirmation succeeds. **Bot owner only** |
 | `/admin reset` | Reset a player to a fresh start | **Bot owner only** |
-| `/admin fast-forward` | After the player opens their own park, privately preview their pending trades and duel history, then confirm to advance the park clock. A preview expires after five minutes or when replaced. | **Bot owner only** |
+| `/admin fast-forward` | After the player opens their own park, privately preview their pending trades, duel history and affected practice timer count, then confirm to advance the park clock. A preview expires after five minutes or when replaced. | **Bot owner only** |
 
 **What a park reset changes.** `/admin reset` cancels the park’s pending trades and frees reserved items. Other players keep their signed amounts, offer usage until the original deadline and duel results without the opponent’s identity. Shared trade terms are cleared. The reset park keeps its ledger and daily trade reward limits.

@@ -1138,17 +1138,9 @@ all, 💰 Collect, and 🔕 Mute alerts.
 
 Alerts are on by default. Turn them off with `/park alerts state:off`
 (back on with `state:on`), or press 🔕 Mute on an alert itself — both flip
-the same per-player switch. That switch also covers one more message outside
-this trio: a ghost duel's result reaching its absent defender (see Duels,
-below), since that message was never requested by anything the reader did,
-the same reasoning that covers these three alerts. There is deliberately
-no separate switch for the season nudge — one mute switch means one mute
-switch, and splitting it out for a marginal gain would need its own
-column. That means muting alerts also silences your season deadline
-warning: forfeiture is "never a surprise" only as long as you're still
-receiving that nudge, so if you've muted alerts, `/season` is on you to
-check as the deadline nears. The five notifications above keep firing
-regardless and have no mute of their own.
+the same per-player switch. Muting alerts also silences the season deadline
+warning. If you mute them, check `/season` before the deadline. The five
+notifications above keep firing regardless.
 
 Alerts are DM-only (see Where it goes, below), so they also require you to
 have direct messages from server members enabled for the server the bot is
@@ -1683,16 +1675,15 @@ what's coming without the game handing you its exact numbers early.
 
 ## 20. Duels
 
-Duels are free exhibition fights between two players. They cost no energy,
-and they pay no cash, shards, food or battle XP — the only thing that moves
-is your duel rating and your record. That is deliberate: with nothing to
-farm, two accounts working together have nothing to gain from each other.
+Duels are free. They cost no energy and pay no cash, shards, food or battle XP.
+Only accepted live challenges change ratings and competitive records.
 
 ### The two formats
 
-`/duel ghost opponent:<player>` fights a snapshot of their squad
-immediately. The other player does not have to be online; they are told
-afterwards unless they have turned park alerts off.
+`/duel ghost opponent:<player>` lets you practice against a snapshot of
+another squad. Both teams and the result appear in the channel. The other
+player can be offline and receives no notification. Practice never adds a
+win, loss or draw. Earlier ranked ghost results and ratings stay in place.
 
 `/duel challenge opponent:<player>` posts a card they can **Accept** or
 **Decline**. It expires after 15 minutes, and nothing is decided until the
@@ -1713,7 +1704,7 @@ Traits apply on both sides, exactly as they do in campaign battles.
 
 ### Rating
 
-Everyone starts at 1000. A duel is zero-sum: whatever the winner gains, the
+Everyone starts at 1000. A ranked duel is zero-sum: whatever the winner gains, the
 loser loses, and a draw moves both toward each other. Beating someone rated
 far below you is worth very little; losing to them costs a lot. There is no
 floor and no reset.
@@ -1725,12 +1716,12 @@ values.
 
 ### Pacing
 
-Duels are unlimited, with two rules. You cannot ghost the same player twice
-within 6 hours — that limit is directional, so someone who ghosted you can
-be ghosted back straight away. And accepting a challenge settles that
-pairing for a quarter of an hour: post a fresh challenge afterwards if you
-want another live duel with the same player. That limit is directional too
-— a challenge running the other way, from them to you, isn't affected.
+After starting practice or playing a live match as the challenger, wait six
+hours before practicing against that opponent again. They can practice
+against you immediately. Practice never blocks a live challenge.
+
+After a live match, wait 15 minutes to post another challenge to the same
+player. They can challenge you in the other direction during that time.
 
 ## 21. Park guests
 

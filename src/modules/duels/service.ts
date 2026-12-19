@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { and, eq, inArray, or } from 'drizzle-orm';
+import { and, eq, inArray, lte, max, or } from 'drizzle-orm';
 import { schema } from '../../core/db/index.js';
 import type { Ctx } from '../../core/context.js';
 import { getSpecies } from '../../data/species/index.js';
@@ -107,7 +107,6 @@ export function requireDuellable(ctx: Ctx, defenderId: string): typeof schema.us
 
 /** Everything the surfaces need. `result` and `eloDelta` are the challenger's. */
 export interface DuelOutcome {
-  duelId: number;
   challengerId: string; defenderId: string; mode: DuelMode;
   names: { challenger: string; defender: string };
   result: DuelResult;
@@ -119,8 +118,6 @@ export interface DuelOutcome {
   beats: [BeatSummary, BeatSummary];
   rounds: number;
   challengerWasSideZero: boolean;
-  /** Read from the defender's row here so the caller needs no second query. */
-  defenderAlertsEnabled: boolean;
 }
 
 // Dino row ids are globally unique and nobody can duel themselves, so one key
@@ -139,17 +136,20 @@ function combatants(squad: DuelSquadMember[], side: 0 | 1): Combatant[] {
   });
 }
 
-/**
- * When this ordered pair frees up, or null if it is free now. Derived: the newest
- * log row for (challenger → defender) plus the window. Two unindexed table filters,
- * filtered in SQL — the locksFor shape. Nothing sweeps, nothing is stored.
- */
+// Live matches and historical ranked ghosts still start the directional
+// practice cooldown. A new practice match leaves no ranked record.
 export function cooldownUntil(ctx: Ctx, challengerId: string, defenderId: string): number | null {
-  const rows = ctx.db.select().from(schema.duels)
-    .where(and(eq(schema.duels.challengerId, challengerId), eq(schema.duels.defenderId, defenderId))).all();
-  if (!rows.length) return null;
-  const until = Math.max(...rows.map((r) => r.createdAt)) + DUEL_PAIR_COOLDOWN_MS;
+  const { duels, practiceCooldowns: timers } = schema;
+  const ranked = ctx.db.select({ at: max(duels.createdAt) }).from(duels)
+    .where(and(eq(duels.challengerId, challengerId), eq(duels.defenderId, defenderId))).get()?.at;
+  const practice = ctx.db.select({ until: timers.until }).from(timers)
+    .where(and(eq(timers.challengerId, challengerId), eq(timers.defenderId, defenderId))).get();
+  const until = Math.max(practice?.until ?? -Infinity, (ranked ?? -Infinity) + DUEL_PAIR_COOLDOWN_MS);
   return until > ctx.now() ? until : null;
+}
+
+export function prunePracticeCooldowns(ctx: Ctx): void {
+  ctx.db.delete(schema.practiceCooldowns).where(lte(schema.practiceCooldowns.until, ctx.now())).run();
 }
 
 /**
@@ -195,9 +195,8 @@ function challengeAlreadyResolved(
 }
 
 /**
- * Resolve one duel and commit it. Writes exactly two things — both ratings and one
- * log row — in a single transaction that closes before any Discord call, so the
- * router's "nothing was charged" error path stays honest (commit-before-present).
+ * Commit the practice timer or the live ratings and match together before
+ * presenting the result. A failed Discord reply cannot retry a match.
  *
  * No world event reaches a duel: eventMods is sampled by hand in runFight and its
  * enemyHp term is meaningless in a symmetric match, where "the enemy" is whichever
@@ -275,7 +274,7 @@ function resolveMatch(ctx: Ctx, challengerId: string, defenderId: string, mode: 
   const score = result === 'win' ? 1 : result === 'draw' ? 0.5 : 0;
   // ONE delta, negated for the defender. Rounding each side independently would not
   // conserve points — see src/data/battle/elo.ts.
-  const delta = eloDelta(challenger.duelRating, defender.duelRating, score);
+  const delta = mode === 'live' ? eloDelta(challenger.duelRating, defender.duelRating, score) : 0;
   const ratingBefore = { challenger: challenger.duelRating, defender: defender.duelRating };
   const ratingAfter = {
     challenger: challenger.duelRating + delta,
@@ -283,51 +282,30 @@ function resolveMatch(ctx: Ctx, challengerId: string, defenderId: string, mode: 
   };
   const now = ctx.now();
 
-  ctx.db.update(schema.users).set({ duelRating: ratingAfter.challenger })
-    .where(eq(schema.users.discordId, challengerId)).run();
-  ctx.db.update(schema.users).set({ duelRating: ratingAfter.defender })
-    .where(eq(schema.users.discordId, defenderId)).run();
-  const duelId = ctx.db.insert(schema.duels).values({
-    challengerId, defenderId, mode, result, eloDelta: delta, createdAt: now,
-  }).returning({ id: schema.duels.id }).get().id;
+  if (mode === 'ghost') {
+    const timers = schema.practiceCooldowns;
+    const until = now + DUEL_PAIR_COOLDOWN_MS;
+    ctx.db.insert(timers).values({ challengerId, defenderId, until })
+      .onConflictDoUpdate({ target: [timers.challengerId, timers.defenderId], set: { until } }).run();
+  } else {
+    ctx.db.update(schema.users).set({ duelRating: ratingAfter.challenger })
+      .where(eq(schema.users.discordId, challengerId)).run();
+    ctx.db.update(schema.users).set({ duelRating: ratingAfter.defender })
+      .where(eq(schema.users.discordId, defenderId)).run();
+    ctx.db.insert(schema.duels).values({
+      challengerId, defenderId, mode, result, eloDelta: delta, createdAt: now,
+    }).run();
+  }
 
   return {
-    duelId, challengerId, defenderId, mode,
+    challengerId, defenderId, mode,
     names: { challenger: challenger.displayName || challengerId, defender: defender.displayName || defenderId },
     result, eloDelta: delta, ratingBefore, ratingAfter,
     squads: { challenger: mySquad, defender: theirSquad },
     survivors: { challenger: alive(mySquad), defender: alive(theirSquad) },
     beats: battle.beats, rounds: battle.rounds,
     challengerWasSideZero,
-    defenderAlertsEnabled: defender.alertsEnabled,
   };
-}
-
-/**
- * Tell the absent defender their park fought. Ghost duels only — a live duel's
- * defender clicked Accept and is looking at the result.
- *
- * A plain string, deliberately: Ctx.notify's third parameter is typed `message:
- * string`, and widening it to NotifyPayload is a three-site change (the Ctx
- * interface plus two independent spellings in tests/harness.ts) that only
- * `npm run typecheck` catches. One line of text is not worth it.
- *
- * originGuildId is the ATTACKER's guild — channel-first with the ping, DM fallback,
- * the trading precedent. The defender's own guild is never consulted.
- */
-export async function notifyDefender(
-  ctx: Ctx, outcome: DuelOutcome, originGuildId: string | null,
-): Promise<void> {
-  if (outcome.mode !== 'ghost' || !outcome.defenderAlertsEnabled) return;
-  const maySend = () => !!ctx.db.select({ id: schema.duels.id }).from(schema.duels).where(eq(schema.duels.id, outcome.duelId)).get();
-  if (!maySend()) return;
-  const verb = outcome.result === 'win' ? 'and won'
-    : outcome.result === 'loss' ? 'and your squad held them off'
-    : 'and it ended in a draw';
-  await ctx.notify(outcome.defenderId, originGuildId,
-    `⚔️ ${outcome.names.challenger} duelled your park ${verb}. `
-    + `Your duel rating: ${outcome.ratingBefore.defender} → ${outcome.ratingAfter.defender}. `
-    + 'See `/duel record`.', maySend);
 }
 
 export interface DuelRecordEntry {

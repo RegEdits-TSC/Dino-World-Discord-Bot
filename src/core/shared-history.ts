@@ -27,6 +27,9 @@ export function detachSharedHistory(tx: Tx, userId: string, now: number, operati
     ON CONFLICT(user_id, offered_at_ms) DO UPDATE SET quantity = quantity + excluded.quantity`);
   tx.run(sql`DELETE FROM trades WHERE from_user = ${userId} OR to_user = ${userId}`);
 
+  // Practice has a temporary lock only. Never turn it into a personal result.
+  tx.run(sql`DELETE FROM practice_cooldowns WHERE challenger_id = ${userId} OR defender_id = ${userId}`);
+
   // Turn each shared match into a personal result before removing both identity links.
   tx.run(sql`INSERT INTO personal_duel_results (user_id, result, elo_delta, mode, created_at_ms)
     SELECT CASE WHEN challenger_id = ${userId} THEN defender_id ELSE challenger_id END,

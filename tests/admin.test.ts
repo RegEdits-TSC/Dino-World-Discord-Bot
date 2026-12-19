@@ -361,6 +361,21 @@ describe('owner fast-forward previews', () => {
   }
   const clock = () => ctx.db.select().from(schema.users).where(eq(schema.users.discordId, 'target')).get()?.lastCollectAt;
 
+  it('rechecks practice timers and shifts them separately from ranked records', async () => {
+    for (const id of ['target', 'peer']) getOrCreateUser(ctx, id, id);
+    const old = await open();
+    ctx.db.insert(schema.practiceCooldowns).values({ challengerId: 'peer', defenderId: 'target', until: 12345 }).run();
+    expect(await click(old.id('apply'))).toContain('fresh preview');
+    expect(clock()).toBe(0);
+    const p = await open();
+    expect(p.text).toContain('1 practice cooldown');
+    expect(p.text).not.toContain('peer');
+    await click(p.id('apply'));
+    expect(ctx.db.select().from(schema.practiceCooldowns).get()?.until).toBe(12345 - DAY_MS);
+    expect(ctx.db.select().from(schema.ownerActions).get()?.changes['Practice timers shifted']).toBe(1);
+    expect(ctx.db.select().from(schema.duels).all()).toEqual([]);
+  });
+
   it('pages through both parties’ changes privately and applies once even on a repeated click', async () => {
     seed();
     const p = await open();

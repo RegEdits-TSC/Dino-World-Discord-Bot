@@ -7,7 +7,7 @@ import { clickedIdIsOnMessage } from '../../core/components.js';
 import { getOrCreateUser } from '../park/service.js';
 import { settleEscapes } from '../park/escapes.js';
 import {
-  resolveDuel, duelCardKey, requireDuellable, duelSquad, setDuelSquad, eligibleForDuel, duelRecord, notifyDefender, DuelError,
+  resolveDuel, duelCardKey, requireDuellable, duelSquad, setDuelSquad, eligibleForDuel, duelRecord, DuelError,
   type DuelSquadMember,
 } from './service.js';
 import { duelResultPayload, challengePayload, recordPayload, DUEL_PREFIX } from './embeds.js';
@@ -17,10 +17,10 @@ export const duelsModule: ModuleManifest = {
   name: 'duels',
   commands: [
     {
-      data: new SlashCommandBuilder().setName('duel').setDescription('Exhibition duels — free, and pay nothing but a record')
-        .addSubcommand((s) => s.setName('ghost').setDescription("Duel a snapshot of another player's squad")
+      data: new SlashCommandBuilder().setName('duel').setDescription('Practice against a snapshot or play a ranked live duel')
+        .addSubcommand((s) => s.setName('ghost').setDescription("Practice against a squad without changing either player's record or rating")
           .addUserOption((o) => o.setName('opponent').setDescription('Who to duel').setRequired(true)))
-        .addSubcommand((s) => s.setName('challenge').setDescription('Challenge another player to a live duel')
+        .addSubcommand((s) => s.setName('challenge').setDescription('Challenge another player to a ranked live duel')
           .addUserOption((o) => o.setName('opponent').setDescription('Who to challenge').setRequired(true)))
         .addSubcommand((s) => s.setName('squad').setDescription('Set the squad you field in duels — leave blank to clear')
           .addIntegerOption((o) => o.setName('dino1').setDescription('Squad slot 1').setAutocomplete(true))
@@ -94,10 +94,6 @@ export const duelsModule: ModuleManifest = {
             if (sub === 'ghost') {
               const outcome = resolveDuel(ctx, i.user.id, target.id, 'ghost');
               await i.reply(duelResultPayload(outcome));
-              // After the reply: the duel is already committed, so a failed
-              // notification must not cost the player their result. ctx.notify never
-              // throws.
-              await notifyDefender(ctx, outcome, i.guildId);
               return;
             }
             // A challenge stores NOTHING: the squads and both ratings resolve when the
