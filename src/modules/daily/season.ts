@@ -85,7 +85,6 @@ function singleTradeCredit(ctx: Ctx, index: number): boolean {
 // Trade acceptance has already opened both season rows inside its writer transaction.
 // Claim separately so one partner can still earn points after the other has earned theirs.
 function claimTradeDay(ctx: Ctx, userId: string, index: number): boolean {
-  if (!singleTradeCredit(ctx, index)) return true;
   const p = schema.seasonProgress;
   const day = dayIndex(ctx.now());
   return ctx.db.update(p).set({ tradeCreditDay: day })
@@ -262,7 +261,8 @@ export function trackSeasonAction(context: Ctx, userId: string, stat: StatId, de
   if (delta <= 0) return;
   const paused = !ctx.config.modules.daily;
   const backdated = !paused && hasNewerSeason(ctx, userId, index);
-  const repeatTrade = !paused && !backdated && stat === 'trades_completed' && !claimTradeDay(ctx, userId, index);
+  const limitedTrade = !paused && stat === 'trades_completed' && singleTradeCredit(ctx, index);
+  const repeatTrade = limitedTrade && !backdated && !claimTradeDay(ctx, userId, index);
   if (paused || backdated || repeatTrade) {
     // Points are lifetime counters minus a baseline. Exclude paused activity from
     // the open season and exclude backdated activity from later seasons.
@@ -273,7 +273,9 @@ export function trackSeasonAction(context: Ctx, userId: string, stat: StatId, de
       .where(eq(p.userId, userId)).orderBy(desc(p.seasonIndex)).limit(1).get() : undefined;
     // A second qualifying partner still counts toward quests and achievements.
     // Advance the season baseline by the same amount to keep Commerce unchanged.
-    const firstAffected = backdated ? index + 1 : Math.min(index, latest?.index ?? index);
+    // After a clock rollback, also exclude these trades from the temporarily
+    // displayed earlier season. Its daily marker is already closed.
+    const firstAffected = backdated && !limitedTrade ? index + 1 : Math.min(index, latest?.index ?? index);
     const path = '$.' + stat;
     ctx.db.update(p).set({
       baselines: sql`json_set(${p.baselines}, ${path}, coalesce(json_extract(${p.baselines}, ${path}), 0) + ${delta})`,
