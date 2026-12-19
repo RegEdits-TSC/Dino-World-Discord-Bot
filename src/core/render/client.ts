@@ -17,7 +17,12 @@ export function raceTimeout<T>(p: Promise<T>, ms: number, onTimeout?: () => void
   });
 }
 
-let worker: Worker | null = null;
+interface ActiveWorker {
+  thread: Worker;
+  state: 'cold' | 'warming' | 'ready' | 'retiring';
+  grace?: ReturnType<typeof setTimeout>;
+}
+let worker: ActiveWorker | null = null;
 let seq = 0;
 
 // dist: ./worker.js beside this file. dev (tsx): ./worker.ts (may fail to load → graceful fallback).
@@ -25,14 +30,31 @@ function workerUrl(): URL {
   return new URL(import.meta.url.endsWith('.ts') ? './worker.ts' : './worker.js', import.meta.url);
 }
 
+function retire(active: ActiveWorker) {
+  if (active.state === 'retiring') return;
+  active.state = 'retiring';
+  clearTimeout(active.grace);
+  // Only the exit event frees the slot, even if termination is delayed.
+  void active.thread.terminate().catch(() => undefined);
+}
+
 function getWorker(): Worker {
   if (!worker) {
-    const w = new Worker(workerUrl());
-    w.on('error', () => { w.terminate(); if (worker === w) worker = null; });
-    w.on('exit', () => { if (worker === w) worker = null; });
-    worker = w;
+    const thread = new Worker(workerUrl());
+    const current: ActiveWorker = { thread, state: 'cold' };
+    thread.once('message', () => {
+      clearTimeout(current.grace);
+      if (current.state !== 'retiring') current.state = 'ready';
+    });
+    thread.on('error', () => retire(current));
+    thread.once('exit', () => {
+      clearTimeout(current.grace);
+      if (worker === current) worker = null;
+    });
+    worker = current;
   }
-  return worker;
+  if (worker.state === 'warming' || worker.state === 'retiring') throw new Error('render worker unavailable');
+  return worker.thread;
 }
 
 export interface WorkerLike {
@@ -55,12 +77,15 @@ export function createRunner(getW: () => WorkerLike): Runner {
     const onExit = () => onErr(new Error('render worker exited'));
     const onAbort = () => {
       onErr(new Error('render timeout'));
-      // Retire only the worker running the abandoned request. A queued timeout
-      // has no listeners and cannot interrupt an earlier request.
-      if (worker === w) {
-        const abandoned = worker;
-        worker = null;
-        void abandoned.terminate().catch(() => undefined);
+      if (!worker || worker.thread !== w) return;
+      const current = worker;
+      if (current.state === 'cold') {
+        // The first reply includes art preload. Give it a bounded grace
+        // period to finish without posting more work or keeping the caller.
+        current.state = 'warming';
+        current.grace = setTimeout(() => retire(current), 30_000);
+      } else {
+        retire(current);
       }
     };
     function cleanup() {
