@@ -19,7 +19,7 @@ beforeEach(() => { ctx = makeCtx(); ctx.setNow(S1); getOrCreateUser(ctx, 'p', 'P
 // Run a command through its handler, then the postDispatch hook, exactly as
 // routeInteraction does.
 async function dispatch(name: string) {
-  const i = fakeCommand({ name, user: 'p' });
+  const i = fakeCommand({ name, user: 'p', createdTimestamp: ctx.now() });
   await testRegistry.findCommand(name)!.execute(ctx, i.asChatInput());
   await dailyRouterHooks.postDispatch!(ctx, i.asChatInput(), { command: name });
   return i;

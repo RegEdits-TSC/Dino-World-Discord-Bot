@@ -16,6 +16,7 @@ export const dailyModule: ModuleManifest = {
   commands: [
     {
       data: new SlashCommandBuilder().setName('daily').setDescription('Your daily quests, streak, and chest'),
+      canUpdatePlayer: (ctx, i) => !questClockBehind(i.createdTimestamp, ctx.now()),
       async execute(ctx, i) {
         if (questClockBehind(i.createdTimestamp, ctx.now())) {
           await i.reply({ content: 'The park clock is behind Discord. Reopen /daily when the clock catches up.', flags: MessageFlags.Ephemeral });

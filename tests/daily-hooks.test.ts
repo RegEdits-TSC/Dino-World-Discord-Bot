@@ -320,16 +320,31 @@ describe('dailyRouterHooks', () => {
     const seeded = seedRow(ctx, uid, 0, 'hatch_1', 0, 1);
     const registry = regWith([playCmd]);
 
-    const i1 = fakeCommand({ name: 'play', user: uid });
+    const i1 = fakeCommand({ name: 'play', user: uid, createdTimestamp: ctx.now() });
     await routeInteraction(ctx, registry, i1.asInteraction(), dailyRouterHooks);
     expect(i1.replies).toHaveLength(2);
     expect(replyText(i1.replies[1])).toContain('/daily');
     const row1 = ctx.db.select().from(schema.dailyQuests).where(eq(schema.dailyQuests.id, seeded.id)).get()!;
     expect(row1.notifiedAt).toBe(ctx.now());
 
-    const i2 = fakeCommand({ name: 'play', user: uid });
+    const i2 = fakeCommand({ name: 'play', user: uid, createdTimestamp: ctx.now() });
     await routeInteraction(ctx, registry, i2.asInteraction(), dailyRouterHooks);
     expect(i2.replies).toHaveLength(1); // no second followUp
+  });
+
+  it.each([false, true])('skips expired quest hints without consuming them (season ready: %s)', async season => {
+    const ctx = makeCtx();
+    const uid = 'slow-clock';
+    getOrCreateUser(ctx, uid, uid);
+    const seeded = seedRow(ctx, uid, 0, 'hatch_1', 0, 1);
+    rollSeason(ctx, uid);
+    if (season) track(ctx, uid, 'expeditions_claimed', 50);
+    const i = fakeCommand({ name: 'play', user: uid, createdTimestamp: ctx.now() + 86_400_000 });
+    await routeInteraction(ctx, regWith([playCmd]), i.asInteraction(), dailyRouterHooks);
+    expect(i.replies).toHaveLength(season ? 2 : 1);
+    if (season) expect(replyText(i.replies[1])).toContain('/season');
+    expect(JSON.stringify(i.replies)).not.toContain('/daily');
+    expect(ctx.db.select().from(schema.dailyQuests).where(eq(schema.dailyQuests.id, seeded.id)).get()!.notifiedAt).toBeNull();
   });
 
   it('keeps the replacement season hint available when a reset happens during followUp', async () => {
@@ -338,7 +353,7 @@ describe('dailyRouterHooks', () => {
     getOrCreateUser(ctx, uid, uid);
     rollSeason(ctx, uid);
     track(ctx, uid, 'expeditions_claimed', 50);
-    const action = fakeCommand({ name: 'play', user: uid });
+    const action = fakeCommand({ name: 'play', user: uid, createdTimestamp: ctx.now() });
     const deliver = action.asChatInput().followUp.bind(action.asChatInput());
     const follow = vi.spyOn(action.asChatInput(), 'followUp').mockImplementationOnce(async (payload) => {
       adminReset(ctx, uid);
@@ -358,7 +373,7 @@ describe('dailyRouterHooks', () => {
     seedRow(ctx, uid, 1, 'win_3', 0, 1);
     const registry = regWith([playBothCmd]);
 
-    const i = fakeCommand({ name: 'playboth', user: uid });
+    const i = fakeCommand({ name: 'playboth', user: uid, createdTimestamp: ctx.now() });
     await routeInteraction(ctx, registry, i.asInteraction(), dailyRouterHooks);
     expect(i.replies).toHaveLength(2); // own reply + exactly one combined followUp
     expect(replyText(i.replies[1])).toContain('/daily');
@@ -375,7 +390,7 @@ describe('dailyRouterHooks', () => {
     seedRow(ctx, uid, 0, 'hatch_1', 0, 1);
     const registry = regWith([dailySyntheticCmd]);
 
-    const i = fakeCommand({ name: 'daily', user: uid });
+    const i = fakeCommand({ name: 'daily', user: uid, createdTimestamp: ctx.now() });
     await routeInteraction(ctx, registry, i.asInteraction(), dailyRouterHooks);
     expect(i.replies).toHaveLength(1);
     const view = questProgress(ctx, uid).find((v) => v.def.stat === 'eggs_hatched')!;
@@ -394,7 +409,7 @@ describe('dailyRouterHooks', () => {
     };
     const registry = regWith([achievementsSyntheticCmd]);
 
-    const i = fakeCommand({ name: 'achievements', user: uid });
+    const i = fakeCommand({ name: 'achievements', user: uid, createdTimestamp: ctx.now() });
     await routeInteraction(ctx, registry, i.asInteraction(), dailyRouterHooks);
     expect(i.replies).toHaveLength(1);
   });
@@ -406,7 +421,7 @@ describe('dailyRouterHooks', () => {
     seedRow(ctx, uid, 0, 'hatch_1', 0, 1);
     const registry = regWith([hubSyntheticCmd]);
 
-    const i = fakeCommand({ name: 'hub', user: uid });
+    const i = fakeCommand({ name: 'hub', user: uid, createdTimestamp: ctx.now() });
     await routeInteraction(ctx, registry, i.asInteraction(), dailyRouterHooks);
     expect(i.replies).toHaveLength(1);
     const view = questProgress(ctx, uid).find((v) => v.def.stat === 'eggs_hatched')!;
@@ -425,7 +440,7 @@ describe('dailyRouterHooks', () => {
     const seeded = seedRow(ctx, uid, 0, 'hatch_1', 0, 1);
     const registry = regWith([playCmd]);
 
-    const i = fakeCommand({ name: 'play', user: uid });
+    const i = fakeCommand({ name: 'play', user: uid, createdTimestamp: ctx.now() });
     await routeInteraction(ctx, registry, i.asInteraction(), dailyRouterHooks);
     expect(i.replies).toHaveLength(2);
     expect(replyText(i.replies[1])).toContain('/daily');
@@ -444,7 +459,7 @@ describe('dailyRouterHooks', () => {
     };
     const registry = regWith([], [achComponent]);
 
-    const b = fakeButton({ customId: 'ach:page:u1:2', user: uid });
+    const b = fakeButton({ customId: 'ach:page:u1:2', user: uid, createdTimestamp: ctx.now() });
     await routeInteraction(ctx, registry, b.asInteraction(), dailyRouterHooks);
     expect(b.replies).toHaveLength(1);
   });
@@ -460,7 +475,7 @@ describe('dailyRouterHooks', () => {
     };
     const registry = regWith([], [dailyComponent]);
 
-    const b = fakeButton({ customId: 'daily:claim:u2', user: uid });
+    const b = fakeButton({ customId: 'daily:claim:u2', user: uid, createdTimestamp: ctx.now() });
     await routeInteraction(ctx, registry, b.asInteraction(), dailyRouterHooks);
     expect(b.replies).toHaveLength(1);
   });
@@ -476,7 +491,7 @@ describe('dailyRouterHooks', () => {
     };
     const registry = regWith([], [hubComponent]);
 
-    const b = fakeButton({ customId: `hub:refresh:${uid}`, user: uid });
+    const b = fakeButton({ customId: `hub:refresh:${uid}`, user: uid, createdTimestamp: ctx.now() });
     await routeInteraction(ctx, registry, b.asInteraction(), dailyRouterHooks);
     expect(b.replies).toHaveLength(1);
     const row = ctx.db.select().from(schema.dailyQuests).where(eq(schema.dailyQuests.id, seeded.id)).get()!;
@@ -490,13 +505,13 @@ describe('dailyRouterHooks', () => {
     const seeded = seedRow(ctx, uid, 0, 'hatch_1', 0, 1);
     const registry = regWith([noreplyCmd, playCmd]);
 
-    const i1 = fakeCommand({ name: 'noreply', user: uid });
+    const i1 = fakeCommand({ name: 'noreply', user: uid, createdTimestamp: ctx.now() });
     await routeInteraction(ctx, registry, i1.asInteraction(), dailyRouterHooks);
     expect(i1.replies).toHaveLength(0);
     let row = ctx.db.select().from(schema.dailyQuests).where(eq(schema.dailyQuests.id, seeded.id)).get()!;
     expect(row.notifiedAt).toBeNull();
 
-    const i2 = fakeCommand({ name: 'play', user: uid });
+    const i2 = fakeCommand({ name: 'play', user: uid, createdTimestamp: ctx.now() });
     await routeInteraction(ctx, registry, i2.asInteraction(), dailyRouterHooks);
     expect(i2.replies).toHaveLength(2);
     expect(replyText(i2.replies[1])).toContain('/daily');
@@ -511,7 +526,7 @@ describe('dailyRouterHooks', () => {
     const seeded = seedRow(ctx, uid, 0, 'hatch_1', 0, 1);
     const registry = regWith([playCmd]);
 
-    const fi = fakeCommand({ name: 'play', user: uid });
+    const fi = fakeCommand({ name: 'play', user: uid, createdTimestamp: ctx.now() });
     const interaction = fi.asInteraction() as unknown as { followUp(payload: unknown): Promise<void> };
     interaction.followUp = async () => { throw new Error('discord unavailable'); };
     await expect(routeInteraction(ctx, registry, fi.asInteraction(), dailyRouterHooks)).resolves.toBeUndefined();
@@ -544,7 +559,7 @@ describe('dailyRouterHooks', () => {
     }).run();
     const registry = regWith([playCmd]);
 
-    const i = fakeCommand({ name: 'play', user: uid });
+    const i = fakeCommand({ name: 'play', user: uid, createdTimestamp: ctx.now() });
     await routeInteraction(ctx, registry, i.asInteraction(), dailyRouterHooks);
     expect(i.replies).toHaveLength(1);
   });
@@ -606,7 +621,7 @@ describe('dailyRouterHooks', () => {
     ctx.db.insert(schema.users).values({ discordId: uid, lastCollectAt: 0, createdAt: 0 }).run();
     const registry = regWith([playCmd]);
 
-    const i = fakeCommand({ name: 'play', user: uid });
+    const i = fakeCommand({ name: 'play', user: uid, createdTimestamp: ctx.now() });
     await routeInteraction(ctx, registry, i.asInteraction());
     expect(i.replies).toHaveLength(1);
     expect(ctx.db.select().from(schema.dailyQuests).where(eq(schema.dailyQuests.userId, uid)).all()).toHaveLength(0);

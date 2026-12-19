@@ -365,7 +365,10 @@ describe('short daily boards', () => {
         preparePausedClaims(ctx, false);
         ctx.config.modules.daily = !paused;
         ctx.setNow(2 * DAY_MS - 1);
+        const writes = () => ctx.db.$client.prepare('SELECT total_changes() AS n').get();
+        const before = writes();
         const view = await routeVisit(ctx, action, owner, (1 + offset) * DAY_MS + 1);
+        if (action === 'daily') expect(writes()).toEqual(before);
         expect(view.replies[0]).toMatchObject({ flags: MessageFlags.Ephemeral });
         expect(JSON.stringify(view.replies)).not.toMatch(/hubdaily:|daily:claim:|ready to claim before UTC midnight/);
         if (action === 'daily') expect(JSON.stringify(view.replies)).toContain('clock');

@@ -11,7 +11,7 @@ import { clickedIdIsOnMessage, submittedValuesAreOnMessage } from './components.
 export interface RouterHooks {
   preDispatch?(ctx: Ctx, userId: string): Ctx | void;
   // Safe to widen to include a select, unlike ComponentDef.execute (see the select branch
-  // below): dailyRouterHooks.postDispatch reads only i.user.id, i.deferred, i.replied and
+  // below): dailyRouterHooks.postDispatch reads i.user.id, i.createdTimestamp, i.deferred, i.replied and
   // i.followUp, all present on every member of this union.
   postDispatch?(
     ctx: Ctx, i: ChatInputCommandInteraction | ButtonInteraction | StringSelectMenuInteraction,
