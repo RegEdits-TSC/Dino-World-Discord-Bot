@@ -12,7 +12,7 @@ import { startBreeding, claimBreeding } from '../src/modules/genelab/service.js'
 import { BREED_MS } from '../src/data/breeding.js';
 import { requireOwner } from '../src/modules/admin/guard.js';
 import { FEED_BATCH_REASON, FEED_REFUND_REASON } from '../src/core/economy.js';
-import { adminGive, adminReset, adminFastForward, adminReverse, AdminError, movedNothing } from '../src/modules/admin/service.js';
+import { adminGive, adminReset, adminFastForward, adminReverse, AdminError, movedNothing, quoteReversal } from '../src/modules/admin/service.js';
 import { setMotto, setFeaturedDino } from '../src/modules/park/showcase.js';
 import { adminModule } from '../src/modules/admin/index.js';
 import { ledgerPayload } from '../src/modules/admin/ledger.js';
@@ -996,6 +996,14 @@ describe('/admin ledger', () => {
     ctx.db.insert(schema.txLog).values({ userId: 'u2', reason: 'reverse', reversesId: first.id, createdAt: 100 }).run();
     adminReset(ctx, 'u2');
     expect(lineFor(ctx, 'u1', 1, first.id)).not.toMatch(/reversed|pre-reset/);
+    const before = ctx.db.select().from(schema.txLog).all();
+    const malformed = ledgerPayload(ctx, 'u2', 1, true).embeds[0].data.description;
+    expect(malformed).toContain('inconsistent reversal link');
+    expect(malformed).not.toContain(`reverses #${first.id}`);
+    for (const action of [quoteReversal, adminReverse]) {
+      expect(() => action(ctx, 'u1', first.id)).toThrow(/^Inconsistent reversal link\. Check the ledger before retrying\.$/);
+    }
+    expect(ctx.db.select().from(schema.txLog).all()).toEqual(before);
     expect(idsOn(ctx, 'u1', NaN)).toEqual([first.id]);
     expect(footerOf(ctx, 'u1', 1)).toBe('Page 1/1');
   });
@@ -1404,6 +1412,25 @@ describe('/admin ledger zero-movement filter', () => {
 // That flag is the whole reason /admin ledger is safe to run in a live channel: without it a
 // player's complete financial history posts publicly, and the entire suite stayed green.
 describe('/admin ledger command', () => {
+  it('keeps failed private replies and page edits out of the logs', async () => {
+    const ctx = makeCtx();
+    getOrCreateUser(ctx, 'private-target', 'private-name');
+    const cmd = fakeCommand({ name: 'admin', sub: 'ledger', user: 'owner', options: { user: 'private-target' } });
+    const id = 'admin:ledger:private-target:1:-';
+    const page = fakeButton({ customId: id, user: 'owner', componentIds: [id] });
+    const failure = { requestBody: 'private-receipt', url: 'private-callback', status: 403, code: 50013 };
+    const errors = vi.spyOn(logger, 'error');
+    try {
+      vi.spyOn(cmd.asChatInput(), 'reply').mockRejectedValueOnce(failure);
+      Object.assign(page.asInteraction(), { update: vi.fn().mockRejectedValueOnce(failure) });
+      await routeInteraction(ctx, testRegistry, cmd.asInteraction());
+      await routeInteraction(ctx, testRegistry, page.asInteraction());
+      expect(errors).toHaveBeenCalledTimes(2);
+      expect(JSON.stringify(errors.mock.calls)).not.toContain('private-');
+      for (const i of [cmd, page]) expect(i.replies[0]).toMatchObject({ flags: MessageFlags.Ephemeral });
+    } finally { errors.mockRestore(); }
+  });
+
   it('answers ephemerally with the player’s rows', async () => {
     const ctx = makeCtx();
     getOrCreateUser(ctx, 'u1', 'One');

@@ -503,6 +503,11 @@ function reversalTarget(ctx: Ctx, targetId: string, txId: number) {
   if (row.reason === RESET_MARKER_REASON) {
     throw new AdminError(`#${txId} marks an account reset, not a charge — there is nothing to reverse.`);
   }
+  // A malformed reversal must still block a second refund. Do not name a
+  // different park's receipt in either the preview or the confirmation.
+  const foreign = ctx.db.select({ id: schema.txLog.id }).from(schema.txLog)
+    .where(and(eq(schema.txLog.reversesId, txId), ne(schema.txLog.userId, targetId))).get();
+  if (foreign) throw new AdminError('Inconsistent reversal link. Check the ledger before retrying.');
   const { resetBoundary } = ctx.db.select({ resetBoundary: resetBoundaryOf() }).from(schema.txLog)
     .where(eq(schema.txLog.userId, targetId)).get()!;
   // adminReset clears every per-player table except this one and restores new-player defaults,

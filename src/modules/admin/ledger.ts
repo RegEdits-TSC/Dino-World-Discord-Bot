@@ -77,6 +77,8 @@ export function ledgerPayload(ctx: Ctx, targetId: string, page: number, showAll 
     // reverses_id index for each selected row. Keep the owning park scoped.
     const items = ctx.db.select({
       ...getTableColumns(log),
+      invalidTarget: sql<number>`tx_log.reverses_id is not null and not exists (
+        select 1 from tx_log original where original.id = tx_log.reverses_id and original.user_id = tx_log.user_id)`,
       reversedBy: sql<number | null>`(select min(r.id) from tx_log r
         where r.reverses_id = tx_log.id and r.user_id = tx_log.user_id)`,
     }).from(log).where(showAll ? owner : and(owner, visible))
@@ -92,6 +94,7 @@ export function ledgerPayload(ctx: Ctx, targetId: string, page: number, showAll 
       // charge an operator might reach for /admin reverse against.
       return `\`#${r.id}\` — account reset — every row below predates it`;
     }
+    if (r.invalidTarget) return `\`#${r.id}\` — inconsistent reversal link — ${movementOf(r)}`;
     if (r.reversesId !== null) {
       return `\`#${r.id}\` ↩ reverses #${r.reversesId} — ${movementOf(r)}${r.note ? ` · ${r.note}` : ''}`;
     }
