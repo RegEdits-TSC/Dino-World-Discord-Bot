@@ -142,7 +142,7 @@ export function seasonScores(ctx: Ctx, userIds?: string[]): Map<string, number> 
   const out = new Map<string, number>();
   for (const row of progressRows) {
     const stats = byUserStats.get(row.userId) ?? {};
-    out.set(row.userId, pointsFrom(row.baselines, stats, row.headStart).total);
+    out.set(row.userId, pointsFrom(row.baselines, stats, row.headStart, row.tradeCredits).total);
   }
   return out;
 }

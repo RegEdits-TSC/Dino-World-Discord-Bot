@@ -400,6 +400,24 @@ describe('router select branch', () => {
   const regWith = (execute: SelectDef['execute']) =>
     new ModuleRegistry([{ name: 'm', commands: [], components: [], selects: [{ prefix: 'm', execute }] }], { m: true });
 
+  it('redacts rejected controls and menu choices even without a dedicated log label', async () => {
+    const warn = vi.spyOn(logger, 'warn');
+    const registry = new ModuleRegistry([{ name: 'm', commands: [],
+      components: [{ prefix: 'm', execute: vi.fn() }], selects: [{ prefix: 'm', execute: vi.fn() }] }], { m: true });
+    try {
+      const input = { user: 'u1', customId: 'm:private', values: ['secret'] };
+      for (const i of [fakeButton({ ...input, componentIds: [] }),
+        fakeSelect({ ...input, componentIds: [] }), fakeSelect({ ...input, options: ['other'] })]) {
+        await routeInteraction(selCtx(), registry, i.asInteraction());
+        expect(i.deferOpts).toEqual([{ kind: 'update' }]);
+      }
+      expect(warn.mock.calls.map(call => call[0])).toEqual([
+        { operation: 'm', stage: 'stale-control' }, { operation: 'm', stage: 'stale-control' },
+        { operation: 'm', stage: 'unoffered-values' },
+      ]);
+    } finally { warn.mockRestore(); }
+  });
+
   it('dispatches a select whose id the message actually carries', async () => {
     let got: string[] | null = null;
     const s = fakeSelect({ customId: 'm:pick', user: 'u1', values: ['a'], componentIds: ['m:pick'] });

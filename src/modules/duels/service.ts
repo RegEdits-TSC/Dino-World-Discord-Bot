@@ -228,8 +228,8 @@ function resolveMatch(ctx: Ctx, challengerId: string, defenderId: string, mode: 
     .where(eq(schema.users.discordId, defenderId)).get();
   if (!defender) throw new DuelError('That player has no park yet.');
 
-  if (mode === 'live' && cardKey !== undefined && cardKey !== duelCardKey(challenger.parkInstance, defender.parkInstance)) {
-    throw new DuelError('This challenge belonged to an earlier park. Send a fresh challenge.');
+  if (mode === 'live' && cardKey !== undefined && cardKey !== duelCardKey(challenger, defender)) {
+    throw new DuelError('This challenge expired after a park change. Send a fresh challenge.');
   }
 
   if (mode === 'ghost') {
@@ -318,10 +318,15 @@ export interface DuelRecord {
   rating: number; wins: number; losses: number; draws: number; recent: DuelRecordEntry[];
 }
 
-// Two legacy parks can finish a pre-migration card. Every new park has a random instance key.
-export function duelCardKey(challenger: string | null, defender: string | null): string {
-  if (challenger === null && defender === null) return '';
-  return createHash('sha256').update(JSON.stringify([challenger, defender])).digest('base64url').slice(0, 20);
+type DuelIdentity = Pick<typeof schema.users.$inferSelect, 'parkInstance' | 'duelInstance'>;
+
+// Preserve the original encoding, including unsigned legacy cards, until an
+// owner action rotates either participant's duel identity in its transaction.
+export function duelCardKey(challenger: DuelIdentity, defender: DuelIdentity): string {
+  const a = challenger.duelInstance ?? challenger.parkInstance;
+  const b = defender.duelInstance ?? defender.parkInstance;
+  if (a === null && b === null) return '';
+  return createHash('sha256').update(JSON.stringify([a, b])).digest('base64url').slice(0, 20);
 }
 
 const FLIP: Record<DuelResult, DuelResult> = { win: 'loss', loss: 'win', draw: 'draw' };

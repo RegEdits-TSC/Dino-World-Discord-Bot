@@ -11,7 +11,8 @@ import { settleEscapes } from '../src/modules/park/escapes.js';
 import { startBreeding, claimBreeding } from '../src/modules/genelab/service.js';
 import { BREED_MS } from '../src/data/breeding.js';
 import { requireOwner } from '../src/modules/admin/guard.js';
-import { adminGive, adminReset, adminFastForward, adminReverse, AdminError } from '../src/modules/admin/service.js';
+import { FEED_BATCH_REASON, FEED_REFUND_REASON } from '../src/core/economy.js';
+import { adminGive, adminReset, adminFastForward, adminReverse, AdminError, movedNothing, quoteReversal } from '../src/modules/admin/service.js';
 import { setMotto, setFeaturedDino } from '../src/modules/park/showcase.js';
 import { adminModule } from '../src/modules/admin/index.js';
 import { ledgerPayload } from '../src/modules/admin/ledger.js';
@@ -388,6 +389,23 @@ describe('owner fast-forward previews', () => {
     expect(ctx.db.select().from(schema.practiceCooldowns).get()?.until).toBe(12345 - DAY_MS);
     expect(ctx.db.select().from(schema.ownerActions).get()?.changes['Practice timers shifted']).toBe(1);
     expect(ctx.db.select().from(schema.duels).all()).toEqual([]);
+  });
+
+  it('expires ranked cards only on confirmed clock changes, once per preview', async () => {
+    getOrCreateUser(ctx, 'target', 'Target');
+    const key = () => ctx.db.select().from(schema.users).where(eq(schema.users.discordId, 'target')).get()!.duelInstance;
+    const cancelled = await open();
+    expect(cancelled.text).toContain('Open ranked challenges involving this park will expire');
+    await click(cancelled.id('cancel'));
+    expect(key()).toBeNull();
+    const confirmed = await open();
+    await click(confirmed.id('apply'), 'peer');
+    expect(key()).toBeNull();
+    await click(confirmed.id('apply'));
+    const rotated = key();
+    expect(rotated).toBeTruthy();
+    await click(confirmed.id('apply'));
+    expect(key()).toEqual(rotated);
   });
 
   it('pages through both parties’ changes privately and applies once even on a repeated click', async () => {
@@ -957,6 +975,56 @@ function footerOf(ctx: ReturnType<typeof makeCtx>, targetId: string, page: numbe
 }
 
 describe('/admin ledger', () => {
+  it('fetches only one page of full receipts and preserves all movement combinations', () => {
+    const ctx = makeCtx();
+    getOrCreateUser(ctx, 'u1', 'One');
+    const log = schema.txLog;
+    for (const reason of ['collect', 'admin:reset', FEED_BATCH_REASON, FEED_REFUND_REASON]) {
+      for (const cashDelta of [0, 1]) for (const shardsDelta of [0, -1]) {
+        for (const foodId of [null, 'ferns']) for (const foodDelta of [0, 2]) {
+          ctx.db.insert(log).values({ userId: 'u1', reason, cashDelta, shardsDelta, foodId, foodDelta, createdAt: 1 }).run();
+        }
+      }
+    }
+    const rows = ctx.db.select().from(log).orderBy(log.id).all().reverse();
+    const filtered = rows.filter(row => row.reason === 'admin:reset' || !movedNothing(row));
+    const prepare = vi.spyOn(ctx.db.$client, 'prepare');
+    try {
+      for (const showAll of [false, true]) {
+        const expected = (showAll ? rows : filtered).map(row => row.id);
+        const pages = Math.ceil(expected.length / PAGE_SIZE);
+        for (let i = 0; i < pages; ++i) {
+          expect(idsOn(ctx, 'u1', i + 1, showAll)).toEqual(expected.slice(i * PAGE_SIZE, (i + 1) * PAGE_SIZE));
+        }
+        expect(idsOn(ctx, 'u1', 999, showAll)).toEqual(expected.slice((pages - 1) * PAGE_SIZE));
+      }
+      const reads = prepare.mock.calls.map(([query]) => query)
+        .filter(query => query.includes('"purchase_message_id"') && query.includes('from "tx_log"'));
+      expect(reads.length).toBeGreaterThan(0);
+      for (const query of reads) expect(query).toMatch(/limit /i);
+    } finally { prepare.mockRestore(); }
+  });
+
+  it('ignores another park’s reset and reversal links while clamping invalid pages', () => {
+    const ctx = makeCtx();
+    getOrCreateUser(ctx, 'u1', 'One'); getOrCreateUser(ctx, 'u2', 'Two');
+    ctx.economy.apply('u1', { cash: 5 }, 'collect', 100);
+    const first = ctx.db.select().from(schema.txLog).get()!;
+    ctx.db.insert(schema.txLog).values({ userId: 'u2', reason: 'reverse', reversesId: first.id, createdAt: 100 }).run();
+    adminReset(ctx, 'u2');
+    expect(lineFor(ctx, 'u1', 1, first.id)).not.toMatch(/reversed|pre-reset/);
+    const before = ctx.db.select().from(schema.txLog).all();
+    const malformed = ledgerPayload(ctx, 'u2', 1, true).embeds[0].data.description;
+    expect(malformed).toContain('inconsistent reversal link');
+    expect(malformed).not.toContain(`reverses #${first.id}`);
+    for (const action of [quoteReversal, adminReverse]) {
+      expect(() => action(ctx, 'u1', first.id)).toThrow(/^Inconsistent reversal link\. Check the ledger before retrying\.$/);
+    }
+    expect(ctx.db.select().from(schema.txLog).all()).toEqual(before);
+    expect(idsOn(ctx, 'u1', NaN)).toEqual([first.id]);
+    expect(footerOf(ctx, 'u1', 1)).toBe('Page 1/1');
+  });
+
   it('lists rows newest first with ids, and marks the three row states', () => {
     const ctx = makeCtx();
     getOrCreateUser(ctx, 'u1', 'One');
@@ -1361,6 +1429,36 @@ describe('/admin ledger zero-movement filter', () => {
 // That flag is the whole reason /admin ledger is safe to run in a live channel: without it a
 // player's complete financial history posts publicly, and the entire suite stayed green.
 describe('/admin ledger command', () => {
+  it('redacts rejected controls when a ledger page is stale', async () => {
+    const ctx = makeCtx();
+    const stale = fakeButton({ customId: 'admin:ledger:private-target:2:-', user: 'owner', componentIds: [] });
+    const warn = vi.spyOn(logger, 'warn');
+    try {
+      await routeInteraction(ctx, testRegistry, stale.asInteraction());
+      expect(warn.mock.calls).toEqual([[{ operation: 'admin.ledger', stage: 'stale-control' }, 'component id not present on its message']]);
+      expect(stale.deferOpts).toEqual([{ kind: 'update' }]);
+    } finally { warn.mockRestore(); }
+  });
+
+  it('keeps failed private replies and page edits out of the logs', async () => {
+    const ctx = makeCtx();
+    getOrCreateUser(ctx, 'private-target', 'private-name');
+    const cmd = fakeCommand({ name: 'admin', sub: 'ledger', user: 'owner', options: { user: 'private-target' } });
+    const id = 'admin:ledger:private-target:1:-';
+    const page = fakeButton({ customId: id, user: 'owner', componentIds: [id] });
+    const failure = { requestBody: 'private-receipt', url: 'private-callback', status: 403, code: 50013 };
+    const errors = vi.spyOn(logger, 'error');
+    try {
+      vi.spyOn(cmd.asChatInput(), 'reply').mockRejectedValueOnce(failure);
+      Object.assign(page.asInteraction(), { update: vi.fn().mockRejectedValueOnce(failure) });
+      await routeInteraction(ctx, testRegistry, cmd.asInteraction());
+      await routeInteraction(ctx, testRegistry, page.asInteraction());
+      expect(errors).toHaveBeenCalledTimes(2);
+      expect(JSON.stringify(errors.mock.calls)).not.toContain('private-');
+      for (const i of [cmd, page]) expect(i.replies[0]).toMatchObject({ flags: MessageFlags.Ephemeral });
+    } finally { errors.mockRestore(); }
+  });
+
   it('answers ephemerally with the player’s rows', async () => {
     const ctx = makeCtx();
     getOrCreateUser(ctx, 'u1', 'One');

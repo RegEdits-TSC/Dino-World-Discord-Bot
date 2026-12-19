@@ -88,11 +88,15 @@ export function pointsFrom(
   baselines: Record<string, number>,
   stats: Partial<Record<StatId, number>>,
   headStart: number,
+  tradeCredits: number | null = null,
 ): { total: number; breakdown: Array<{ source: SeasonSource; points: number }> } {
   const deltas: Partial<Record<StatId, number>> = {};
   for (const stat of Object.keys(STATS) as StatId[]) {
     deltas[stat] = Math.max(0, (stats[stat] ?? 0) - (baselines[stat] ?? 0));
   }
+  // New seasons store credited trade days directly. A later season's lifetime
+  // activity must not leak into this score if the server clock moves back.
+  if (tradeCredits !== null) deltas.trades_completed = tradeCredits;
   const breakdown = SEASON_SOURCES.map((source) => ({ source, points: sourcePoints(source, deltas) }));
   const total = headStart + breakdown.reduce((s, b) => s + b.points, 0);
   return { total, breakdown };

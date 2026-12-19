@@ -19,6 +19,26 @@ function execFile(db: InstanceType<typeof Database>, file: string): void {
   }
 }
 
+it.each([[700, 696, 701], [698, 702, 703]])(
+  '0051 installed in %i with season %i open starts at %i and preserves existing terms', (installed, recorded, first) => {
+    const db = new Database(':memory:');
+    try {
+      for (const file of sqlFiles.filter(f => f < '0051')) execFile(db, file);
+      db.exec(`INSERT INTO users(discord_id,last_collect_at_ms,created_at_ms) VALUES ('p',1,1);
+        INSERT INTO season_progress(user_id,season_index,baselines,created_at_ms,badge_at_ms)
+          VALUES ('p',${recorded},'{"trades_completed":4}',1,5);
+        INSERT INTO season_claims(user_id,season_index,rung,claimed_at_ms) VALUES ('p',${recorded},2,4);`);
+      db.function('unixepoch', (_: string) => installed * 2592000 + 2591999);
+      execFile(db, '0051_trade_season_credit.sql');
+      expect(db.prepare('SELECT first_season FROM trade_season_release WHERE id=1').pluck().get()).toBe(first);
+      expect(db.prepare('SELECT baselines,badge_at_ms,trade_credit_day,trade_credits FROM season_progress').raw().all())
+        .toEqual([['{"trades_completed":4}', 5, null, null]]);
+      expect(db.prepare('SELECT rung,claimed_at_ms FROM season_claims').raw().all()).toEqual([[2, 4]]);
+      expect(db.pragma('foreign_key_check')).toEqual([]);
+    } finally { db.close(); }
+  },
+);
+
 it('0044 attaches the opening ladder to existing seasons without changing claim positions or balances', () => {
   const db = new Database(':memory:');
   try {
@@ -31,6 +51,26 @@ it('0044 attaches the opening ladder to existing seasons without changing claim 
     expect(db.prepare('SELECT season_index,rung,claimed_at_ms FROM season_claims').raw().all()).toEqual([[690, 0, 5]]);
     expect(db.prepare('SELECT cash FROM users').pluck().get()).toBe(12345);
     expect(db.prepare('SELECT COUNT(*) FROM tx_log').pluck().get()).toBe(0);
+  } finally { db.close(); }
+});
+
+it('0050 preserves existing duel identities, ratings, history and practice timers', () => {
+  const db = new Database(':memory:');
+  try {
+    for (const file of sqlFiles.filter(f => f < '0050')) execFile(db, file);
+    db.exec(`INSERT INTO users(discord_id,park_instance,last_collect_at_ms,created_at_ms,duel_rating)
+      VALUES ('a','park-a',0,0,1016),('b',NULL,0,0,984);
+      INSERT INTO duels(challenger_id,defender_id,mode,result,elo_delta,created_at_ms)
+      VALUES ('a','b','live','win',16,1);
+      INSERT INTO practice_cooldowns VALUES ('b','a',5000)`);
+    const history = () => db.prepare('SELECT * FROM duels').all();
+    const before = history();
+    execFile(db, '0050_duel_instance.sql');
+    expect(db.prepare('SELECT park_instance,duel_instance,duel_rating FROM users ORDER BY discord_id').raw().all())
+      .toEqual([['park-a', null, 1016], [null, null, 984]]);
+    expect(history()).toEqual(before);
+    expect(db.prepare('SELECT * FROM practice_cooldowns').raw().all()).toEqual([['b', 'a', 5000]]);
+    expect(db.pragma('foreign_key_check')).toEqual([]);
   } finally { db.close(); }
 });
 

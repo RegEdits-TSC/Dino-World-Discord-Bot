@@ -680,6 +680,15 @@ WHERE claimed_at_ms IS NULL AND reward_terms IS NOT NULL;
 
 If the count is positive, keep the snapshot-aware claim handler available so those players can collect their promised rewards. An older handler would price those trips using the collection-day event.
 
+## Ranked challenges after owner actions
+
+Migration 0050 adds a nullable duel identifier to each park. Existing live
+challenges keep their original keys until expiry or an owner action. Stop all
+old writers before migration. Older builds do not check this identifier.
+A successful reset or fast-forward expires open challenges in both directions.
+The controls stay visible on old messages and explain privately how to start
+again. No command registration changes are required for this migration.
+
 ## Ghost duel practice
 
 Migration 0049 adds an empty table for six-hour practice cooldowns. Stop older writers before migrating so they cannot continue ranking ghost fights or notifying defenders. Preserve existing ranked results and ratings. Use the matching build and [restore a compatible snapshot](#restore-and-verify) if rollback is required. Refresh command registration to show the updated descriptions.

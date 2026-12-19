@@ -23,6 +23,8 @@ export const users = sqliteTable('users', {
   discordId: text('discord_id').primaryKey(),
   // Old parks use the empty key until deleted. Each newly opened park gets a new identity for Discord controls.
   parkInstance: text('park_instance'),
+  // Until the first owner reset or clock change, preserve the park's existing duel controls.
+  duelInstance: text('duel_instance'),
   foodOrdersAfter: integer('food_orders_after_ms'),
   hubOpenedAt: integer('hub_opened_at_ms'),
   lastShopCreditDay: integer('last_shop_credit_day'),
@@ -467,6 +469,12 @@ export const keeperRelease = sqliteTable('keeper_release', {
   firstSeason: integer('first_season').notNull(),
 });
 
+// The active season keeps its existing terms even on a late upgrade.
+export const tradeSeasonRelease = sqliteTable('trade_season_release', {
+  id: integer('id').primaryKey(),
+  firstSeason: integer('first_season').notNull(),
+});
+
 export const seasonProgress = sqliteTable('season_progress', {
   userId: text('user_id').notNull().references(() => users.discordId),
   seasonIndex: integer('season_index').notNull(),
@@ -475,6 +483,9 @@ export const seasonProgress = sqliteTable('season_progress', {
   badgeAt: integer('badge_at_ms'),
   keeperDays: integer('keeper_days').notNull().default(0),
   keeperDay: integer('keeper_day'),
+  tradeCreditDay: integer('trade_credit_day'),
+  // NULL retains the old per-pair rule for a season already in progress.
+  tradeCredits: integer('trade_credits'),
   keeperActions: integer('keeper_actions').notNull().default(0),
   // High-water mark for the "season reward ready" hint (src/modules/daily/hooks.ts):
   // the highest rung idx already announced. -1 is the sentinel for "nothing announced
