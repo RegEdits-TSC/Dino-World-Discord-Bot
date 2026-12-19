@@ -460,7 +460,28 @@ describe('/splice', () => {
   });
 });
 
-describe('splice:confirm insufficiency', () => {
+describe('splice eligibility and cost', () => {
+  it('rejects an expired resident at preview or confirmation before spending shards', async () => {
+    const ctx = makeCtx();
+    const { a } = pair(ctx, lab(ctx).id);
+    ctx.economy.apply('u1', { shards: 100 }, 'seed', 0);
+    const preview = () => fakeCommand({ name: 'splice', user: 'u1', options: { dino: a.id, slot: 1 } });
+    const early = preview();
+    ctx.setNow(40 * 3_600_000 - 1);
+    await spliceCmd.execute(ctx, early.asChatInput());
+    expect(JSON.stringify(early.replies)).toContain('splice:confirm');
+    const state = () => [schema.users, schema.txLog, schema.dinos].map(table => ctx.db.select().from(table).all());
+    const before = state();
+    ctx.setNow(ctx.now() + 1);
+    const button = fakeButton({ customId: `splice:confirm:${a.id}:0`, user: 'u1' });
+    await spliceBtn.execute(ctx, button.asChatInput() as never);
+    expect(replyText(button.replies[0])).toContain('escaped');
+    const late = preview();
+    await spliceCmd.execute(ctx, late.asChatInput());
+    expect(replyText(late.replies[0])).toContain('escaped');
+    expect(state()).toEqual(before);
+  });
+
   it('quotes the splice cost and the shard balance', async () => {
     const ctx = makeCtx();
     getOrCreateUser(ctx, 'u1', 'u1');

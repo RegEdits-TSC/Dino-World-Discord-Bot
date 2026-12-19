@@ -902,6 +902,11 @@ that has escaped, can't be spliced until that state clears. Unlike `/sell`
 and `/trade`, **Mythic dinos can be spliced** — nothing about the trait
 system gates on rarity.
 
+A splice preserves current fullness and any escape grace already used.
+The new hunger rate applies from confirmation onward. Hunger stays paused
+in storage. If the dinosaur escapes while you’re deciding, confirmation
+asks you to rescue it first and spends no shards.
+
 ## 12. Trading
 
 Use `/trade availability` to manage listings. Use `offer`, `list`, `accept`, `decline`, and

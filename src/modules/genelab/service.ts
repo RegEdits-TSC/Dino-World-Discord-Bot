@@ -4,7 +4,8 @@ import type { Ctx } from '../../core/context.js';
 import type { Rarity } from '../../data/types.js';
 import { getSpecies } from '../../data/species/index.js';
 import { locksFor, lockLabel } from '../../core/locks.js';
-import { currentHunger, hungerAgeMs, drainMsFor } from '../../core/clock.js';
+import { clockDino } from '../park/clock-state.js';
+import { currentHunger, hungerAgeMs, drainMsFor, escapeMoment } from '../../core/clock.js';
 import { eventMods } from '../../core/world.js';
 import { breedingSlots } from '../park/service.js';
 import { withIncomeChange } from '../park/income.js';
@@ -229,6 +230,15 @@ export function claimBreeding(ctx: Ctx, userId: string, breedingId: number): { e
   }, { behavior: 'immediate' });
 }
 
+// The player may confirm after an escape without opening a screen that stamps it.
+export function escapedForSplice(ctx: Ctx, d: Dino, now: number): boolean {
+  if (d.escapedAt !== null) return true;
+  if (d.lotId === null) return false;
+  const lot = ctx.db.select().from(schema.lots)
+    .where(and(eq(schema.lots.id, d.lotId), eq(schema.lots.userId, d.userId))).get();
+  return escapeMoment(clockDino(d, lot), now) !== null;
+}
+
 /**
  * Repeatable shard sink: re-rolls one trait slot on a dino the player already
  * owns. On a 0-trait dino, slot 0 ADDS a trait (see spliceTrait); otherwise it
@@ -241,7 +251,7 @@ export function spliceDino(context: Ctx, userId: string, dinoId: number, slot: n
     const d = ownedDino(ctx, userId, dinoId);
     if (locksFor(ctx, userId).dinos.has(dinoId))
       throw new BreedError('That dino is busy — it is locked in a trade or breeding.');
-    if (d.escapedAt !== null) throw new BreedError('That dino has escaped — rescue it first.');
+    if (escapedForSplice(ctx, d, now)) throw new BreedError('That dino has escaped — rescue it first.');
     // Number.isInteger, not isFinite: the custom id is client-supplied, and a fractional
     // slot like 0.5 passes both a finite check AND the range check below (0.5 <= 1), then
     // reaches spliceTrait, where `out[0.5] = picked` sets a non-index property that
@@ -261,7 +271,7 @@ export function spliceDino(context: Ctx, userId: string, dinoId: number, slot: n
     const previousRate = drainMsFor(before);
     const history = [...d.hungerHistory];
     const last = history.at(-1);
-    if (d.lotId === null && previousRate !== drainMsFor(after) && age > (last?.endAgeMs ?? 0)) {
+    if (previousRate !== drainMsFor(after) && age > (last?.endAgeMs ?? 0)) {
       // Freeze the interval already lived. Repeated splices without housed time add nothing.
       if (last?.drainMs === previousRate) history[history.length - 1] = { endAgeMs: age, drainMs: previousRate };
       else history.push({ endAgeMs: age, drainMs: previousRate });

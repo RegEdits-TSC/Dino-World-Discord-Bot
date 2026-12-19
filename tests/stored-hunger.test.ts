@@ -67,6 +67,51 @@ describe('stored dinosaur clocks', () => {
     expect(currentHunger(row(), ctx.now())).toBe(hunger);
   });
 
+  it('applies a faster drain only after the splice and keeps earned income', () => {
+    const { ctx, id, row } = setup(100, ['hardy']);
+    ctx.setNow(45 * H);
+    ctx.economy.apply('u', { shards: 100 }, 'seed', ctx.now());
+    expect(currentHunger(row(), ctx.now())).toBe(29.6875);
+    expect(pendingIncome(ctx, 'u')).toBe(337);
+    expect(spliceDino({ ...ctx, rng: () => 0 }, 'u', id, 0).after).toEqual(['prolific']);
+    expect(currentHunger(row(), ctx.now())).toBe(29.6875);
+    expect(pendingIncome(ctx, 'u')).toBe(337);
+    expect(ctx.db.select().from(schema.users).get()?.shards).toBe(85);
+    ctx.setNow(46 * H);
+    expect(currentHunger(row(), ctx.now())).toBeCloseTo(29.6875 - 100 / 48);
+    expect(listDinos(ctx, 'u')[0].escapeAt).toBeGreaterThan(ctx.now());
+  });
+
+  it('keeps one hour of grace through a slower housed splice, storage and reassignment', () => {
+    const { ctx, id, lot, row } = setup(100);
+    ctx.setNow(39 * H);
+    ctx.economy.apply('u', { shards: 100 }, 'seed', ctx.now());
+    const roll = (Object.keys(TRAITS).indexOf('hardy') + 0.5) / Object.keys(TRAITS).length;
+    expect(spliceDino({ ...ctx, rng: () => roll }, 'u', id, 0).after).toEqual(['hardy']);
+    expect(currentHunger(row(), ctx.now())).toBe(18.75);
+    expect(listDinos(ctx, 'u')[0].escapeAt).toBeCloseTo(40 * H);
+    ctx.setNow(ctx.now() + H / 2);
+    unassignDino(ctx, 'u', id);
+    ctx.setNow(ctx.now() + 7 * DAY_MS);
+    assignDino(ctx, 'u', id, lot.id);
+    expect(currentHunger(row(), ctx.now())).toBeCloseTo(18.75 - 50 / 64);
+    expect(listDinos(ctx, 'u')[0].escapeAt! - ctx.now()).toBeCloseTo(H / 2);
+    feedDino(ctx, 'u', id);
+    expect(row().hungerHistory).toEqual([]);
+  });
+
+  it('limits same-time rerolls to one elapsed interval and protects overfill', () => {
+    const { ctx, id, row } = setup(150, ['hardy']);
+    ctx.setNow(8 * H);
+    ctx.economy.apply('u', { shards: 100 }, 'seed', ctx.now());
+    const hard = (Object.keys(TRAITS).indexOf('hardy') + 0.5) / Object.keys(TRAITS).length;
+    for (const roll of [0, hard, 0]) spliceDino({ ...ctx, rng: () => roll }, 'u', id, 0);
+    expect(currentHunger(row(), ctx.now())).toBe(137.5);
+    expect(row().hungerHistory).toHaveLength(1);
+    ctx.setNow(9 * H);
+    expect(currentHunger(row(), ctx.now())).toBeCloseTo(137.5 - 100 / 48);
+  });
+
   it('keeps the same stored hunger through a splice that changes its drain rate', () => {
     const { ctx, id, lot, row } = setup(100, ['hardy']);
     ctx.setNow(24 * H + 123);
