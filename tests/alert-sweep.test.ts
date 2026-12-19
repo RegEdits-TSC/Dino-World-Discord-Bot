@@ -68,14 +68,14 @@ describe('alert sweep', () => {
     armAlertSweep(ctx);
     const start = ctx.now() + SWEEP_MS;
     ctx.setNow(start);
-    const first = ctx.scheduler.tick(start);
+    const first = ctx.scheduler.tick(start, 0);
     try {
       const other = vi.fn(async () => {});
       ctx.scheduler.register('other', other);
       ctx.scheduler.enqueue({ kind: 'other', userId: '0', refId: 0, originGuildId: null, firesAt: start + 30_000 });
       for (let i = 1; i <= 60; i++) {
         ctx.setNow(start + i * 30_000);
-        await ctx.scheduler.tick(ctx.now());
+        await ctx.scheduler.tick(ctx.now(), ctx.now() - start);
       }
       expect(other).toHaveBeenCalledOnce();
       expect(warn).toHaveBeenCalledExactlyOnceWith(
@@ -83,8 +83,8 @@ describe('alert sweep', () => {
       expect(info).not.toHaveBeenCalled();
       release();
       await first;
-      await ctx.scheduler.tick(ctx.now());
-      await ctx.scheduler.tick(ctx.now() + 30_000);
+      await ctx.scheduler.tick(ctx.now(), ctx.now() - start);
+      await ctx.scheduler.tick(ctx.now() + 30_000, ctx.now() - start + 30_000);
       expect(info).toHaveBeenCalledExactlyOnceWith({ kind: ALERT_TIMER }, 'reminder backlog cleared');
       expect(dmSend).toHaveBeenCalledOnce();
     } finally {

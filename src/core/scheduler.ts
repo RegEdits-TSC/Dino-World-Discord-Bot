@@ -17,7 +17,7 @@ export class Scheduler {
   private serial = new Set<string>();
   private running = new Set<string>();
   private tickNumber = 0;
-  private pendingSince = new Map<number, number>();
+  private pending = new Map<number, { since: number; firesAt: number }>();
   private warned = new Set<string>();
   private failedSchedule = new Map<string, number>();
   // ids of timers attempted this process but NOT completed (running or failed handler);
@@ -38,38 +38,44 @@ export class Scheduler {
   // Observe only the enabled, due rows from the current scan. No extra timer,
   // database query or delivery attempt. An older tick can resume after an
   // await, so update this state once, before dispatching any handlers.
-  private observeBacklog(now: number, due: Pick<Timer, 'id' | 'kind' | 'firesAt'>[]): void {
-    const pending = new Map<number, number>();
+  private observeBacklog(elapsedMs: number, due: Pick<Timer, 'id' | 'kind' | 'firesAt'>[]): void {
+    const pending = new Map<number, { since: number; firesAt: number }>();
     const delayed = new Map<string, { stalled: number; oldestMs: number }>();
     for (const { id, kind, firesAt } of due) {
       // Exclude downtime and time spent waiting for a future reschedule.
-      const since = Math.max(firesAt, this.pendingSince.get(id) ?? now);
-      pending.set(id, since);
-      const age = now - since;
+      const previous = this.pending.get(id);
+      const since = previous && firesAt <= previous.firesAt ? previous.since : elapsedMs;
+      pending.set(id, { since, firesAt });
+      const age = Math.floor(elapsedMs - since);
       if (age < STALL_MS) continue;
       const group = delayed.get(kind) ?? { stalled: 0, oldestMs: 0 };
       group.stalled++;
       group.oldestMs = Math.max(group.oldestMs, age);
       delayed.set(kind, group);
     }
-    this.pendingSince = pending;
+    this.pending = pending;
     for (const [kind, counts] of delayed) {
-      if (!this.warned.has(kind)) logger.warn({ kind, ...counts }, 'reminder timers stalled');
+      if (this.warned.has(kind)) continue;
+      try { logger.warn({ kind, ...counts }, 'reminder timers stalled'); }
+      catch { /* A broken log sink must not prevent dispatch. */ }
     }
     for (const kind of this.warned) {
-      if (!delayed.has(kind)) logger.info({ kind }, 'reminder backlog cleared');
+      if (delayed.has(kind)) continue;
+      try { logger.info({ kind }, 'reminder backlog cleared'); }
+      catch { /* Do not retry a failed log through the same sink. */ }
     }
     this.warned = new Set(delayed.keys());
   }
 
-  async tick(now: number): Promise<number> {
+  // Wall time selects eligible game events. A monotonic clock measures the delay.
+  async tick(now: number, elapsedMs = performance.now()): Promise<number> {
     const tick = ++this.tickNumber;
     const { timers } = schema;
     const isDue = and(isNull(timers.handledAt), lte(timers.firesAt, now));
     const due = this.db.select({ id: timers.id, kind: timers.kind, firesAt: timers.firesAt }).from(timers)
       .where(and(isDue, inArray(timers.kind, [...this.handlers.keys()])))
       .orderBy(timers.firesAt, timers.id).all();
-    this.observeBacklog(now, due);
+    this.observeBacklog(elapsedMs, due);
     let fired = 0;
     for (const { id } of due) {
       if (this.attempted.has(id)) continue;

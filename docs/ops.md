@@ -675,7 +675,7 @@ If the count is positive, keep the snapshot-aware claim handler available so tho
 
 ## Stalled reminders
 
-The bot operator should check the private bot logs for `reminder timers stalled`. The scheduler checks every 30 seconds. It warns once per reminder kind when at least one enabled timer has stayed due for five minutes of observation. The warning records the kind, number stalled and oldest observed delay in milliseconds. A restart starts a fresh observation window. Disabled kinds and future timers are excluded.
+The bot operator should check the private bot logs for `reminder timers stalled`. The scheduler checks every 30 seconds. It warns once per reminder kind when at least one enabled timer has stayed due for five minutes of observation. The warning records the kind, number stalled and oldest observed delay in milliseconds. The delay uses elapsed process time, independent of wall-clock corrections. A restart starts a fresh observation window. Disabled kinds and future timers are excluded.
 
 A long care sweep can be busy sending messages. Check for Discord errors, storage problems and earlier `timer failed` entries before intervening. Preserve delivery records. Never replay a reminder solely because of this warning. The monitor sends no Discord messages and changes no retries.
 
