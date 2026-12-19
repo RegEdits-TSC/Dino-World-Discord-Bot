@@ -1,7 +1,150 @@
-import { describe, it, expect } from 'vitest';
+import { afterEach, describe, it, expect, vi } from 'vitest';
+import { logger } from '../src/core/logger.js';
 import { Scheduler, SuccessorUnavailable } from '../src/core/scheduler.js';
 import { schema } from '../src/core/db/index.js';
 import { makeCtx } from './harness.js';
+
+describe('stalled reminder reporting', () => {
+  const fiveMinutes = 300_000;
+  const enqueue = (s: Scheduler, kind: string, refId: number, firesAt = 0) =>
+    s.enqueue({ kind, userId: 'private-user', refId, originGuildId: 'private-server', firesAt });
+
+  afterEach(() => { vi.restoreAllMocks(); });
+
+  it('counts overdue rows by kind once per incident, without reporting downtime or disabled reminders', async () => {
+    const { db, scheduler: s } = makeCtx();
+    const warn = vi.spyOn(logger, 'warn');
+    const recovered = vi.spyOn(logger, 'info');
+    const start = 86_400_000;
+    const failed = vi.fn(async () => { throw new Error('private failure'); });
+    s.register('egg_hatch', failed);
+    s.register('breeding_ready', failed);
+    enqueue(s, 'egg_hatch', 1);
+    enqueue(s, 'egg_hatch', 2);
+    enqueue(s, 'disabled', 3);
+    enqueue(s, 'breeding_ready', 4, start + 1);
+    await s.tick(start, start);
+    await s.tick(start + fiveMinutes - 1, start + fiveMinutes - 1);
+    expect(warn).not.toHaveBeenCalled();
+    await s.tick(start + fiveMinutes, start + fiveMinutes);
+    expect(warn.mock.calls).toEqual([
+      [{ kind: 'egg_hatch', stalled: 2, oldestMs: fiveMinutes }, 'reminder timers stalled'],
+    ]);
+    await s.tick(start + fiveMinutes + 1, start + fiveMinutes + 1);
+    await s.tick(start + 10 * fiveMinutes, start + 10 * fiveMinutes);
+    expect(warn).toHaveBeenCalledTimes(2);
+    expect(warn).toHaveBeenLastCalledWith(
+      { kind: 'breeding_ready', stalled: 1, oldestMs: 9 * fiveMinutes + 1 }, 'reminder timers stalled');
+    expect(failed).toHaveBeenCalledTimes(3);
+    expect(recovered).not.toHaveBeenCalled();
+
+    db.$client.exec("DELETE FROM timers WHERE kind = 'egg_hatch'");
+    await s.tick(start + 11 * fiveMinutes, start + 11 * fiveMinutes);
+    expect(recovered.mock.calls).toEqual([[{ kind: 'egg_hatch' }, 'reminder backlog cleared']]);
+    enqueue(s, 'egg_hatch', 5);
+    await s.tick(start + 12 * fiveMinutes, start + 12 * fiveMinutes);
+    await s.tick(start + 13 * fiveMinutes, start + 13 * fiveMinutes);
+    expect(warn).toHaveBeenCalledTimes(3);
+    expect(recovered).toHaveBeenCalledTimes(1);
+  });
+
+  it('keeps a failed acknowledgement visible without replaying the send', async () => {
+    const { db, scheduler: s } = makeCtx();
+    const warn = vi.spyOn(logger, 'warn');
+    const recovered = vi.spyOn(logger, 'info');
+    const sent = vi.fn(async () => {});
+    s.register('egg_hatch', sent);
+    enqueue(s, 'egg_hatch', 1);
+    db.$client.exec(`CREATE TRIGGER reject_ack BEFORE UPDATE OF handled_at_ms ON timers
+      BEGIN SELECT RAISE(ABORT, 'acknowledgement failed'); END`);
+    await s.tick(0, 0);
+    db.$client.exec('DROP TRIGGER reject_ack');
+    await s.tick(fiveMinutes, fiveMinutes);
+    await s.tick(2 * fiveMinutes, 2 * fiveMinutes);
+    expect(warn).toHaveBeenCalledExactlyOnceWith(
+      { kind: 'egg_hatch', stalled: 1, oldestMs: fiveMinutes }, 'reminder timers stalled');
+    expect(recovered).not.toHaveBeenCalled();
+    expect(sent).toHaveBeenCalledOnce();
+    expect(db.select().from(schema.timers).get()?.handledAt).toBeNull();
+  });
+
+  it('measures elapsed time separately from clock changes that leave the timer due', async () => {
+    const { db, scheduler: s } = makeCtx();
+    const warn = vi.spyOn(logger, 'warn');
+    const recovered = vi.spyOn(logger, 'info');
+    s.register('egg_hatch', async () => { throw new Error('failed'); });
+    enqueue(s, 'egg_hatch', 1);
+    await s.tick(1, 0);
+    await s.tick(10 * fiveMinutes, 30_000);
+    expect(warn).not.toHaveBeenCalled();
+    await s.tick(11 * fiveMinutes, fiveMinutes);
+    expect(warn).toHaveBeenCalledExactlyOnceWith(
+      { kind: 'egg_hatch', stalled: 1, oldestMs: fiveMinutes }, 'reminder timers stalled');
+    await s.tick(2, fiveMinutes + 30_000);
+    expect(recovered).not.toHaveBeenCalled();
+    db.delete(schema.timers).run();
+    await s.tick(3, fiveMinutes + 60_000);
+    expect(recovered).toHaveBeenCalledOnce();
+  });
+
+  it('keeps dispatching when a warning or recovery log throws', async () => {
+    const { db, scheduler: s } = makeCtx();
+    s.register('egg_hatch', async () => { throw new Error('failed'); });
+    enqueue(s, 'egg_hatch', 1);
+    await s.tick(0, 0);
+    const unavailable = () => { throw new Error('log unavailable'); };
+    const warn = vi.spyOn(logger, 'warn').mockImplementation(unavailable);
+    const recovered = vi.spyOn(logger, 'info').mockImplementation(unavailable);
+    const send = vi.fn(async () => {});
+    s.register('other', send);
+    enqueue(s, 'other', 2);
+    expect(await s.tick(fiveMinutes, fiveMinutes)).toBe(1);
+    db.$client.exec("DELETE FROM timers WHERE kind = 'egg_hatch'");
+    enqueue(s, 'other', 3);
+    expect(await s.tick(2 * fiveMinutes, 2 * fiveMinutes)).toBe(1);
+    expect(send).toHaveBeenCalledTimes(2);
+    expect(warn).toHaveBeenCalledOnce();
+    expect(recovered).toHaveBeenCalledOnce();
+  });
+
+  it('keeps a single incident when a revised deadline was already due at the previous scan', async () => {
+    const { db, scheduler: s } = makeCtx();
+    const warn = vi.spyOn(logger, 'warn');
+    const recovered = vi.spyOn(logger, 'info');
+    s.register('egg_hatch', async () => { throw new Error('failed'); });
+    enqueue(s, 'egg_hatch', 1);
+    const start = 3_600_000;
+    await s.tick(start, 0);
+    await s.tick(start + fiveMinutes, fiveMinutes);
+    db.update(schema.timers).set({ firesAt: 60_000 }).run();
+    await s.tick(start + fiveMinutes + 30_000, fiveMinutes + 30_000);
+    await s.tick(start + 3 * fiveMinutes, 3 * fiveMinutes);
+    expect(warn).toHaveBeenCalledOnce();
+    expect(recovered).not.toHaveBeenCalled();
+  });
+
+  it('does not age a future occurrence from an earlier pending one', async () => {
+    const { db, scheduler: s } = makeCtx();
+    const warn = vi.spyOn(logger, 'warn');
+    const recovered = vi.spyOn(logger, 'info');
+    let finish!: () => void;
+    const waiting = new Promise<void>(resolve => { finish = resolve; });
+    s.register('expedition_return', () => waiting);
+    enqueue(s, 'expedition_return', 1);
+    const running = s.tick(0, 0);
+    try {
+      db.update(schema.timers).set({ firesAt: fiveMinutes }).run();
+      await s.tick(fiveMinutes, fiveMinutes);
+      expect(warn).not.toHaveBeenCalled();
+      await s.tick(2 * fiveMinutes, 2 * fiveMinutes);
+      expect(warn).toHaveBeenCalledOnce();
+      db.update(schema.timers).set({ firesAt: 4 * fiveMinutes }).run();
+      await s.tick(3 * fiveMinutes, 3 * fiveMinutes);
+      expect(recovered).toHaveBeenCalledExactlyOnceWith({ kind: 'expedition_return' }, 'reminder backlog cleared');
+    } finally { finish(); }
+    await running;
+  });
+});
 
 describe('Scheduler', () => {
   it('fires due timers once, in order, and skips future ones', async () => {
