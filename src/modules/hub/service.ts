@@ -4,7 +4,8 @@ import { schema } from '../../core/db/index.js';
 import type { Ctx } from '../../core/context.js';
 import { locksFor } from '../../core/locks.js';
 import { PADDOCKS } from '../../data/paddocks.js';
-import { lotSlots } from '../../data/progression.js';
+import { ratingAt } from '../park/rating.js';
+import { formatParkRating, lotSlots } from '../../data/progression.js';
 import { EXPEDITION_SITES } from '../../data/sites.js';
 import { fmtDuration } from '../../core/autocomplete.js';
 import { activeExpedition, expeditionFeeFor } from '../expeditions/service.js';
@@ -512,12 +513,12 @@ export function hubView(ctx: Ctx, userId: string, issuedAt?: number): HubSignal[
     out.push({
       id: 'goal-rating',
       section: 'goals',
-      // ★ is rating/100 to one decimal — the house format, matching the lot-slot sentence in
-      // src/modules/park/index.ts. The live parkRating and the monotone high-water are BOTH
+      // Keep hundredths when needed, matching the lot-slot sentence in
+      // src/modules/park/index.ts. Current stars and the monotone high-water are BOTH
       // shown because the gates key off the high-water while the player sees the live number
       // move, and showing only one makes the gap look like a bug.
       text: `★${(gate.threshold / 100).toFixed(1)} unlocks ${gate.labels.join(', ')}`
-        + ` — you're at ★${(user.parkRating / 100).toFixed(1)} (best ★${(user.ratingHighWater / 100).toFixed(1)})`,
+        + ` — you're at ★${formatParkRating(ratingAt(lots, clockDinos, now))} (best ★${formatParkRating(user.ratingHighWater)})`,
       lossAtMs: null,
     });
   }

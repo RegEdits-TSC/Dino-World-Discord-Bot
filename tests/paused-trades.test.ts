@@ -1,3 +1,4 @@
+import { seedTradeParks } from './trade-park.js';
 import { beforeEach, describe, it, expect, vi } from 'vitest';
 import { eq } from 'drizzle-orm';
 import { MessageFlags } from 'discord.js';
@@ -8,7 +9,7 @@ import { ModuleRegistry } from '../src/core/modules.js';
 import { ALL_MODULES } from '../src/core/module-list.js';
 import { schema } from '../src/core/db/index.js';
 import { locksFor } from '../src/core/locks.js';
-import { TRADE_EXPIRY_MS, TRADE_MIN_RATING } from '../src/data/trade.js';
+import { TRADE_EXPIRY_MS } from '../src/data/trade.js';
 import { createTrade } from '../src/modules/trading/service.js';
 import { getOrCreateUser } from '../src/modules/park/service.js';
 import { adminReset } from '../src/modules/admin/service.js';
@@ -47,7 +48,7 @@ beforeEach(() => {
   ctx = makeCtx({ nowMs: 1_000_000 });
   Object.assign(ctx.config.modules, { hub: true, trading: false });
   for (const id of ['alice', 'bob', 'other']) getOrCreateUser(ctx, id, id);
-  ctx.db.update(schema.users).set({ parkRating: TRADE_MIN_RATING }).run();
+  seedTradeParks(ctx);
 });
 
 describe('closing trades during a pause', () => {

@@ -985,28 +985,31 @@ Park rating is built from three weighted components, each capped at 1 (100%):
 | --- | --- | --- |
 | Collection | 40% | The summed rarity value of the **distinct** species you own, out of a frozen target of 190. That target does not move as new species ship — it's fixed at the rarity-weight sum of the roster the game shipped with, not a live count of every species that exists today, so new species only ever open more paths to the same target. Owning duplicates of a species you already have adds nothing further. |
 | Park | 35% | The combined levels of all your lots plus up to five different decoration kinds per paddock, to a combined maximum of 40. |
-| Comfort | 25% | The average comfort of dinos that are currently assigned to a paddock and haven't escaped, measured **before** any enrichment bonus (see Comfort and habitat fit, above) — decorating a paddock past its first matching kind pays more income and buys more time before an escape, but never moves this component. Unassigned or escaped dinos are simply left out of the average — they don't drag it down, but they also don't help. |
+| Comfort | 25% | The average comfort of dinos that are currently assigned to a paddock and haven't escaped, measured **before** any enrichment bonus (see Comfort and habitat fit, above) — enrichment gives no direct comfort bonus for rating. It can delay an escape and keep that dinosaur in the average longer. Unassigned or escaped dinos are simply left out of the average — they don't drag it down, but they also don't help. |
 
 The three components combine into a score out of 1000, which is what's
-displayed as stars to one decimal place — a rating of 550 shows as 5.5★.
+displayed as stars. A rating of 550 shows as 5.5★ and 399 shows as 3.99★.
 Since none of the three components can score above 1, a park's rating
 tops out at 10.0★.
 
 ### When it actually updates
 
-Your rating is recalculated whenever you hatch, sell, assign or unassign a
-dino, decorate, build, upgrade a lot, feed, rescue, or complete a trade.
+Dino World calculates your current rating when you open your park, visit a
+showcase or check `/top rating`. Comfort can fall while you’re away. Escaped
+dinosaurs still count toward your collection but no longer contribute to
+average comfort. Reopen the view to see changes since the card was posted.
 
-**It is not recalculated by viewing your park, by collecting income, or
-simply by time passing** — even though the comfort component would
-technically change continuously as hunger drains. The number shown on the
-Park and Prestige tabs of `/park view`, on `/top`, and checked at the trade
-gate stays exactly where it was after your last rating-changing action until
-you do one of the things above again. Battle results don't feed rating
-directly either — winning
-fights and earning stars never touches it. The one indirect link is a boss's
-trophy egg: hatching it can add a new species to your collection and raise
-that component.
+Both partners need at least 4★ when making and accepting an offer. If either
+park falls short at creation, no offer is made and nothing is reserved.
+If that happens at acceptance, the existing offer and reservations stay in
+place until the original expiry or someone closes it. Try accepting again
+after both parks recover.
+A fresh daily board checks the same minimum for trade quests. A later drop
+leaves your existing board and earned credit intact.
+
+Looking at a score does not change your best rating. Park actions such as
+feeding, building or hatching can set a new best. Battle stars are separate.
+Hatching a boss’s trophy egg can add a species to your collection.
 
 ### Best-ever vs. current rating
 
@@ -1027,14 +1030,13 @@ scoped to either your server or globally.
 Left unset, scope defaults to your server when run inside a server and to
 global when run in a DM. It always shows the top 10 with no further pages;
 if you're not in that top 10, a footer line shows your own rank and value
-instead. Server scope only ranks players who have used the bot in that
-server; global scope ranks every registered player anywhere. There's no
+instead. Server rankings require joining that server’s board and staying a member.
+After leaving and returning, join again. Global rankings cover registered parks. There's no
 tiebreak rule for players with equal values — their relative order isn't
 defined.
 
-Up to five **Visit** buttons sit under the board, one per row shown, so you
-can jump straight from a ranking into that player's park — see Showcase and
-visiting parks, below.
+Up to five **Visit** buttons can appear for parks shared in this server.
+Joining a leaderboard does not share your park.
 
 ### Legacy ranks
 

@@ -1,3 +1,4 @@
+import { seedTradeParks } from './trade-park.js';
 import { describe, expect, it } from 'vitest';
 import { MessageFlags } from 'discord.js';
 import { eq } from 'drizzle-orm';
@@ -7,13 +8,13 @@ import { getOrCreateUser } from '../src/modules/park/service.js';
 import { tradingModule } from '../src/modules/trading/index.js';
 import { animals, listedFood, setAvailability } from '../src/modules/trading/listings.js';
 import { acceptTrade, createTrade } from '../src/modules/trading/service.js';
-import { TRADE_EXPIRY_MS, TRADE_MIN_RATING } from '../src/data/trade.js';
+import { TRADE_EXPIRY_MS } from '../src/data/trade.js';
 
 const empty = { dinoIds: [], eggIds: [], cash: 0, foods: {} };
 function parks() {
   const ctx = makeCtx();
   for (const owner of ['a', 'b']) getOrCreateUser(ctx, owner, owner);
-  ctx.db.update(schema.users).set({ parkRating: TRADE_MIN_RATING }).run();
+  seedTradeParks(ctx);
   const egg = ctx.db.insert(schema.eggs).values({ userId: 'b', rarity: 'rare', source: 'shop', obtainedAt: 0 }).returning().get();
   return { ctx, egg, request: { ...empty, eggIds: [egg.id] }, item: `egg:${egg.id}` };
 }

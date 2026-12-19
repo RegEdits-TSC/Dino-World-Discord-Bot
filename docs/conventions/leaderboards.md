@@ -19,8 +19,9 @@ it.
 ## top-scored-fixed-query-count
 
 `/top`'s `scored()` (`src/modules/leaderboards/service.ts`) costs a FIXED number of
-`.select()` queries per metric, independent of roster size: 1 for cash/rating (the
-candidate scan alone), 2 for stars (+ `battle_progress`), 2 for collection
+`.select()` queries per metric, independent of roster size. Cash uses the candidate
+scan alone. Rating adds two reads for lots and residents, with one clock for the board.
+Other counts include 2 for stars (+ `battle_progress`), 2 for collection
 (+ `dinos`), 4 for legacy (+ `species_seen`, `achievement_claims`,
 `battle_progress` via `starScores`), 3 for season (+ `season_progress` scoped to the
 CURRENT `seasonIndex`, + `user_stats` for the whole board) — one more each for a

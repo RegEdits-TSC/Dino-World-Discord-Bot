@@ -35,7 +35,8 @@ import { submittedValuesAreOnMessage } from '../../core/components.js';
 import { attendanceOf } from './attendance.js';
 import { earnedTierCount } from '../daily/service.js';
 import { seasonBadges } from '../daily/season.js';
-import { lotSlots, nextLotSlot } from '../../data/progression.js';
+import { liveRating, ratingAt } from './rating.js';
+import { formatParkRating, lotSlots, nextLotSlot } from '../../data/progression.js';
 import type { AttachmentBuilder, ButtonInteraction, MessageComponentInteraction } from 'discord.js';
 
 const kindChoices = [...Object.keys(PADDOCKS), ...Object.keys(FACILITIES)]
@@ -102,7 +103,7 @@ function dinoListPayload(ctx: Ctx, userId: string, page: number) {
  * shared mapping here would tell a player "All lots full" when they meant the other thing.
  *
  * Both ratings are named on purpose. The gate reads `ratingHighWater`, which is monotone,
- * while `parkRating` is live and falls as comfort decays; a player whose live rating has
+ * while current stars fall as comfort decays; a player whose live rating has
  * dipped below their best would otherwise read this as the gate having moved under them.
  *
  * Reads the row and the count itself rather than taking them as parameters: it runs on an
@@ -120,7 +121,7 @@ function lotSlotCapLine(ctx: Ctx, userId: string): string {
   const next = nextLotSlot(user.ratingHighWater);
   if (!next) return `${head} — every slot is unlocked.`;
   return `${head}. Slot ${next.slot} unlocks at ★${(next.threshold / 100).toFixed(1)}`
-    + ` — you're at ★${(user.parkRating / 100).toFixed(1)} (best ★${(user.ratingHighWater / 100).toFixed(1)}).`;
+    + ` — you're at ★${formatParkRating(liveRating(ctx, userId))} (best ★${formatParkRating(user.ratingHighWater)}).`;
 }
 
 /**
@@ -393,7 +394,7 @@ export const parkModule: ModuleManifest = {
         // Prestige tab.
         bumpLegacyBest(ctx, i.user.id);
         const attention = escapedCount + needsAttentionCount(clockDinos, nowMs);
-        const base = dashboardPayload(user, pending, {
+        const base = dashboardPayload({ ...user, parkRating: ratingAt(lots, clockDinos, nowMs) }, pending, {
           attention, capped, now: nowMs, motto: user.motto, dinoCount: dinos.length,
           hub: ctx.config.modules.hub,
         });
@@ -1363,7 +1364,7 @@ async function renderTab(
     const escaped = dinos.filter((d) => d.escapedAt !== null).length;
     const pending = pendingIncome(ctx, ownerId);
     const capped = pending > 0 && ctx.now() >= incomeCapAt(user, lots);
-    const base = dashboardPayload(user, pending, {
+    const base = dashboardPayload({ ...user, parkRating: ratingAt(lots, clockDinos, nowMs) }, pending, {
       attention: escaped + needsAttentionCount(clockDinos, nowMs), capped, now: nowMs,
       motto: user.motto, dinoCount: dinos.length, hub: ctx.config.modules.hub,
     });
@@ -1378,7 +1379,7 @@ async function renderTab(
   }
   // prestige — legacyRank (pure), never bumpLegacyBest: the high-water latches on the
   // Park tab, which every /park view renders first, so a navigation click never writes.
-  const built = prestigePayload(user, {
+  const built = prestigePayload({ ...user, parkRating: liveRating(ctx, ownerId) }, {
     attendance: attendanceOf(ctx, ownerId).attendance,
     earnedTiers: earnedTierCount(ctx, ownerId),
     legacyRank: legacyRank(ctx, ownerId),

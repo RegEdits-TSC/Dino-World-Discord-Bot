@@ -1,3 +1,4 @@
+import { seedTradeParks } from './trade-park.js';
 import { describe, expect, it, vi } from 'vitest';
 import { MessageFlags } from 'discord.js';
 import { routeInteraction } from '../src/core/router.js';
@@ -9,7 +10,6 @@ import { schema } from '../src/core/db/index.js';
 import { getOrCreateUser } from '../src/modules/park/service.js';
 import { adminGive, adminReset, adminFastForward } from '../src/modules/admin/service.js';
 import { createTrade, acceptTrade } from '../src/modules/trading/service.js';
-import { TRADE_MIN_RATING } from '../src/data/trade.js';
 import { hatchEgg, incubateEgg } from '../src/modules/hatchery/service.js';
 import { beginDeletion, resolveDeletion } from '../src/modules/account/service.js';
 
@@ -17,7 +17,7 @@ function tradedPair() {
   const ctx = makeCtx({ nowMs: 1000 });
   for (const id of ['sender', 'recipient']) getOrCreateUser(ctx, id, 'Private name');
   for (let i = 0; i < 2; i++) adminGive(ctx, 'sender', { eggRarity: 'common' });
-  ctx.db.update(schema.users).set({ parkRating: TRADE_MIN_RATING }).run();
+  seedTradeParks(ctx);
   const empty = { cash: 0, foods: {}, eggIds: [], dinoIds: [] };
   const ids = ctx.db.select().from(schema.eggs).orderBy(schema.eggs.id).all().map(e => e.id);
   const deal = createTrade(ctx, 'sender', 'recipient', { ...empty, eggIds: ids }, empty);
@@ -194,10 +194,10 @@ describe('private hatch evidence', () => {
 
   it('excludes and purges the exact 30-day boundary even when the hatchery is paused', () => {
     const { ctx, ids } = tradedPair();
-    hatchEgg(ctx, 'recipient', ids[0]);
+    const first = hatchEgg(ctx, 'recipient', ids[0]);
     const at = ctx.now();
     ctx.setNow(at + 1);
-    hatchEgg(ctx, 'recipient', ids[1]);
+    const second = hatchEgg(ctx, 'recipient', ids[1]);
     ctx.config.modules.hatchery = false;
     ctx.setNow(at + 30 * DAY_MS - 1);
     pruneHatchReceipts(ctx);
@@ -211,7 +211,7 @@ describe('private hatch evidence', () => {
     expect(latestHatch(ctx, 'recipient')).toBeUndefined();
     pruneHatchReceipts(ctx);
     expect(receipts(ctx)).toEqual([]);
-    expect(ctx.db.select().from(schema.dinos).all()).toHaveLength(2);
+    expect(ctx.db.select().from(schema.dinos).all().map(d => d.id)).toEqual(expect.arrayContaining([first.dinoId, second.dinoId]));
   });
 
   it('keeps the egg source separate from inherited trade status and excludes private details', () => {
@@ -229,7 +229,7 @@ describe('private hatch evidence', () => {
   it('keeps evidence with the hatcher when a dinosaur changes hands', () => {
     const { ctx, ids } = tradedPair();
     const dino = hatchEgg(ctx, 'recipient', ids[1]);
-    ctx.db.update(schema.users).set({ parkRating: TRADE_MIN_RATING }).run();
+    seedTradeParks(ctx);
     const empty = { cash: 0, foods: {}, eggIds: [], dinoIds: [] };
     const deal = createTrade(ctx, 'recipient', 'sender', { ...empty, dinoIds: [dino.dinoId] }, empty);
     acceptTrade(ctx, 'sender', deal.id);

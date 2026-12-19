@@ -18,6 +18,7 @@ import { eggOpportunities, type AvailableEgg } from './quest-timing.js';
 import { BREED_MS, BREED_FEE, BREED_MIN_HUNGER, SPLICE_SHARD_COST, breedableRarity } from '../../data/breeding.js';
 import { QUESTS } from '../../data/quests.js';
 import { getSpecies } from '../../data/species/index.js';
+import { ratingAt } from '../park/rating.js';
 import { TRADE_MIN_RATING } from '../../data/trade.js';
 import { activeExpedition, expeditionFeeFor, listSites } from '../expeditions/service.js';
 import { activeBreedings, breedCooldowns } from '../genelab/service.js';
@@ -177,7 +178,7 @@ export function dailyQuestPool(ctx: Ctx, user: User, incomeTarget: number) {
       case 'income': return q.stat === 'income_collections'
         ? income.twice : income.total >= incomeTarget;
       case 'battles': return attempts >= Number(q.target);
-      case 'trading': return flags.trading && user.parkRating >= TRADE_MIN_RATING;
+      case 'trading': return flags.trading && ratingAt(park.lots, park.clockDinos, now) >= TRADE_MIN_RATING;
       case 'genelab':
         if (q.stat === 'breedings_claimed') return pairings.some(p => p.readyAt < reset) || soonestPair < reset;
         if (q.stat === 'splices_done') return hasLab && user.shards >= SPLICE_SHARD_COST && dinos.some(d => !locks!.dinos.has(d.id));

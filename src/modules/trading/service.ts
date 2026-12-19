@@ -13,7 +13,7 @@ import { consumeFoodListings, requireListings } from './listings.js';
 import { TradeError, sideItemCount } from './validate.js';
 import { FOODS, type FoodId } from '../../data/foods.js';
 import { TRADE_MIN_RATING, TRADE_DAILY_CAP, TRADE_MAX_ITEMS_PER_SIDE, TRADE_EXPIRY_MS } from '../../data/trade.js';
-import { recomputeRating } from '../park/rating.js';
+import { liveRatings, recomputeRating } from '../park/rating.js';
 import { recordSpeciesSeen } from '../../core/species-seen.js';
 import { rollDailyQuests } from '../daily/service.js';
 import { rollSeason, trackSeasonAction } from '../daily/season.js';
@@ -21,12 +21,7 @@ import { rollSeason, trackSeasonAction } from '../daily/season.js';
 export { TradeError } from './validate.js';
 export type Trade = typeof schema.trades.$inferSelect;
 
-// The stored parkRating IS the live rating (maintained by every recompute-triggering action, unlike
-// ratingHighWater). Read it directly — do NOT recompute here.
-export function liveRating(ctx: Ctx, userId: string): number {
-  return ctx.db.select({ rating: schema.users.parkRating }).from(schema.users)
-    .where(eq(schema.users.discordId, userId)).get()?.rating ?? 0;
-}
+export { liveRating } from '../park/rating.js';
 
 function validateAmounts(side: TradeSide): void {
   if (sideItemCount(side) > TRADE_MAX_ITEMS_PER_SIDE) throw new TradeError(`At most ${TRADE_MAX_ITEMS_PER_SIDE} items per side.`);
@@ -87,12 +82,15 @@ export function verifySide(ctx: Ctx, userId: string, side: TradeSide, opts: { fo
   }
 }
 
-export function createTrade(ctx: Ctx, fromUser: string, toUser: string, offer: TradeSide, request: TradeSide): Trade {
+export function createTrade(context: Ctx, fromUser: string, toUser: string, offer: TradeSide, request: TradeSide): Trade {
   requireTradeAssets(offer, request);
-  return ctx.db.transaction(() => {
+  return context.db.transaction(() => {
+    const offeredAt = context.now();
+    const ctx = { ...context, now: () => offeredAt };
     if (fromUser === toUser) throw new TradeError('You cannot trade with yourself.');
-    if (liveRating(ctx, fromUser) < TRADE_MIN_RATING) throw new TradeError('You need a 4★ park rating to trade.');
-    if (liveRating(ctx, toUser) < TRADE_MIN_RATING) throw new TradeError('That player needs a 4★ park rating to trade.');
+    const ratings = liveRatings(ctx, [fromUser, toUser]);
+    if ((ratings.get(fromUser) ?? 0) < TRADE_MIN_RATING) throw new TradeError('You need a 4★ park rating to trade.');
+    if ((ratings.get(toUser) ?? 0) < TRADE_MIN_RATING) throw new TradeError('That player needs a 4★ park rating to trade.');
     if (outgoingOffersUsed(ctx, fromUser) >= TRADE_DAILY_CAP) throw new TradeError(`You can only start ${TRADE_DAILY_CAP} trades per day.`);
     verifySide(ctx, fromUser, offer);
     requireListings(ctx, toUser, request);
@@ -165,8 +163,9 @@ export function acceptTrade(context: Ctx, userId: string, tradeId: number): Trad
     // with no waiver at all.
     verifySide(ctx, trade.fromUser, trade.offer, { forTradeId: trade.id });
     verifySide(ctx, trade.toUser, trade.request);
-    if (liveRating(ctx, trade.fromUser) < TRADE_MIN_RATING || liveRating(ctx, trade.toUser) < TRADE_MIN_RATING)
-      throw new TradeError('Both players must be at 4★ to complete the trade.');
+    const ratings = liveRatings(ctx, [trade.fromUser, trade.toUser]);
+    if ((ratings.get(trade.fromUser) ?? 0) < TRADE_MIN_RATING || (ratings.get(trade.toUser) ?? 0) < TRADE_MIN_RATING)
+      throw new TradeError('Both players must be at 4★ to complete the trade. The offer stays open until it expires.');
     const earnsCredit = claimTradeCredit(ctx, trade);
     if (earnsCredit && ctx.config.modules.daily) {
       for (const owner of [trade.fromUser, trade.toUser]) {

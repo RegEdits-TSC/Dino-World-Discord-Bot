@@ -273,7 +273,7 @@ describe('build confirm', () => {
     // one decimal place apart, so a substring assertion on any one of them passes a sentence
     // that quotes another wrongly.
     expect(replyText(b.replies[0]))
-      .toBe("All lots full (7/7). Slot 8 unlocks at ★8.0 — you're at ★6.2 (best ★6.4).");
+      .toBe("All lots full (7/7). Slot 8 unlocks at ★8.0 — you're at ★0.61 (best ★6.4).");
     expect((b.replies[0] as { flags?: number }).flags).toBe(MessageFlags.Ephemeral);
     expect(ctx.db.select().from(schema.lots).where(eq(schema.lots.userId, 'u1')).all()).toHaveLength(7);
   });
@@ -315,7 +315,7 @@ describe('build confirm', () => {
     const b = fakeButton({ customId: `park:construct:u1:carnivore_paddock:8:2000:${parkControlKey(ctx, 'u1')}`, user: 'u1' });
     await parkComp().execute(ctx, b.asInteraction() as never);
     expect(replyText(b.replies[0]))
-      .toBe("All lots full (8/7). Slot 8 unlocks at ★8.0 — you're at ★6.2 (best ★6.4).");
+      .toBe("All lots full (8/7). Slot 8 unlocks at ★8.0 — you're at ★0.7 (best ★6.4).");
   });
 });
 

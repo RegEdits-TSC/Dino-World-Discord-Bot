@@ -913,7 +913,7 @@ describe('/upgrade, /decorate, /park rename, /dino unassign, park:collect', () =
     const full = fakeCommand({ name: 'build', user: 'u1', options: { kind } });
     await cmd.execute(ctx, full.asChatInput());
     expect(replyText(full.replies[0]))
-      .toBe("All lots full (3/3). Slot 4 unlocks at ★1.0 — you're at ★0.4 (best ★0.9).");
+      .toBe("All lots full (3/3). Slot 4 unlocks at ★1.0 — you're at ★0.26 (best ★0.9).");
     ctx.db.delete(schema.lots).run();
     ctx.db.update(schema.users).set({ cash: 0 }).run();
     const broke = fakeCommand({ name: 'build', user: 'u1', options: { kind } });

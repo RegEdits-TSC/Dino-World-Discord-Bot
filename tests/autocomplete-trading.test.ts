@@ -1,3 +1,4 @@
+import { seedTradeParks } from './trade-park.js';
 import { setAvailability } from '../src/modules/trading/listings.js';
 import { describe, it, expect } from 'vitest';
 import { makeCtx, fakeAutocomplete } from './harness.js';
@@ -6,7 +7,6 @@ import { getOrCreateUser } from '../src/modules/park/service.js';
 import { createTrade } from '../src/modules/trading/service.js';
 import { schema } from '../src/core/db/index.js';
 import { locksFor } from '../src/core/locks.js';
-import { TRADE_MIN_RATING } from '../src/data/trade.js';
 
 const cmd = () => tradingModule.commands[0];
 const H = 3_600_000;
@@ -25,7 +25,7 @@ function seedTrade(ctx: ReturnType<typeof makeCtx>, over: Partial<typeof schema.
 // shared import, per the task-6 brief.
 function seedPendingTrade(ctx: ReturnType<typeof makeCtx>): { tradeId: number; dinoId: number } {
   getOrCreateUser(ctx, 'a', 'A'); getOrCreateUser(ctx, 'b', 'B');
-  ctx.db.update(schema.users).set({ parkRating: TRADE_MIN_RATING }).run();
+  seedTradeParks(ctx);
   const d = ctx.db.insert(schema.dinos).values({
     userId: 'a', speciesId: 'triceratops', hunger: 100, lastFedAt: 0, hatchedAt: 0,
   }).returning().get();
@@ -155,7 +155,7 @@ describe('/trade offer id-list autocomplete', () => {
     seedInventory(ctx, 'u1');
     const theirs = seedInventory(ctx, 'u2');
     getOrCreateUser(ctx, 'u3', 'u3');
-    ctx.db.update(schema.users).set({ parkRating: TRADE_MIN_RATING }).run();
+    seedTradeParks(ctx);
     const target = theirs.dino({});
     setAvailability(ctx, 'u2', `dino:${target.id}`, 1);
     createTrade(ctx, 'u2', 'u3', { dinoIds: [target.id], eggIds: [], cash: 0, foods: {} },
