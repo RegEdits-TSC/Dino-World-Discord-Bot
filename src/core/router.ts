@@ -71,7 +71,9 @@ export async function routeInteraction(
   const isHistory = (isCommand && interaction.commandName === 'admin' && interaction.options.getSubcommand(false) === 'inspect')
     || (isButton && /^admin:history(:|$)/.test(interaction.customId));
   const isReceipt = isButton && /^(admin|hatch):receipts(:|$)/.test(interaction.customId);
-  const privateOperation = isReceipt ? 'hatch.receipts' : accountAction ? 'account.delete' : isClockTool ? 'admin.fast-forward'
+  const isLedger = (isCommand && interaction.commandName === 'admin' && interaction.options.getSubcommand(false) === 'ledger')
+    || (isButton && /^admin:ledger(:|$)/.test(interaction.customId));
+  const privateOperation = isLedger ? 'admin.ledger' : isReceipt ? 'hatch.receipts' : accountAction ? 'account.delete' : isClockTool ? 'admin.fast-forward'
     : isReversal ? 'admin.reverse' : isHistory ? 'admin.history' : undefined;
   const guestPurchase = isButton && interaction.customId.startsWith('guests:buy:');
   const bulkFeed = (isCommand && interaction.commandName === 'feed' && interaction.options.getSubcommand(false) === 'all')
@@ -194,8 +196,7 @@ export async function routeInteraction(
         // is known to be the bot's.
         if (!clickedIdIsOnMessage(s)) {
           logger.warn(
-            logOperation ? { operation: logOperation, stage: 'stale-control' }
-              : { customId: s.customId, userId: s.user.id, messageId: s.message?.id },
+            { operation: logOperation ?? operation, stage: 'stale-control' },
             'select id not present on its message',
           );
           await s.deferUpdate();
@@ -206,8 +207,7 @@ export async function routeInteraction(
         // that a legal option is still legal for the CURRENT state of a multi-step flow.
         if (!submittedValuesAreOnMessage(s)) {
           logger.warn(
-            logOperation ? { operation: logOperation, stage: 'unoffered-values' }
-              : { customId: s.customId, userId: s.user.id, messageId: s.message?.id, values: s.values },
+            { operation: logOperation ?? operation, stage: 'unoffered-values' },
             'select values not offered by its message',
           );
           await s.deferUpdate();
@@ -242,9 +242,7 @@ export async function routeInteraction(
           // signal a legitimate flow was rejected in a shape nobody anticipated. Two
           // benign shapes are expected: pager double-clicks and a late battle:skip.
           logger.warn(
-            logOperation ? { operation: logOperation, stage: 'stale-control' }
-              : b.customId.startsWith('trade:') ? { operation: 'trade.list', stage: 'stale-control' }
-              : { customId: b.customId, userId: b.user.id, messageId: b.message?.id },
+            { operation: logOperation ?? (b.customId.startsWith('trade:') ? 'trade.list' : operation), stage: 'stale-control' },
             'component id not present on its message',
           );
           // deferUpdate, never a bare return: a bare return paints "This interaction
