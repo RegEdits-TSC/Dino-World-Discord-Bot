@@ -67,7 +67,7 @@ export async function routeInteraction(
     || (isButton && interaction.customId.startsWith('admin:time:'));
   const rescueAction = isCommand ? interaction.commandName === 'rescue' : interaction.customId.startsWith('rescuelist:');
   const isReversal = (isCommand && interaction.commandName === 'admin' && interaction.options.getSubcommand(false) === 'reverse')
-    || (isButton && interaction.customId.startsWith('admin:reverse:'));
+    || (isButton && /^admin:reverse(:|$)/.test(interaction.customId));
   const privateOperation = accountAction ? 'account.delete' : isClockTool ? 'admin.fast-forward'
     : isReversal ? 'admin.reverse' : undefined;
   const guestPurchase = isButton && interaction.customId.startsWith('guests:buy:');

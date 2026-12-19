@@ -16,6 +16,7 @@ import { setMotto, setFeaturedDino } from '../src/modules/park/showcase.js';
 import { adminModule } from '../src/modules/admin/index.js';
 import { ledgerPayload } from '../src/modules/admin/ledger.js';
 import { PAGE_SIZE } from '../src/core/paginate.js';
+import { hatchEgg, incubateEgg } from '../src/modules/hatchery/service.js';
 import { buyEgg } from '../src/modules/shop/service.js';
 import { createTrade } from '../src/modules/trading/service.js';
 import { locksFor } from '../src/core/locks.js';
@@ -979,7 +980,7 @@ describe('/admin ledger', () => {
       ['trade:7', [/changed hands/i, /own ledger row/i]],
       ['admin:give', [/egg or dino/i, /granted food is a separate ledger row/i]],
       ['milestone:200', [/milestone stays claimed/i]],
-      ['expedition-loot:jungle', [/expedition stays claimed/i, /its egg remains/i, /food is a separate ledger row/i]],
+      ['expedition-loot:jungle', [/expedition stays claimed/i, /any egg or hatchling is unaffected/i, /food is a separate ledger row/i]],
       ['quest:daily', [/stays claimed/i]],
       ['season:rungs', [/season rungs/i]],
       ['battle:1-1', [/stars/i]],
@@ -1460,6 +1461,21 @@ describe('/admin reverse', () => {
     return i;
   }
 
+  it('previews an already hatched egg without claiming the original egg still exists', async () => {
+    const ctx = makeCtx();
+    getOrCreateUser(ctx, 'u1', 'One');
+    const egg = buyEgg(ctx, 'u1', 'common');
+    const charge = ctx.db.select().from(schema.txLog).all().find(r => r.reason === 'shop-egg:common')!;
+    incubateEgg(ctx, 'u1', egg.id, null);
+    ctx.setNow(4 * 3_600_000);
+    const { dinoId } = hatchEgg(ctx, 'u1', egg.id);
+    const i = await preview(ctx, charge.id);
+    expect(replyText(i.replies[0])).toContain('does not reclaim the egg or its hatchling');
+    expect(await confirm(ctx, i)).toContain('+500 cash');
+    expect(ctx.db.select().from(schema.eggs).where(eq(schema.eggs.id, egg.id)).get()).toBeUndefined();
+    expect(ctx.db.select().from(schema.dinos).where(eq(schema.dinos.id, dinoId)).get()?.userId).toBe('u1');
+  });
+
   it('refunds one egg charge without pulling an egg back from another park', async () => {
     const ctx = makeCtx();
     getOrCreateUser(ctx, 'u1', 'One');
@@ -1573,7 +1589,7 @@ describe('/admin reverse', () => {
     const i = await preview(ctx, row.id, 'private note');
     const hooks = { preDispatch: vi.fn(), postDispatch: vi.fn() };
     for (const patch of [{ user: 'stranger' }, { ephemeral: false }, { componentIds: [] },
-      { customId: action(old) }, { customId: action(i) + ':extra' }]) {
+      { customId: 'admin:reverse', componentIds: [] }, { customId: action(old) }, { customId: action(i) + ':extra' }]) {
       const click = fakeButton({ user: 'owner', customId: action(i), ephemeral: true, ...patch });
       await routeInteraction(ctx, testRegistry, click.asInteraction(), hooks);
     }

@@ -22,8 +22,8 @@ const SIDE_EFFECTS = Object.assign(Object.create(null) as Record<string, string>
   landmark: 'the landmark tier stays raised',
   attraction: 'the attraction row remains',
   decorate: 'the decor stays on the lot',
-  'shop-egg': 'the egg remains',
-  mythic: 'the egg remains',
+  'shop-egg': 'the refund does not reclaim the egg or its hatchling',
+  mythic: 'the refund does not reclaim the egg or its hatchling',
   breed: 'the breeding row remains',
   splice: 'traits were re-rolled — irreversible',
   sell: 'the dino was destroyed; the cash returning does not bring it back',
@@ -39,7 +39,7 @@ const SIDE_EFFECTS = Object.assign(Object.create(null) as Record<string, string>
   // window stays spent. On the highest-volume payout row in the ledger, that is exactly the
   // residue this column exists to name.
   collect: 'the collection window is already spent, so the player cannot collect that stretch of income again',
-  'expedition-loot': 'the expedition stays claimed, its egg remains, and its food is a separate ledger row',
+  'expedition-loot': 'the expedition stays claimed, any egg or hatchling is unaffected, and food is a separate ledger row',
   battle: 'the stage clear, its stars, the dinos’ experience and any boss egg stay',
   quest: 'the quest board, quest chest or achievement stays claimed',
   season: 'the season rungs stay claimed',
