@@ -675,7 +675,9 @@ If the count is positive, keep the snapshot-aware claim handler available so tho
 
 ## Hatch receipts
 
-Migration 0048 starts with no receipts. Use a matching build. Do not infer links for past hatches from timer or trade records. A receipt records the hatching park, egg and dinosaur numbers, species, egg source, trade flag and hatch time. A parent can pass on the trade flag. A later sale or transfer leaves the receipt with the hatching park. Resetting or deleting that park removes its receipts from the active game in the same transaction.
+Before applying migration 0048, stop every older bot process and database writer. Keep them stopped during migration and rollback. An already-running 0047 writer can hatch without a receipt or reset a park without clearing its receipts. Start only the matching build after migration. For rollback, [restore and verify](#restore-and-verify) a compatible database and build together. Reconcile resets, deletions and subsequent writes before restarting a single instance.
+
+Migration 0048 starts with no receipts. Do not infer links for past hatches from timer or trade records. A receipt records the hatching park, egg and dinosaur numbers, species, egg source, trade flag and hatch time. A parent can pass on the trade flag. A later sale or transfer leaves the receipt with the hatching park. Resetting or deleting that park removes its receipts from the active game in the same transaction.
 
 The hatching player can open receipts from their private `/eggs` list. Only the bot owner can open them from `/admin inspect`. Neither trading partners nor server administrators gain access. Opening a receipt leaves the original private list in place. **Older** and **Newer** update the receipt. A previously delivered Discord message can outlast its database record.
 
