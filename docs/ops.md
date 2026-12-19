@@ -673,6 +673,14 @@ WHERE claimed_at_ms IS NULL AND reward_terms IS NOT NULL;
 
 If the count is positive, keep the snapshot-aware claim handler available so those players can collect their promised rewards. An older handler would price those trips using the collection-day event.
 
+## Stalled reminders
+
+The bot operator should check the private bot logs for `reminder timers stalled`. The scheduler checks every 30 seconds. It warns once per reminder kind when at least one enabled timer has stayed due for five minutes of observation. The warning records the kind, number stalled and oldest observed delay in milliseconds. The delay uses elapsed process time, independent of wall-clock corrections. A restart starts a fresh observation window. Disabled kinds and future timers are excluded.
+
+A long care sweep can be busy sending messages. Check for Discord errors, storage problems and earlier `timer failed` entries before intervening. Preserve delivery records. Never replay a reminder solely because of this warning. The monitor sends no Discord messages and changes no retries.
+
+The first successful scan with no timers over the threshold for that kind logs `reminder backlog cleared` at info level. A reschedule or cancellation can also clear a delay. Check delivery history separately to determine whether a reminder reached the player. The bot attempts each log entry once because a failed write may already have reached one log destination. A broken log destination can miss a warning or recovery. If the process or scheduler stops entirely, these logs cannot detect the outage.
+
 ## Daily world news after an upgrade or restore
 
 The care sweep and daily world broadcast schedule their next run before attempting delivery. If SQLite cannot schedule it, the current timer stays pending and retries on the next scheduler tick, normally 30 seconds later. Repeated scheduling errors warrant checking free space and database availability. This retry applies only to scheduling failures before sending. Keep uncertain delivery records intact.
