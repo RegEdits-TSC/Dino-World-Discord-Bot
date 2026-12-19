@@ -20,9 +20,8 @@ export function ratingAt(lots: ReadonlyArray<Pick<Lot, 'type' | 'level' | 'decor
   const parkRaw = lots.reduce((s, l) => s + l.level + (l.type === 'paddock' ? ratedDecorCount(l.decor) : 0), 0);
   const park = Math.min(1, parkRaw / PARK_TARGET);
   const assigned = clockDinos.filter((d) => d.paddock && escapeMoment(d, now) === null);
-  // baseComfortAt, never comfortAt: enrichment must not move rating, because
-  // ratingHighWater is monotone and gates lot slots, sites, the shop ceiling and the
-  // mythic unlock. See src/core/clock.ts's comment at baseComfortAt.
+  // Enrichment can delay escape above. While a resident contributes to
+  // the average, only base fit and hunger determine its comfort score.
   const comfort = assigned.length === 0 ? 0
     : assigned.reduce((s, d) => s + baseComfortAt(d, now), 0) / assigned.length;
   return Math.round(RATING_SCALE * (

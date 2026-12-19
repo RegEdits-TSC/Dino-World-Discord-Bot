@@ -171,16 +171,11 @@ write and can lag hunger and escapes. Keep `ratingHighWater` for unlocks.
 
 ## base-vs-enriched-fit-is-a-real-split
 
-`paddockFitBase` (no enrichment) vs `paddockFit` (enrichment included) is a REAL split,
-not a display-only clamp: `ratingAt` (`src/modules/park/rating.ts`) is
-`baseComfortAt`'s ONLY caller, specifically so `ratingHighWater` — monotone, and the gate
-behind lot slots, expedition sites, battle chapters, the shop ceiling and the Mythic
-unlock — can never move just because a paddock got decorated past its first match. A
-`Math.min(1, comfort)` clamp on the enriched value is NOT a substitute: it bounds the
-ceiling, not the sensitivity, so a hunger-80 dino at fit 1.05 would still read 0.84 there
-instead of the correct pre-enrichment 0.80. The legitimate use of that same shape — a
-clamp on what is DISPLAYED and nothing else — is
-`§display-only-comfort-clamp-is-legitimate` in `docs/conventions/park-surface.md`.
+`ratingAt` uses `baseComfortAt` to score each resident without an enrichment
+multiplier. Enrichment can delay an escape, changing who contributes to the
+average and potentially affecting the next saved best. A clamp alone would
+still let 80% hunger at fit 1.05 score 0.84 instead of 0.80. For presentation,
+see `§display-only-comfort-clamp-is-legitimate` in `docs/conventions/park-surface.md`.
 
 ## recompute-stamps-two-highwaters
 
