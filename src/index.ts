@@ -8,6 +8,7 @@ import { logger } from './core/logger.js';
 import { ModuleRegistry } from './core/modules.js';
 import { clientSender, deliverNotification, registerActivityReminders } from './core/notify.js';
 import { routeInteraction } from './core/router.js';
+import { pruneHatchReceipts } from './core/hatch-receipts.js';
 import { pruneOwnerHistory } from './modules/admin/history.js';
 import { pruneActivityHistory } from './core/activity-history.js';
 import { Scheduler } from './core/scheduler.js';
@@ -64,6 +65,8 @@ registerCareSweep(ctx, sender);
 
 // Activity history expires even when care sweeps are disabled or no player logs in.
 function expireSupportHistory(): void {
+  try { pruneHatchReceipts(ctx); }
+  catch { logger.error('Hatch receipt cleanup failed'); }
   try { pruneOwnerHistory(ctx); }
   catch { logger.error('Owner history cleanup failed'); }
   try { pruneActivityHistory(ctx); }

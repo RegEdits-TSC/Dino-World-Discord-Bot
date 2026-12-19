@@ -4,6 +4,7 @@ import type { ModuleManifest } from '../../core/modules.js';
 import type { Ctx } from '../../core/context.js';
 import type { Rarity } from '../../data/types.js';
 import { schema } from '../../core/db/index.js';
+import { hatchReceiptButton, hatchReceiptRows } from '../../core/hatch-receipt-view.js';
 import { historyButton, historyRow } from './history-view.js';
 import { openReversal, reversalButton } from './reversal.js';
 import { fastForwardButton, previewFastForward } from './fast-forward.js';
@@ -104,7 +105,7 @@ export const adminModule: ModuleManifest = {
             settleEscapes(ctx, target.id);
             const embed = inspectEmbed(ctx, target.id, target.displayName);
             if (!embed) { await i.reply({ content: 'That player has no park yet.', flags: MessageFlags.Ephemeral }); return; }
-            await i.reply({ embeds: [embed], components: [historyRow(ctx, target.id)], flags: MessageFlags.Ephemeral });
+            await i.reply({ embeds: [embed], components: [historyRow(ctx, target.id), ...hatchReceiptRows(ctx, 'admin', target.id)], flags: MessageFlags.Ephemeral });
           } else if (sub === 'reset') {
             const confirm = i.options.getString('confirm', true);
             if (confirm !== target.id) {
@@ -174,6 +175,11 @@ export const adminModule: ModuleManifest = {
       prefix: 'admin',
       async execute(ctx, i) {
         const [, action, targetId, pageStr, showAllSlug] = i.customId.split(':');
+        if (action === 'receipts') {
+          try { await hatchReceiptButton(ctx, i); }
+          catch { throw new Error('Private hatch receipt lookup failed'); }
+          return;
+        }
         if (action === 'history') {
           try { await historyButton(ctx, i); }
           catch { throw new Error('Private owner history lookup failed'); }

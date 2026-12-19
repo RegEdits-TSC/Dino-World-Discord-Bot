@@ -673,6 +673,16 @@ WHERE claimed_at_ms IS NULL AND reward_terms IS NOT NULL;
 
 If the count is positive, keep the snapshot-aware claim handler available so those players can collect their promised rewards. An older handler would price those trips using the collection-day event.
 
+## Hatch receipts
+
+Before applying migration 0048, stop every older bot process and database writer. Keep them stopped during migration and rollback. An already-running 0047 writer can hatch without a receipt or reset a park without clearing its receipts. Start only the matching build after migration. For rollback, [restore and verify](#restore-and-verify) a compatible database and build together. Reconcile resets, deletions and subsequent writes before restarting a single instance.
+
+Migration 0048 starts with no receipts. Do not infer links for past hatches from timer or trade records. A receipt records the hatching park, egg and dinosaur numbers, species, egg source, trade flag and hatch time. A parent can pass on the trade flag. A later sale or transfer leaves the receipt with the hatching park. Resetting or deleting that park removes its receipts from the active game in the same transaction.
+
+The hatching player can open receipts from their private `/eggs` list. Only the bot owner can open them from `/admin inspect`. Neither trading partners nor server administrators gain access. Opening a receipt leaves the original private list in place. **Older** and **Newer** update the receipt. A previously delivered Discord message can outlast its database record.
+
+The lookup excludes receipts at exactly 30 days. Cleanup runs at startup and every 15 minutes, even with the hatchery paused. Expired rows can remain until the next successful sweep. Downtime and cleanup failures extend that interval. If the log reports **Hatch receipt cleanup failed**, check storage health and confirm the next sweep succeeds. Existing backups have their own retention schedule.
+
 ## Owner adjustment history
 
 Migration 0047 starts with an empty support history. Use the matching build and stop older writers before migrating. Older actions are unavailable. The history entry and the adjustment commit together. If a private reply fails, check History before repeating a grant. Existing ledger notes and their delivery rules are separate. Records become unreadable in the bot at 30 days. Cleanup runs at startup and every 15 minutes, including when Admin is disabled. If cleanup fails, check storage health and confirm that the next sweep succeeds. Account deletion removes the park’s history in the same transaction. A progress reset keeps it. Existing backup retention still applies.

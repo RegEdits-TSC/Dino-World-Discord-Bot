@@ -191,6 +191,22 @@ export const eggs = sqliteTable('eggs', {
   hatchesAt: integer('hatches_at_ms'),
 }, (t) => [index('eggs_user').on(t.userId)]);
 
+// These are historical item numbers, not live ownership links. A transfer
+// or sale must neither move nor destroy the hatching park's receipt.
+export const hatchReceipts = sqliteTable('hatch_receipts', {
+  id: integer('id').primaryKey({ autoIncrement: true }),
+  userId: text('user_id').notNull().references(() => users.discordId, { onDelete: 'cascade' }),
+  eggId: integer('egg_id').notNull(),
+  dinoId: integer('dino_id').notNull(),
+  speciesId: text('species_id').notNull(),
+  source: text('source').notNull(),
+  viaTrade: integer('via_trade', { mode: 'boolean' }).notNull(),
+  hatchedAt: integer('hatched_at_ms').notNull(),
+}, t => [
+  index('hatch_receipts_park').on(t.userId, t.id),
+  index('hatch_receipts_expiry').on(t.hatchedAt),
+]);
+
 export const battleProgress = sqliteTable('battle_progress', {
   userId: text('user_id').notNull().references(() => users.discordId),
   stageId: text('stage_id').notNull(),

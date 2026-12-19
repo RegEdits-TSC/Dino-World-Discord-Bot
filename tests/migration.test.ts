@@ -34,6 +34,23 @@ it('0044 attaches the opening ladder to existing seasons without changing claim 
   } finally { db.close(); }
 });
 
+it('0048 preserves existing animals, eggs and owner history without guessing historical hatch links', () => {
+  const db = new Database(':memory:');
+  try {
+    for (const file of sqlFiles.filter(f => f < '0048')) execFile(db, file);
+    db.exec(`INSERT INTO users(discord_id,last_collect_at_ms,created_at_ms) VALUES ('p',1,1);
+      INSERT INTO dinos(user_id,species_id,last_fed_at_ms,hatched_at_ms) VALUES ('p','triceratops',1,1);
+      INSERT INTO eggs(user_id,rarity,source,obtained_at_ms) VALUES ('p','common','admin',1);
+      INSERT INTO owner_actions(user_id,role,action,created_at_ms,changes) VALUES ('p','owner','give',1,'{}');`);
+    execFile(db, '0048_hatch_receipts.sql');
+    expect(db.prepare('SELECT species_id FROM dinos').pluck().get()).toBe('triceratops');
+    expect(db.prepare('SELECT source FROM eggs').pluck().get()).toBe('admin');
+    expect(db.prepare('SELECT action FROM owner_actions').pluck().get()).toBe('give');
+    expect(db.prepare('SELECT count(*) FROM hatch_receipts').pluck().get()).toBe(0);
+    expect(db.pragma('foreign_key_check')).toEqual([]);
+  } finally { db.close(); }
+});
+
 it('0047 adds empty owner history without changing a populated park or its ledger', () => {
   const db = new Database(':memory:');
   try {
@@ -1052,6 +1069,8 @@ describe('0018 read indexes via the real drizzle migrator (production path)', ()
         'dinos_user_lot',
         'eggs_user',
         'expeditions_user_claimed',
+        'hatch_receipts_expiry',
+        'hatch_receipts_park',
         'lots_user',
         'owner_actions_expiry',
         'owner_actions_park',
