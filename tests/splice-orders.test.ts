@@ -41,7 +41,9 @@ describe('private splice orders', () => {
       const { preview } = setup(makeCtx({ db: drizzle(raw, { schema }), nowMs: 1000 }));
       trace.length = 0;
       await preview();
-      const key = trace.findLastIndex(sql => sql.includes('park_instance AS instance'));
+      const animal = trace.findLastIndex(sql => /from "dinos"/i.test(sql) && sql.includes('"species_id"') && sql.includes('"id" ='));
+      expect(animal).toBeGreaterThan(0);
+      const key = trace.findIndex((sql, i) => i > animal && sql.includes('park_instance AS instance'));
       const start = trace.slice(0, key).findLastIndex(sql => /^(BEGIN|COMMIT|ROLLBACK)/i.test(sql));
       expect(key).toBeGreaterThan(0);
       expect(trace[start]).toMatch(/^BEGIN/i);
@@ -49,6 +51,23 @@ describe('private splice orders', () => {
     } finally {
       raw.close();
     }
+  });
+
+  it('does not refresh a replacement park when the preview reply finishes late', async () => {
+    const { ctx, id } = setup();
+    const command = fakeCommand({ name: 'splice', user: 'owner', options: { dino: id, slot: 1 } });
+    let finish!: () => void;
+    const pending = new Promise<void>(resolve => { finish = resolve; });
+    const reply = vi.fn(() => pending);
+    Object.assign(command.asInteraction(), { reply });
+    const dispatched = routeInteraction(ctx, testRegistry, command.asInteraction(), dailyRouterHooks);
+    expect(reply).toHaveBeenCalledOnce();
+    adminReset(ctx, 'owner');
+    const changes = () => ctx.db.$client.prepare('SELECT total_changes()').pluck().get();
+    const before = changes();
+    finish();
+    await dispatched;
+    expect(changes()).toBe(before);
   });
 
   it('reopens the private receipt from the edited card without another action', async () => {

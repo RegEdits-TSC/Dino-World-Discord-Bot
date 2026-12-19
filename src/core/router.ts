@@ -83,8 +83,8 @@ export async function routeInteraction(
   const eggAction = isButton && /^hatch:(inc|crack)(:|$)/.test(interaction.customId);
   const dailyClaim = isButton && /^daily:claim(:|$)/.test(interaction.customId);
   const splice = isButton && interaction.customId.startsWith('splice:');
-  const transactional = splice || dailyClaim || guestPurchase || bulkFeed || eggPurchase || expeditionAction || eggAction;
   const spliceAction = splice || (isCommand && interaction.commandName === 'splice');
+  const transactional = spliceAction || dailyClaim || guestPurchase || bulkFeed || eggPurchase || expeditionAction || eggAction;
   const logOperation = spliceAction ? 'genelab.splice' : isButton && interaction.customId.startsWith('hatch:') ? 'hatchery' : expeditionAction ? 'expedition' : eggPurchase ? 'egg.buy'
     : bulkFeed ? 'care.feed' : guestPurchase ? 'guests.buy' : rescueAction ? 'care.rescue'
     : isButton && interaction.customId.startsWith('care:') ? 'care.feed'
@@ -174,7 +174,7 @@ export async function routeInteraction(
     if (isCommand) {
       if (cmd) {
         operation = cmd.data.name;
-        if (bulkFeed) await cmd.execute(ctx, interaction, prepareAction);
+        if (bulkFeed || spliceAction) await cmd.execute(ctx, interaction, prepareAction);
         else await waitForReply(cmd.execute(ctx, interaction as ChatInputCommandInteraction));
       }
     } else if (isSelect) {

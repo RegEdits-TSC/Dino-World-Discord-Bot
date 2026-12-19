@@ -24,9 +24,13 @@ function spliceQuote(ctx: Ctx, d: Subject, slot: number): string {
 
 // Capture the animal and the park key together. Confirmation repeats all
 // eligibility checks in case ownership, locks or care changed since the preview.
-export function previewSplice(ctx: Ctx, userId: string, displayName: string, dinoId: number, slot: number) {
+export function previewSplice(
+  ctx: Ctx, userId: string, displayName: string, dinoId: number, slot: number, prepareAction?: () => Ctx,
+) {
   return ctx.db.transaction(tx => {
     const user = getOrCreateUser(ctx, userId, displayName);
+    // Bind daily follow-up to this park before awaiting the private reply.
+    prepareAction?.();
     const d = tx.select().from(schema.dinos)
       .where(and(eq(schema.dinos.userId, userId), eq(schema.dinos.id, dinoId))).get();
     if (!d) return { error: 'You do not own that dino.' };

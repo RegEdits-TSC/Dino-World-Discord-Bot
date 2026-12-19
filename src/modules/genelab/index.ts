@@ -179,10 +179,10 @@ export const geneLabModule: ModuleManifest = {
           .map(({ d, s }) => ({ value: d.id, valid: true, label: parentLabel(d.id, s.name, d.traits, '') })));
       },
 
-      async execute(ctx, i) {
+      async execute(ctx, i, prepareAction) {
         const dinoId = i.options.getInteger('dino', true);
         const slot = i.options.getInteger('slot', true) - 1;
-        const preview = previewSplice(ctx, i.user.id, i.user.displayName, dinoId, slot);
+        const preview = previewSplice(ctx, i.user.id, i.user.displayName, dinoId, slot, prepareAction);
         if ('error' in preview) {
           await i.reply({ content: preview.error, flags: MessageFlags.Ephemeral });
           return;
