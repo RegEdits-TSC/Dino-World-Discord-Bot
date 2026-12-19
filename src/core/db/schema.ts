@@ -484,6 +484,8 @@ export const seasonProgress = sqliteTable('season_progress', {
   keeperDays: integer('keeper_days').notNull().default(0),
   keeperDay: integer('keeper_day'),
   tradeCreditDay: integer('trade_credit_day'),
+  // NULL retains the old per-pair rule for a season already in progress.
+  tradeCredits: integer('trade_credits'),
   keeperActions: integer('keeper_actions').notNull().default(0),
   // High-water mark for the "season reward ready" hint (src/modules/daily/hooks.ts):
   // the highest rung idx already announced. -1 is the sentinel for "nothing announced

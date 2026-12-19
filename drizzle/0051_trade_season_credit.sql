@@ -3,7 +3,8 @@ CREATE TABLE `trade_season_release` (
 	`first_season` integer NOT NULL
 );
 --> statement-breakpoint
-ALTER TABLE `season_progress` ADD `trade_credit_day` integer;
+ALTER TABLE `season_progress` ADD `trade_credit_day` integer;--> statement-breakpoint
+ALTER TABLE `season_progress` ADD `trade_credits` integer;
 --> statement-breakpoint
 -- Publish one start date for all parks. Never change an already opened season.
 INSERT INTO trade_season_release (id, first_season)

@@ -10,7 +10,7 @@ import { openParkFromHub } from '../src/modules/park/service.js';
 import { recomputeRating } from '../src/modules/park/rating.js';
 import { acceptTrade, createTrade } from '../src/modules/trading/service.js';
 import { buyFood } from '../src/modules/shop/service.js';
-import { rollSeason, seasonView } from '../src/modules/daily/season.js';
+import { seasonView } from '../src/modules/daily/season.js';
 import { seasonPayload } from '../src/modules/daily/season-embeds.js';
 
 const start = 700 * SEASON_DAYS * DAY_MS;
@@ -91,17 +91,21 @@ it('keeps both boards flat when the clock returns to an earlier season', () => {
   gift('b', 'a');
   const points = seasonView(ctx, 'a')!.points;
   ctx.setNow(next);
-  rollSeason(ctx, 'a');
+  gift('b', 'a');
+  gift('e', 'a');
+  expect(commerce('a')).toBe(15);
   ctx.setNow(next - 1);
+  expect(seasonView(ctx, 'a')!.points).toBe(points);
+  expect(seasonScores(ctx).get('a')).toBe(points);
   gift('c', 'a');
   gift('d', 'a');
-  expect(readStat(ctx, 'a', 'trades_completed')).toBe(3);
+  expect(readStat(ctx, 'a', 'trades_completed')).toBe(5);
   expect(seasonView(ctx, 'a')!.points).toBe(points);
   expect(seasonScores(ctx).get('a')).toBe(points);
   expect(commerce('c')).toBe(15);
   ctx.setNow(next);
-  expect(commerce('a')).toBe(0);
-  gift('e', 'a');
+  expect(commerce('a')).toBe(15);
+  gift('a', 'c');
   expect(commerce('a')).toBe(15);
 });
 

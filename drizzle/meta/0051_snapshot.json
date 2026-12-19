@@ -1,7 +1,7 @@
 {
   "version": "6",
   "dialect": "sqlite",
-  "id": "57e5b02c-bbf1-4719-a3fb-63749c2b305a",
+  "id": "d5a2ce58-03c1-42d7-8b06-20b02337a314",
   "prevId": "5dff402f-8123-4e03-a653-b71dfb77a099",
   "tables": {
     "account_deletion_requests": {
@@ -2003,6 +2003,13 @@
         },
         "trade_credit_day": {
           "name": "trade_credit_day",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
+        "trade_credits": {
+          "name": "trade_credits",
           "type": "integer",
           "primaryKey": false,
           "notNull": false,

@@ -31,8 +31,8 @@ it.each([[700, 696, 701], [698, 702, 703]])(
       db.function('unixepoch', (_: string) => installed * 2592000 + 2591999);
       execFile(db, '0051_trade_season_credit.sql');
       expect(db.prepare('SELECT first_season FROM trade_season_release WHERE id=1').pluck().get()).toBe(first);
-      expect(db.prepare('SELECT baselines,badge_at_ms,trade_credit_day FROM season_progress').raw().all())
-        .toEqual([['{"trades_completed":4}', 5, null]]);
+      expect(db.prepare('SELECT baselines,badge_at_ms,trade_credit_day,trade_credits FROM season_progress').raw().all())
+        .toEqual([['{"trades_completed":4}', 5, null, null]]);
       expect(db.prepare('SELECT rung,claimed_at_ms FROM season_claims').raw().all()).toEqual([[2, 4]]);
       expect(db.pragma('foreign_key_check')).toEqual([]);
     } finally { db.close(); }
