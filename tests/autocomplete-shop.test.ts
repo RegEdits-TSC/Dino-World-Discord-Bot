@@ -7,7 +7,7 @@ import { getOrCreateUser } from '../src/modules/park/service.js';
 import { schema } from '../src/core/db/index.js';
 import { SHOP_EGG_PRICES } from '../src/data/shop.js';
 import type { Rarity } from '../src/data/types.js';
-import { eq } from 'drizzle-orm';
+import { and, eq } from 'drizzle-orm';
 import { createTrade } from '../src/modules/trading/service.js';
 import { locksFor } from '../src/core/locks.js';
 
@@ -50,7 +50,8 @@ describe('/sell dino autocomplete', () => {
     const ok = mk({});                                         // velociraptor is rare -> 500 cash
     const traded = mk({ speciesId: 'triceratops', viaTrade: true });
     const locked = mk({ speciesId: 'stegosaurus' });
-    const mythic = ctx.db.select().from(schema.dinos).where(eq(schema.dinos.userId, 'u1')).get()!;
+    const mythic = ctx.db.select().from(schema.dinos)
+      .where(and(eq(schema.dinos.userId, 'u1'), eq(schema.dinos.speciesId, 'indominus'))).get()!;
     // Escrow is derived from the pending trade, so the lock has to come from a real one.
     createTrade(ctx, 'u1', 'u2', { dinoIds: [locked.id], eggIds: [], cash: 0, foods: {} },
       { dinoIds: [], eggIds: [], cash: 0, foods: {} });

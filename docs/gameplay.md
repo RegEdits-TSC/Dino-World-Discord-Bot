@@ -980,7 +980,7 @@ Park rating is built from three weighted components, each capped at 1 (100%):
 | --- | --- | --- |
 | Collection | 40% | The summed rarity value of the **distinct** species you own, out of a frozen target of 190. That target does not move as new species ship — it's fixed at the rarity-weight sum of the roster the game shipped with, not a live count of every species that exists today, so new species only ever open more paths to the same target. Owning duplicates of a species you already have adds nothing further. |
 | Park | 35% | The combined levels of all your lots plus up to five different decoration kinds per paddock, to a combined maximum of 40. |
-| Comfort | 25% | The average comfort of dinos that are currently assigned to a paddock and haven't escaped, measured **before** any enrichment bonus (see Comfort and habitat fit, above) — decorating a paddock past its first matching kind pays more income and buys more time before an escape, but never moves this component. Unassigned or escaped dinos are simply left out of the average — they don't drag it down, but they also don't help. |
+| Comfort | 25% | The average comfort of dinos that are currently assigned to a paddock and haven't escaped, measured **before** any enrichment bonus (see Comfort and habitat fit, above) — enrichment gives no direct comfort bonus for rating. It can delay an escape and keep that dinosaur in the average longer. Unassigned or escaped dinos are simply left out of the average — they don't drag it down, but they also don't help. |
 
 The three components combine into a score out of 1000, which is what's
 displayed as stars. A rating of 550 shows as 5.5★ and 399 shows as 3.99★.
