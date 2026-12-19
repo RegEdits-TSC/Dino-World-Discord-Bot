@@ -73,11 +73,12 @@ export async function routeInteraction(
   const eggPurchase = isButton && /^(mythic:|shop:(buy|waitbuy)(:|$))/.test(interaction.customId);
   const expeditionAction = isButton && interaction.customId.startsWith('exp:');
   const eggAction = isButton && /^hatch:(inc|crack)(:|$)/.test(interaction.customId);
-  const transactional = guestPurchase || bulkFeed || eggPurchase || expeditionAction || eggAction;
+  const dailyClaim = isButton && /^daily:claim(:|$)/.test(interaction.customId);
+  const transactional = dailyClaim || guestPurchase || bulkFeed || eggPurchase || expeditionAction || eggAction;
   const logOperation = isButton && interaction.customId.startsWith('hatch:') ? 'hatchery' : expeditionAction ? 'expedition' : eggPurchase ? 'egg.buy'
     : bulkFeed ? 'care.feed' : guestPurchase ? 'guests.buy' : rescueAction ? 'care.rescue'
     : isButton && interaction.customId.startsWith('care:') ? 'care.feed'
-    : isButton && interaction.customId.startsWith('hubdaily:') ? 'quest.claim'
+    : dailyClaim || (isButton && interaction.customId.startsWith('hubdaily:')) ? 'quest.claim'
     : isButton && interaction.customId.startsWith('hubseason:') ? 'season.claim'
     : isButton && interaction.customId.startsWith('hubtrade:') ? 'trade.paused'
     : isButton && interaction.customId.startsWith('sell:') ? 'shop.sell' : privateOperation;
@@ -98,7 +99,7 @@ export async function routeInteraction(
         }
         await interaction.reply({ flags: MessageFlags.Ephemeral,
           content: ctx.config.modules.hub && ((isCommand && interaction.commandName === 'daily')
-            || (isButton && interaction.customId === `daily:claim:${interaction.user.id}`))
+            || (dailyClaim && interaction.customId.split(':')[2] === interaction.user.id))
             ? 'Daily is paused. Open or refresh your private /hub to protect an active streak. For completed quests, choose **Claim dailies** before UTC midnight.'
             : 'This feature is paused. No action was taken.' });
       }
@@ -266,6 +267,7 @@ export async function routeInteraction(
     let content = accountAction ? 'Open `/account delete` to check your current account status.'
       : isClockTool ? 'Check the park before requesting another clock preview.'
       : guestPurchase ? 'Check /guests view and your balance before confirming another purchase.'
+      : dailyClaim ? 'Reopen /daily to check your daily quest rewards.'
       : logOperation === 'quest.claim' ? 'Reopen /hub to check your daily quest rewards.'
       : logOperation === 'season.claim' ? 'Reopen /hub to check your season rewards.'
       : logOperation === 'trade.paused' ? 'Reopen /hub to check your open trade offers.'

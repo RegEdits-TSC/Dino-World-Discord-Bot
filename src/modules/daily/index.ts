@@ -47,15 +47,20 @@ export const dailyModule: ModuleManifest = {
   components: [
     {
       prefix: 'daily',
-      canUpdatePlayer: (_ctx, i) => i.customId === `daily:claim:${i.user.id}`,
-      async execute(ctx, i) {
+      canUpdatePlayer: () => false,
+      async execute(ctx, i, prepareAction) {
         // The custom id is client-supplied: the owner segment is a plain Discord
         // snowflake string (never parsed to a number), checked directly against
         // the clicker's own id before any read or write happens.
         const [, action, uid] = i.customId.split(':');
         if (action !== 'claim') { await i.deferUpdate(); return; }
         if (i.user.id !== uid) { await i.reply({ content: 'Not your quests.', flags: MessageFlags.Ephemeral }); return; }
-        const result = claimQuests(ctx, i.user.id);
+        const result = i.message.flags.has(MessageFlags.Ephemeral)
+          ? claimQuests(ctx, uid, { customId: i.customId, prepareAction }) : null;
+        if (!result) {
+          await i.reply({ content: 'This quest card expired. Reopen /daily for your current board.', flags: MessageFlags.Ephemeral });
+          return;
+        }
         if (!result.claimed.length) {
           await i.reply({ content: 'Nothing to claim — quests reset at UTC midnight.', flags: MessageFlags.Ephemeral });
           return;

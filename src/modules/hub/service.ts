@@ -9,7 +9,7 @@ import { EXPEDITION_SITES } from '../../data/sites.js';
 import { fmtDuration } from '../../core/autocomplete.js';
 import { activeExpedition, expeditionFeeFor } from '../expeditions/service.js';
 import { activeBreedings } from '../genelab/service.js';
-import { dayKeyUTC, escapeAt, ESCAPE_WARN_MS, DAY_MS } from '../../core/clock.js';
+import { escapeAt, ESCAPE_WARN_MS, DAY_MS } from '../../core/clock.js';
 import { toClockDinos, facilityLevel, maxLevelFor } from '../park/service.js';
 import { incomeCapAt, collectibleIncome } from '../park/income.js';
 import { incubatingCount, incubatorSlots } from '../hatchery/service.js';
@@ -17,7 +17,7 @@ import { wildHatchBonus } from '../world/embeds.js';
 import { eventMods, seasonIndexFor, SEASON_DAYS } from '../../core/world.js';
 import { TRADE_EXPIRY_MS } from '../../data/trade.js';
 import { previewStoredMeals } from '../care/service.js';
-import { currentQuestDay, questProgress, achievementsView } from '../daily/service.js';
+import { questClaimId, questProgress, achievementsView } from '../daily/service.js';
 import { parkControlKey } from '../park/control-key.js';
 import { hasNewerSeason } from '../daily/keeper.js';
 import { seasonView } from '../daily/season.js';
@@ -335,14 +335,14 @@ export function hubView(ctx: Ctx, userId: string): HubSignal[] {
   const claimableQuests = quests
     // `complete` alone re-offers a quest that was already claimed, forever.
     .filter((v) => v.complete && v.row.claimedAt === null);
-  if (claimableQuests.length > 0 && (ctx.config.modules.daily || currentQuestDay(ctx, userId, dayKeyUTC(now)))) {
+  if (claimableQuests.length > 0) {
     out.push({
       id: 'daily-claimable',
       section: 'claim',
-      text: `🎯 ${claimableQuests.length} daily quest${claimableQuests.length === 1 ? '' : 's'} ready to claim`,
-      lossAtMs: null,
-      ...(ctx.config.modules.daily || (ctx.config.modules.hub && park)
-        ? { control: { customId: ctx.config.modules.daily ? `daily:claim:${userId}` : `hubdaily:${userId}:${dayKeyUTC(now)}:${park}`,
+      text: `🎯 ${claimableQuests.length} daily quest${claimableQuests.length === 1 ? '' : 's'} ready to claim before UTC midnight`,
+      lossAtMs: (Math.floor(now / DAY_MS) + 1) * DAY_MS,
+      ...(park && (ctx.config.modules.daily || ctx.config.modules.hub)
+        ? { control: { customId: questClaimId(userId, park, quests, ctx.config.modules.daily),
           label: '🎯 Claim dailies', style: ButtonStyle.Success } } : {}),
     });
   }

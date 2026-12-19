@@ -9,7 +9,8 @@ import { paginate, pageRow } from '../../core/paginate.js';
 import { FOODS, type FoodId } from '../../data/foods.js';
 import { nextChestAt } from '../../data/quests.js';
 import { ACHIEVEMENTS, TIER_NAMES } from '../../data/achievements.js';
-import { dailyBoardQuests, achievementsView, claimAchievements, type ClaimResult, type TrackView } from './service.js';
+import { parkControlKey } from '../park/control-key.js';
+import { dailyBoardQuests, questClaimId, achievementsView, claimAchievements, type ClaimResult, type TrackView } from './service.js';
 
 export interface Payload { embeds: EmbedBuilder[]; components?: ActionRowBuilder<ButtonBuilder>[]; files?: AttachmentBuilder[] }
 
@@ -42,6 +43,7 @@ function trackLine(v: TrackView): string {
 
 export function hubPayload(ctx: Ctx, userId: string, { quests, protectedStreak } = { quests: dailyBoardQuests(ctx, userId), protectedStreak: false }): Payload {
   const user = ctx.db.select().from(schema.users).where(eq(schema.users.discordId, userId)).get()!;
+  const park = parkControlKey(ctx, userId);
   const lines = quests.map(v => {
     if (v.complete || v.row.claimedAt !== null) return `✅ ${v.def.description}`;
     if (v.paused) return `⏸️ Paused · ${v.def.description} ${v.progress}/${v.row.target}`;
@@ -61,8 +63,8 @@ export function hubPayload(ctx: Ctx, userId: string, { quests, protectedStreak }
     });
   const payload: Payload = {
     embeds: [embed],
-    components: quests.some(v => !v.paused && v.row.claimedAt === null) ? [new ActionRowBuilder<ButtonBuilder>().addComponents(
-      new ButtonBuilder().setCustomId(`daily:claim:${userId}`).setLabel('Claim').setStyle(ButtonStyle.Success),
+    components: park && quests.some(v => !v.paused && v.row.claimedAt === null) ? [new ActionRowBuilder<ButtonBuilder>().addComponents(
+      new ButtonBuilder().setCustomId(questClaimId(userId, park, quests, true)).setLabel('Claim').setStyle(ButtonStyle.Success),
     )] : [],
   };
   // userId seeds the banner too: a banner has no object to key on, so it keys on who is

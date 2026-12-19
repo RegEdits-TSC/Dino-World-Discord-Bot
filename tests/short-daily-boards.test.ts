@@ -477,9 +477,10 @@ describe('short daily boards', () => {
     } finally { ctx.db.$client.close(); }
   });
 
-  it('keeps an expired board unpaid after reopening Daily across a clock correction', async () => {
+  it.each([true, false])('hides expired quests after a clock correction (active streak: %s)', async streak => {
     const ctx = pausedPark();
     try {
+      if (!streak) ctx.db.update(schema.users).set({ lastQuestClaimAt: 0, questStreak: 0, questChestDays: 0 }).run();
       preparePausedClaims(ctx, false);
       await routeVisit(ctx);
       ctx.setNow(2 * DAY_MS + 1000);
@@ -487,9 +488,75 @@ describe('short daily boards', () => {
       ctx.setNow(DAY_MS + 2000);
       expect(hubView(ctx, owner).find(s => s.id === 'daily-claimable')).toBeUndefined();
       ctx.config.modules.daily = true;
-      await routeVisit(ctx, 'daily');
+      expect(hubView(ctx, owner).find(s => s.id === 'daily-claimable')).toBeUndefined();
+      expect(JSON.stringify((await routeVisit(ctx, 'daily')).replies)).not.toContain('daily:claim:');
       expect(claimQuests(ctx, owner).claimed).toEqual([]);
       expect(ctx.db.select().from(schema.questChestDates).all()).toHaveLength(0);
+    } finally { ctx.db.$client.close(); }
+  });
+
+  it('keeps the same Claim through a pause and separate payouts on one board', async () => {
+    const ctx = pausedPark();
+    try {
+      preparePausedClaims(ctx, false);
+      ctx.config.modules.daily = true;
+      const id = (await open(ctx)).components[0].components[0].custom_id;
+      ctx.config.modules.daily = false;
+      expect(JSON.stringify((await routeVisit(ctx, id)).replies)).toContain('private /hub');
+      expect(ctx.db.select().from(schema.txLog).all()).toHaveLength(0);
+      const paused = JSON.stringify((await routeVisit(ctx)).replies).match(/hubdaily:[^"]+/)![0];
+      await routeVisit(ctx, paused);
+      ctx.config.modules.daily = true;
+      track(ctx, owner, 'expeditions_claimed', 1);
+      expect((await open(ctx)).components[0].components[0].custom_id).toBe(id);
+      expect(JSON.stringify((await routeVisit(ctx, id)).replies)).toContain('Quests claimed');
+      expect(ctx.db.select().from(schema.questChestDates).all()).toHaveLength(1);
+      expect(questProgress(ctx, owner).every(q => q.row.claimedAt !== null)).toBe(true);
+    } finally { ctx.db.$client.close(); }
+  });
+
+  it('does not draw a board when yesterday’s Claim is the first click after midnight', async () => {
+    const ctx = park();
+    try {
+      ctx.config.modules.expeditions = true;
+      const id = (await open(ctx)).components[0].components[0].custom_id;
+      const before = ctx.db.select().from(schema.dailyQuests).all();
+      ctx.setNow(2 * DAY_MS);
+      expect(JSON.stringify((await routeVisit(ctx, id)).replies)).toContain('/daily');
+      expect(ctx.db.select().from(schema.dailyQuests).all()).toEqual(before);
+    } finally { ctx.db.$client.close(); }
+  });
+
+  it.each(['yesterday', 'legacy', 'public', 'wrong park', 'replaced board', 'malformed'])('rejects a %s Claim without preparing or paying a park', async mode => {
+    const ctx = park();
+    try {
+      Object.assign(ctx.config.modules, { hub: true, expeditions: true });
+      issue(ctx, 'expedition_1');
+      track(ctx, owner, 'expeditions_claimed', 1);
+      const original = (await open(ctx)).components[0].components[0].custom_id;
+      expect(hubView(ctx, owner).find(s => s.id === 'daily-claimable')?.control?.customId).toBe(original);
+      if (mode === 'yesterday') {
+        ctx.setNow(2 * DAY_MS);
+        await open(ctx);
+        track(ctx, owner, 'expeditions_claimed', 2);
+      }
+      if (mode === 'wrong park' || mode === 'replaced board') {
+        if (mode === 'wrong park') adminReset(ctx, owner);
+        else ctx.db.delete(schema.dailyQuests).run();
+        issue(ctx, 'expedition_1');
+        track(ctx, owner, 'expeditions_claimed', 1);
+      }
+      const id = mode === 'legacy' ? 'daily:claim:park' : mode === 'malformed' ? original + ':extra' : original;
+      const writes = () => ctx.db.$client.prepare('SELECT total_changes() AS n').get();
+      const before = writes();
+      const reply = await routeVisit(ctx, id, owner, ctx.now(), mode !== 'public');
+      expect(reply.replies[0]).toMatchObject({ flags: MessageFlags.Ephemeral, content: expect.stringContaining('/daily') });
+      expect(writes()).toEqual(before);
+      expect(ctx.db.select().from(schema.questChestDates).all()).toHaveLength(0);
+      const current = hubView(ctx, owner).find(s => s.id === 'daily-claimable')!.control!.customId;
+      expect(JSON.stringify((await routeVisit(ctx, current)).replies)).toContain('Quests claimed');
+      await routeVisit(ctx, current);
+      expect(ctx.db.select().from(schema.txLog).all().filter(r => r.reason === 'quest:daily' && r.foodId === null)).toHaveLength(1);
     } finally { ctx.db.$client.close(); }
   });
 

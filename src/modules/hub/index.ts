@@ -129,8 +129,8 @@ export const hubModule: ModuleManifest = {
       prefix: 'hubdaily',
       canUpdatePlayer: () => false,
       async execute(ctx, i) {
-        const [, owner, day, park, ...extra] = i.customId.split(':');
-        if (owner !== i.user.id || !i.message.flags.has(MessageFlags.Ephemeral) || !park || extra.length || !/^\d{4}-\d{2}-\d{2}$/.test(day ?? '')) {
+        const [, owner, day, board, ...extra] = i.customId.split(':');
+        if (owner !== i.user.id || !i.message.flags.has(MessageFlags.Ephemeral) || !board || extra.length || !/^\d{4}-\d{2}-\d{2}$/.test(day ?? '')) {
           await i.reply({ content: 'Open your private /hub to claim daily quests.', flags: MessageFlags.Ephemeral });
           return;
         }
@@ -139,7 +139,7 @@ export const hubModule: ModuleManifest = {
           return;
         }
         await i.deferReply({ flags: MessageFlags.Ephemeral });
-        const result = claimQuests(ctx, owner, { day, park });
+        const result = claimQuests(ctx, owner, { customId: i.customId });
         if (!result || !result.claimed.length) {
           await i.editReply({ content: result ? 'There are no completed quests left to claim.' : 'This quest card expired. Reopen /hub.' });
           return;
