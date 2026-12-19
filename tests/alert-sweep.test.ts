@@ -6,6 +6,7 @@ import { tmpdir } from 'node:os';
 import { and, eq, isNull } from 'drizzle-orm';
 import { makeCtx as makeTestCtx, fakeCommand, testRegistry } from './harness.js';
 import { routeInteraction } from '../src/core/router.js';
+import { logger } from '../src/core/logger.js';
 import { clientSender } from '../src/core/notify.js';
 import { createDb, schema } from '../src/core/db/index.js';
 import type { NotifyPayload, Sender } from '../src/core/notify.js';
@@ -55,6 +56,45 @@ const timer = (firesAt: number) =>
   ({ id: 999, kind: ALERT_TIMER, userId: '0', refId: 0, originGuildId: null, firesAt, handledAt: null });
 
 describe('alert sweep', () => {
+  it('warns once during a stuck care DM and reports recovery without sending twice', async () => {
+    const ctx = makeCtx({ nowMs: ESCAPE_AT - ESCAPE_WARN_MS });
+    seedAtRiskPlayer(ctx);
+    let release!: () => void;
+    const wait = new Promise<void>(resolve => { release = resolve; });
+    const dmSend = vi.fn(() => wait);
+    const warn = vi.spyOn(logger, 'warn');
+    const info = vi.spyOn(logger, 'info');
+    registerCareSweep(ctx, { ...capture().sender, dmSend });
+    armAlertSweep(ctx);
+    const start = ctx.now() + SWEEP_MS;
+    ctx.setNow(start);
+    const first = ctx.scheduler.tick(start);
+    try {
+      const other = vi.fn(async () => {});
+      ctx.scheduler.register('other', other);
+      ctx.scheduler.enqueue({ kind: 'other', userId: '0', refId: 0, originGuildId: null, firesAt: start + 30_000 });
+      for (let i = 1; i <= 60; i++) {
+        ctx.setNow(start + i * 30_000);
+        await ctx.scheduler.tick(ctx.now());
+      }
+      expect(other).toHaveBeenCalledOnce();
+      expect(warn).toHaveBeenCalledExactlyOnceWith(
+        { kind: ALERT_TIMER, stalled: 1, oldestMs: 300_000 }, 'reminder timers stalled');
+      expect(info).not.toHaveBeenCalled();
+      release();
+      await first;
+      await ctx.scheduler.tick(ctx.now());
+      await ctx.scheduler.tick(ctx.now() + 30_000);
+      expect(info).toHaveBeenCalledExactlyOnceWith({ kind: ALERT_TIMER }, 'reminder backlog cleared');
+      expect(dmSend).toHaveBeenCalledOnce();
+    } finally {
+      release();
+      await first;
+      warn.mockRestore();
+      info.mockRestore();
+    }
+  });
+
   it('keeps a successor pending while this worker is still delivering the previous sweep', async () => {
     const ctx = makeCtx({ nowMs: ESCAPE_AT - ESCAPE_WARN_MS });
     seedAtRiskPlayer(ctx);
