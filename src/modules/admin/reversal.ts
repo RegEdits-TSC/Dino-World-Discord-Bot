@@ -69,7 +69,7 @@ export async function reversalButton(ctx: Ctx, i: ButtonInteraction) {
   const match = /^admin:reverse:([^:]+):(confirm|cancel)$/.exec(i.customId);
   if (!match || !p || p.owner !== i.user.id || match[1] !== p.token) {
     // Never overwrite a successful receipt on a late second click.
-    await i.followUp({ content: 'Preview closed or expired. Check /admin ledger before trying again.',
+    await i.followUp({ content: 'Preview closed or expired. Check /admin ledger with show-all: true before trying again.',
       flags: MessageFlags.Ephemeral });
     return;
   }
@@ -88,7 +88,7 @@ export async function reversalButton(ctx: Ctx, i: ButtonInteraction) {
       if (err instanceof AdminError) content = err.message;
       else {
         logger.error('Could not verify admin reversal outcome');
-        content = 'Could not verify the result. Check /admin ledger before trying again.';
+        content = 'Could not verify the result. Check /admin ledger with show-all: true before trying again.';
       }
     }
   }

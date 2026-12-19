@@ -26,7 +26,7 @@ const SIDE_EFFECTS = Object.assign(Object.create(null) as Record<string, string>
   mythic: 'the refund does not reclaim the egg or its hatchling',
   breed: 'the breeding row remains',
   splice: 'traits were re-rolled — irreversible',
-  sell: 'the dino was destroyed; the cash returning does not bring it back',
+  sell: 'the sold dino was destroyed. Reversing the payout does not bring it back',
   rescue: 'the dino is already un-escaped',
   expedition: 'the expedition row remains',
   'shop-food': 'the food is a separate ledger row needing its own reversal',
@@ -40,7 +40,7 @@ const SIDE_EFFECTS = Object.assign(Object.create(null) as Record<string, string>
   // residue this column exists to name.
   collect: 'the collection window is already spent, so the player cannot collect that stretch of income again',
   'expedition-loot': 'the expedition stays claimed, any egg or hatchling is unaffected, and food is a separate ledger row',
-  battle: 'the stage clear, its stars, the dinos’ experience and any boss egg stay',
+  battle: 'the reversal leaves the stage clear, stars, experience and any boss egg or hatchling untouched',
   quest: 'the quest board, quest chest or achievement stays claimed',
   season: 'the season rungs stay claimed',
   milestone: 'the attendance milestone stays claimed',
@@ -49,7 +49,7 @@ const SIDE_EFFECTS = Object.assign(Object.create(null) as Record<string, string>
   // so reversing the cash row silently leaves the other two behind. The reset marker shares
   // this prefix (`admin:reset`) and never reaches this lookup: both surfaces branch on it
   // first — the ledger renders it as its own line, and adminReverse refuses it outright.
-  admin: 'any egg or dino granted by the same command remains, and granted food is a separate ledger row',
+  admin: 'the reversal does not reclaim any egg or dino from this grant, and granted food is a separate ledger row',
 } satisfies Record<string, string>);
 
 // The fallback, exported because the payout suppression in src/modules/admin/service.ts has

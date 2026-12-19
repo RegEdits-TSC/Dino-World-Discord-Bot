@@ -1529,9 +1529,20 @@ describe('/admin reverse', () => {
     expect(ctx.notifications).toHaveLength(1);
   });
 
-  it('directs the owner to the target ledger if both receipt attempts fail after commit', async () => {
+  it('previews both sale deductions without promising to restore the dinosaur', async () => {
+    const ctx = makeCtx();
+    getOrCreateUser(ctx, 'u1', 'One');
+    const sale = ctx.economy.apply('u1', { cash: 120, shards: 2 }, 'sell:triceratops', 100);
+    const i = await preview(ctx, sale);
+    expect(replyText(i.replies[0])).toContain('-120 cash -2 shards');
+    expect(replyText(i.replies[0])).toContain('Reversing the payout does not bring it back');
+    expect(await confirm(ctx, i)).toContain('-120 cash -2 shards');
+  });
+
+  it.each([false, true])('points to the full ledger after failed receipts (zero movement %s)', async zero => {
     const ctx = makeCtx();
     const row = seed(ctx);
+    if (zero) ctx.db.update(schema.txLog).set({ cashDelta: 0 }).where(eq(schema.txLog.id, row.id)).run();
     const i = await preview(ctx, row.id, 'private note');
     const click = fakeButton({ user: 'owner', customId: action(i), ephemeral: true });
     const failure = async () => { throw new Error('private error'); };
@@ -1540,9 +1551,9 @@ describe('/admin reverse', () => {
     const follow = interaction.followUp.bind(interaction);
     Object.assign(interaction, { editReply: failure, followUp: vi.fn(follow).mockRejectedValueOnce(new Error('private error')) });
     await routeInteraction(ctx, testRegistry, interaction);
-    expect(replyText(click.replies[0])).toMatch(/original.*transaction.*admin ledger/i);
+    expect(replyText(click.replies[0])).toMatch(/original.*transaction.*admin ledger.*show-all: true/i);
     expect(click.replies[0]).toMatchObject({ flags: MessageFlags.Ephemeral });
-    expect(cashOf(ctx, 'u1')).toBe(500);
+    expect(cashOf(ctx, 'u1')).toBe(zero ? 200 : 500);
     expect(ctx.notifications).toHaveLength(1);
     expect(reversalOf(ctx, row.id)).toBeDefined();
   });
@@ -1766,7 +1777,7 @@ describe('/admin reverse', () => {
 
   it('names the entry when the reversed row is a payout that HAS one', () => {
     // The other half of the narrowed rule, on the surface that reads it aloud: reversing a
-    // sale returns the cash and cannot bring the dino back, which is the single most
+    // sale takes back the cash and cannot bring the dino back, which is the single most
     // consequential thing an operator can be told at this moment. Suppressing it because the
     // row happened to be a credit is the defect this pins shut.
     const ctx = makeCtx();
