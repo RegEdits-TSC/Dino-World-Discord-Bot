@@ -1,8 +1,10 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
+import { MessageFlags } from 'discord.js';
+import { routeInteraction } from '../src/core/router.js';
 import { eq } from 'drizzle-orm';
 import { DAY_MS } from '../src/core/clock.js';
 import { latestHatchId, pruneHatchReceipts } from '../src/core/hatch-receipts.js';
-import { makeCtx } from './harness.js';
+import { fakeButton, fakeCommand, makeCtx, testRegistry } from './harness.js';
 import { schema } from '../src/core/db/index.js';
 import { getOrCreateUser } from '../src/modules/park/service.js';
 import { adminGive, adminReset, adminFastForward } from '../src/modules/admin/service.js';
@@ -28,6 +30,107 @@ function tradedPair() {
 
 type Fixture = ReturnType<typeof makeCtx>;
 const receipts = (ctx: Fixture) => ctx.db.select().from(schema.hatchReceipts).orderBy(schema.hatchReceipts.id).all();
+
+function control(payload: unknown, label: string) {
+  const card = payload as { components?: { toJSON(): { components: { custom_id: string; label: string }[] } }[] };
+  return card.components?.flatMap(row => row.toJSON().components).find(c => c.label === label)?.custom_id;
+}
+
+async function entry(ctx: Fixture, admin = false, user = admin ? 'owner' : 'recipient') {
+  const i = fakeCommand(admin ? { name: 'admin', sub: 'inspect', user, options: { user: 'recipient' } }
+    : { name: 'eggs', user });
+  await routeInteraction(ctx, testRegistry, i.asInteraction());
+  expect(i.replies[0]).toMatchObject({ flags: MessageFlags.Ephemeral });
+  return i.replies[0];
+}
+
+async function read(ctx: Fixture, customId: string, user = 'recipient', ephemeral = true, componentIds?: string[]) {
+  const i = fakeButton({ user, customId, ephemeral, componentIds, guild: 'guild' });
+  const touched = vi.fn();
+  await routeInteraction(ctx, testRegistry, i.asInteraction(), { preDispatch: touched, postDispatch: touched });
+  expect(touched).not.toHaveBeenCalled();
+  return i;
+}
+
+describe('private hatch receipt access', () => {
+  it.each([false, true])('opens a private receipt and pages between simultaneous hatches (support %s)', async admin => {
+    const { ctx, ids } = tradedPair();
+    expect(control(await entry(ctx, admin), 'Hatch receipts')).toBeUndefined();
+    const first = hatchEgg(ctx, 'recipient', ids[1]);
+    const last = hatchEgg(ctx, 'recipient', ids[0]);
+    const card = await entry(ctx, admin);
+    if (admin) expect(control(card, 'History')).toBeTruthy();
+    const user = admin ? 'owner' : 'recipient';
+    const open = control(card, 'Hatch receipts');
+    expect(open).toBeTruthy();
+    const latest = await read(ctx, open!, user);
+    expect(latest.replyKinds).toEqual(['reply']);
+    expect(latest.replies[0]).toMatchObject({ flags: MessageFlags.Ephemeral,
+      content: expect.stringContaining('Egg #' + ids[0] + ' → Dinosaur #' + last.dinoId) });
+    expect(JSON.stringify(latest.replies)).not.toMatch(/sender|Private name/);
+    expect(latest.replies[0]).toMatchObject({ content: expect.stringContaining('pass down from a parent') });
+    const older = await read(ctx, control(latest.replies[0], 'Older')!, user);
+    expect(older.replyKinds).toEqual(['update']);
+    expect(older.replies[0]).toMatchObject({
+      content: expect.stringContaining('Egg #' + ids[1] + ' → Dinosaur #' + first.dinoId) });
+    const newer = await read(ctx, control(older.replies[0], 'Newer')!, user);
+    expect(newer.replies[0]).toMatchObject({ content: (latest.replies[0] as { content: string }).content });
+  });
+
+  it('rejects partners, other users, public copies and buttons absent from the original message', async () => {
+    const { ctx, ids } = tradedPair();
+    hatchEgg(ctx, 'recipient', ids[0]);
+    expect(control(await entry(ctx, false, 'sender'), 'Hatch receipts')).toBeUndefined();
+    expect(control(await entry(ctx, true, 'sender'), 'Hatch receipts')).toBeUndefined();
+    for (const admin of [false, true]) {
+      const id = control(await entry(ctx, admin), 'Hatch receipts')!;
+      const user = admin ? 'owner' : 'recipient';
+      expect(id).toBeTruthy();
+      for (const invalid of [await read(ctx, id, 'sender'), await read(ctx, id, 'serverAdmin'),
+        await read(ctx, id, admin ? 'recipient' : 'owner'), await read(ctx, id, user, false),
+        await read(ctx, id + ':extra', user), await read(ctx, id, user, true, [])]) {
+        expect(invalid.replies).toEqual([]);
+      }
+    }
+  });
+
+  it('keeps receipts on page two and scopes both the anchor and neighbors to the hatching park', async () => {
+    const { ctx, ids } = tradedPair();
+    hatchEgg(ctx, 'recipient', ids[0]);
+    const own = receipts(ctx)[0];
+    ctx.db.insert(schema.hatchReceipts).values({ ...own, id: own.id + 1, userId: 'sender' }).run();
+    for (let n = 0; n < 10; n++) adminGive(ctx, 'recipient', { eggRarity: 'common' });
+    const card = await entry(ctx);
+    const next = fakeButton({ user: 'recipient', customId: control(card, 'Next ▶')!, ephemeral: true });
+    await routeInteraction(ctx, testRegistry, next.asInteraction());
+    const id = control(next.replies[0], 'Hatch receipts')!;
+    expect(id).toBeTruthy();
+    const opened = await read(ctx, id);
+    expect(control(opened.replies[0], 'Newer')).toBeUndefined();
+    const wrongPark = await read(ctx, id.replace(':' + own.id + ':open', ':' + (own.id + 1) + ':open'));
+    expect(wrongPark.replies[0]).toMatchObject({ content: expect.stringContaining('no longer available') });
+  });
+
+  it.each(['reset', 'delete', 'expiry'])('never retargets an old control after %s', async action => {
+    const { ctx, ids } = tradedPair();
+    hatchEgg(ctx, 'recipient', ids[0]);
+    const saved = [control(await entry(ctx), 'Hatch receipts')!, control(await entry(ctx, true), 'Hatch receipts')!];
+    expect(saved.every(Boolean)).toBe(true);
+    if (action === 'expiry') ctx.setNow(ctx.now() + 30 * DAY_MS);
+    else if (action === 'reset') adminReset(ctx, 'recipient');
+    else resolveDeletion(ctx, 'recipient', beginDeletion(ctx, 'recipient')!, true);
+    getOrCreateUser(ctx, 'recipient', 'Reopened');
+    const egg = ctx.db.insert(schema.eggs).values({ userId: 'recipient', source: 'shop', speciesId: 'triceratops',
+      rarity: 'common', obtainedAt: 1, incubationStartedAt: 2, hatchesAt: 10 }).returning().get();
+    hatchEgg(ctx, 'recipient', egg.id);
+    for (const [n, id] of saved.entries()) {
+      const result = await read(ctx, id, n ? 'owner' : 'recipient');
+      expect(result.replies[0]).toMatchObject({ flags: MessageFlags.Ephemeral,
+        content: expect.stringContaining('no longer available') });
+      expect(JSON.stringify(result.replies)).not.toContain('Triceratops');
+    }
+  });
+});
 
 describe('private hatch evidence', () => {
   it.each([false, true])('links eggs to actual outcomes for simultaneous hatches (reverse order %s)', reverse => {

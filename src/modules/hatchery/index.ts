@@ -1,3 +1,4 @@
+import { hatchReceiptButton, hatchReceiptRows } from '../../core/hatch-receipt-view.js';
 import { privateSource } from '../../core/components.js';
 import { SlashCommandBuilder, MessageFlags, ActionRow, ActionRowBuilder, ButtonBuilder, ButtonStyle, EmbedBuilder, type AttachmentBuilder, type MessageActionRowComponent, type APIActionRowComponent, type APIButtonComponent } from 'discord.js';
 import { eq, and } from 'drizzle-orm';
@@ -70,7 +71,9 @@ export const hatcheryModule: ModuleManifest = {
       async execute(ctx, i) {
         getOrCreateUser(ctx, i.user.id, i.user.displayName);
         const eggs = ctx.db.select().from(schema.eggs).where(eq(schema.eggs.userId, i.user.id)).all();
-        await i.reply({ ...eggListPayload(eggs, ctx.now(), i.user.id, 1, locksFor(ctx, i.user.id).eggs), flags: MessageFlags.Ephemeral });
+        const payload = eggListPayload(eggs, ctx.now(), i.user.id, 1, locksFor(ctx, i.user.id).eggs);
+        payload.components.push(...hatchReceiptRows(ctx, 'hatch', i.user.id));
+        await i.reply({ ...payload, flags: MessageFlags.Ephemeral });
       } },
     { data: new SlashCommandBuilder().setName('incubate').setDescription('Start incubating an egg')
         .addIntegerOption((o) => o.setName('egg').setDescription('Egg — type to search').setRequired(true).setAutocomplete(true)),
@@ -125,6 +128,11 @@ export const hatcheryModule: ModuleManifest = {
         (i.customId.split(':')[2] === i.user.id && privateSource(i)),
       async execute(ctx, i, prepareAction) {
         const [, action, a2, a3] = i.customId.split(':');
+        if (action === 'receipts') {
+          try { await hatchReceiptButton(ctx, i); }
+          catch { throw new Error('Private hatch receipt lookup failed'); }
+          return;
+        }
         if (action === 'eggs') {
           if (!privateSource(i)) {
             await i.reply({ content: 'Open /eggs for a fresh private list.', flags: MessageFlags.Ephemeral });
@@ -132,7 +140,9 @@ export const hatcheryModule: ModuleManifest = {
           }
           if (i.user.id !== a2) { await i.reply({ content: 'Not your list.', flags: MessageFlags.Ephemeral }); return; }
           const eggs = ctx.db.select().from(schema.eggs).where(eq(schema.eggs.userId, i.user.id)).all();
-          await i.update({ ...eggListPayload(eggs, ctx.now(), i.user.id, Number(a3), locksFor(ctx, i.user.id).eggs), attachments: [] });
+          const payload = eggListPayload(eggs, ctx.now(), i.user.id, Number(a3), locksFor(ctx, i.user.id).eggs);
+          payload.components.push(...hatchReceiptRows(ctx, 'hatch', i.user.id));
+          await i.update({ ...payload, attachments: [] });
           return;
         }
         if (action === 'inc') {
