@@ -902,6 +902,12 @@ that has escaped, can't be spliced until that state clears. Unlike `/sell`
 and `/trade`, **Mythic dinos can be spliced** — nothing about the trait
 system gates on rarity.
 
+The preview and result are private. Each preview can pay for one roll.
+Clicking the same button again shows that roll’s original result without
+charging you again. If the result fails to appear, retry the same button.
+Run `/splice` again for a new paid roll. If the current traits or price
+change before confirmation, review a fresh preview first.
+
 A splice preserves current fullness and any escape grace already used.
 The new hunger rate applies from confirmation onward. Hunger stays paused
 in storage. If the dinosaur escapes while you’re deciding, confirmation

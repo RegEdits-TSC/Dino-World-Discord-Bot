@@ -19,6 +19,20 @@ function execFile(db: InstanceType<typeof Database>, file: string): void {
   }
 }
 
+it('0052 preserves old payments, spent keys and the uniqueness guard without inventing results', () => {
+  const db = new Database(':memory:');
+  try {
+    for (const file of sqlFiles.filter(f => f < '0052')) execFile(db, file);
+    const insert = "INSERT INTO tx_log (user_id, reason, shards_delta, created_at_ms, purchase_message_id) VALUES ('u','splice:7',-15,1,?)";
+    db.prepare(insert).run(null);
+    db.prepare(insert).run('spent');
+    execFile(db, '0052_splice_result.sql');
+    expect(db.prepare('SELECT id, shards_delta, purchase_message_id, splice_result FROM tx_log ORDER BY id').raw().all())
+      .toEqual([[1, -15, null, null], [2, -15, 'spent', null]]);
+    expect(() => db.prepare(insert).run('spent')).toThrow(/unique/i);
+  } finally { db.close(); }
+});
+
 it.each([[700, 696, 701], [698, 702, 703]])(
   '0051 installed in %i with season %i open starts at %i and preserves existing terms', (installed, recorded, first) => {
     const db = new Database(':memory:');

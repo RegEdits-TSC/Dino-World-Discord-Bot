@@ -302,6 +302,8 @@ export const txLog = sqliteTable('tx_log', {
   // A spent confirmation survives egg hatching, refunds and park resets with its original charge.
   purchaseMessageId: text('purchase_message_id'),
   purchasedEggId: integer('purchased_egg_id'),
+  // The confirmation key stays spent across a reset. Clear the private trait result.
+  spliceResult: text('splice_result'),
   // Machine-written food totals are separate from optional operator notes, which may be redacted.
   feedBatch: text('feed_batch'),
   note: text('note'),

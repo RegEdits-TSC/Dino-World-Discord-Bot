@@ -12,6 +12,11 @@ const breedBtn = geneLabModule.components.find((c) => c.prefix === 'breed')!;
 const spliceCmd = geneLabModule.commands.find((c) => c.data.name === 'splice')!;
 const spliceBtn = geneLabModule.components.find((c) => c.prefix === 'splice')!;
 
+function spliceClick(i: ReturnType<typeof fakeCommand>, user = 'u1') {
+  const card = i.replies[0] as { components: Array<{ toJSON(): { components: Array<{ custom_id: string }> } }> };
+  return fakeButton({ user, ephemeral: true, customId: card.components[0].toJSON().components[0].custom_id });
+}
+
 function lab(ctx: ReturnType<typeof makeCtx>) {
   getOrCreateUser(ctx, 'u1', 'u1');
   ctx.economy.apply('u1', { cash: 500_000 }, 'test', 0);
@@ -407,7 +412,7 @@ describe('/splice', () => {
     expect(ctx.db.select().from(schema.users).all()[0].shards).toBe(100);
     expect(ctx.db.select().from(schema.dinos).all()[0].traits).toEqual(['prolific', 'savage']);
 
-    const btn = fakeButton({ customId: `splice:confirm:${d.id}:0`, user: 'u1' });
+    const btn = spliceClick(i);
     await spliceBtn.execute(ctx, btn.asChatInput() as never);
     expect(ctx.db.select().from(schema.users).all()[0].shards).toBe(100 - SPLICE_SHARD_COST);
     const after = ctx.db.select().from(schema.dinos).all()[0].traits;
@@ -423,7 +428,9 @@ describe('/splice', () => {
     }).returning().get();
     getOrCreateUser(ctx, 'u2', 'u2');
 
-    const btn = fakeButton({ customId: `splice:confirm:${d.id}:0`, user: 'u2' });
+    const preview = fakeCommand({ name: 'splice', user: 'u1', options: { dino: d.id, slot: 1 } });
+    await spliceCmd.execute(ctx, preview.asChatInput());
+    const btn = spliceClick(preview, 'u2');
     await spliceBtn.execute(ctx, btn.asChatInput() as never);
     expect(replyText(btn.replies[0])).toMatch(/do not own/);
     // Untouched: neither the trait nor u1's shards moved.
@@ -473,7 +480,7 @@ describe('splice eligibility and cost', () => {
     const state = () => [schema.users, schema.txLog, schema.dinos].map(table => ctx.db.select().from(table).all());
     const before = state();
     ctx.setNow(ctx.now() + 1);
-    const button = fakeButton({ customId: `splice:confirm:${a.id}:0`, user: 'u1' });
+    const button = spliceClick(early);
     await spliceBtn.execute(ctx, button.asChatInput() as never);
     expect(replyText(button.replies[0])).toContain('escaped');
     const late = preview();
@@ -488,8 +495,11 @@ describe('splice eligibility and cost', () => {
     const dino = ctx.db.insert(schema.dinos)
       .values({ userId: 'u1', speciesId: 'triceratops', hunger: 100, lastFedAt: 0, hatchedAt: 0, traits: [] })
       .returning().get();
+    ctx.db.update(schema.users).set({ shards: 15 }).where(eq(schema.users.discordId, 'u1')).run();
+    const preview = fakeCommand({ name: 'splice', user: 'u1', options: { dino: dino.id, slot: 1 } });
+    await spliceCmd.execute(ctx, preview.asChatInput());
     ctx.db.update(schema.users).set({ shards: 3 }).where(eq(schema.users.discordId, 'u1')).run();
-    const b = fakeButton({ customId: `splice:confirm:${dino.id}:0`, user: 'u1' });
+    const b = spliceClick(preview);
     await spliceBtn.execute(ctx, b.asChatInput() as never);
     // Class 1: SPLICE_SHARD_COST is the flat literal 15 in src/data/breeding.ts. Pinned as a
     // literal on purpose — SPLICE_SHARD_COST is imported by this file but deliberately not

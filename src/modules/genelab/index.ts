@@ -11,8 +11,9 @@ import { settleEscapes } from '../park/escapes.js';
 import { traitDefs } from '../../data/traits.js';
 import { BREED_FEE, BREED_UPGRADE_CHANCE, SPLICE_SHARD_COST, breedableRarity } from '../../data/breeding.js';
 import {
-  startBreeding, claimBreeding, activeBreedings, breedCooldowns, BreedError, spliceDino, escapedForSplice,
+  startBreeding, claimBreeding, activeBreedings, breedCooldowns, BreedError, escapedForSplice,
 } from './service.js';
+import { confirmSplice, spliceQuote } from './splice-order.js';
 import { confirmPayload, statusPayload, claimPayload, splicePreviewPayload, splicedPayload } from './embeds.js';
 import { incubateRow } from '../hatchery/embeds.js';
 
@@ -208,9 +209,10 @@ export const geneLabModule: ModuleManifest = {
           return;
         }
         const species = getSpecies(d.speciesId);
-        await i.reply(splicePreviewPayload({
+        await i.reply({ ...splicePreviewPayload({
           dinoId, speciesName: species.name, traits: d.traits, slot, cost: SPLICE_SHARD_COST,
-        }));
+          quote: spliceQuote(ctx, d, slot),
+        }), flags: MessageFlags.Ephemeral });
       },
     },
   ],
@@ -265,31 +267,34 @@ export const geneLabModule: ModuleManifest = {
     },
     {
       prefix: 'splice',
-      async execute(ctx, i) {
-        const [, action, dinoIdRaw, slotRaw] = i.customId.split(':');
-        if (action !== 'confirm') return;
-        // The custom id is client-supplied: never trusted for ownership (spliceDino
-        // re-validates that below via ownedDino), and not even trusted to parse — a
-        // malformed id must not reach the DB lookup as NaN.
-        const dinoId = Number(dinoIdRaw), slot = Number(slotRaw);
-        if (!Number.isInteger(dinoId) || !Number.isInteger(slot)) {
-          await i.reply({ content: 'That splice link is invalid — run /splice again.', flags: MessageFlags.Ephemeral });
+      async execute(ctx, i, prepareAction) {
+        // Updating a public or legacy card could expose a player's new traits.
+        const match = /^splice:confirm2:([1-9]\d*):([01]):([\w-]{22})$/.exec(i.customId);
+        if (!match || !i.message.flags.has(MessageFlags.Ephemeral)) {
+          await i.reply({ content: 'Open /splice for a new private preview.', flags: MessageFlags.Ephemeral });
           return;
         }
+        const dinoId = Number(match[1]), slot = Number(match[2]);
+        let result;
         try {
-          // spliceDino re-checks ownership, lock and escape state fresh, against
-          // i.user.id (the CLICKER, not the original preview's author) — the same
-          // re-validation shape as /breed's confirm button above.
-          const { before, after } = spliceDino(ctx, i.user.id, dinoId, slot);
-          const d = ctx.db.select().from(schema.dinos).where(eq(schema.dinos.id, dinoId)).get()!;
-          await i.update({
-            ...splicedPayload({ dinoId, speciesName: getSpecies(d.speciesId).name, before, after, slot }),
-            attachments: [],
-          });
+          result = confirmSplice(ctx, i.user.id, { messageId: i.message.id, dinoId, slot, quote: match[3] }, prepareAction);
         } catch (e) {
           if (e instanceof BreedError) await i.reply({ content: e.message, flags: MessageFlags.Ephemeral });
           else if (e instanceof InsufficientFundsError) await i.reply({ content: `Not enough shards — this splice ${shortfallLine(e)}.`, flags: MessageFlags.Ephemeral });
           else throw e;
+          return;
+        }
+        const { before, after, speciesId, replay } = result;
+        const card = splicedPayload({ dinoId, speciesName: getSpecies(speciesId).name, before, after, slot });
+        const content = replay ? 'Original splice result. No additional charge.' : 'Open /splice for another roll.';
+        try {
+          await i.update({ ...card, content, components: [], attachments: [] });
+        } catch {
+          // The payment and receipt have committed. Reuse the outcome even
+          // when Discord accepted the edit but lost its acknowledgement.
+          const fallback = { ...card, content, flags: MessageFlags.Ephemeral as const };
+          if (i.deferred || i.replied) await i.followUp(fallback);
+          else await i.reply(fallback);
         }
       },
     },

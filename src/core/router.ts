@@ -82,8 +82,9 @@ export async function routeInteraction(
   const expeditionAction = isButton && interaction.customId.startsWith('exp:');
   const eggAction = isButton && /^hatch:(inc|crack)(:|$)/.test(interaction.customId);
   const dailyClaim = isButton && /^daily:claim(:|$)/.test(interaction.customId);
-  const transactional = dailyClaim || guestPurchase || bulkFeed || eggPurchase || expeditionAction || eggAction;
-  const logOperation = isButton && interaction.customId.startsWith('hatch:') ? 'hatchery' : expeditionAction ? 'expedition' : eggPurchase ? 'egg.buy'
+  const splice = isButton && interaction.customId.startsWith('splice:');
+  const transactional = splice || dailyClaim || guestPurchase || bulkFeed || eggPurchase || expeditionAction || eggAction;
+  const logOperation = splice ? 'genelab.splice' : isButton && interaction.customId.startsWith('hatch:') ? 'hatchery' : expeditionAction ? 'expedition' : eggPurchase ? 'egg.buy'
     : bulkFeed ? 'care.feed' : guestPurchase ? 'guests.buy' : rescueAction ? 'care.rescue'
     : isButton && interaction.customId.startsWith('care:') ? 'care.feed'
     : dailyClaim || (isButton && interaction.customId.startsWith('hubdaily:')) ? 'quest.claim'
@@ -280,6 +281,7 @@ export async function routeInteraction(
       : isReceipt ? 'Reopen the private list to check hatch receipts.'
       : isReversal ? 'Check the original transaction ID in the target player’s /admin ledger with show-all: true before trying another reversal.'
       : isClockTool ? 'Check the park before requesting another clock preview.'
+      : splice ? 'Check your balance. Use the same Splice button to retry without paying twice.'
       : guestPurchase ? 'Check /guests view and your balance before confirming another purchase.'
       : dailyClaim ? 'Reopen /daily to check your daily quest rewards.'
       : logOperation === 'quest.claim' ? 'Reopen /hub to check your daily quest rewards.'
@@ -297,6 +299,6 @@ export async function routeInteraction(
     const payload: InteractionReplyOptions = { content, flags: MessageFlags.Ephemeral };
     if (i.deferred || i.replied) await i.followUp(payload).catch(() => {});
     else await i.reply(payload).catch(() => {});
-    logger.error(rescueAction || guestPurchase || eggPurchase || expeditionAction || logOperation === 'hatchery' ? { operation: logOperation, stage: 'dispatch' } : privateOperation ? { operation: privateOperation } : { operation, stage: 'dispatch', ...deliveryErrorFields(err) }, 'interaction handling failed');
+    logger.error(splice || rescueAction || guestPurchase || eggPurchase || expeditionAction || logOperation === 'hatchery' ? { operation: logOperation, stage: 'dispatch' } : privateOperation ? { operation: privateOperation } : { operation, stage: 'dispatch', ...deliveryErrorFields(err) }, 'interaction handling failed');
   }
 }

@@ -80,7 +80,7 @@ export function claimPayload(opts: {
 }
 
 export function splicePreviewPayload(opts: {
-  dinoId: number; speciesName: string; traits: string[]; slot: number; cost: number;
+  dinoId: number; speciesName: string; traits: string[]; slot: number; cost: number; quote: string;
 }): Payload {
   const embed = new EmbedBuilder().setColor(0x9b59b6)
     .setTitle('🧬 Gene Lab — confirm splice')
@@ -92,8 +92,8 @@ export function splicePreviewPayload(opts: {
   const payload: Payload = {
     embeds: [embed],
     components: [new ActionRowBuilder<ButtonBuilder>().addComponents(
-      new ButtonBuilder().setCustomId(`splice:confirm:${opts.dinoId}:${opts.slot}`)
-        .setLabel('Splice').setStyle(ButtonStyle.Danger),
+      new ButtonBuilder().setCustomId(`splice:confirm2:${opts.dinoId}:${opts.slot}:${opts.quote}`)
+        .setLabel(`Splice · ${opts.cost} shards`).setStyle(ButtonStyle.Danger),
     )],
   };
   // Distinct basename from the /breed banner (gene_lab) — see docs/superpowers/specs/

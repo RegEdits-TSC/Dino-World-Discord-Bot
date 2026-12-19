@@ -68,7 +68,7 @@ When a server has a reminder channel, an egg-ready post can show your egg's rari
 | `/breed start` | Pair two dinos in the Gene Lab | Autocomplete: parent-a, parent-b. Both must be in a paddock, same rarity, same diet — shows a confirm button with the fee and time before anything happens |
 | `/breed status` | Check your pairings in progress | Shows each pairing's remaining time, or that it's ready to claim |
 | `/breed claim` | Claim the oldest finished pairing | Reveals the egg's rarity and inherited traits, and carries an **🥚 Incubate** button for it; reports how many more pairings are still waiting if you have several ready at once |
-| `/splice` | Re-roll one trait slot on a dino | Autocomplete: dino. Costs 15 shards; shows a confirm button — the replacement is random and can be worse than what you had |
+| `/splice` | Re-roll one trait slot on a dino | Private preview and result. Each confirmation costs 15 shards once. Retry the same button to see the original roll. A fresh roll can replace a trait with a worse one. |
 
 ## 🗺️ Expeditions
 

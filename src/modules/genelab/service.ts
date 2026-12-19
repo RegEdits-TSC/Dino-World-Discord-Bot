@@ -3,6 +3,7 @@ import { schema } from '../../core/db/index.js';
 import type { Ctx } from '../../core/context.js';
 import type { Rarity } from '../../data/types.js';
 import { getSpecies } from '../../data/species/index.js';
+import { InsufficientFundsError } from '../../core/economy.js';
 import { locksFor, lockLabel } from '../../core/locks.js';
 import { clockDino } from '../park/clock-state.js';
 import { currentHunger, hungerAgeMs, drainMsFor, escapeMoment } from '../../core/clock.js';
@@ -245,7 +246,8 @@ export function escapedForSplice(ctx: Ctx, d: Dino, now: number): boolean {
  * replaces the chosen slot, drawing from any domain the surviving trait is not
  * using — the one-trait-per-domain rule holds without this function checking it.
  */
-export function spliceDino(context: Ctx, userId: string, dinoId: number, slot: number): { before: string[]; after: string[] } {
+export function spliceDino(context: Ctx, userId: string, dinoId: number, slot: number,
+  prepareAction?: (at?: number) => Ctx) {
   return withIncomeChange(context, [userId], now => {
     const ctx = { ...context, now: () => now };
     const d = ownedDino(ctx, userId, dinoId);
@@ -262,11 +264,21 @@ export function spliceDino(context: Ctx, userId: string, dinoId: number, slot: n
     if (slot < 0 || slot > Math.min(d.traits.length, 1))
       throw new BreedError('That dino has no trait in slot 2 yet — splice slot 1 first.');
 
+    // A rejected order must not prepare a board or schedule a hint. Prepare
+    // before spending so the last 15 shards still count for quest eligibility.
+    if (prepareAction) {
+      const wallet = ctx.db.select({ held: schema.users.shards }).from(schema.users)
+        .where(eq(schema.users.discordId, userId)).get()!;
+      if (wallet.held < SPLICE_SHARD_COST) throw new InsufficientFundsError('shards', SPLICE_SHARD_COST, wallet.held);
+    }
+    const progress = prepareAction?.(now) ?? ctx;
+    const atAction = { ...progress, now: () => now };
+    if (prepareAction) progress.preparePlayerProgress?.(atAction, userId);
     const before = d.traits;
     const after = spliceTrait(before, slot, ctx.rng);
     // Throws InsufficientFundsError if the player cannot pay; the outer transaction
     // means a failed update can never leave them charged.
-    ctx.economy.apply(userId, { shards: -SPLICE_SHARD_COST }, `splice:${dinoId}`, ctx.now());
+    const chargeId = ctx.economy.apply(userId, { shards: -SPLICE_SHARD_COST }, `splice:${dinoId}`, ctx.now());
     const age = hungerAgeMs(d, ctx.now());
     const previousRate = drainMsFor(before);
     const history = [...d.hungerHistory];
@@ -277,7 +289,7 @@ export function spliceDino(context: Ctx, userId: string, dinoId: number, slot: n
       else history.push({ endAgeMs: age, drainMs: previousRate });
     }
     ctx.db.update(schema.dinos).set({ traits: after, hungerHistory: history }).where(eq(schema.dinos.id, dinoId)).run();
-    trackSeasonAction(ctx, userId, 'splices_done', 1);
-    return { before, after };
+    trackSeasonAction(atAction, userId, 'splices_done', 1);
+    return { before, after, chargeId };
   });
 }

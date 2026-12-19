@@ -695,6 +695,20 @@ Migration 0049 adds an empty table for six-hour practice cooldowns. Stop older w
 
 Each practice timer stores only the challenger, defender and expiry. The limit ends at expiry even if cleanup is late. Cleanup runs at startup and every 15 minutes, including when duels are paused. Resetting or deleting either park removes the timer. The private owner clock preview includes the count of affected practice timers, and confirmation checks that the pairs and deadlines still match.
 
+## Private Splice receipts
+
+Stop older writers before migration 0052. It adds one nullable column to
+`tx_log`. Existing charges have no saved result and old public Splice cards
+must be reopened. New cards use a distinct action so the previous release
+cannot treat them as its old paid button.
+
+Splice stores the original species, slot and trait changes with the charge.
+A refund returns shards and leaves the recorded roll in place. Reset clears
+the private result and keeps the spent payment key. Account deletion removes
+the ledger. If restoring an older snapshot, follow the control expiry
+procedure before resuming play. A charge made after the snapshot may have
+lost its receipt.
+
 ## Hatch receipts
 
 Before applying migration 0048, stop every older bot process and database writer. Keep them stopped during migration and rollback. An already-running 0047 writer can hatch without a receipt or reset a park without clearing its receipts. Start only the matching build after migration. For rollback, [restore and verify](#restore-and-verify) a compatible database and build together. Reconcile resets, deletions and subsequent writes before restarting a single instance.
