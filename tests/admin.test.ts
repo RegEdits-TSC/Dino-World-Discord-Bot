@@ -391,6 +391,23 @@ describe('owner fast-forward previews', () => {
     expect(ctx.db.select().from(schema.duels).all()).toEqual([]);
   });
 
+  it('expires ranked cards only on confirmed clock changes, once per preview', async () => {
+    getOrCreateUser(ctx, 'target', 'Target');
+    const key = () => ctx.db.select().from(schema.users).where(eq(schema.users.discordId, 'target')).get()!.duelInstance;
+    const cancelled = await open();
+    expect(cancelled.text).toContain('Open ranked challenges involving this park will expire');
+    await click(cancelled.id('cancel'));
+    expect(key()).toBeNull();
+    const confirmed = await open();
+    await click(confirmed.id('apply'), 'peer');
+    expect(key()).toBeNull();
+    await click(confirmed.id('apply'));
+    const rotated = key();
+    expect(rotated).toBeTruthy();
+    await click(confirmed.id('apply'));
+    expect(key()).toEqual(rotated);
+  });
+
   it('pages through both parties’ changes privately and applies once even on a repeated click', async () => {
     seed();
     const p = await open();

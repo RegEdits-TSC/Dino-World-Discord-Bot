@@ -351,6 +351,13 @@
       "when": 1797702589586,
       "tag": "0049_practice_cooldowns",
       "breakpoints": true
+    },
+    {
+      "idx": 50,
+      "version": "6",
+      "when": 1797706167841,
+      "tag": "0050_duel_instance",
+      "breakpoints": true
     }
   ]
 }

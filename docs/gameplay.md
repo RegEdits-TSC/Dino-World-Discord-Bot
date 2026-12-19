@@ -1686,10 +1686,9 @@ player can be offline and receives no notification. Practice never adds a
 win, loss or draw. Earlier ranked ghost results and ratings stay in place.
 
 `/duel challenge opponent:<player>` posts a card they can **Accept** or
-**Decline**. It expires after 15 minutes, and nothing is decided until the
-button is clicked — both squads and both ratings are read at that moment,
-so an old challenge fights the squad you have now, not the one you had when
-it was posted.
+**Decline**. A challenge expires after 15 minutes or when the bot owner
+resets or fast-forwards either park. You can send a fresh challenge right
+away. Acceptance uses both players’ current squads and ratings.
 
 ### Which dinos fight
 

@@ -133,7 +133,7 @@ export const duelsModule: ModuleManifest = {
             const expiresAtMs = ctx.now() + DUEL_CHALLENGE_TTL_MS;
             await i.reply(challengePayload(
               i.user.id, target.id, i.user.displayName, defender.displayName || target.id, expiresAtMs,
-              duelCardKey(currentPark!.parkInstance, defender.parkInstance)));
+              duelCardKey(currentPark!, defender)));
           } catch (e) {
             if (e instanceof DuelError) {
               await i.reply({ content: e.message, flags: MessageFlags.Ephemeral });
@@ -231,11 +231,13 @@ export const duelsModule: ModuleManifest = {
           await i.reply({ content: 'That challenge is no longer valid — run `/duel challenge` again.', flags: MessageFlags.Ephemeral });
           return;
         }
-        const instance = (id: string) => ctx.db.select({ key: schema.users.parkInstance }).from(schema.users)
+        const instance = (id: string) => ctx.db.select({
+          parkInstance: schema.users.parkInstance, duelInstance: schema.users.duelInstance,
+        }).from(schema.users)
           .where(eq(schema.users.discordId, id)).get();
         const challenger = instance(challengerId), defender = instance(defenderId);
-        if (!challenger || !defender || duelCardKey(challenger.key, defender.key) !== cardKey) {
-          await i.reply({ content: 'This challenge belonged to an earlier park. Send a fresh challenge.', flags: MessageFlags.Ephemeral });
+        if (!challenger || !defender || duelCardKey(challenger, defender) !== cardKey) {
+          await i.reply({ content: 'This challenge expired after a park change. Send a fresh challenge.', flags: MessageFlags.Ephemeral });
           return;
         }
         if (action === 'decline') {
