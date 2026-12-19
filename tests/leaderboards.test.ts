@@ -218,6 +218,17 @@ function boardOf(size: number, guildId?: string) {
 }
 
 describe('leaderboard query cost', () => {
+  it('acknowledges a global rating request before reading the roster in a DM', async () => {
+    const board = countingCtx(makeCtx());
+    const command = fakeCommand({ name: 'top', user: 'viewer', options: { metric: 'rating' } });
+    const result = leaderboardsModule.commands[0].execute(board.ctx, command.asChatInput());
+    const atFirstAwait = { reads: board.queries(), replies: command.deferOpts.length };
+    await result;
+    expect(atFirstAwait).toEqual({ reads: 0, replies: 1 });
+    expect(command.replies).toHaveLength(1);
+    expect(board.queries()).toBe(3);
+  });
+
   // Driven through topPlayers, NOT the /top command: the command's footer branch calls
   // playerRank, which runs scored() a second time, and that branch flips between the two
   // fixture sizes (the caller is inside the top 10 at 3 players and outside it at 30) —

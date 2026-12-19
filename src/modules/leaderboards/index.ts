@@ -100,6 +100,8 @@ export const leaderboardsModule: ModuleManifest = {
             } else { unavailable = true; }
           }
         }
+        // The global rating calculation reads every park, even in DMs with no Visit buttons.
+        if (scope === 'global' && metric === 'rating') await i.deferReply();
         let scores = unavailable ? [] : displayScores(ctx, metric, scope, i.guildId, verified);
         if (multipleBatches && scores.length && i.guild) {
           const visible = scores.slice(0, 10).map(row => row.userId);
@@ -118,7 +120,7 @@ export const leaderboardsModule: ModuleManifest = {
         if (scope === 'global' && i.guild && i.guild.id === i.guildId) {
           const candidates = visitGrants(ctx, scores.slice(0, 10), i.guildId);
           if (candidates.length) {
-            await i.deferReply();
+            if (!i.deferred) await i.deferReply();
             try { verified = await currentMemberJoins(i.guild, candidates.map(g => g.userId), deadline); }
             catch { /* Scores remain visible when Discord cannot verify Visit buttons. */ }
             // An account can be renamed or deleted during the Discord lookup.

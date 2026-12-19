@@ -98,6 +98,22 @@ describe('current park stars', () => {
     expect(ctx.db.select().from(schema.eggs).get()!.userId).toBe('b');
   });
 
+  it('excludes an unsettled escape from the average when another resident is still happy', () => {
+    const ctx = parks();
+    ctx.setNow(start + 7 * DAY_MS);
+    const lotId = ctx.db.select().from(schema.dinos).where(eq(schema.dinos.userId, 'a')).get()!.lotId;
+    ctx.db.insert(schema.dinos).values({ userId: 'a', speciesId: 'triceratops', lotId,
+      hunger: 100, lastFedAt: ctx.now(), hatchedAt: ctx.now() }).run();
+    const changes = () => ctx.db.$client.prepare('SELECT total_changes()').pluck().get();
+    const before = changes();
+    // Same species, one full-comfort resident. Including both would give 302.
+    expect(liveRating(ctx, 'a')).toBe(427);
+    expect(displayScores(ctx, 'rating', 'global', null, new Map()).map(r => r.value)).toEqual([427, 177]);
+    expect(buildParkSnapshot(ctx, 'a', 'showcase').parkRating).toBe(427);
+    expect(changes()).toBe(before);
+    expect(ctx.db.select().from(schema.dinos).all().every(d => d.escapedAt === null)).toBe(true);
+  });
+
   it('shows the same decayed stars in both scopes and the shared map without recording any changes', () => {
     const ctx = parks();
     ctx.db.insert(schema.leaderboardMembers).values({ userId: 'a', guildId: 'g', discordJoinedAt: 100 }).run();

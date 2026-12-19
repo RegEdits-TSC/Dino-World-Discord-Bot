@@ -983,7 +983,7 @@ Park rating is built from three weighted components, each capped at 1 (100%):
 | Comfort | 25% | The average comfort of dinos that are currently assigned to a paddock and haven't escaped, measured **before** any enrichment bonus (see Comfort and habitat fit, above) — decorating a paddock past its first matching kind pays more income and buys more time before an escape, but never moves this component. Unassigned or escaped dinos are simply left out of the average — they don't drag it down, but they also don't help. |
 
 The three components combine into a score out of 1000, which is what's
-displayed as stars to one decimal place — a rating of 550 shows as 5.5★.
+displayed as stars. A rating of 550 shows as 5.5★ and 399 shows as 3.99★.
 Since none of the three components can score above 1, a park's rating
 tops out at 10.0★.
 

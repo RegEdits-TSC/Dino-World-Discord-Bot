@@ -219,6 +219,7 @@ describe('showcases after server departure', () => {
     for (const scope of ['global', 'server']) {
       const board = fakeCommand({ name: 'top', user: 'viewer', guild: 'g', options: { metric: 'rating', scope } });
       const result = await dispatch(board, guild);
+      expect(board.deferOpts).toHaveLength(1);
       expect(result).toContain('A — 0.09');
       expect(result).not.toContain('Visit #');
     }
