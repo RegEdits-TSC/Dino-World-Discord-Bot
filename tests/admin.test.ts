@@ -11,7 +11,8 @@ import { settleEscapes } from '../src/modules/park/escapes.js';
 import { startBreeding, claimBreeding } from '../src/modules/genelab/service.js';
 import { BREED_MS } from '../src/data/breeding.js';
 import { requireOwner } from '../src/modules/admin/guard.js';
-import { adminGive, adminReset, adminFastForward, adminReverse, AdminError } from '../src/modules/admin/service.js';
+import { FEED_BATCH_REASON, FEED_REFUND_REASON } from '../src/core/economy.js';
+import { adminGive, adminReset, adminFastForward, adminReverse, AdminError, movedNothing } from '../src/modules/admin/service.js';
 import { setMotto, setFeaturedDino } from '../src/modules/park/showcase.js';
 import { adminModule } from '../src/modules/admin/index.js';
 import { ledgerPayload } from '../src/modules/admin/ledger.js';
@@ -957,6 +958,48 @@ function footerOf(ctx: ReturnType<typeof makeCtx>, targetId: string, page: numbe
 }
 
 describe('/admin ledger', () => {
+  it('fetches only one page of full receipts and preserves all movement combinations', () => {
+    const ctx = makeCtx();
+    getOrCreateUser(ctx, 'u1', 'One');
+    const log = schema.txLog;
+    for (const reason of ['collect', 'admin:reset', FEED_BATCH_REASON, FEED_REFUND_REASON]) {
+      for (const cashDelta of [0, 1]) for (const shardsDelta of [0, -1]) {
+        for (const foodId of [null, 'ferns']) for (const foodDelta of [0, 2]) {
+          ctx.db.insert(log).values({ userId: 'u1', reason, cashDelta, shardsDelta, foodId, foodDelta, createdAt: 1 }).run();
+        }
+      }
+    }
+    const rows = ctx.db.select().from(log).orderBy(log.id).all().reverse();
+    const filtered = rows.filter(row => row.reason === 'admin:reset' || !movedNothing(row));
+    const prepare = vi.spyOn(ctx.db.$client, 'prepare');
+    try {
+      for (const showAll of [false, true]) {
+        const expected = (showAll ? rows : filtered).map(row => row.id);
+        const pages = Math.ceil(expected.length / PAGE_SIZE);
+        for (let i = 0; i < pages; ++i) {
+          expect(idsOn(ctx, 'u1', i + 1, showAll)).toEqual(expected.slice(i * PAGE_SIZE, (i + 1) * PAGE_SIZE));
+        }
+        expect(idsOn(ctx, 'u1', 999, showAll)).toEqual(expected.slice((pages - 1) * PAGE_SIZE));
+      }
+      const reads = prepare.mock.calls.map(([query]) => query)
+        .filter(query => query.includes('"purchase_message_id"') && query.includes('from "tx_log"'));
+      expect(reads.length).toBeGreaterThan(0);
+      for (const query of reads) expect(query).toMatch(/limit /i);
+    } finally { prepare.mockRestore(); }
+  });
+
+  it('ignores another park’s reset and reversal links while clamping invalid pages', () => {
+    const ctx = makeCtx();
+    getOrCreateUser(ctx, 'u1', 'One'); getOrCreateUser(ctx, 'u2', 'Two');
+    ctx.economy.apply('u1', { cash: 5 }, 'collect', 100);
+    const first = ctx.db.select().from(schema.txLog).get()!;
+    ctx.db.insert(schema.txLog).values({ userId: 'u2', reason: 'reverse', reversesId: first.id, createdAt: 100 }).run();
+    adminReset(ctx, 'u2');
+    expect(lineFor(ctx, 'u1', 1, first.id)).not.toMatch(/reversed|pre-reset/);
+    expect(idsOn(ctx, 'u1', NaN)).toEqual([first.id]);
+    expect(footerOf(ctx, 'u1', 1)).toBe('Page 1/1');
+  });
+
   it('lists rows newest first with ids, and marks the three row states', () => {
     const ctx = makeCtx();
     getOrCreateUser(ctx, 'u1', 'One');

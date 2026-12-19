@@ -49,9 +49,9 @@ export { RESET_MARKER_REASON } from '../park/control-key.js';
 // about a condition most of them do not have, and an operator stops reading a line that is
 // always there. Same lesson the unrecognised-side-effect fallback taught on this very feature.
 // It is documented in CLAUDE.md instead, where it is read once.
-export function resetBoundaryOf(rows: Array<typeof schema.txLog.$inferSelect>): number {
-  const marks = rows.filter((r) => r.reason === RESET_MARKER_REASON);
-  return marks.length ? Math.max(...marks.map((r) => r.id)) : 0;
+export function resetBoundaryOf() {
+  const log = schema.txLog;
+  return sql<number>`coalesce(max(${log.id}) filter (where ${log.reason} = ${RESET_MARKER_REASON}), 0)`;
 }
 
 // One row's movement, in words. Shared with the ledger view for the same reason
@@ -99,6 +99,14 @@ export function movementOf(r: typeof schema.txLog.$inferSelect): string {
 export function movedNothing(r: typeof schema.txLog.$inferSelect): boolean {
   if (r.reason === FEED_BATCH_REASON || r.reason === FEED_REFUND_REASON || (r.foodId !== null && r.foodDelta !== 0)) return false;
   return r.cashDelta === 0 && r.shardsDelta === 0;
+}
+
+// SQL counterpart to !movedNothing, with the reset marker always visible.
+// Compare both predicates across the movement combinations in admin.test.ts.
+export function visibleLedgerRow() {
+  const t = schema.txLog;
+  return or(eq(t.reason, RESET_MARKER_REASON), eq(t.reason, FEED_BATCH_REASON), eq(t.reason, FEED_REFUND_REASON),
+    ne(t.cashDelta, 0), ne(t.shardsDelta, 0), and(isNotNull(t.foodId), ne(t.foodDelta, 0)))!;
 }
 
 // What the player holds now, in words — read AFTER the reversal commits, so the operator sees
@@ -495,8 +503,8 @@ function reversalTarget(ctx: Ctx, targetId: string, txId: number) {
   if (row.reason === RESET_MARKER_REASON) {
     throw new AdminError(`#${txId} marks an account reset, not a charge — there is nothing to reverse.`);
   }
-  const resetBoundary = resetBoundaryOf(ctx.db.select().from(schema.txLog)
-    .where(and(eq(schema.txLog.userId, targetId), eq(schema.txLog.reason, RESET_MARKER_REASON))).all());
+  const { resetBoundary } = ctx.db.select({ resetBoundary: resetBoundaryOf() }).from(schema.txLog)
+    .where(eq(schema.txLog.userId, targetId)).get()!;
   // adminReset clears every per-player table except this one and restores new-player defaults,
   // so a charge from before that line names money this account has nothing left to show for.
   // Crediting it back would pay a fresh start for a park that was already erased. Compared on
