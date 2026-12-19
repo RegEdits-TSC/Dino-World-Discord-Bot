@@ -90,7 +90,7 @@ export const geneLabModule: ModuleManifest = {
             const now = ctx.now();
             const game = { ...ctx, now: () => now };
             getOrCreateUser(game, i.user.id, i.user.displayName);
-            const action = { ...(prepareAction?.() ?? game), now: game.now };
+            const action = { ...(prepareAction?.(now) ?? game), now: game.now };
             if (sub === 'start') {
               const preview = previewPairing(action, i.user.id, i.options.getInteger('parent-a', true),
                 i.options.getInteger('parent-b', true), i.guildId);

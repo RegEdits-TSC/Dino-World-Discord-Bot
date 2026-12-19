@@ -4,10 +4,12 @@ import { eq } from 'drizzle-orm';
 import { fakeButton, fakeCommand, makeCtx, replyText, testRegistry } from './harness.js';
 import { schema } from '../src/core/db/index.js';
 import { routeInteraction } from '../src/core/router.js';
-import { readStat } from '../src/core/stats.js';
+import { SEASON_DAYS } from '../src/core/world.js';
+import { rollSeason, seasonPoints } from '../src/modules/daily/season.js';
+import { readStat, track } from '../src/core/stats.js';
 import { dailyRouterHooks } from '../src/modules/daily/hooks.js';
 import { buildLot, getOrCreateUser } from '../src/modules/park/service.js';
-import { adminReset } from '../src/modules/admin/service.js';
+import { adminReset, RESET_MARKER_REASON } from '../src/modules/admin/service.js';
 
 function setup() {
   const ctx = makeCtx({ nowMs: 1000 });
@@ -104,6 +106,40 @@ describe('private pairing orders', () => {
     expect(balance()).toBe(before - 200);
     expect(ctx.db.select().from(schema.breedings).all()).toHaveLength(1);
     expect(readStat(ctx, 'keeper', 'breedings_started')).toBe(1);
+  });
+
+  it('expires an otherwise identical quote across the park reset boundary', async () => {
+    const { ctx, preview, run, click, balance } = setup();
+    const { customId } = await preview();
+    const before = balance();
+    ctx.db.insert(schema.txLog).values({ userId: 'keeper', cashDelta: 0, shardsDelta: 0,
+      reason: RESET_MARKER_REASON, createdAt: ctx.now() }).run();
+    const old = click(customId);
+    await run(old);
+    expect(replyText(old.replies[0])).toContain('out of date');
+    expect(balance()).toBe(before);
+    await run(click((await preview()).customId, 'new'));
+    expect(balance()).toBe(before - 200);
+  });
+
+  it('credits the old season when the slash claim starts just before rollover', async () => {
+    const { ctx, preview, run, click, command } = setup();
+    await run(click((await preview()).customId));
+    const end = 691 * SEASON_DAYS * 86_400_000;
+    ctx.setNow(end - 1);
+    rollSeason(ctx, 'keeper');
+    track(ctx, 'keeper', 'expeditions_claimed', 50);
+    track(ctx, 'keeper', 'battles_fought', 1000);
+    track(ctx, 'keeper', 'eggs_hatched', 75);
+    track(ctx, 'keeper', 'dinos_fed', 210);
+    expect(seasonPoints(ctx, 'keeper')).toBe(795);
+    ctx.now = vi.fn(() => end).mockReturnValueOnce(end - 1);
+    await command('claim');
+    expect(ctx.db.select().from(schema.eggs).get()?.obtainedAt).toBe(end - 1);
+    const earned = ctx.db.select().from(schema.seasonProgress)
+      .where(eq(schema.seasonProgress.seasonIndex, 690)).get();
+    expect(earned?.badgeAt).toBe(end - 1);
+    expect(seasonPoints(ctx, 'keeper')).toBe(0);
   });
 
   it('refuses retired public, modified and pre-reset confirmations', async () => {

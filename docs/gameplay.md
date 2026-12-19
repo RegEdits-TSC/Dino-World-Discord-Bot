@@ -1309,8 +1309,9 @@ refused.
 
 ### Pairing rules
 
-The preview, status and claimed egg are private. The hatch reveal stays
-public. A reminder can still appear in your configured channel. Clicking
+The preview, status and claimed egg are private. Use `/hatch` in a channel
+for a public reveal. Hatching in your private Hub stays private.
+A reminder can still appear in your configured channel. Clicking
 **Claim** there sends the result only to you.
 
 Each **Breed** button pays for one pairing. If the result is missing,
