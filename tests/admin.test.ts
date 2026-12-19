@@ -16,6 +16,7 @@ import { setMotto, setFeaturedDino } from '../src/modules/park/showcase.js';
 import { adminModule } from '../src/modules/admin/index.js';
 import { ledgerPayload } from '../src/modules/admin/ledger.js';
 import { PAGE_SIZE } from '../src/core/paginate.js';
+import { replacementQuote } from '../src/modules/park/replacement.js';
 import { hatchEgg, incubateEgg } from '../src/modules/hatchery/service.js';
 import { buyEgg } from '../src/modules/shop/service.js';
 import { createTrade } from '../src/modules/trading/service.js';
@@ -938,7 +939,7 @@ describe('/admin ledger', () => {
 
     expect(lineFor(ctx, 'u1', 1, reversalId)).toMatch(/reverses/i);        // the reversal row identifies its target
     expect(lineFor(ctx, 'u1', 1, charge.id)).toMatch(/already reversed/i); // and the charge is marked as made good
-    expect(lineFor(ctx, 'u1', 1, charge.id)).toMatch(/lot still stands/i); // side-effect note from Task 3
+    expect(lineFor(ctx, 'u1', 1, charge.id)).toMatch(/does not remove or restore a lot/i); // side-effect note from Task 3
     // Discriminating: an implementation that stamped "already reversed" on every row would
     // pass every assertion above for free. The untouched charge's OWN line must not claim it.
     expect(lineFor(ctx, 'u1', 1, untouched.id)).not.toMatch(/already reversed/i);
@@ -1341,7 +1342,7 @@ describe('/admin ledger command', () => {
     expect((i.replies[0] as { flags?: number }).flags).toBe(MessageFlags.Ephemeral);
     // And it is the real ledger, not an empty shell that would satisfy the flag check alone.
     expect(JSON.stringify(i.replies[0])).toContain(`#${charge.id}`);
-    expect(JSON.stringify(i.replies[0])).toContain('lot still stands');
+    expect(JSON.stringify(i.replies[0])).toContain('does not remove or restore a lot');
   });
 
   it('honours the page option', async () => {
@@ -1385,7 +1386,7 @@ describe('/admin ledger command', () => {
     // The refusal itself, not merely the absence of a leak: a handler that silently did
     // nothing would satisfy the second assertion on its own.
     expect(replyText(i.replies[0])).toMatch(/owner only/i);
-    expect(JSON.stringify(i.replies)).not.toContain('lot still stands');
+    expect(JSON.stringify(i.replies)).not.toContain('does not remove or restore a lot');
   });
 });
 
@@ -1529,6 +1530,24 @@ describe('/admin reverse', () => {
     expect(ctx.notifications).toHaveLength(1);
   });
 
+  it('does not claim a replaced paddock exists or undo its replacement', async () => {
+    const ctx = makeCtx();
+    getOrCreateUser(ctx, 'u1', 'One');
+    ctx.db.update(schema.users).set({ cash: 50_000, ratingHighWater: 950 }).run();
+    const original = buildLot(ctx, 'u1', 'carnivore_paddock');
+    const charge = ctx.db.select().from(schema.txLog).all().find(r => r.reason === 'build:carnivore_paddock')!;
+    for (let n = 0; n < 9; n++) {
+      ctx.db.insert(schema.lots).values({ userId: 'u1', kind: 'herbivore_paddock', type: 'paddock', name: 'Pen' }).run();
+    }
+    const quote = replacementQuote(ctx, 'u1', 'gene_lab', original.id);
+    const lab = buildLot(ctx, 'u1', 'gene_lab', { replacement: { lotId: original.id, key: quote.key } });
+    const i = await preview(ctx, charge.id);
+    expect(replyText(i.replies[0])).toContain('does not remove or restore a lot');
+    expect(await confirm(ctx, i)).toContain('does not remove or restore a lot');
+    expect(ctx.db.select().from(schema.lots).where(eq(schema.lots.id, original.id)).get()).toBeUndefined();
+    expect(ctx.db.select().from(schema.lots).where(eq(schema.lots.id, lab.id)).get()?.kind).toBe('gene_lab');
+  });
+
   it('previews both sale deductions without promising to restore the dinosaur', async () => {
     const ctx = makeCtx();
     getOrCreateUser(ctx, 'u1', 'One');
@@ -1554,6 +1573,8 @@ describe('/admin reverse', () => {
     expect(replyText(click.replies[0])).toMatch(/original.*transaction.*admin ledger.*show-all: true/i);
     expect(click.replies[0]).toMatchObject({ flags: MessageFlags.Ephemeral });
     expect(cashOf(ctx, 'u1')).toBe(zero ? 200 : 500);
+    const reversal = reversalOf(ctx, row.id)!;
+    expect(lineFor(ctx, 'u1', 1, row.id, true)).toContain(`already reversed by #${reversal.id}`);
     expect(ctx.notifications).toHaveLength(1);
     expect(reversalOf(ctx, row.id)).toBeDefined();
   });
@@ -1578,7 +1599,7 @@ describe('/admin reverse', () => {
     const i = await preview(ctx, row.id, 'private note');
     expect(replyText(i.replies[0])).toContain(`#${row.id} for <@u1>`);
     expect(replyText(i.replies[0])).toContain('+300 cash');
-    expect(replyText(i.replies[0])).toContain('lot still stands');
+    expect(replyText(i.replies[0])).toContain('does not remove or restore a lot');
     expect(action(i)).not.toContain('private note');
     expect(cashOf(ctx, 'u1')).toBe(200);
     expect(reversalOf(ctx, row.id)).toBeUndefined();
@@ -1649,7 +1670,7 @@ describe('/admin reverse', () => {
     const ctx = makeCtx();
     const charge = seed(ctx);
     const out = adminReverse(ctx, 'u1', charge.id);
-    expect(out.sideEffect).toMatch(/lot still stands/i);
+    expect(out.sideEffect).toMatch(/does not remove or restore a lot/i);
     expect(out.notified).toBe(false);
     expect(cashOf(ctx, 'u1')).toBe(500);
     // The money came back as a compensating row pointing at the charge, never an edit of it.
@@ -1858,7 +1879,7 @@ describe('/admin reverse', () => {
       options: { user: 'u1', tx: charge.id, note: 'double-charged by a stale button' } });
     await adminModule.commands[0].execute(ctx, i.asChatInput());
     const text = await confirm(ctx, i);
-    expect(text).toMatch(/lot still stands/i);
+    expect(text).toMatch(/does not remove or restore a lot/i);
     // Delivery depends on the player's routing and mute settings, so the reply must claim
     // only that the note was queued.
     expect(text).toMatch(/queued/i);

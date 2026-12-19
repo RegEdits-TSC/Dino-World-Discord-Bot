@@ -16,20 +16,20 @@
 // Null-prototype, the same shape as PADDOCKS and FACILITIES: a plain object would read back
 // a truthy value for `constructor` or `__proto__` and claim a side effect that is not there.
 const SIDE_EFFECTS = Object.assign(Object.create(null) as Record<string, string>, {
-  build: 'the lot still stands',
-  'replace-lot': 'the new facility still stands; the previous paddock, upgrades and decorations are gone',
-  upgrade: 'the lot keeps its level',
-  landmark: 'the landmark tier stays raised',
-  attraction: 'the attraction row remains',
-  decorate: 'the decor stays on the lot',
+  build: 'the refund does not remove or restore a lot',
+  'replace-lot': 'the refund does not undo the replacement or restore upgrades or decorations',
+  upgrade: 'the refund does not undo upgrades',
+  landmark: 'the refund does not lower the landmark tier',
+  attraction: 'the refund does not remove attractions',
+  decorate: 'the refund does not remove or restore decorations',
   'shop-egg': 'the refund does not reclaim the egg or its hatchling',
   mythic: 'the refund does not reclaim the egg or its hatchling',
-  breed: 'the breeding row remains',
+  breed: 'the refund does not undo breeding or reclaim offspring',
   splice: 'traits were re-rolled — irreversible',
   sell: 'the sold dino was destroyed. Reversing the payout does not bring it back',
-  rescue: 'the dino is already un-escaped',
-  expedition: 'the expedition row remains',
-  'shop-food': 'the food is a separate ledger row needing its own reversal',
+  rescue: 'the refund does not undo the rescue',
+  expedition: 'the refund does not cancel a trip or reclaim its rewards',
+  'shop-food': 'the refund does not change the separate food entry',
   feed: 'the dino was already fed',
   // Payout reasons below. Each one is money paid OUT, so reversing it CLAWS BACK — and every
   // one of them leaves a claim, a clear or an item standing that the clawback does not touch.
@@ -44,7 +44,7 @@ const SIDE_EFFECTS = Object.assign(Object.create(null) as Record<string, string>
   quest: 'the quest board, quest chest or achievement stays claimed',
   season: 'the season rungs stay claimed',
   milestone: 'the attendance milestone stays claimed',
-  trade: 'the items already changed hands, and the other player’s side is its own ledger row',
+  trade: 'the items already changed hands. The reversal does not adjust the other player’s own ledger row',
   // `admin:give` — one command can grant cash AND an egg AND a dino under this single reason,
   // so reversing the cash row silently leaves the other two behind. The reset marker shares
   // this prefix (`admin:reset`) and never reaches this lookup: both surfaces branch on it

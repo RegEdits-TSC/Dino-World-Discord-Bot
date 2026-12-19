@@ -5,7 +5,7 @@ import { sideEffectFor, knownSideEffectFor, UNRECOGNISED_SIDE_EFFECT } from '../
 
 describe('sideEffectFor', () => {
   it('names what a charge left behind', () => {
-    expect(sideEffectFor('build:paddock_plains')).toMatch(/lot still stands/i);
+    expect(sideEffectFor('build:paddock_plains')).toMatch(/does not remove or restore a lot/i);
     expect(sideEffectFor('landmark:3')).toMatch(/landmark tier/i);
     expect(sideEffectFor('sell:triceratops')).toMatch(/destroyed/i);
     expect(sideEffectFor('splice:12')).toMatch(/irreversible/i);
