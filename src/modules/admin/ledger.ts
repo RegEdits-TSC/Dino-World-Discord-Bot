@@ -1,9 +1,9 @@
 import { EmbedBuilder, ActionRowBuilder, ButtonBuilder, ButtonStyle } from 'discord.js';
-import { desc, eq } from 'drizzle-orm';
+import { and, count, desc, eq, getTableColumns, sql } from 'drizzle-orm';
 import { schema } from '../../core/db/index.js';
-import { paginate } from '../../core/paginate.js';
+import { PAGE_SIZE } from '../../core/paginate.js';
 import {
-  RESET_MARKER_REASON, movedNothing, movementOf, resetBoundaryOf, sideEffectNoteFor,
+  RESET_MARKER_REASON, visibleLedgerRow, movementOf, resetBoundaryOf, sideEffectNoteFor,
 } from './service.js';
 import type { Ctx } from '../../core/context.js';
 
@@ -60,34 +60,33 @@ function ledgerPageRow(targetId: string, page: number, pages: number, showAll: b
 // consumes that row's single reversal. It is a DISPLAY choice and only that — /admin reverse
 // still accepts a hidden row's id if the operator types it.
 export function ledgerPayload(ctx: Ctx, targetId: string, page: number, showAll = false) {
-  const rows = ctx.db.select().from(schema.txLog)
-    .where(eq(schema.txLog.userId, targetId)).orderBy(desc(schema.txLog.id)).all();
-  // Both derivations below run over the FULL row set and must keep doing so, whatever the
-  // filter or the page hides. Narrowing this map to the rendered rows is the subtle failure:
-  // a charge whose compensating row is filtered out (or simply sits on another page) would
-  // then read as UN-reversed, and the operator's next move on a charge that reads that way is
-  // to reverse it — the second reversal is refused by EconomyService, but only after they have
-  // already decided the player is owed money.
-  const reversedBy = new Map<number, number>();
-  for (const r of rows) if (r.reversesId !== null) reversedBy.set(r.reversesId, r.id);
-  // The reset boundary is the newest admin:reset marker row (adminReset writes one, in the
-  // same transaction as the rest of the reset — src/modules/admin/service.ts) — never
-  // users.createdAt: adminReset only ever UPDATEs the users row and never touches createdAt,
-  // which means account CREATION, so a boundary derived from that column could never move
-  // and could never fire. Derived from the full row set, not the paginated page below: a
-  // reset many pages back must still mark an old charge on whichever page it's viewed from.
-  // The reduction itself is shared with adminReverse, which refuses to reverse anything this
-  // view marks — see resetBoundaryOf for why they must not be two separate derivations, why
-  // the cut is the row ID rather than its timestamp, and what a 0 cannot tell you.
-  const resetBoundary = resetBoundaryOf(rows);
-
-  // The marker takes its own branch here for the same reason it takes one in the renderer
-  // below: it is zero-delta by construction, so the movement test would hide it, and it is a
-  // boundary the operator has to be able to see — every row below it is unreversible.
-  const shown = showAll ? rows : rows.filter((r) => r.reason === RESET_MARKER_REASON || !movedNothing(r));
-  const hiddenCount = rows.length - shown.length;
-
-  const { items, page: p, pages } = paginate(shown, page);
+  // Read counts, boundaries, the selected entries and their reversals in one
+  // snapshot. A concurrent reset must not move the boundary between reads.
+  const { total, hiddenCount, resetBoundary, items, p, pages, displayName } = ctx.db.transaction(() => {
+    const log = schema.txLog;
+    const owner = eq(log.userId, targetId);
+    const visible = visibleLedgerRow();
+    const summary = ctx.db.select({
+      total: count(),
+      hiddenCount: showAll ? sql<number>`0` : sql<number>`count(*) filter (where not (${visible}))`,
+      resetBoundary: resetBoundaryOf(),
+    }).from(log).where(owner).get()!;
+    const pages = Math.max(1, Math.ceil((summary.total - summary.hiddenCount) / PAGE_SIZE));
+    const p = Math.min(pages, Math.max(1, Number.isFinite(page) ? Math.trunc(page) : 1));
+    // Match even hidden reversals on other pages. SQLite can use the partial
+    // reverses_id index for each selected row. Keep the owning park scoped.
+    const items = ctx.db.select({
+      ...getTableColumns(log),
+      invalidTarget: sql<number>`tx_log.reverses_id is not null and not exists (
+        select 1 from tx_log original where original.id = tx_log.reverses_id and original.user_id = tx_log.user_id)`,
+      reversedBy: sql<number | null>`(select min(r.id) from tx_log r
+        where r.reverses_id = tx_log.id and r.user_id = tx_log.user_id)`,
+    }).from(log).where(showAll ? owner : and(owner, visible))
+      .orderBy(desc(log.id)).limit(PAGE_SIZE).offset((p - 1) * PAGE_SIZE).all();
+    const displayName = ctx.db.select({ name: schema.users.displayName }).from(schema.users)
+      .where(eq(schema.users.discordId, targetId)).get()?.name;
+    return { ...summary, items, p, pages, displayName };
+  });
   const lines = items.map((r) => {
     if (r.reason === RESET_MARKER_REASON) {
       // Rendered distinctly from an ordinary row on purpose: it moved nothing (cash and
@@ -95,12 +94,13 @@ export function ledgerPayload(ctx: Ctx, targetId: string, page: number, showAll 
       // charge an operator might reach for /admin reverse against.
       return `\`#${r.id}\` — account reset — every row below predates it`;
     }
+    if (r.invalidTarget) return `\`#${r.id}\` — inconsistent reversal link — ${movementOf(r)}`;
     if (r.reversesId !== null) {
       return `\`#${r.id}\` ↩ reverses #${r.reversesId} — ${movementOf(r)}${r.note ? ` · ${r.note}` : ''}`;
     }
     const marks: string[] = [];
-    const by = reversedBy.get(r.id);
-    if (by !== undefined) marks.push(`already reversed by #${by}`);
+    const by = r.reversedBy;
+    if (by !== null) marks.push(`already reversed by #${by}`);
     if (r.id < resetBoundary) marks.push('pre-reset');
     const tail = marks.length ? ` · **${marks.join(' · ')}**` : '';
     // Never re-derived here: sideEffectNoteFor is what adminReverse's reply prints for the
@@ -124,14 +124,13 @@ export function ledgerPayload(ctx: Ctx, targetId: string, page: number, showAll 
 
   // Named as well as numbered: a bare snowflake is not something an operator can check a
   // refund against. The id stays alongside it, the shape /admin inspect already uses.
-  const u = ctx.db.select().from(schema.users).where(eq(schema.users.discordId, targetId)).get();
-  const who = u?.displayName ? `${u.displayName} (${targetId})` : targetId;
+  const who = displayName ? `${displayName} (${targetId})` : targetId;
   const embed = new EmbedBuilder()
     .setTitle(`🧾 Ledger — ${who}`)
     // 'No transactions.' would be a lie for a player whose every row was filtered away, and
     // the difference matters: one of those players has no history and the other has one this
     // view is choosing not to print. The footer carries the count either way.
-    .setDescription(lines.join('\n') || (rows.length ? 'No rows moved anything.' : 'No transactions.'))
+    .setDescription(lines.join('\n') || (total ? 'No rows moved anything.' : 'No transactions.'))
     .setFooter({ text: `Page ${p}/${pages}${filterNote}` });
   const components: ActionRowBuilder<ButtonBuilder>[] =
     pages > 1 ? [ledgerPageRow(targetId, p, pages, showAll)] : [];
