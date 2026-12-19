@@ -3,7 +3,7 @@ import { privateSource } from '../../core/components.js';
 import type { ModuleManifest } from '../../core/modules.js';
 import { getOrCreateUser } from '../park/service.js';
 import { settleEscapes } from '../park/escapes.js';
-import { openDailyBoard, claimQuests, claimAchievements } from './service.js';
+import { openDailyBoard, questClockBehind, claimQuests, claimAchievements } from './service.js';
 import { hubPayload, claimPayload, achievementsPayload, claimAllPayload } from './embeds.js';
 import { currentRow, rollSeason, seasonView, claimSeason } from './season.js';
 import { hasNewerSeason, keeperAvailable, keeperDetails } from './keeper.js';
@@ -16,7 +16,12 @@ export const dailyModule: ModuleManifest = {
   commands: [
     {
       data: new SlashCommandBuilder().setName('daily').setDescription('Your daily quests, streak, and chest'),
+      canUpdatePlayer: (ctx, i) => !questClockBehind(i.createdTimestamp, ctx.now()),
       async execute(ctx, i) {
+        if (questClockBehind(i.createdTimestamp, ctx.now())) {
+          await i.reply({ content: 'The park clock is behind Discord. Reopen /daily when the clock catches up.', flags: MessageFlags.Ephemeral });
+          return;
+        }
         getOrCreateUser(ctx, i.user.id, i.user.displayName);
         settleEscapes(ctx, i.user.id);
         const board = openDailyBoard(ctx, i.user.id);
@@ -47,15 +52,20 @@ export const dailyModule: ModuleManifest = {
   components: [
     {
       prefix: 'daily',
-      canUpdatePlayer: (_ctx, i) => i.customId === `daily:claim:${i.user.id}`,
-      async execute(ctx, i) {
+      canUpdatePlayer: () => false,
+      async execute(ctx, i, prepareAction) {
         // The custom id is client-supplied: the owner segment is a plain Discord
         // snowflake string (never parsed to a number), checked directly against
         // the clicker's own id before any read or write happens.
         const [, action, uid] = i.customId.split(':');
         if (action !== 'claim') { await i.deferUpdate(); return; }
         if (i.user.id !== uid) { await i.reply({ content: 'Not your quests.', flags: MessageFlags.Ephemeral }); return; }
-        const result = claimQuests(ctx, i.user.id);
+        const result = i.message.flags.has(MessageFlags.Ephemeral)
+          ? claimQuests(ctx, uid, { customId: i.customId, clickedAt: i.createdTimestamp, prepareAction }) : null;
+        if (!result) {
+          await i.reply({ content: 'This quest card expired. Reopen /daily for your current board.', flags: MessageFlags.Ephemeral });
+          return;
+        }
         if (!result.claimed.length) {
           await i.reply({ content: 'Nothing to claim — quests reset at UTC midnight.', flags: MessageFlags.Ephemeral });
           return;

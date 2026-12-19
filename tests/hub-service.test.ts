@@ -369,14 +369,15 @@ describe('hubView — the CLAIM section', () => {
     return def;
   };
 
-  it('a completed, unclaimed quest yields daily-claimable with a null lossAtMs', () => {
+  it('ranks an earned daily reward by its UTC midnight deadline', () => {
     const dayKey = dayKeyUTC(ctx.now());
     const def = seedQuest(dayKey, 0, 'feed_3', 3);
     track(ctx, 'u1', def.stat, 3);
     const row = hubView(ctx, 'u1').find((s) => s.id === 'daily-claimable');
     expect(row, 'no daily-claimable row').toBeTruthy();
-    expect(row!.control!.customId).toBe('daily:claim:u1');
-    expect(row!.lossAtMs, 'a claimable quest waits forever, like a ready egg').toBeNull();
+    expect(row!.control!.customId).toMatch(/^daily:claim:u1:1970-01-01:[\w-]{22}$/);
+    expect(row!.text).toContain('before UTC midnight');
+    expect(row!.lossAtMs).toBe(DAY_MS);
   });
 
   it('does NOT re-offer a completed quest that was already claimed — filtering on complete alone would', () => {
@@ -861,6 +862,15 @@ describe('hubView — every cross-module control is gated on its owning module',
     recomputeRating(ctx, 'u1');   // the real writer of attendanceHighWater
   };
 
+  it('uses an owner-bound private claim while Daily is paused and the Hub is available', () => {
+    start();
+    seedDailyQuest();
+    const paused = { ...ctx, config: { ...ctx.config, modules: { ...ctx.config.modules, daily: false, hub: true } } };
+    expect(hubView(paused, 'u1').find(s => s.id === 'daily-claimable')?.control?.customId).toMatch(/^hubdaily:u1:/);
+    paused.config.modules.hub = false;
+    expect(hubView(paused, 'u1').find(s => s.id === 'daily-claimable')?.control).toBeUndefined();
+  });
+
   const CASES: Array<{ row: string; owner: string; seed: () => void }> = [
     { row: 'eggs-ready', owner: 'hatchery', seed: () => { egg({ incubationStartedAt: 0, hatchesAt: ctx.now() }); } },
     { row: 'eggs-idle', owner: 'hatchery', seed: () => { egg(); } },
@@ -874,7 +884,6 @@ describe('hubView — every cross-module control is gated on its owning module',
         userId: 'u1', parentA: 1, parentB: 2, rarity: 'common', startedAt: 0, readyAt: ctx.now(),
       }).run();
     } },
-    { row: 'daily-claimable', owner: 'daily', seed: seedDailyQuest },
     { row: 'achievements-claimable', owner: 'daily', seed: () => { track(ctx, 'u1', 'eggs_hatched', 60); } },
     { row: 'guests-claimable', owner: 'guests', seed: seedCrossedMilestone },
     { row: 'income-pending', owner: 'park', seed: () => {

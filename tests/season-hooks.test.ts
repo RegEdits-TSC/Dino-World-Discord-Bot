@@ -19,7 +19,7 @@ beforeEach(() => { ctx = makeCtx(); ctx.setNow(S1); getOrCreateUser(ctx, 'p', 'P
 // Run a command through its handler, then the postDispatch hook, exactly as
 // routeInteraction does.
 async function dispatch(name: string) {
-  const i = fakeCommand({ name, user: 'p' });
+  const i = fakeCommand({ name, user: 'p', createdTimestamp: ctx.now() });
   await testRegistry.findCommand(name)!.execute(ctx, i.asChatInput());
   await dailyRouterHooks.postDispatch!(ctx, i.asChatInput(), { command: name });
   return i;
@@ -58,7 +58,7 @@ describe('season rung hint', () => {
   // The anti-fatigue rule: a quest and a rung completing on one action share ONE followUp.
   it('combines a quest hint and a rung hint into a single followUp', async () => {
     rollSeason(ctx, 'p');
-    Object.assign(ctx.config.modules, { expeditions: true, hatchery: true });
+    Object.assign(ctx.config.modules, { daily: true, expeditions: true, hatchery: true });
     rollDailyQuests(ctx, 'p');
     // Complete whichever quest the deterministic board rolled, by pushing its stat past
     // baseline + target, and unlock a season rung with the same counter movement.

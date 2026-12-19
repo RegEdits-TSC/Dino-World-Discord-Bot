@@ -45,7 +45,7 @@ export function hubCardPayload(signals: HubSignal[], userId: string): Payload {
   }
 
   const components: ActionRowBuilder<ButtonBuilder>[] = [];
-  const pinned = signals.filter(s => s.id === 'trades-paused' || s.control?.customId.startsWith('hubseason:'));
+  const pinned = signals.filter(s => s.id === 'trades-paused' || s.control?.customId.startsWith('hubseason:') || s.control?.customId.startsWith('hubdaily:'));
   const ranked = rankSignals(signals.filter(s => !pinned.includes(s)));
   if (ranked.length > 0) {
     components.push(new ActionRowBuilder<ButtonBuilder>().addComponents(

@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { and, count, eq, gt, lt, ne, or } from 'drizzle-orm';
 import { schema } from '../../core/db/index.js';
 import type { Ctx } from '../../core/context.js';
@@ -6,6 +7,7 @@ import { readStat, readStats, type StatId } from '../../core/stats.js';
 import { CHURN_STATS, chestFor, type QuestDef, type QuestRequirement, type ChestDef } from '../../data/quests.js';
 import { ACHIEVEMENTS, TIER_REWARDS, type AchievementTrack } from '../../data/achievements.js';
 import { mulberry32, hashSeed, shuffle } from '../../core/rolls.js';
+import { parkControlKey } from '../park/control-key.js';
 import { capHours, toClockDinos } from '../park/service.js';
 import { RARITY } from '../../data/rarity.js';
 import { legacyQuestTerms } from '../../data/legacy-quest-terms.js';
@@ -142,22 +144,28 @@ export function protectPausedHubVisit(ctx: Ctx, owner: string, issuedAt: number)
   if (ctx.config.modules.daily || !ctx.config.modules.hub) return;
   const now = ctx.now();
   const day = dayKeyUTC(issuedAt);
-  if (day > dayKeyUTC(now) || day < dayKeyUTC(now - DAY_MS)) return;
+  // Discord can already be on the next UTC day when the host is just
+  // behind midnight. This establishes a visit date, never a payout.
+  if (day > dayKeyUTC(now + DAY_MS) || day < dayKeyUTC(now - DAY_MS)) return;
+  const nextDay = dayKeyUTC(issuedAt + DAY_MS);
   const q = schema.dailyQuests;
-  if (ctx.db.select({ id: q.id }).from(q).where(and(eq(q.userId, owner), gt(q.dayKey, dayKeyUTC(now)))).get()) return;
+  if (ctx.db.select({ id: q.id }).from(q).where(and(eq(q.userId, owner), gt(q.dayKey, nextDay))).get()) return;
+  // Remember a later visit even without a streak so a clock correction
+  // cannot resurrect yesterday's quests. Keep the continuity markers.
+  ctx.db.delete(q).where(and(eq(q.userId, owner), lt(q.dayKey, day), gt(q.slot, -1))).run();
+  // A delayed visit for yesterday may still need the protected day
+  // before it as a bridge. Older provisional visits cannot help.
+  ctx.db.delete(q).where(and(eq(q.userId, owner), eq(q.slot, HUB_VISIT_SLOT), lt(q.dayKey, dayKeyUTC(issuedAt - DAY_MS)),
+    or(lt(q.dayKey, dayKeyUTC(issuedAt - 2 * DAY_MS)), ne(q.questId, PROTECTED_BOARD)))).run();
   if (!protectActiveStreak(ctx, owner, issuedAt, HUB_VISIT_SLOT)) {
-    // Today's click can arrive before yesterday's. This provisional visit
-    // earns nothing unless the missing visit actually arrives.
-    if (day === dayKeyUTC(now) && canBridgeStreak(ctx, owner, issuedAt - DAY_MS)) {
-      ctx.db.insert(q).values({ userId: owner, dayKey: day, slot: HUB_VISIT_SLOT, questId: PENDING_HUB_VISIT, baseline: 0, target: 0 })
-        .onConflictDoNothing().run();
-    }
+    // A provisional visit pays nothing. Only an eligible earlier visit
+    // arriving out of order can promote it to streak protection.
+    ctx.db.insert(q).values({ userId: owner, dayKey: day, slot: HUB_VISIT_SLOT, questId: PENDING_HUB_VISIT, baseline: 0, target: 0 })
+      .onConflictDoNothing().run();
     return;
   }
-  const nextDay = dayKeyUTC(issuedAt + DAY_MS);
   const promoted = ctx.db.update(q).set({ questId: PROTECTED_BOARD }).where(and(eq(q.userId, owner), eq(q.slot, HUB_VISIT_SLOT),
     eq(q.dayKey, nextDay), eq(q.questId, PENDING_HUB_VISIT))).run();
-  ctx.db.delete(q).where(and(eq(q.userId, owner), eq(q.slot, HUB_VISIT_SLOT), lt(q.dayKey, dayKeyUTC(issuedAt - DAY_MS)))).run();
   return promoted.changes ? `${day} and ${nextDay}` : day;
 }
 
@@ -167,9 +175,10 @@ export function protectPausedHubVisit(ctx: Ctx, owner: string, issuedAt: number)
 export function reconcileEarlierHubVisit(ctx: Ctx, owner: string, issuedAt: number): string | undefined {
   if (ctx.config.modules.daily || !ctx.config.modules.hub || !Number.isSafeInteger(issuedAt)) return;
   const now = ctx.now();
-  if (dayKeyUTC(issuedAt) !== dayKeyUTC(now - DAY_MS)) return;
+  const day = dayKeyUTC(issuedAt);
+  if (day < dayKeyUTC(now - DAY_MS) || day > dayKeyUTC(now)) return;
   const q = schema.dailyQuests;
-  const pending = ctx.db.select({ id: q.id }).from(q).where(and(eq(q.userId, owner), eq(q.dayKey, dayKeyUTC(now)),
+  const pending = ctx.db.select({ id: q.id }).from(q).where(and(eq(q.userId, owner), eq(q.dayKey, dayKeyUTC(issuedAt + DAY_MS)),
     eq(q.slot, HUB_VISIT_SLOT), eq(q.questId, PENDING_HUB_VISIT))).get();
   if (!pending) return;
   const park = ctx.db.select({ createdAt: schema.users.createdAt, opened: schema.users.hubOpenedAt })
@@ -186,9 +195,9 @@ export function openDailyBoard(ctx: Ctx, userId: string) {
     const now = ctx.now();
     const atOpen = { ...ctx, now: () => now };
     const drawn = rollDailyQuests(atOpen, userId);
-    const quests = dailyBoardQuests(atOpen, userId);
-    if (!drawn) return { quests, protectedStreak: false };
     const dayKey = dayKeyUTC(now);
+    if (!drawn || !currentQuestDay(ctx, userId, dayKey)) return { quests: [], protectedStreak: false };
+    const quests = dailyBoardQuests(atOpen, userId);
     const markers = ctx.db.select({ questId: schema.dailyQuests.questId }).from(schema.dailyQuests).where(and(
       eq(schema.dailyQuests.userId, userId), eq(schema.dailyQuests.dayKey, dayKey), lt(schema.dailyQuests.slot, 0))).all();
     if (markers.some(m => m.questId === PROTECTED_BOARD)) return { quests, protectedStreak: true };
@@ -237,7 +246,13 @@ export interface QuestView {
 
 // Empty-board markers and unrecognized pre-migration rows have no issued terms.
 export function questProgress(ctx: Ctx, userId: string): QuestView[] {
-  const dayKey = dayKeyUTC(ctx.now());
+  return ctx.db.transaction(() => {
+    const dayKey = dayKeyUTC(ctx.now());
+    return currentQuestDay(ctx, userId, dayKey) ? readQuestRows(ctx, userId, dayKey) : [];
+  });
+}
+
+function readQuestRows(ctx: Ctx, userId: string, dayKey: string): QuestView[] {
   const rows = ctx.db.select().from(schema.dailyQuests)
     .where(and(eq(schema.dailyQuests.userId, userId), eq(schema.dailyQuests.dayKey, dayKey))).all();
   const stats = readStats(ctx, userId);
@@ -252,6 +267,21 @@ export function questProgress(ctx: Ctx, userId: string): QuestView[] {
   return out;
 }
 
+// Include every issued row, even after a partial payout. Progress and
+// paused baselines can change without replacing the board. Keep internal
+// row numbers out of Discord and stay within its 100-character limit.
+export function questClaimId(owner: string, park: string, quests: QuestView[], daily: boolean): string {
+  const ids = quests.map(q => q.row.id).sort((a, b) => a - b);
+  const key = createHash('sha256').update(JSON.stringify([park, ids])).digest('base64url').slice(0, 22);
+  return `${daily ? 'daily:claim' : 'hubdaily'}:${owner}:${quests[0].row.dayKey}:${key}`;
+}
+
+interface QuestCard {
+  customId: string;
+  clickedAt: number;
+  prepareAction?: (at?: number) => Ctx;
+}
+
 export interface ClaimResult {
   claimed: QuestView[];
   rewards: { cash: number; shards: number; foods: Partial<Record<FoodId, number>> };
@@ -262,18 +292,47 @@ export interface ClaimResult {
   ticked: boolean;
 }
 
-// Reads TODAY's dayKey only (via questProgress, which already scopes its query to
-// dayKeyUTC(ctx.now())) — a board completed after midnight without being claimed is
-// simply invisible here, forfeited by design, and this function must not roll a new
-// board or touch the streak/user row in that case.
-export function claimQuests(ctx: Ctx, userId: string): ClaimResult {
+// A Discord timestamp on a later day proves the host's board has expired.
+// A delayed interaction from yesterday can still show today's live board.
+export function questClockBehind(issuedAt: number, now: number): boolean {
+  return !Number.isSafeInteger(issuedAt) || Math.floor(issuedAt / DAY_MS) > Math.floor(now / DAY_MS);
+}
+
+// A corrected clock may point to a retained board after a newer board or paid day exists.
+function currentQuestDay(ctx: Ctx, userId: string, day: string): boolean {
+  const q = schema.dailyQuests;
+  const user = ctx.db.select({ paidAt: schema.users.lastQuestClaimAt }).from(schema.users).where(eq(schema.users.discordId, userId)).get();
+  return !!user && (user.paidAt <= 0 || dayKeyUTC(user.paidAt) <= day)
+    && !ctx.db.select({ id: q.id }).from(q).where(and(eq(q.userId, userId), gt(q.dayKey, day))).get();
+}
+
+// Bind Discord clicks to today's issued board under the same lock as the payout.
+// A stale click must never draw a board or change the player's streak.
+export function claimQuests(ctx: Ctx, userId: string): ClaimResult;
+export function claimQuests(ctx: Ctx, userId: string, card: QuestCard): ClaimResult | null;
+export function claimQuests(ctx: Ctx, userId: string, card?: QuestCard): ClaimResult | null {
   return ctx.db.transaction(() => {
     const now = ctx.now();
     const dayKey = dayKeyUTC(now);
-    const claimable = questProgress({ ...ctx, now: () => now }, userId)
-      .filter((v) => v.row.dayKey === dayKey && v.row.claimedAt === null && v.complete);
+    const quests = readQuestRows(ctx, userId, dayKey);
+    if (card) {
+      // Discord dates the click, the writer dates the payment. Both must
+      // still be on the issued day, even if the host clock stepped back.
+      if (!Number.isSafeInteger(card.clickedAt) || Math.floor(card.clickedAt / DAY_MS) !== Math.floor(now / DAY_MS)) return null;
+      const park = parkControlKey(ctx, userId);
+      const { daily, hub } = ctx.config.modules;
+      if (!park || !quests.length || (!daily && !hub) || !currentQuestDay(ctx, userId, dayKey)
+        || card.customId !== questClaimId(userId, park, quests, daily)) return null;
+      // A stale click must not roll a new board or update a replacement park.
+      card.prepareAction?.(now);
+    }
+    const claimable = quests.filter(v => v.row.claimedAt === null && v.complete);
     const user = ctx.db.select().from(schema.users).where(eq(schema.users.discordId, userId)).get()!;
-    if (!claimable.length)
+    // A later paused Hub visit proves this board already expired, even if
+    // Daily reopened after the host clock moved backward.
+    const laterVisit = !card && ctx.db.select({ id: schema.dailyQuests.id }).from(schema.dailyQuests).where(and(
+      eq(schema.dailyQuests.userId, userId), eq(schema.dailyQuests.slot, HUB_VISIT_SLOT), gt(schema.dailyQuests.dayKey, dayKey))).get();
+    if (!claimable.length || laterVisit)
       return { claimed: [], rewards: { cash: 0, shards: 0, foods: {} }, chest: null, streak: user.questStreak,
         bestStreak: user.questStreakBest, claimDays: user.questChestDays, ticked: false };
 

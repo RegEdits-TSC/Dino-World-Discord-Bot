@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import { eq } from 'drizzle-orm';
-import { makeCtx as makeTestCtx } from './harness.js';
+import { makeDailyCtx as makeTestCtx } from './harness.js';
 import { schema } from '../src/core/db/index.js';
 import { getOrCreateUser } from '../src/modules/park/service.js';
 import { track } from '../src/core/stats.js';
@@ -18,7 +18,7 @@ function makeCtx(options: Parameters<typeof makeTestCtx>[0]) {
 
 it.each(['retired', 'changed'])('honours an issued task when its definition is %s', (change) => {
   const ctx = makeCtx({ nowMs: Date.UTC(2026, 11, 12, 1) });
-  ctx.config.modules = { hatchery: true };
+  ctx.config.modules = { daily: true, hatchery: true };
   const userId = 'quest-audit';
   getOrCreateUser(ctx, userId, 'Test');
   ctx.db.insert(schema.eggs).values({ userId, rarity: 'common', obtainedAt: ctx.now(), source: 'quest' }).run();

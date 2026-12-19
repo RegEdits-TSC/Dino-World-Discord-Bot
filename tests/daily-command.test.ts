@@ -1,7 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import { eq, and } from 'drizzle-orm';
 import { MessageFlags } from 'discord.js';
-import { makeCtx, fakeCommand, fakeButton, replyText, testRegistry } from './harness.js';
+import { makeDailyCtx as makeCtx, fakeCommand, fakeButton, replyText, testRegistry } from './harness.js';
 import { routeInteraction } from '../src/core/router.js';
 import { dailyRouterHooks } from '../src/modules/daily/hooks.js';
 import { schema } from '../src/core/db/index.js';
@@ -39,7 +39,7 @@ function txRows(ctx: TestCtx, userId: string, reason?: string) {
 describe('progress board visibility', () => {
   it.each(['daily', 'achievements', 'season'])('opens /%s privately in a guild', async name => {
     const ctx = makeCtx();
-    const i = fakeCommand({ name, user: 'owner', guild: 'g' });
+    const i = fakeCommand({ name, user: 'owner', guild: 'g', createdTimestamp: ctx.now() });
     await routeInteraction(ctx, testRegistry, i.asInteraction(), dailyRouterHooks);
     expect(i.replies[0]).toMatchObject({ flags: MessageFlags.Ephemeral, embeds: expect.any(Array) });
   });
@@ -73,7 +73,7 @@ describe('/daily hub', () => {
   it('rolls quests on first open, renders 3 quest lines plus a streak field, and replies privately', async () => {
     const ctx = makeCtx({ nowMs: 0 });
     Object.assign(ctx.config.modules, { expeditions: true, hatchery: true });
-    const i = fakeCommand({ name: 'daily', user: 'u1' });
+    const i = fakeCommand({ name: 'daily', user: 'u1', createdTimestamp: ctx.now() });
     await dailyCmd.execute(ctx, i.asChatInput());
 
     const payload = i.replies[0] as EmbedPayload;
@@ -89,21 +89,21 @@ describe('/daily hub', () => {
   it('is idempotent on a second open the same day', async () => {
     const ctx = makeCtx({ nowMs: 0 });
     Object.assign(ctx.config.modules, { expeditions: true, hatchery: true });
-    await dailyCmd.execute(ctx, fakeCommand({ name: 'daily', user: 'u1' }).asChatInput());
+    await dailyCmd.execute(ctx, fakeCommand({ name: 'daily', user: 'u1', createdTimestamp: ctx.now() }).asChatInput());
     const first = rowsFor(ctx, 'u1').map((r) => r.questId);
-    await dailyCmd.execute(ctx, fakeCommand({ name: 'daily', user: 'u1' }).asChatInput());
+    await dailyCmd.execute(ctx, fakeCommand({ name: 'daily', user: 'u1', createdTimestamp: ctx.now() }).asChatInput());
     expect(rowsFor(ctx, 'u1').map((r) => r.questId)).toEqual(first);
   });
 
   it('renders a checkmark for a completed quest and a bar for a partial one', async () => {
     const ctx = makeCtx({ nowMs: 0 });
     Object.assign(ctx.config.modules, { expeditions: true, hatchery: true });
-    await dailyCmd.execute(ctx, fakeCommand({ name: 'daily', user: 'u1' }).asChatInput());
+    await dailyCmd.execute(ctx, fakeCommand({ name: 'daily', user: 'u1', createdTimestamp: ctx.now() }).asChatInput());
     const rows = rowsFor(ctx, 'u1');
     const def = QUESTS.find((q) => q.id === rows[0].questId)!;
     track(ctx, 'u1', def.stat, rows[0].target);
 
-    const i2 = fakeCommand({ name: 'daily', user: 'u1' });
+    const i2 = fakeCommand({ name: 'daily', user: 'u1', createdTimestamp: ctx.now() });
     await dailyCmd.execute(ctx, i2.asChatInput());
     const embed = (i2.replies[0] as EmbedPayload).embeds[0].toJSON();
     const lines = embed.description!.split('\n');
@@ -113,7 +113,7 @@ describe('/daily hub', () => {
 
   it('attaches the daily banner asset', async () => {
     const ctx = makeCtx({ nowMs: 0 });
-    const i = fakeCommand({ name: 'daily', user: 'u1' });
+    const i = fakeCommand({ name: 'daily', user: 'u1', createdTimestamp: ctx.now() });
     await dailyCmd.execute(ctx, i.asChatInput());
     const files = (i.replies[0] as EmbedPayload).files!;
     expect(files).toHaveLength(1);
@@ -132,7 +132,7 @@ describe('/daily hub', () => {
         .run();
     }
 
-    const i = fakeCommand({ name: 'daily', user: 'u1' });
+    const i = fakeCommand({ name: 'daily', user: 'u1', createdTimestamp: ctx.now() });
     await expect(dailyCmd.execute(ctx, i.asChatInput())).resolves.not.toThrow();
     const embed = (i.replies[0] as EmbedPayload).embeds[0].toJSON();
     expect(embed.description).toBe('No quests today. Check back at UTC midnight.');
@@ -140,9 +140,16 @@ describe('/daily hub', () => {
 });
 
 describe('/daily claim button', () => {
+  async function issuedButton(ctx: TestCtx) {
+    const board = fakeCommand({ name: 'daily', user: 'u1', createdTimestamp: ctx.now() });
+    await dailyCmd.execute(ctx, board.asChatInput());
+    const payload = board.replies[0] as PagedPayload;
+    return fakeButton({ customId: payload.components[0].toJSON().components[0].custom_id, user: 'u1', ephemeral: true, createdTimestamp: ctx.now() });
+  }
+
   it('rejects a click from another user, ephemeral, with no writes', async () => {
     const ctx = makeCtx({ nowMs: 0 });
-    await dailyCmd.execute(ctx, fakeCommand({ name: 'daily', user: 'u1' }).asChatInput());
+    await dailyCmd.execute(ctx, fakeCommand({ name: 'daily', user: 'u1', createdTimestamp: ctx.now() }).asChatInput());
 
     const btn = fakeButton({ customId: 'daily:claim:u1', user: 'u2' });
     await dailyBtn.execute(ctx, btn.asChatInput() as never);
@@ -153,9 +160,8 @@ describe('/daily claim button', () => {
 
   it('replies "nothing to claim" ephemeral when nothing is complete, with no tx_log rows', async () => {
     const ctx = makeCtx({ nowMs: 0 });
-    await dailyCmd.execute(ctx, fakeCommand({ name: 'daily', user: 'u1' }).asChatInput());
-
-    const btn = fakeButton({ customId: 'daily:claim:u1', user: 'u1' });
+    ctx.config.modules.expeditions = true;
+    const btn = await issuedButton(ctx);
     await dailyBtn.execute(ctx, btn.asChatInput() as never);
     expect(replyText(btn.replies[0])).toBe('Nothing to claim — quests reset at UTC midnight.');
     expect((btn.replies[0] as { flags?: number }).flags).toBeDefined();
@@ -165,12 +171,12 @@ describe('/daily claim button', () => {
   it('pays an itemized ephemeral reply for a completed quest', async () => {
     const ctx = makeCtx({ nowMs: 0 });
     ctx.config.modules.expeditions = true;
-    await dailyCmd.execute(ctx, fakeCommand({ name: 'daily', user: 'u1' }).asChatInput());
+    await dailyCmd.execute(ctx, fakeCommand({ name: 'daily', user: 'u1', createdTimestamp: ctx.now() }).asChatInput());
     const rows = rowsFor(ctx, 'u1');
     const def = QUESTS.find((q) => q.id === rows[0].questId)!;
     track(ctx, 'u1', def.stat, rows[0].target);
 
-    const btn = fakeButton({ customId: 'daily:claim:u1', user: 'u1' });
+    const btn = await issuedButton(ctx);
     await dailyBtn.execute(ctx, btn.asChatInput() as never);
     const payload = btn.replies[0] as EmbedPayload;
     expect((payload.flags ?? 0) & MessageFlags.Ephemeral).toBe(MessageFlags.Ephemeral);
@@ -196,11 +202,11 @@ describe('/daily claim button', () => {
     // mirrors the same gotcha documented in tests/daily-claim.test.ts.
     for (let day = 1; day <= 3; day++) {
       ctx.setNow(day * DAY_MS);
-      await dailyCmd.execute(ctx, fakeCommand({ name: 'daily', user: 'u1' }).asChatInput());
+      await dailyCmd.execute(ctx, fakeCommand({ name: 'daily', user: 'u1', createdTimestamp: ctx.now() }).asChatInput());
       const rows = rowsFor(ctx, 'u1');
       const def = QUESTS.find((q) => q.id === rows[0].questId)!;
       track(ctx, 'u1', def.stat, rows[0].target);
-      const btn = fakeButton({ customId: 'daily:claim:u1', user: 'u1' });
+      const btn = await issuedButton(ctx);
       await dailyBtn.execute(ctx, btn.asChatInput() as never);
       lastPayload = btn.replies[0] as EmbedPayload;
     }
@@ -220,12 +226,12 @@ describe('/daily claim button', () => {
   it('dresses the claim reply with the daily banner', async () => {
     const ctx = makeCtx({ nowMs: 0 });
     ctx.config.modules.expeditions = true;
-    await dailyCmd.execute(ctx, fakeCommand({ name: 'daily', user: 'u1' }).asChatInput());
+    await dailyCmd.execute(ctx, fakeCommand({ name: 'daily', user: 'u1', createdTimestamp: ctx.now() }).asChatInput());
     const rows = rowsFor(ctx, 'u1');
     const def = QUESTS.find((q) => q.id === rows[0].questId)!;
     track(ctx, 'u1', def.stat, rows[0].target);
 
-    const btn = fakeButton({ customId: 'daily:claim:u1', user: 'u1' });
+    const btn = await issuedButton(ctx);
     await dailyBtn.execute(ctx, btn.asChatInput() as never);
     const payload = btn.replies[0] as EmbedPayload;
     expect(payload.files).toHaveLength(1);

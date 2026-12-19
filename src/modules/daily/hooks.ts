@@ -6,7 +6,7 @@ import { logger } from '../../core/logger.js';
 import type { RouterHooks } from '../../core/router.js';
 import { eq } from 'drizzle-orm';
 import { schema } from '../../core/db/index.js';
-import { rollDailyQuests, questProgress } from './service.js';
+import { rollDailyQuests, questClockBehind, questProgress } from './service.js';
 import { rollSeason, stampSeasonBadge, seasonView, stampSeasonHint } from './season.js';
 
 const EXEMPT_COMMANDS = new Set(['daily', 'achievements', 'season', 'hub']);
@@ -66,7 +66,8 @@ export const dailyRouterHooks: RouterHooks = {
     // The errored path already sent its own message; followUp on an unreplied
     // interaction throws.
     if (!i.deferred && !i.replied) return;
-    const crossed = questProgress(ctx, i.user.id)
+    const now = ctx.now();
+    const crossed = questClockBehind(i.createdTimestamp, now) ? [] : questProgress({ ...ctx, now: () => now }, i.user.id)
       .filter((v) => v.complete && v.row.claimedAt === null && v.row.notifiedAt === null);
     // The season rung hint is one-shot via a stored high-water mark (seasonProgress.
     // hintedRung), the same stamp-after-send discipline as the quest side's notifiedAt —

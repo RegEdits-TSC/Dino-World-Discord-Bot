@@ -11,7 +11,7 @@ import { clickedIdIsOnMessage, submittedValuesAreOnMessage } from './components.
 export interface RouterHooks {
   preDispatch?(ctx: Ctx, userId: string): Ctx | void;
   // Safe to widen to include a select, unlike ComponentDef.execute (see the select branch
-  // below): dailyRouterHooks.postDispatch reads only i.user.id, i.deferred, i.replied and
+  // below): dailyRouterHooks.postDispatch reads i.user.id, i.createdTimestamp, i.deferred, i.replied and
   // i.followUp, all present on every member of this union.
   postDispatch?(
     ctx: Ctx, i: ChatInputCommandInteraction | ButtonInteraction | StringSelectMenuInteraction,
@@ -73,10 +73,12 @@ export async function routeInteraction(
   const eggPurchase = isButton && /^(mythic:|shop:(buy|waitbuy)(:|$))/.test(interaction.customId);
   const expeditionAction = isButton && interaction.customId.startsWith('exp:');
   const eggAction = isButton && /^hatch:(inc|crack)(:|$)/.test(interaction.customId);
-  const transactional = guestPurchase || bulkFeed || eggPurchase || expeditionAction || eggAction;
+  const dailyClaim = isButton && /^daily:claim(:|$)/.test(interaction.customId);
+  const transactional = dailyClaim || guestPurchase || bulkFeed || eggPurchase || expeditionAction || eggAction;
   const logOperation = isButton && interaction.customId.startsWith('hatch:') ? 'hatchery' : expeditionAction ? 'expedition' : eggPurchase ? 'egg.buy'
     : bulkFeed ? 'care.feed' : guestPurchase ? 'guests.buy' : rescueAction ? 'care.rescue'
     : isButton && interaction.customId.startsWith('care:') ? 'care.feed'
+    : dailyClaim || (isButton && interaction.customId.startsWith('hubdaily:')) ? 'quest.claim'
     : isButton && interaction.customId.startsWith('hubseason:') ? 'season.claim'
     : isButton && interaction.customId.startsWith('hubtrade:') ? 'trade.paused'
     : isButton && interaction.customId.startsWith('sell:') ? 'shop.sell' : privateOperation;
@@ -96,11 +98,19 @@ export async function routeInteraction(
           return;
         }
         await interaction.reply({ flags: MessageFlags.Ephemeral,
-          content: isCommand && interaction.commandName === 'daily' && ctx.config.modules.hub
-            ? 'Daily is paused. Open your private /hub to protect an active quest streak today.'
+          content: ctx.config.modules.hub && ((isCommand && interaction.commandName === 'daily')
+            || (dailyClaim && interaction.customId.split(':')[2] === interaction.user.id))
+            ? 'Daily is paused. Open or refresh your private /hub to protect an active streak. For completed quests, choose **Claim dailies** before UTC midnight.'
             : 'This feature is paused. No action was taken.' });
       }
       return;
+    }
+    // Permission to prepare a daily board and the board itself must see
+    // the same date, even when the host clock changes during dispatch.
+    const boardClock = isCommand && interaction.commandName === 'daily' ? ctx.now : undefined;
+    if (boardClock) {
+      const openedAt = ctx.now();
+      ctx = { ...ctx, now: () => openedAt };
     }
     const canUpdatePlayer = () => {
       if (isCommand) return cmd?.canUpdatePlayer?.(ctx, interaction) ?? true;
@@ -249,6 +259,7 @@ export async function routeInteraction(
       }
     }
     if (!updatePlayer) return;
+    if (boardClock) ctx = { ...ctx, now: boardClock };
     try {
       if ((bindPost || transactional) && (!postPark || postPark !== parkControlKey(ctx, interaction.user.id))) return;
       const source = isCommand
@@ -264,6 +275,8 @@ export async function routeInteraction(
     let content = accountAction ? 'Open `/account delete` to check your current account status.'
       : isClockTool ? 'Check the park before requesting another clock preview.'
       : guestPurchase ? 'Check /guests view and your balance before confirming another purchase.'
+      : dailyClaim ? 'Reopen /daily to check your daily quest rewards.'
+      : logOperation === 'quest.claim' ? 'Reopen /hub to check your daily quest rewards.'
       : logOperation === 'season.claim' ? 'Reopen /hub to check your season rewards.'
       : logOperation === 'trade.paused' ? 'Reopen /hub to check your open trade offers.'
       : rescueAction ? 'Check /dino list and your balance before opening /rescue again.'
