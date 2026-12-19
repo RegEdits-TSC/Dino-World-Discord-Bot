@@ -1309,6 +1309,14 @@ refused.
 
 ### Pairing rules
 
+The preview, status and claimed egg are private. The hatch reveal stays
+public. A reminder can still appear in your configured channel. Clicking
+**Claim** there sends the result only to you.
+
+Each **Breed** button pays for one pairing. If the result is missing,
+check `/breed status` or retry that button. Run `/breed start` again for
+another pairing or if the traits, fee or time have changed.
+
 `/breed start parent-a:<id> parent-b:<id>` pairs two of your own dinos.
 Every rule below must hold, or the pairing is refused before anything is
 charged:

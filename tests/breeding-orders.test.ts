@@ -1,0 +1,137 @@
+import { describe, expect, it, vi } from 'vitest';
+import { MessageFlags } from 'discord.js';
+import { eq } from 'drizzle-orm';
+import { fakeButton, fakeCommand, makeCtx, replyText, testRegistry } from './harness.js';
+import { schema } from '../src/core/db/index.js';
+import { routeInteraction } from '../src/core/router.js';
+import { readStat } from '../src/core/stats.js';
+import { dailyRouterHooks } from '../src/modules/daily/hooks.js';
+import { buildLot, getOrCreateUser } from '../src/modules/park/service.js';
+import { adminReset } from '../src/modules/admin/service.js';
+
+function setup() {
+  const ctx = makeCtx({ nowMs: 1000 });
+  ctx.config.modules.daily = true;
+  getOrCreateUser(ctx, 'keeper', 'Park');
+  ctx.economy.apply('keeper', { cash: 500000 }, 'seed', 0);
+  buildLot(ctx, 'keeper', 'gene_lab');
+  const lot = buildLot(ctx, 'keeper', 'herbivore_paddock');
+  const [a, b] = ['triceratops', 'gallimimus'].map((speciesId, i) =>
+    ctx.db.insert(schema.dinos).values({ speciesId, userId: 'keeper', lotId: lot.id,
+      lastFedAt: 0, hatchedAt: 0, traits: [i ? 'fleet' : 'hardy'] }).returning().get());
+  const run = (i: ReturnType<typeof fakeCommand> | ReturnType<typeof fakeButton>, game = ctx) =>
+    routeInteraction(game, testRegistry, i.asInteraction(), dailyRouterHooks);
+  const command = async (sub: string) => {
+    const i = fakeCommand({ name: 'breed', sub, user: 'keeper', guild: 'g',
+      options: sub === 'start' ? { 'parent-a': a.id, 'parent-b': b.id } : {} });
+    await run(i);
+    return i.replies[0];
+  };
+  const preview = async () => {
+    const card = await command('start') as { components: { toJSON(): { components: { custom_id: string }[] } }[] };
+    return { card, customId: card.components[0].toJSON().components[0].custom_id };
+  };
+  const click = (customId: string, messageId = 'pair-1', ephemeral = true) =>
+    fakeButton({ customId, messageId, user: 'keeper', guild: 'g', ephemeral });
+  const balance = () => ctx.db.select().from(schema.users).get()!.cash;
+  return { ctx, a, b, run, command, preview, click, balance };
+}
+
+describe('private pairing orders', () => {
+  it('keeps the parents, timer and egg private on each command', async () => {
+    const { ctx, preview, command, run, click } = setup();
+    const { card, customId } = await preview();
+    expect(card).toMatchObject({ flags: MessageFlags.Ephemeral });
+    expect(JSON.stringify(card)).toContain('Hardy');
+    await run(click(customId));
+    expect(await command('status')).toMatchObject({ flags: MessageFlags.Ephemeral });
+    ctx.setNow(1_801_001);
+    expect(await command('claim')).toMatchObject({ flags: MessageFlags.Ephemeral });
+    expect(ctx.db.select().from(schema.eggs).all()).toHaveLength(1);
+  });
+
+  it('answers a channel reminder privately without changing the public message', async () => {
+    const { ctx, preview, run, click } = setup();
+    await run(click((await preview()).customId));
+    const row = ctx.db.select().from(schema.breedings).get()!;
+    ctx.setNow(row.readyAt);
+    const claim = click(`breed:claim:${row.id}`, 'notice', false);
+    await run(claim);
+    expect(claim.replyKinds).toEqual(['reply']);
+    expect(claim.replies[0]).toMatchObject({ flags: MessageFlags.Ephemeral });
+    expect(ctx.db.select().from(schema.eggs).all()).toHaveLength(1);
+  });
+
+  it('survives a dropped edit, claim, cooldown and restart without buying a second pairing', async () => {
+    const { ctx, preview, command, run, click, balance } = setup();
+    const { customId } = await preview();
+    const cash = balance();
+    const first = click(customId);
+    Object.assign(first.asInteraction(), { update: async () => { throw new Error('synthetic failure'); } });
+    await run(first);
+    expect(balance()).toBe(cash - 200);
+    expect(first.replies[0]).toMatchObject({ flags: MessageFlags.Ephemeral });
+    ctx.setNow(1_801_001);
+    await command('claim');
+    ctx.setNow(7_201_001);
+    const restart = makeCtx({ db: ctx.db, nowMs: ctx.now(), rng: vi.fn(() => 0) });
+    restart.config.modules.daily = true;
+    const changes = () => ctx.db.$client.prepare('SELECT total_changes()').pluck().get();
+    const before = changes();
+    const repeat = click(customId);
+    await run(repeat, restart);
+    expect(balance()).toBe(cash - 200);
+    expect(replyText(repeat.replies[0])).toContain('No additional charge');
+    expect(changes()).toBe(before);
+    expect(readStat(ctx, 'keeper', 'breedings_started')).toBe(1);
+    expect(ctx.db.select().from(schema.timers).all().filter(t => t.kind === 'breeding_ready')).toHaveLength(1);
+    await run(click((await preview()).customId, 'pair-2'));
+    expect(balance()).toBe(cash - 400);
+  });
+
+  it('commits one pairing under concurrent clicks and allows a retry after timer rollback', async () => {
+    const { ctx, preview, run, click, balance } = setup();
+    const { customId } = await preview();
+    const before = balance();
+    ctx.db.$client.exec(`CREATE TRIGGER fail_timer BEFORE INSERT ON timers
+      WHEN NEW.kind = 'breeding_ready' BEGIN SELECT RAISE(ABORT, 'synthetic failure'); END`);
+    await run(click(customId));
+    expect(balance()).toBe(before);
+    expect(ctx.db.select().from(schema.breedings).all()).toHaveLength(0);
+    expect(readStat(ctx, 'keeper', 'breedings_started')).toBe(0);
+    ctx.db.$client.exec('DROP TRIGGER fail_timer');
+    await Promise.all([run(click(customId)), run(click(customId))]);
+    expect(balance()).toBe(before - 200);
+    expect(ctx.db.select().from(schema.breedings).all()).toHaveLength(1);
+    expect(readStat(ctx, 'keeper', 'breedings_started')).toBe(1);
+  });
+
+  it('refuses retired public, modified and pre-reset confirmations', async () => {
+    const { ctx, a, b, preview, run, click, balance } = setup();
+    const { customId } = await preview();
+    const before = balance();
+    await run(click(`breed:confirm:${a.id}:${b.id}`, 'legacy', false));
+    await run(click(customId, 'public', false));
+    ctx.db.update(schema.dinos).set({ traits: ['fertile'] }).where(eq(schema.dinos.id, a.id)).run();
+    await run(click(customId));
+    expect(balance()).toBe(before);
+    adminReset(ctx, 'keeper');
+    const after = balance();
+    await run(click(customId));
+    expect(balance()).toBe(after);
+    expect(ctx.db.select().from(schema.breedings).all()).toHaveLength(0);
+  });
+
+  it('rolls back the fee, locks and timer if recording the paid message fails', async () => {
+    const { ctx, preview, run, click, balance } = setup();
+    const { customId } = await preview();
+    const cash = balance();
+    ctx.db.$client.exec(`CREATE TRIGGER fail_pair BEFORE UPDATE OF purchase_message_id ON tx_log
+      WHEN NEW.purchase_message_id LIKE 'breed:%' BEGIN SELECT RAISE(ABORT, 'synthetic failure'); END`);
+    await run(click(customId));
+    expect(balance()).toBe(cash);
+    expect(ctx.db.select().from(schema.breedings).all()).toHaveLength(0);
+    expect(readStat(ctx, 'keeper', 'breedings_started')).toBe(0);
+    expect(ctx.db.select().from(schema.timers).all().filter(t => t.kind === 'breeding_ready')).toHaveLength(0);
+  });
+});

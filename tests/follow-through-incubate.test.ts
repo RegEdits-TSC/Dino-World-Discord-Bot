@@ -502,8 +502,11 @@ describe('/breed claim offers Incubate', () => {
    *  return the breeding row's id. */
   async function startAndAdvance(ctx: ReturnType<typeof makeCtx>): Promise<number> {
     const { a, b } = pairedDinos(ctx);
-    const confirmId = `breed:confirm:${a}:${b}`;
-    const confirm = fakeButton({ customId: confirmId, user: 'u1', guild: 'g1', componentIds: [confirmId] });
+    const preview = fakeCommand({ name: 'breed', sub: 'start', user: 'u1', guild: 'g1',
+      options: { 'parent-a': a, 'parent-b': b } });
+    await routeInteraction(ctx, testRegistry, preview.asInteraction());
+    const [confirmId] = mintedIds(preview.replies[0]);
+    const confirm = fakeButton({ customId: confirmId, user: 'u1', guild: 'g1', ephemeral: true, componentIds: [confirmId] });
     await routeInteraction(ctx, testRegistry, confirm.asInteraction());
     const breeding = ctx.db.select().from(schema.breedings).all()[0];
     // BREED_MS.common sets the pairing's duration, and day 0's clear_skies event leaves the

@@ -9,9 +9,9 @@ import { InsufficientFundsError, shortfallLine } from '../../core/economy.js';
 import { matches, respondRanked } from '../../core/autocomplete.js';
 import { settleEscapes } from '../park/escapes.js';
 import { traitDefs } from '../../data/traits.js';
-import { BREED_FEE, BREED_UPGRADE_CHANCE, SPLICE_SHARD_COST, breedableRarity } from '../../data/breeding.js';
+import { SPLICE_SHARD_COST, breedableRarity } from '../../data/breeding.js';
 import {
-  startBreeding, claimBreeding, activeBreedings, breedCooldowns, BreedError,
+  startBreeding, previewPairing, claimBreeding, activeBreedings, breedCooldowns, BreedError,
 } from './service.js';
 import { confirmSplice, previewSplice } from './splice-order.js';
 import { confirmPayload, statusPayload, claimPayload, splicePreviewPayload, spliceReceiptRow, splicedPayload } from './embeds.js';
@@ -81,54 +81,40 @@ export const geneLabModule: ModuleManifest = {
           }));
       },
 
-      async execute(ctx, i) {
-        getOrCreateUser(ctx, i.user.id, i.user.displayName);
+      async execute(ctx, i, prepareAction) {
         const sub = i.options.getSubcommand();
         try {
-          if (sub === 'start') {
-            const aId = i.options.getInteger('parent-a', true);
-            const bId = i.options.getInteger('parent-b', true);
-            const a = ctx.db.select().from(schema.dinos).where(eq(schema.dinos.id, aId)).get();
-            const b = ctx.db.select().from(schema.dinos).where(eq(schema.dinos.id, bId)).get();
-            if (!a || !b || a.userId !== i.user.id || b.userId !== i.user.id) {
-              await i.reply({ content: 'You do not own both of those dinos.', flags: MessageFlags.Ephemeral });
-              return;
-            }
-            // Dry-run every rule up front so the confirm button cannot fail on a
-            // condition the preview already knew about. The displayed duration is
-            // read straight off the dry run's own readyAt — never recomputed here
-            // — so a future breedTime factor (a facility bonus, say) can't make
-            // this embed silently diverge from what the real start will schedule.
+          // Capture one park and clock for the command. Do not keep the writer
+          // while building attachments or waiting on Discord.
+          const result = ctx.db.transaction(() => {
             const now = ctx.now();
-            const preview = startBreeding(ctx, i.user.id, aId, bId, i.guildId, { dryRun: true });
-            const sa = getSpecies(a.speciesId), sb = getSpecies(b.speciesId);
-            await i.reply(confirmPayload({
-              aId, bId, aName: sa.name, bName: sb.name,
-              aTraits: a.traits, bTraits: b.traits,
-              rarity: sa.rarity, fee: BREED_FEE[sa.rarity],
-              durationMs: preview.readyAt - now,
-              upgradeChance: sa.rarity === 'legendary' ? 0 : BREED_UPGRADE_CHANCE,
-              userId: i.user.id,
-            }));
-          } else if (sub === 'status') {
-            const rows = activeBreedings(ctx, i.user.id).map((b) => ({ ...b, ready: b.readyAt <= ctx.now() }));
-            await i.reply(statusPayload(rows, i.user.id));
-          } else {
-            // One pairing per invocation, oldest first: claimPayload reveals a single
-            // egg's traits, and that reveal is the point. A level-3 lab can have three
-            // ready at once, so the reply says how many are still waiting.
-            const readyRows = activeBreedings(ctx, i.user.id)
-              .filter((b) => b.readyAt <= ctx.now())
-              .sort((x, y) => x.readyAt - y.readyAt);
-            if (!readyRows.length) {
-              await i.reply({ content: 'Nothing to claim — no breeding has finished.', flags: MessageFlags.Ephemeral });
-              return;
+            const game = { ...ctx, now: () => now };
+            getOrCreateUser(game, i.user.id, i.user.displayName);
+            const action = { ...(prepareAction?.() ?? game), now: game.now };
+            if (sub === 'start') {
+              const preview = previewPairing(action, i.user.id, i.options.getInteger('parent-a', true),
+                i.options.getInteger('parent-b', true), i.guildId);
+              return { kind: 'preview', preview } as const;
             }
-            const { egg, upgraded } = claimBreeding(ctx, i.user.id, readyRows[0].id);
+            const rows = activeBreedings(action, i.user.id).map(b => ({ ...b, ready: b.readyAt <= now }));
+            if (sub === 'status') return { kind: 'status', rows } as const;
+            const ready = rows.filter(b => b.ready).sort((x, y) => x.readyAt - y.readyAt);
+            if (!ready.length) return { kind: 'empty' } as const;
+            const claim = claimBreeding(action, i.user.id, ready[0].id);
+            return { kind: 'claimed', ...claim, remaining: ready.length - 1 } as const;
+          }, { behavior: 'immediate' });
+          if (result.kind === 'preview') {
+            await i.reply({ ...confirmPayload(result.preview), flags: MessageFlags.Ephemeral });
+          } else if (result.kind === 'status') {
+            await i.reply({ ...statusPayload(result.rows, i.user.id), flags: MessageFlags.Ephemeral });
+          } else if (result.kind === 'empty') {
+            await i.reply({ content: 'Nothing to claim — no breeding has finished.', flags: MessageFlags.Ephemeral });
+          } else {
+            const { egg, upgraded, remaining } = result;
             const payload = claimPayload({
               rarity: egg.rarity, traits: egg.traits, upgraded,
               speciesName: egg.speciesId ? getSpecies(egg.speciesId).name : null,
-              remaining: readyRows.length - 1, eggId: egg.id, userId: i.user.id,
+              remaining, eggId: egg.id, userId: i.user.id,
             });
             // Cross-module mint: hatch:inc is handled in the HATCHERY module and
             // ModuleRegistry.findComponent searches only enabled modules, so with
@@ -136,7 +122,7 @@ export const geneLabModule: ModuleManifest = {
             // whatever the builder returned rather than assigned, so a future control added
             // inside claimPayload survives this line.
             if (ctx.config.modules.hatchery) (payload.components ??= []).push(incubateRow(i.user.id, egg.id));
-            await i.reply(payload);
+            await i.reply({ ...payload, flags: MessageFlags.Ephemeral });
           }
         } catch (e) {
           if (e instanceof BreedError) await i.reply({ content: e.message, flags: MessageFlags.Ephemeral });
@@ -196,25 +182,26 @@ export const geneLabModule: ModuleManifest = {
   components: [
     {
       prefix: 'breed',
-      async execute(ctx, i) {
-        const [, action, aRaw, bRaw] = i.customId.split(':');
+      async execute(ctx, i, prepareAction) {
+        const [, action, aRaw] = i.customId.split(':');
         if (action === 'claim') {
           const id = Number(aRaw);
-          if (!Number.isInteger(id)) {
+          if (!/^breed:claim:[1-9]\d*$/.test(i.customId) || !Number.isSafeInteger(id)) {
             await i.reply({ content: 'That claim link is invalid — use `/breed claim`.', flags: MessageFlags.Ephemeral });
             return;
           }
           try {
             // claimBreeding filters on (id, userId), so ownership is enforced server-side
             // exactly as it is for the slash command — the customId is never trusted.
-            const { egg } = claimBreeding(ctx, i.user.id, id);
+            const { egg } = claimBreeding(ctx, i.user.id, id, prepareAction);
             // Same cross-module gate as the slash reply above. A named local rather than an
             // inline array so the mint decision is visible in a diff; no other task in this
             // plan pushes onto this one, which is why the ternary is safe here.
             const rows = ctx.config.modules.hatchery ? [incubateRow(i.user.id, egg.id)] : [];
-            await i.update({
+            // A channel reminder may be public. Never put egg details on that message.
+            await i.reply({
               content: `🧬 Claimed — a **${egg.rarity}** egg is yours. Incubate it with \`/incubate egg:${egg.id}\`.`,
-              embeds: [], components: rows, attachments: [],
+              components: rows, flags: MessageFlags.Ephemeral,
             });
           } catch (e) {
             if (e instanceof BreedError) await i.reply({ content: e.message, flags: MessageFlags.Ephemeral });
@@ -222,18 +209,24 @@ export const geneLabModule: ModuleManifest = {
           }
           return;
         }
-        if (action !== 'confirm') { await i.deferUpdate(); return; }
-        // The custom id is client-supplied: never trusted for ownership (startBreeding
-        // re-validates that below), and not even trusted to parse — a malformed id
-        // must not reach the DB lookup as NaN.
-        const aId = Number(aRaw), bId = Number(bRaw);
-        if (!Number.isInteger(aId) || !Number.isInteger(bId)) {
-          await i.reply({ content: 'That pairing link is invalid — run /breed start again.', flags: MessageFlags.Ephemeral });
+        const match = /^breed:pair:([1-9]\d*):([1-9]\d*):([\w-]{22})$/.exec(i.customId);
+        if (!match || !i.message.flags.has(MessageFlags.Ephemeral)
+          || !Number.isSafeInteger(Number(match[1])) || !Number.isSafeInteger(Number(match[2]))) {
+          await i.reply({ content: 'Open /breed start for a new private preview.', flags: MessageFlags.Ephemeral });
           return;
         }
         try {
-          startBreeding(ctx, i.user.id, aId, bId, i.guildId);
-          await i.update({ content: '🧬 Pairing started — check `/breed status`.', embeds: [], components: [], attachments: [] });
+          startBreeding(ctx, i.user.id, Number(match[1]), Number(match[2]), i.guildId, {
+            order: { messageId: i.message.id, quote: match[3], prepareAction },
+          });
+          const content = '🧬 Pairing started — check `/breed status`.';
+          try {
+            await i.update({ content, embeds: [], components: [], attachments: [] });
+          } catch {
+            const receipt = { content, flags: MessageFlags.Ephemeral as const };
+            if (i.deferred || i.replied) await i.followUp(receipt);
+            else await i.reply(receipt);
+          }
         } catch (e) {
           if (e instanceof BreedError) await i.reply({ content: e.message, flags: MessageFlags.Ephemeral });
           // Backstop only, same reason as /breed's arm above.

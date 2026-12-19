@@ -14,6 +14,7 @@ export interface Payload { embeds: EmbedBuilder[]; components?: ActionRowBuilder
 // each other for a given player. claimPayload carries eggId as well — two seeds keying
 // two different things (the banner keys on the viewer, the egg thumbnail on the egg).
 export function confirmPayload(opts: {
+  quote: string;
   aId: number; bId: number; aName: string; bName: string;
   aTraits: string[]; bTraits: string[];
   rarity: string; fee: number; durationMs: number; upgradeChance: number;
@@ -32,8 +33,8 @@ export function confirmPayload(opts: {
   const payload: Payload = {
     embeds: [embed],
     components: [new ActionRowBuilder<ButtonBuilder>().addComponents(
-      new ButtonBuilder().setCustomId(`breed:confirm:${opts.aId}:${opts.bId}`)
-        .setLabel('Breed').setStyle(ButtonStyle.Success),
+      new ButtonBuilder().setCustomId(`breed:pair:${opts.aId}:${opts.bId}:${opts.quote}`)
+        .setLabel(`Breed · $${opts.fee.toLocaleString('en-US')}`).setStyle(ButtonStyle.Success),
     )],
   };
   attach(embed, payload, 'image', assetImage('banners', 'gene_lab', opts.userId));

@@ -372,6 +372,7 @@ const sweepCapture = async (): Promise<Capture> => {
   return { replies };
 };
 
+let pairingButton: string | undefined;
 const cases: Case[] = [
   { title: '/help — overview', run: () => slash('help', 'help', { name: 'help', user: P1 }) },
   { title: '/help topic:park — own-park canvas render', run: () => slash('help', 'help', { name: 'help', user: P1, options: { topic: 'park' } }) },
@@ -538,13 +539,21 @@ const cases: Case[] = [
     } },
   { title: 'park:collect — income embed (ephemeral in production)', run: () => button('park', 'park:collect', P1) },
   { title: '/rescue — recapture embed', run: () => slash('care', 'rescue', { name: 'rescue', user: P1, options: { dino: escapedDino.id } }) },
-  { title: '/breed start — confirm pairing', run: () => slash('genelab', 'breed', { name: 'breed', sub: 'start', user: P1, options: { 'parent-a': dino.id, 'parent-b': mate.id } }) },
+  { title: '/breed start — confirm pairing', run: async () => {
+      const preview = await slash('genelab', 'breed', { name: 'breed', sub: 'start', user: P1,
+        options: { 'parent-a': dino.id, 'parent-b': mate.id } });
+      const card = preview.replies[0] as { components: Array<{ toJSON(): { components: Array<{ custom_id: string }> } }> };
+      pairingButton = card.components[0].toJSON().components[0].custom_id;
+      return preview;
+    } },
   { title: '/breed status — pairing in progress', run: async () => {
       // The confirm case above is a dry run and locks nothing; clicking the real
       // button is what charges the fee, locks both parents, and occupies the Gene
       // Lab slot — mirrors how hatch:crack/battle:again exercise the button layer
       // rather than calling the service directly.
-      await button('genelab', `breed:confirm:${dino.id}:${mate.id}`, P1);
+      if (!pairingButton) throw new Error('Missing pairing preview');
+      const confirm = fakeButton({ customId: pairingButton, user: P1, ephemeral: true });
+      await compOf('genelab', 'breed').execute(ctx, confirm.asInteraction() as ButtonInteraction);
       return slash('genelab', 'breed', { name: 'breed', sub: 'status', user: P1 });
     } },
   { title: '/breed claim — reveal egg', run: () => {
