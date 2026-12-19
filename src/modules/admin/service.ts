@@ -10,7 +10,7 @@ import { ENERGY_CAP, DUEL_START_RATING } from '../../data/battle/constants.js';
 import { recordSpeciesSeen } from '../../core/species-seen.js';
 import { FEED_BATCH_REASON, FEED_REFUND_REASON, readFeedBatch, InsufficientFundsError, ReversalError } from '../../core/economy.js';
 import { knownSideEffectFor, UNRECOGNISED_SIDE_EFFECT } from '../../data/tx-reasons.js';
-import { logger } from '../../core/logger.js';
+import { deliveryErrorFields, logger } from '../../core/logger.js';
 
 import { parkControlKey, recordParkRemoval, RESET_MARKER_REASON } from '../park/control-key.js';
 
@@ -557,7 +557,7 @@ export function adminReverse(
   if (trimmed) {
     notified = true;
     void ctx.notify(targetId, null, `🧾 A transaction was reversed by an operator: ${trimmed}`)
-      .catch((err: unknown) => logger.warn({ err, targetId, txId }, 'reversal note could not be delivered'));
+      .catch((err: unknown) => logger.warn({ operation: 'admin.reverse', ...deliveryErrorFields(err) }, 'reversal note could not be delivered'));
   }
   // Exactly what the ledger view prints for the same row — one helper, never a second
   // derivation. Empty only when the table has no entry AND the row took no money; the caller

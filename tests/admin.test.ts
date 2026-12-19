@@ -1513,6 +1513,38 @@ describe('/admin reverse', () => {
     expect(ctx.notifications).toHaveLength(1);
   });
 
+  it('directs the owner to the target ledger if both receipt attempts fail after commit', async () => {
+    const ctx = makeCtx();
+    const row = seed(ctx);
+    const i = await preview(ctx, row.id, 'private note');
+    const click = fakeButton({ user: 'owner', customId: action(i), ephemeral: true });
+    const failure = async () => { throw new Error('private error'); };
+    const interaction = click.asInteraction();
+    if (!interaction.isButton()) throw new Error('Expected a button');
+    const follow = interaction.followUp.bind(interaction);
+    Object.assign(interaction, { editReply: failure, followUp: vi.fn(follow).mockRejectedValueOnce(new Error('private error')) });
+    await routeInteraction(ctx, testRegistry, interaction);
+    expect(replyText(click.replies[0])).toMatch(/original.*transaction.*admin ledger/i);
+    expect(click.replies[0]).toMatchObject({ flags: MessageFlags.Ephemeral });
+    expect(cashOf(ctx, 'u1')).toBe(500);
+    expect(ctx.notifications).toHaveLength(1);
+    expect(reversalOf(ctx, row.id)).toBeDefined();
+  });
+
+  it('keeps note delivery failures out of the log payload after commit', async () => {
+    const ctx = makeCtx();
+    const row = seed(ctx);
+    const warn = vi.spyOn(logger, 'warn');
+    try {
+      ctx.notify = async () => { throw { requestBody: 'private note', status: 403, code: 50007 }; };
+      const i = await preview(ctx, row.id, 'private note');
+      expect(await confirm(ctx, i)).toContain('Note queued');
+      expect(cashOf(ctx, 'u1')).toBe(500);
+      expect(warn).toHaveBeenCalledExactlyOnceWith(
+        { operation: 'admin.reverse', status: 403, code: 50007 }, 'reversal note could not be delivered');
+    } finally { warn.mockRestore(); }
+  });
+
   it('privately previews the exact effect and consumes no funds or note on cancellation', async () => {
     const ctx = makeCtx();
     const row = seed(ctx);

@@ -276,6 +276,7 @@ export async function routeInteraction(
   } catch (err) {
     const i = interaction as ChatInputCommandInteraction | ButtonInteraction | StringSelectMenuInteraction;
     let content = accountAction ? 'Open `/account delete` to check your current account status.'
+      : isReversal ? 'Check the original transaction ID in the target player’s /admin ledger before trying another reversal.'
       : isClockTool ? 'Check the park before requesting another clock preview.'
       : guestPurchase ? 'Check /guests view and your balance before confirming another purchase.'
       : dailyClaim ? 'Reopen /daily to check your daily quest rewards.'
