@@ -332,7 +332,7 @@ const HOUR_MS = 3_600_000;
 // Advance a player's clock by shifting their time-bearing columns backward, so the lazy
 // income/hunger/escape/incubation/expedition math sees `hours` of elapsed time. Returns the
 // number of dinos that escaped as a result.
-export function adminFastForward(ctx: Ctx, targetId: string, hours: number): number {
+export function adminFastForward(ctx: Ctx, targetId: string, hours: number, practiceAt = ctx.now()): number {
   if (hours < 1 || hours > 720) throw new AdminError('hours must be between 1 and 720.');
   const shift = hours * HOUR_MS;
   return ctx.db.transaction(() => {
@@ -431,7 +431,7 @@ export function adminFastForward(ctx: Ctx, targetId: string, hours: number): num
     // Advance either side exactly as shown by the private preview.
     const practice = schema.practiceCooldowns;
     const shifted = ctx.db.update(practice).set({ until: sql`${practice.until} - ${shift}` })
-      .where(and(gt(practice.until, ctx.now()),
+      .where(and(gt(practice.until, practiceAt),
         or(eq(practice.challengerId, targetId), eq(practice.defenderId, targetId)))).run();
     const matches = ctx.db.update(schema.duels).set({ createdAt: sql`${schema.duels.createdAt} - ${shift}` })
       .where(or(eq(schema.duels.challengerId, targetId), eq(schema.duels.defenderId, targetId))).run();

@@ -23,7 +23,7 @@ function parkIdentity(ctx: Ctx, target: string) {
   return key;
 }
 
-function sharedState(ctx: Ctx, target: string, savePages: boolean) {
+function sharedState(ctx: Ctx, target: string, savePages: boolean, practiceAt = ctx.now()) {
   const identity = parkIdentity(ctx, target);
   const hash = createHash('sha256').update(identity);
   const pages: PageRef[] = [];
@@ -58,7 +58,7 @@ function sharedState(ctx: Ctx, target: string, savePages: boolean) {
   const locks = ctx.db.$client.prepare(`SELECT challenger_id, defender_id, until_ms FROM practice_cooldowns
     WHERE (challenger_id = ? OR defender_id = ?) AND until_ms > ?
     ORDER BY challenger_id, defender_id`);
-  for (const lock of locks.iterate(target, target, ctx.now())) {
+  for (const lock of locks.iterate(target, target, practiceAt)) {
     hash.update(JSON.stringify(['practice', lock]));
     practice++;
   }
@@ -129,7 +129,7 @@ function pagePayload(p: Preview, rows: string[], page: number) {
     `Advance <@${p.target}> by **${p.hours} hours**? Personal timers will shift and hungry dinosaurs may escape.`,
     `**${p.offers} pending trades** may expire earlier and free daily offer slots for their senders. **${p.records} duel records** move earlier for both players and can shorten pair cooldowns.`,
   ];
-  if (p.practice) lines.push(`**${p.practice} practice cooldown(s)** involving this park will also move earlier.`);
+  if (p.practice) lines.push(`**${p.practice} practice ${p.practice === 1 ? 'cooldown' : 'cooldowns'}** involving this park will also move earlier.`);
   lines.push(...rows);
   lines.push(`Page ${page + 1}/${pages} · Preview expires <t:${Math.floor(p.expiresAt / 1000)}:R>.`);
   const row = new ActionRowBuilder<ButtonBuilder>();
@@ -197,11 +197,14 @@ export async function fastForwardButton(ctx: Ctx, i: ButtonInteraction) {
     try {
       p.result = ctx.db.transaction(() => {
         if (expired()) return 'Preview expired. Run /admin fast-forward again.';
-        if (sharedState(ctx, p.target, false).digest !== p.digest) {
+        // A timer can expire while this transaction is applying other changes.
+        // Use one instant for the confirmed set and its corresponding UPDATE.
+        const practiceAt = ctx.now();
+        if (sharedState(ctx, p.target, false, practiceAt).digest !== p.digest) {
           return 'The park, pending trades, duel records or practice cooldowns changed. Run /admin fast-forward for a fresh preview.';
         }
         if (expired()) return 'Preview expired. Run /admin fast-forward again.';
-        const escaped = adminFastForward(ctx, p.target, p.hours);
+        const escaped = adminFastForward(ctx, p.target, p.hours, practiceAt);
         return `Fast-forwarded <@${p.target}> by ${p.hours} hours. ${escaped} dino(s) escaped.`;
       }, { behavior: 'immediate' });
     } catch (err) {

@@ -1716,12 +1716,13 @@ values.
 
 ### Pacing
 
-After starting practice or playing a live match as the challenger, wait six
-hours before practicing against that opponent again. They can practice
+Wait six hours after a practice match or after an opponent accepts your live
+challenge before practicing against that opponent again. They can practice
 against you immediately. Practice never blocks a live challenge.
 
-After a live match, wait 15 minutes to post another challenge to the same
-player. They can challenge you in the other direction during that time.
+Posting a challenge alone starts no cooldown. If you have several open
+challenges to the same player, accepting one closes the others for scoring.
+Post a fresh challenge after the match to play again.
 
 ## 21. Park guests
 

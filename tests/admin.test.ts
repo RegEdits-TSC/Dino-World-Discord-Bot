@@ -361,6 +361,20 @@ describe('owner fast-forward previews', () => {
   }
   const clock = () => ctx.db.select().from(schema.users).where(eq(schema.users.discordId, 'target')).get()?.lastCollectAt;
 
+  it('keeps one practice cutoff if a timer expires during the confirmed clock change', async () => {
+    for (const id of ['target', 'peer']) getOrCreateUser(ctx, id, id);
+    ctx.db.insert(schema.practiceCooldowns).values({ challengerId: 'target', defenderId: 'peer', until: 1 }).run();
+    const preview = await open();
+    expect(preview.text).toContain('1 practice cooldown');
+    // Advance the injected clock after preview validation, at the first park write.
+    ctx.db.$client.function('tick', () => { ctx.setNow(1); return 1; });
+    ctx.db.$client.exec('CREATE TRIGGER cross_deadline AFTER UPDATE OF last_collect_at_ms ON users BEGIN SELECT tick(); END');
+    expect(await click(preview.id('apply'))).toContain('Fast-forwarded');
+    expect(ctx.now()).toBe(1);
+    expect(ctx.db.select().from(schema.practiceCooldowns).get()?.until).toBe(1 - DAY_MS);
+    expect(ctx.db.select().from(schema.ownerActions).get()?.changes['Practice timers shifted']).toBe(1);
+  });
+
   it('rechecks practice timers and shifts them separately from ranked records', async () => {
     for (const id of ['target', 'peer']) getOrCreateUser(ctx, id, id);
     const old = await open();

@@ -118,8 +118,8 @@ export const HELP_TOPICS: Record<string, HelpTopic> = {
     '`/duel squad [dino1] [dino2] [dino3]` — pick the dinos you field. Leave blank to go back to your top three by level.',
     '`/duel record [player]` — rating, win-loss-draw record and recent opponents.',
     'Rating starts at 1000 and is zero-sum: the winner takes exactly what the loser gives, so beating a much weaker player is worth almost nothing and losing to one costs a lot.',
-    'After starting a duel, wait 6 hours to practice against that opponent. They can practice against you immediately.',
-    'Accepting a challenge settles that pairing for 15 minutes — post a fresh challenge afterwards if you want another live duel with the same player.',
+    'Wait 6 hours after practice or after an opponent accepts your live challenge to practice against them again. They can practice against you immediately.',
+    'If several challenges to the same player overlap, only one can score. Post a fresh challenge after the match to play again.',
     '`/top metric:duels` ranks everyone by duel rating.',
   ].join('\n') },
 };
