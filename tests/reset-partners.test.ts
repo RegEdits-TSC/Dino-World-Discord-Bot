@@ -19,6 +19,27 @@ function parks() {
 }
 
 describe('other parks after an owner reset', () => {
+  it.each([false, true])('records outgoing usage even with no pending deals (partner reset %s)', resetPartner => {
+    const ctx = parks();
+    const deal = createTrade(ctx, 'sender', 'recipient', gift, empty);
+    acceptTrade(ctx, 'recipient', deal.id);
+    if (resetPartner) adminReset(ctx, 'recipient');
+    adminReset(ctx, 'sender');
+    const row = ctx.db.select().from(schema.ownerActions).where(eq(schema.ownerActions.userId, 'sender')).get()!;
+    expect(row.changes['Outgoing offers used (24h)']).toEqual([1, 0]);
+    expect(row.changes['Pending offers']).toBeUndefined();
+    expect(JSON.stringify(row)).not.toContain('recipient');
+  });
+
+  it('does not count a completed offer at the exact rolling cutoff', () => {
+    const ctx = parks();
+    const deal = createTrade(ctx, 'sender', 'recipient', gift, empty);
+    acceptTrade(ctx, 'recipient', deal.id);
+    ctx.setNow(ctx.now() + TRADE_EXPIRY_MS);
+    adminReset(ctx, 'sender');
+    expect(ctx.db.select().from(schema.ownerActions).get()!.changes['Outgoing offers used (24h)']).toBeUndefined();
+  });
+
   it('keeps the sender’s rolling allowance for accepted and pending offers, without double counting', () => {
     const ctx = parks();
     const deal = createTrade(ctx, 'sender', 'recipient', gift, empty);

@@ -1,6 +1,7 @@
 import { and, count, eq, gt, isNotNull, isNull, lte, or, sql, type SQL } from 'drizzle-orm';
 import type { SQLiteTable } from 'drizzle-orm/sqlite-core';
 import type { Ctx } from '../../core/context.js';
+import { outgoingOffersUsed } from '../trading/usage.js';
 import { STATS } from '../../core/stats.js';
 import { ATTRACTIONS } from '../../data/attractions.js';
 import { RARITY_LADDER } from '../../data/breeding.js';
@@ -87,6 +88,7 @@ export function ownerTotals(ctx: Ctx, target: string, scope: 'give' | 'reverse' 
     and(eq(seasonProgress.userId, target), isNotNull(seasonProgress.badgeAt)));
   totals['Duel results'] = rows(duels, or(eq(duels.challengerId, target), eq(duels.defenderId, target)))
     + rows(personalDuelResults, eq(personalDuelResults.userId, target));
+  totals['Outgoing offers used (24h)'] = outgoingOffersUsed(ctx, target);
   totals['Pending offers'] = rows(trades, and(eq(trades.status, 'pending'),
     or(eq(trades.fromUser, target), eq(trades.toUser, target))));
   // Empty boards and Hub markers have a zero target. They are not quests.
