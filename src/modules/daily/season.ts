@@ -1,7 +1,7 @@
-import { and, desc, eq, gte, isNotNull, isNull, lte, sql } from 'drizzle-orm';
+import { and, desc, eq, gte, isNotNull, isNull, lt, lte, or, sql } from 'drizzle-orm';
 import { schema } from '../../core/db/index.js';
 import type { Ctx } from '../../core/context.js';
-import { seasonIndexFor, seasonFor, seasonDay, seasonNumberOf, SEASON_DAYS, type Season } from '../../core/world.js';
+import { dayIndex, seasonIndexFor, seasonFor, seasonDay, seasonNumberOf, SEASON_DAYS, type Season } from '../../core/world.js';
 import { readStats, STATS, track, type StatId } from '../../core/stats.js';
 import {
   HEAD_START_CAP, SEASON_SOURCES, SEASON_CAPSTONE, pointsFrom,
@@ -76,11 +76,29 @@ export function rollSeason(ctx: Ctx, userId: string): void {
   }).onConflictDoNothing().run();
 }
 
+function singleTradeCredit(ctx: Ctx, index: number): boolean {
+  const release = ctx.db.select().from(schema.tradeSeasonRelease).where(eq(schema.tradeSeasonRelease.id, 1)).get();
+  if (!release) throw new Error('Missing trade season schedule');
+  return index >= release.firstSeason;
+}
+
+// Trade acceptance has already opened both season rows inside its writer transaction.
+// Claim separately so one partner can still earn points after the other has earned theirs.
+function claimTradeDay(ctx: Ctx, userId: string, index: number): boolean {
+  if (!singleTradeCredit(ctx, index)) return true;
+  const p = schema.seasonProgress;
+  const day = dayIndex(ctx.now());
+  return ctx.db.update(p).set({ tradeCreditDay: day })
+    .where(and(eq(p.userId, userId), eq(p.seasonIndex, index),
+      or(isNull(p.tradeCreditDay), lt(p.tradeCreditDay, day)))).run().changes === 1;
+}
+
 export interface SeasonBreakdown { source: SeasonSource; points: number }
 export interface SeasonRungView { idx: number; rung: SeasonRung; unlocked: boolean; claimed: boolean }
 export interface SeasonView {
   index: number; number: number; season: Season;
   dayOfSeason: number; daysLeft: number;
+  singleTradeCredit: boolean;
   headStart: number; points: number;
   breakdown: SeasonBreakdown[]; rungs: SeasonRungView[];
   badgeAt: number | null;
@@ -116,6 +134,7 @@ export function seasonView(ctx: Ctx, userId: string): SeasonView | null {
     )).all().map((c) => c.rung));
   return {
     index: row.seasonIndex,
+    singleTradeCredit: singleTradeCredit(ctx, row.seasonIndex),
     number: seasonNumberOf(row.seasonIndex),
     season: seasonFor(now),
     dayOfSeason: seasonDay(now),
@@ -242,7 +261,9 @@ export function trackSeasonAction(context: Ctx, userId: string, stat: StatId, de
   const index = seasonIndexFor(now);
   if (delta <= 0) return;
   const paused = !ctx.config.modules.daily;
-  if (paused || hasNewerSeason(ctx, userId, index)) {
+  const backdated = !paused && hasNewerSeason(ctx, userId, index);
+  const repeatTrade = !paused && !backdated && stat === 'trades_completed' && !claimTradeDay(ctx, userId, index);
+  if (paused || backdated || repeatTrade) {
     // Points are lifetime counters minus a baseline. Exclude paused activity from
     // the open season and exclude backdated activity from later seasons.
     const p = schema.seasonProgress;
@@ -250,7 +271,9 @@ export function trackSeasonAction(context: Ctx, userId: string, stat: StatId, de
     // back, the newest stored season must still exclude that activity.
     const latest = paused ? ctx.db.select({ index: p.seasonIndex }).from(p)
       .where(eq(p.userId, userId)).orderBy(desc(p.seasonIndex)).limit(1).get() : undefined;
-    const firstAffected = paused ? Math.min(index, latest?.index ?? index) : index + 1;
+    // A second qualifying partner still counts toward quests and achievements.
+    // Advance the season baseline by the same amount to keep Commerce unchanged.
+    const firstAffected = backdated ? index + 1 : Math.min(index, latest?.index ?? index);
     const path = '$.' + stat;
     ctx.db.update(p).set({
       baselines: sql`json_set(${p.baselines}, ${path}, coalesce(json_extract(${p.baselines}, ${path}), 0) + ${delta})`,
