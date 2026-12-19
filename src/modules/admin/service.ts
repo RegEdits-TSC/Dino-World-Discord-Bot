@@ -332,7 +332,7 @@ const HOUR_MS = 3_600_000;
 // Advance a player's clock by shifting their time-bearing columns backward, so the lazy
 // income/hunger/escape/incubation/expedition math sees `hours` of elapsed time. Returns the
 // number of dinos that escaped as a result.
-export function adminFastForward(ctx: Ctx, targetId: string, hours: number): number {
+export function adminFastForward(ctx: Ctx, targetId: string, hours: number, practiceAt = ctx.now()): number {
   if (hours < 1 || hours > 720) throw new AdminError('hours must be between 1 and 720.');
   const shift = hours * HOUR_MS;
   return ctx.db.transaction(() => {
@@ -427,13 +427,12 @@ export function adminFastForward(ctx: Ctx, targetId: string, hours: number): num
     const offers = ctx.db.update(schema.trades).set({ createdAt: sql`${schema.trades.createdAt} - ${shift}` })
       .where(and(eq(schema.trades.status, 'pending'),
         or(eq(schema.trades.fromUser, targetId), eq(schema.trades.toUser, targetId)))).run();
-    // The duel log is history AND the only anchor of the pair cooldown, which is what
-    // separates it from species_seen.first_at_ms above: leaving it unshifted would make
-    // the one time-gated rule in the duel feature untestable by this tool. Shifting it
-    // moves the displayed timestamps in /duel record — accepted, exactly as this tool
-    // already moves lastFedAt. A duel row is two-sided, so shifting "this player's" rows
-    // also lapses the opponent's cooldown against them, which is correct: the cooldown
-    // is a property of the pair.
+    // Ranked history and temporary practice timers both gate the ordered pair.
+    // Advance either side exactly as shown by the private preview.
+    const practice = schema.practiceCooldowns;
+    const shifted = ctx.db.update(practice).set({ until: sql`${practice.until} - ${shift}` })
+      .where(and(gt(practice.until, practiceAt),
+        or(eq(practice.challengerId, targetId), eq(practice.defenderId, targetId)))).run();
     const matches = ctx.db.update(schema.duels).set({ createdAt: sql`${schema.duels.createdAt} - ${shift}` })
       .where(or(eq(schema.duels.challengerId, targetId), eq(schema.duels.defenderId, targetId))).run();
     const escaped = settleEscapes(ctx, targetId).length;
@@ -443,7 +442,7 @@ export function adminFastForward(ctx: Ctx, targetId: string, hours: number): num
       'Dinosaur clocks': dinos.changes, 'Incubations': eggs.changes,
       'Expeditions': expeditions.changes, 'Timers': timers.changes, 'Pairings': breedings.changes,
       'Pending offers shifted': offers.changes,
-      'Duel times shifted': matches.changes, 'Escapes settled': escaped,
+      'Practice timers shifted': shifted.changes, 'Duel times shifted': matches.changes, 'Escapes settled': escaped,
     });
     return escaped;
   }, { behavior: 'immediate' });

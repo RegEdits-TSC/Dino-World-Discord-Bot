@@ -1,5 +1,6 @@
 import { SlashCommandBuilder, MessageFlags } from 'discord.js';
 import { eq } from 'drizzle-orm';
+import { logger } from '../../core/logger.js';
 import type { ModuleManifest } from '../../core/modules.js';
 import { schema } from '../../core/db/index.js';
 import { matches, respondRanked, emptyRow } from '../../core/autocomplete.js';
@@ -7,7 +8,7 @@ import { clickedIdIsOnMessage } from '../../core/components.js';
 import { getOrCreateUser } from '../park/service.js';
 import { settleEscapes } from '../park/escapes.js';
 import {
-  resolveDuel, duelCardKey, requireDuellable, duelSquad, setDuelSquad, eligibleForDuel, duelRecord, notifyDefender, DuelError,
+  resolveDuel, duelCardKey, requireDuellable, duelSquad, setDuelSquad, eligibleForDuel, duelRecord, DuelError,
   type DuelSquadMember,
 } from './service.js';
 import { duelResultPayload, challengePayload, recordPayload, DUEL_PREFIX } from './embeds.js';
@@ -17,10 +18,10 @@ export const duelsModule: ModuleManifest = {
   name: 'duels',
   commands: [
     {
-      data: new SlashCommandBuilder().setName('duel').setDescription('Exhibition duels — free, and pay nothing but a record')
-        .addSubcommand((s) => s.setName('ghost').setDescription("Duel a snapshot of another player's squad")
+      data: new SlashCommandBuilder().setName('duel').setDescription('Practice against a snapshot or play a ranked live duel')
+        .addSubcommand((s) => s.setName('ghost').setDescription("Practice against a squad without changing either player's record or rating")
           .addUserOption((o) => o.setName('opponent').setDescription('Who to duel').setRequired(true)))
-        .addSubcommand((s) => s.setName('challenge').setDescription('Challenge another player to a live duel')
+        .addSubcommand((s) => s.setName('challenge').setDescription('Challenge another player to a ranked live duel')
           .addUserOption((o) => o.setName('opponent').setDescription('Who to challenge').setRequired(true)))
         .addSubcommand((s) => s.setName('squad').setDescription('Set the squad you field in duels — leave blank to clear')
           .addIntegerOption((o) => o.setName('dino1').setDescription('Squad slot 1').setAutocomplete(true))
@@ -93,11 +94,25 @@ export const duelsModule: ModuleManifest = {
           try {
             if (sub === 'ghost') {
               const outcome = resolveDuel(ctx, i.user.id, target.id, 'ghost');
-              await i.reply(duelResultPayload(outcome));
-              // After the reply: the duel is already committed, so a failed
-              // notification must not cost the player their result. ctx.notify never
-              // throws.
-              await notifyDefender(ctx, outcome, i.guildId);
+              try {
+                await i.reply(duelResultPayload(outcome));
+              } catch {
+                // Practice has committed. Never replay it or send another public result.
+                logger.warn('Could not confirm public practice result');
+                const summary = outcome.result === 'win' ? 'Your squad won.'
+                  : outcome.result === 'loss' ? 'Their squad won.' : 'It was a draw.';
+                const retry = Math.ceil(outcome.practiceUntil! / 1000);
+                const payload = {
+                  flags: MessageFlags.Ephemeral as const,
+                  content: `Practice finished. ${summary} No ratings or records changed. You can practice against this opponent again <t:${retry}:R>.`,
+                };
+                try {
+                  if (i.deferred || i.replied) await i.followUp(payload);
+                  else await i.reply(payload);
+                } catch {
+                  logger.warn('Could not deliver private practice result');
+                }
+              }
               return;
             }
             // A challenge stores NOTHING: the squads and both ratings resolve when the

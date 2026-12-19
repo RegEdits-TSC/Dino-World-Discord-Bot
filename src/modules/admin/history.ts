@@ -88,6 +88,9 @@ export function ownerTotals(ctx: Ctx, target: string, scope: 'give' | 'reverse' 
     .from(battleProgress).where(eq(battleProgress.userId, target)).get()!.value;
   totals['Season badges'] = rows(seasonProgress,
     and(eq(seasonProgress.userId, target), isNotNull(seasonProgress.badgeAt)));
+  const practice = schema.practiceCooldowns;
+  totals['Practice cooldowns'] = rows(practice, and(gt(practice.until, ctx.now()),
+    or(eq(practice.challengerId, target), eq(practice.defenderId, target))));
   totals['Duel results'] = rows(duels, or(eq(duels.challengerId, target), eq(duels.defenderId, target)))
     + rows(personalDuelResults, eq(personalDuelResults.userId, target));
   // A pending row can outlive its lock. Measure both totals at the same instant.

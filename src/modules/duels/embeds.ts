@@ -38,11 +38,13 @@ export function duelResultPayload(outcome: DuelOutcome): DuelPayload {
   const embed = new EmbedBuilder()
     .setColor(result === 'win' ? WIN : result === 'loss' ? LOSS : DRAW)
     .setTitle(headline)
-    .setDescription([
-      `${outcome.mode === 'ghost' ? 'Ghost duel' : 'Live duel'} — ${outcome.rounds} rounds.`,
-      ratingLine(names.challenger, ratingBefore.challenger, ratingAfter.challenger),
-      ratingLine(names.defender, ratingBefore.defender, ratingAfter.defender),
-    ].join('\n'))
+    .setDescription(outcome.mode === 'ghost'
+      ? `**Ghost practice** · ${outcome.rounds} rounds. No rating or record changes.\nTry a ranked match with \`/duel challenge\`.`
+      : [
+        `Ranked live duel · ${outcome.rounds} rounds.`,
+        ratingLine(names.challenger, ratingBefore.challenger, ratingAfter.challenger),
+        ratingLine(names.defender, ratingBefore.defender, ratingAfter.defender),
+      ].join('\n'))
     .addFields(
       { name: `${names.challenger} — ${survivors.challenger}/${squads.challenger.length} standing`, value: squadLine(squads.challenger) },
       { name: `${names.defender} — ${survivors.defender}/${squads.defender.length} standing`, value: squadLine(squads.defender) },
@@ -74,8 +76,8 @@ export function challengePayload(
   const embed = new EmbedBuilder().setColor(CHALLENGE)
     .setTitle('⚔️ Duel challenge')
     .setDescription([
-      `**${challengerName}** challenges **${defenderName}** to an exhibition duel.`,
-      'Nothing is staked but the record — no energy, no cash, no XP.',
+      `**${challengerName}** challenges **${defenderName}** to a ranked live duel.`,
+      'Accepting puts both ratings and records at stake. No energy, cash or XP.',
       `Expires <t:${Math.floor(expiresAtMs / 1000)}:R>.`,
     ].join('\n'));
   const row = new ActionRowBuilder<ButtonBuilder>().addComponents(

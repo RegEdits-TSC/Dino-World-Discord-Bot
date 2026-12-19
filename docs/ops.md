@@ -673,6 +673,12 @@ WHERE claimed_at_ms IS NULL AND reward_terms IS NOT NULL;
 
 If the count is positive, keep the snapshot-aware claim handler available so those players can collect their promised rewards. An older handler would price those trips using the collection-day event.
 
+## Ghost duel practice
+
+Migration 0049 adds an empty table for six-hour practice cooldowns. Stop older writers before migrating so they cannot continue ranking ghost fights or notifying defenders. Preserve existing ranked results and ratings. Use the matching build and [restore a compatible snapshot](#restore-and-verify) if rollback is required. Refresh command registration to show the updated descriptions.
+
+Each practice timer stores only the challenger, defender and expiry. The limit ends at expiry even if cleanup is late. Cleanup runs at startup and every 15 minutes, including when duels are paused. Resetting or deleting either park removes the timer. The private owner clock preview includes the count of affected practice timers, and confirmation checks that the pairs and deadlines still match.
+
 ## Hatch receipts
 
 Before applying migration 0048, stop every older bot process and database writer. Keep them stopped during migration and rollback. An already-running 0047 writer can hatch without a receipt or reset a park without clearing its receipts. Start only the matching build after migration. For rollback, [restore and verify](#restore-and-verify) a compatible database and build together. Reconcile resets, deletions and subsequent writes before restarting a single instance.

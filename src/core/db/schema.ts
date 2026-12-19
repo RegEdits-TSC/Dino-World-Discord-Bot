@@ -44,12 +44,8 @@ export const users = sqliteTable('users', {
   questStreakBest: integer('quest_streak_best').notNull().default(0),
   questChestDays: integer('quest_chest_days').notNull().default(0),
   lastQuestClaimAt: integer('last_quest_claim_at_ms').notNull().default(0),
-  // Gates the three proactive alerts (escape, income cap, season ending) AND duel
-  // results — the three completion notifications stay unconditional: those were asked
-  // for by starting the hatch, the breeding, the expedition. A duel result is
-  // unrequested and arrives because someone else acted, which is exactly what this flag
-  // is for. adminReset deliberately does not restore this — see the comment in
-  // admin/service.ts.
+  // Gates escape, income cap and season ending alerts. Completion reminders
+  // are separate. Practice never alerts the defender. Reset keeps this choice.
   alertsEnabled: integer('alerts_enabled', { mode: 'boolean' }).notNull().default(true),
   // Cosmetic prestige ladder (src/data/landmarks.ts). Deliberately read by NOTHING in
   // rating.ts, clock.ts, lotSlots or matchedKindCount: the sink's power-freedom is
@@ -423,11 +419,20 @@ export const speciesSeen = sqliteTable('species_seen', {
   firstAt: integer('first_at_ms').notNull(),
 }, (t) => [primaryKey({ columns: [t.userId, t.speciesId] })]);
 
-// One row per resolved duel, inserted once and never updated. Everything else the
-// duel feature needs is derived from it at read time: the win/loss/draw record
-// (count rows on either side), the per-pair cooldown (max created_at_ms for an
-// ordered pair), and the double-accept guard for a live challenge. There is no
-// status column and nothing sweeps this table.
+// A practice fight leaves only a temporary, directional cooldown. No result
+// or rating is retained. Either park can disappear before the expiry sweep.
+export const practiceCooldowns = sqliteTable('practice_cooldowns', {
+  challengerId: text('challenger_id').notNull().references(() => users.discordId, { onDelete: 'cascade' }),
+  defenderId: text('defender_id').notNull().references(() => users.discordId, { onDelete: 'cascade' }),
+  until: integer('until_ms').notNull(),
+}, t => [
+  primaryKey({ columns: [t.challengerId, t.defenderId] }),
+  index('practice_defender').on(t.defenderId),
+  index('practice_expiry').on(t.until),
+]);
+
+// Ranked matches only. Existing ghost rows predate practice and remain
+// ranked. The log also anchors pair cooldowns and live challenge replays.
 //   result:   ALWAYS from the challenger's side, so no reader has to flip it.
 //   eloDelta: the challenger's signed change; the defender's is its exact negation.
 export const duels = sqliteTable('duels', {

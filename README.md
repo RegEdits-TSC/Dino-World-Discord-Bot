@@ -30,8 +30,8 @@ bot is in.
   Discord
 - 🧬 **Breed and splice** — pair matching dinos in the Gene Lab for eggs with
   better trait odds than the wild, or gamble on a `/splice` re-roll
-- ⚔️ **Duel other players** — free exhibition fights, ghost or live, that move
-  nothing but a zero-sum duel rating
+- ⚔️ **Duel other players** — practice against a squad snapshot or accept a
+  ranked live challenge. Both formats are free.
 - 🏆 **Climb leaderboards** — ranked by rating, cash, collection, legacy,
   battle stars, duel rating, season points, or park attendance, for your
   server or globally
