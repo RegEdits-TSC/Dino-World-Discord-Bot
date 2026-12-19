@@ -1,4 +1,6 @@
-import { and, eq, inArray } from 'drizzle-orm';
+import { escapeMoment } from '../../core/clock.js';
+import { clockDino } from '../park/clock-state.js';
+import { and, eq, inArray, isNotNull, isNull } from 'drizzle-orm';
 import { schema } from '../../core/db/index.js';
 import type { Ctx } from '../../core/context.js';
 import { RARITY_WEIGHT } from '../../data/progression.js';
@@ -157,13 +159,8 @@ export function seasonScores(ctx: Ctx, userIds?: string[]): Map<string, number> 
  * grouped in JS, then recomputed through attendanceFrom exactly like attendanceOf does —
  * so the board and /guests view can never disagree on the formula.
  *
- * The dino predicate matches recomputeRating's `assigned` filter: a dino counts only when
- * its lot is PADDOCK-typed (never a facility) and its stored escapedAt is null. It is
- * deliberately LAXER than attendanceOf, which resolves the live escape instant through
- * escapeMoment — so a board row can read higher than that player's own /guests view for a
- * park whose escapes nothing has settled yet, and converges the next time any command
- * touches it. Accepted: this board is a standing, and only the high-water attendanceOf
- * feeds — the column milestone payouts gate on, with no path back down — had to be exact.
+ * Resolve every resident at one instant, including escapes that no command has
+ * settled yet. Reading a board must never settle another park or award milestones.
  *
  * All three reads use the same global, server and empty-member scopes as
  * collectionScores; a user with no row in any of the three tables is simply absent from
@@ -171,12 +168,16 @@ export function seasonScores(ctx: Ctx, userIds?: string[]): Map<string, number> 
  */
 export function attendanceScores(ctx: Ctx, userIds?: string[]): Map<string, number> {
   if (userIds?.length === 0) return new Map();
+  const now = ctx.now();
   const { dinos, lots, attractions } = schema;
   const dinoRows = ctx.db.select({
     userId: dinos.userId, speciesId: dinos.speciesId, lotId: dinos.lotId, escapedAt: dinos.escapedAt,
-  }).from(dinos).where(userIds && inArray(dinos.userId, userIds)).all();
+    hunger: dinos.hunger, lastFedAt: dinos.lastFedAt, traits: dinos.traits,
+    hungerHistory: dinos.hungerHistory, habitatClock: dinos.habitatClock,
+  }).from(dinos).where(and(isNotNull(dinos.lotId), isNull(dinos.escapedAt),
+    userIds && inArray(dinos.userId, userIds))).all();
   const lotRows = ctx.db.select({
-    id: lots.id, userId: lots.userId, type: lots.type, kind: lots.kind, level: lots.level,
+    id: lots.id, userId: lots.userId, type: lots.type, kind: lots.kind, level: lots.level, decor: lots.decor,
   }).from(lots).where(userIds && inArray(lots.userId, userIds)).all();
   const attractionRows = ctx.db.select({
     userId: attractions.userId, kind: attractions.kind, level: attractions.level,
@@ -190,11 +191,15 @@ export function attendanceScores(ctx: Ctx, userIds?: string[]): Map<string, numb
     arr.push(l);
   }
 
+  // A missing catalog entry in one park must not break every other park’s board.
+  const roster = new Set(allSpecies().map(s => s.id));
   const speciesByUser = new Map<string, Set<string>>();
   for (const d of dinoRows) {
-    if (d.escapedAt !== null) continue;
     const lot = d.lotId != null ? lotById.get(d.lotId) : undefined;
-    if (!lot || lot.type !== 'paddock') continue;
+    if (!lot || lot.userId !== d.userId || lot.type !== 'paddock') continue;
+    if (!roster.has(d.speciesId) || speciesByUser.get(d.userId)?.has(d.speciesId)) continue;
+    const resident = clockDino(d, lot);
+    if (!resident.paddock || escapeMoment(resident, now) !== null) continue;
     let set = speciesByUser.get(d.userId);
     if (!set) { set = new Set(); speciesByUser.set(d.userId, set); }
     set.add(d.speciesId);
@@ -208,7 +213,7 @@ export function attendanceScores(ctx: Ctx, userIds?: string[]): Map<string, numb
     drawByUser.set(r.userId, (drawByUser.get(r.userId) ?? 0) + draw);
   }
 
-  // Candidates are the union of every user who appears in any of the three tables —
+  // Candidates are the union of every user who appears in any of the three reads —
   // never derived from the formula's own zero cases (e.g. skipping anyone with 0
   // distinct species), which would silently couple this loop to attendanceFrom's
   // internals instead of just calling it.

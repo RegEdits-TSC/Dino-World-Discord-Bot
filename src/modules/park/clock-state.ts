@@ -49,7 +49,10 @@ export function capHours(lots: Lot[]): number {
   return levelValue(FACILITIES.visitor_center.capHours, facilityLevel(lots, 'visitor_center'), 8);
 }
 
-export function clockDino(d: typeof schema.dinos.$inferSelect, lot?: Lot | null): ClockDino {
+type ClockResident = Pick<typeof schema.dinos.$inferSelect,
+  'speciesId' | 'hunger' | 'lastFedAt' | 'escapedAt' | 'traits' | 'hungerHistory' | 'habitatClock'>;
+
+export function clockDino(d: ClockResident, lot?: Pick<Lot, 'type' | 'kind' | 'decor'> | null): ClockDino {
   const paddock = lot?.type === 'paddock' ? lot : null;
   return {
     species: getSpecies(d.speciesId),

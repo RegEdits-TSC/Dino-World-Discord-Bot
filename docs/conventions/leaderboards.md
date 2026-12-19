@@ -13,7 +13,7 @@ it.
 - Score a player with no `season_progress` row for the current index as 0 and never mint a baseline from this read path — that would be one write per candidate on every board render. §season-scores-no-baseline-mint
 - Pair `legacyScores` with the LIVE `legacyPoints`, never the monotone `legacyRankBest` high-water: the board answers who is ahead right now, the park card answers what was ever earned, and the two must agree for a given user. §legacy-scores-twin-of-points
 - Intersect `species_seen` against the live species roster in both score paths, and deliberately do NOT roster-filter `achievement_claims` — that asymmetry is what keeps the board and the rank in agreement, so "fixing" it makes them diverge. §score-terms-roster-intersection
-- `attendanceScores` is DELIBERATELY LAXER than `attendanceOf`, so a board row can read higher than that player's own `/guests view` until something settles the row — a bounded, self-correcting lag, not a bug to close with a per-candidate settle. §attendance-scores-deliberately-laxer
+- Compare attendance at one instant using the same escape clock as `/guests view`. Keep the board read-only. §attendance-scores-deliberately-laxer
 - `/top`'s embed interpolates `r.displayName` un-defanged BY DESIGN — it is Discord's own display name, not text typed into our commands — so do not "fix" it as a missed defang call site. §displayname-injection-path-open
 
 ## top-scored-fixed-query-count
@@ -97,16 +97,11 @@ report different numbers for the same player.
 
 ## attendance-scores-deliberately-laxer
 
-`attendanceScores` (`src/modules/leaderboards/service.ts`), the board-wide twin of
-`attendanceOf` (`src/modules/park/attendance.ts`), is DELIBERATELY LAXER — it
-matches `recomputeRating`'s `assigned` filter and checks only the stored `escapedAt`,
-where `attendanceOf`'s own predicate is time-aware (`§attendance-predicate-is-time-aware`
-in `docs/conventions/park-progression.md`). So a board row can read higher than that
-player's own `/guests view` for a park no
-command has touched since an escape. That gap is bounded and self-correcting: it
-converges the next time anything settles the row, the same standing lag `/top`
-already accepts elsewhere on this board. Closing it with a per-candidate settle would
-turn a board render into a write path, per candidate.
+The historical heading records the old rule. The owner chose live attendance for both scopes.
+Use one timestamp and the same clock inputs as `attendanceOf`, including paddock decor,
+trait history and any escape grace already used. Count a species if at least one of its
+residents remains on display in that park. Skip stored and escaped residents. Keep reads
+batched and leave settlement, records and milestone awards to normal park actions.
 
 ## Server membership
 
