@@ -1717,8 +1717,8 @@ values.
 ### Pacing
 
 Wait six hours after a practice match or after an opponent accepts your live
-challenge before practicing against that opponent again. They can practice
-against you immediately. Practice never blocks a live challenge.
+challenge before practicing against that opponent again. Your match does
+not start a cooldown for them. Practice never blocks a live challenge.
 
 Posting a challenge alone starts no cooldown. Use one challenge at a time
 per opponent. Post a fresh challenge after the match to play again.

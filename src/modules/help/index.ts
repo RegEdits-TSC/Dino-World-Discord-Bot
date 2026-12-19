@@ -118,7 +118,7 @@ export const HELP_TOPICS: Record<string, HelpTopic> = {
     '`/duel squad [dino1] [dino2] [dino3]` — pick the dinos you field. Leave blank to go back to your top three by level.',
     '`/duel record [player]` — rating, win-loss-draw record and recent opponents.',
     'Rating starts at 1000 and is zero-sum: the winner takes exactly what the loser gives, so beating a much weaker player is worth almost nothing and losing to one costs a lot.',
-    'Wait 6 hours after practice or after an opponent accepts your live challenge to practice against them again. They can practice against you immediately.',
+    'Wait 6 hours after practice or after an opponent accepts your live challenge to practice against them again. Your match does not start a cooldown for them.',
     'Use one challenge at a time per opponent. Post a fresh challenge after the match to play again.',
     '`/top metric:duels` ranks everyone by duel rating.',
   ].join('\n') },

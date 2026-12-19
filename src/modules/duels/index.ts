@@ -1,5 +1,6 @@
 import { SlashCommandBuilder, MessageFlags } from 'discord.js';
 import { eq } from 'drizzle-orm';
+import { logger } from '../../core/logger.js';
 import type { ModuleManifest } from '../../core/modules.js';
 import { schema } from '../../core/db/index.js';
 import { matches, respondRanked, emptyRow } from '../../core/autocomplete.js';
@@ -93,7 +94,25 @@ export const duelsModule: ModuleManifest = {
           try {
             if (sub === 'ghost') {
               const outcome = resolveDuel(ctx, i.user.id, target.id, 'ghost');
-              await i.reply(duelResultPayload(outcome));
+              try {
+                await i.reply(duelResultPayload(outcome));
+              } catch {
+                // Practice has committed. Never replay it or send another public result.
+                logger.warn('Could not confirm public practice result');
+                const summary = outcome.result === 'win' ? 'Your squad won.'
+                  : outcome.result === 'loss' ? 'Their squad won.' : 'It was a draw.';
+                const retry = Math.ceil(outcome.practiceUntil! / 1000);
+                const payload = {
+                  flags: MessageFlags.Ephemeral as const,
+                  content: `Practice finished. ${summary} No ratings or records changed. You can practice against this opponent again <t:${retry}:R>.`,
+                };
+                try {
+                  if (i.deferred || i.replied) await i.followUp(payload);
+                  else await i.reply(payload);
+                } catch {
+                  logger.warn('Could not deliver private practice result');
+                }
+              }
               return;
             }
             // A challenge stores NOTHING: the squads and both ratings resolve when the

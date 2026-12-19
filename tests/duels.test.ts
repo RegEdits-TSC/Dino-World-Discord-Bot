@@ -1,8 +1,9 @@
-import { describe, it, expect, beforeEach } from 'vitest';
+import { describe, it, expect, beforeEach, vi } from 'vitest';
 import { eq } from 'drizzle-orm';
 import { MessageFlags } from 'discord.js';
 import type { ButtonInteraction } from 'discord.js';
-import { makeCtx, fakeCommand, fakeButton, fakeAutocomplete, replyText } from './harness.js';
+import { routeInteraction } from '../src/core/router.js';
+import { makeCtx, fakeCommand, fakeButton, fakeAutocomplete, replyText, testRegistry } from './harness.js';
 import { schema } from '../src/core/db/index.js';
 import { getOrCreateUser } from '../src/modules/park/service.js';
 import { duelSquad, setDuelSquad, DuelError, resolveDuel, cooldownUntil, duelRecord, prunePracticeCooldowns } from '../src/modules/duels/service.js';
@@ -583,6 +584,25 @@ describe('/duel ghost', () => {
     await duelsModule.commands[0].execute(ctx, i.asChatInput());
     return i;
   };
+
+  it('privately recovers a failed public result without replaying practice', async () => {
+    getOrCreateUser(ctx, 'a', 'A'); getOrCreateUser(ctx, 'b', 'B');
+    addDino('a', strong.id, 3200); addDino('b', weak.id, 0);
+    const i = fakeCommand({ name: 'duel', sub: 'ghost', user: 'a', guild: 'g1', options: { opponent: 'b' } });
+    vi.spyOn(i.asChatInput(), 'reply').mockImplementationOnce(async () => {
+      ctx.setNow(5000);
+      throw new Error('synthetic callback failure');
+    });
+    await routeInteraction(ctx, testRegistry, i.asInteraction());
+    expect(i.replies).toHaveLength(1);
+    expect(i.replies[0]).toMatchObject({ flags: MessageFlags.Ephemeral, content: expect.stringContaining('<t:21600:R>') });
+    expect(replyText(i.replies[0])).toMatch(/practice/i);
+    expect(ctx.db.select().from(schema.practiceCooldowns).all()).toEqual([
+      { challengerId: 'a', defenderId: 'b', until: DUEL_PAIR_COOLDOWN_MS },
+    ]);
+    expect(ctx.db.select().from(schema.duels).all()).toEqual([]);
+    expect(ctx.notifications).toEqual([]);
+  });
 
   it('posts public practice without ranked results or rating numbers', async () => {
     getOrCreateUser(ctx, 'a', 'A'); getOrCreateUser(ctx, 'b', 'B');

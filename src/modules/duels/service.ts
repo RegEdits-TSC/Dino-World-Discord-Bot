@@ -107,6 +107,7 @@ export function requireDuellable(ctx: Ctx, defenderId: string): typeof schema.us
 
 /** Everything the surfaces need. `result` and `eloDelta` are the challenger's. */
 export interface DuelOutcome {
+  practiceUntil: number | null;
   challengerId: string; defenderId: string; mode: DuelMode;
   names: { challenger: string; defender: string };
   result: DuelResult;
@@ -282,9 +283,10 @@ function resolveMatch(ctx: Ctx, challengerId: string, defenderId: string, mode: 
   };
   const now = ctx.now();
 
-  if (mode === 'ghost') {
+  const practiceUntil = mode === 'ghost' ? now + DUEL_PAIR_COOLDOWN_MS : null;
+  if (practiceUntil !== null) {
     const timers = schema.practiceCooldowns;
-    const until = now + DUEL_PAIR_COOLDOWN_MS;
+    const until = practiceUntil;
     ctx.db.insert(timers).values({ challengerId, defenderId, until })
       .onConflictDoUpdate({ target: [timers.challengerId, timers.defenderId], set: { until } }).run();
   } else {
@@ -298,7 +300,7 @@ function resolveMatch(ctx: Ctx, challengerId: string, defenderId: string, mode: 
   }
 
   return {
-    challengerId, defenderId, mode,
+    challengerId, defenderId, mode, practiceUntil,
     names: { challenger: challenger.displayName || challengerId, defender: defender.displayName || defenderId },
     result, eloDelta: delta, ratingBefore, ratingAfter,
     squads: { challenger: mySquad, defender: theirSquad },
