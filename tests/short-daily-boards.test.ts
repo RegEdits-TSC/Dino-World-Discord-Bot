@@ -377,6 +377,26 @@ describe('short daily boards', () => {
       } finally { ctx.db.$client.close(); }
     });
 
+  it.each([true, false])('makes one clock decision before preparing /daily (initially behind: %s)', async behind => {
+    const ctx = park();
+    try {
+      ctx.config.modules.expeditions = true;
+      const click = 2 * DAY_MS;
+      const before = ctx.db.$client.prepare('SELECT total_changes() AS n').get();
+      const clock = vi.spyOn(ctx, 'now').mockReturnValue(behind ? click : click - 1)
+        .mockReturnValueOnce(behind ? click - 1 : click);
+      const view = await routeVisit(ctx, 'daily', owner, click);
+      clock.mockRestore();
+      if (behind) {
+        expect(JSON.stringify(view.replies)).toContain('clock');
+        expect(ctx.db.$client.prepare('SELECT total_changes() AS n').get()).toEqual(before);
+      } else {
+        expect(JSON.stringify(view.replies)).toContain('daily:claim:park:1970-01-03:');
+        expect(ctx.db.select().from(schema.dailyQuests).all().map(q => q.dayKey)).toContain('1970-01-03');
+      }
+    } finally { ctx.db.$client.close(); }
+  });
+
   it('acknowledges a reconciled Back to Hub click privately without editing its receipt', async () => {
     const ctx = pausedPark();
     try {

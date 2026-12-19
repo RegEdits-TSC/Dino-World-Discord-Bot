@@ -105,6 +105,13 @@ export async function routeInteraction(
       }
       return;
     }
+    // Permission to prepare a daily board and the board itself must see
+    // the same date, even when the host clock changes during dispatch.
+    const boardClock = isCommand && interaction.commandName === 'daily' ? ctx.now : undefined;
+    if (boardClock) {
+      const openedAt = ctx.now();
+      ctx = { ...ctx, now: () => openedAt };
+    }
     const canUpdatePlayer = () => {
       if (isCommand) return cmd?.canUpdatePlayer?.(ctx, interaction) ?? true;
       if (isButton && comp?.canUpdatePlayer) {
@@ -252,6 +259,7 @@ export async function routeInteraction(
       }
     }
     if (!updatePlayer) return;
+    if (boardClock) ctx = { ...ctx, now: boardClock };
     try {
       if ((bindPost || transactional) && (!postPark || postPark !== parkControlKey(ctx, interaction.user.id))) return;
       const source = isCommand
