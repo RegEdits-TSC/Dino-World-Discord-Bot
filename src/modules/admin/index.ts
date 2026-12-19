@@ -115,7 +115,7 @@ export const adminModule: ModuleManifest = {
             const exists = ctx.db.select().from(schema.users).where(eq(schema.users.discordId, target.id)).get();
             if (!exists) { await i.reply({ content: 'That player has no park to reset.', flags: MessageFlags.Ephemeral }); return; }
             adminReset(ctx, target.id, i.createdTimestamp);
-            await i.reply({ content: `♻️ Reset <@${target.id}> to a fresh start.`, flags: MessageFlags.Ephemeral });
+            await i.reply({ content: `♻️ Reset <@${target.id}> to a fresh start. Open ranked challenges involving this park expired.`, flags: MessageFlags.Ephemeral });
           } else if (sub === 'reminders') {
             const page = i.options.getInteger('page') ?? 1;
             const rows = activityHistory(ctx, target.id, page);

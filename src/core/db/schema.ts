@@ -23,6 +23,8 @@ export const users = sqliteTable('users', {
   discordId: text('discord_id').primaryKey(),
   // Old parks use the empty key until deleted. Each newly opened park gets a new identity for Discord controls.
   parkInstance: text('park_instance'),
+  // Until the first owner reset or clock change, preserve the park's existing duel controls.
+  duelInstance: text('duel_instance'),
   foodOrdersAfter: integer('food_orders_after_ms'),
   hubOpenedAt: integer('hub_opened_at_ms'),
   lastShopCreditDay: integer('last_shop_credit_day'),

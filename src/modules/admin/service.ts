@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import { count, eq, ne, or, and, gt, isNull, isNotNull, sql } from 'drizzle-orm';
 import { schema } from '../../core/db/index.js';
 import { detachSharedHistory } from '../../core/shared-history.js';
@@ -302,7 +303,7 @@ export function adminReset(ctx: Ctx, targetId: string, issuedAt = ctx.now()): vo
       energy: ENERGY_CAP, energyUpdatedAt: ctx.now(),
       questStreak: 0, questStreakBest: 0, questChestDays: 0, lastQuestClaimAt: 0, landmarkTier: 0,
       motto: '', featuredDinoId: null,
-      duelRating: DUEL_START_RATING, duelSquad: [],
+      duelRating: DUEL_START_RATING, duelSquad: [], duelInstance: randomUUID(),
       attendanceHighWater: 0,
       // Same rule ratingHighWater already follows: this is the one path that makes the
       // computed legacyPoints total DROP (species_seen, achievement_claims and
@@ -353,6 +354,8 @@ export function adminFastForward(ctx: Ctx, targetId: string, hours: number, prac
     const hatchDeadlines = ctx.db.select({ n: count(schema.eggs.hatchesAt) }).from(schema.eggs)
       .where(and(eq(schema.eggs.userId, targetId), isNotNull(schema.eggs.incubationStartedAt))).get()!.n;
     ctx.db.update(schema.users).set({
+      // Advancing shared results can move them outside an open card's replay window.
+      duelInstance: randomUUID(),
       lastCollectAt: sql`${schema.users.lastCollectAt} - ${shift}`,
       incomeSettledAt: sql`${schema.users.incomeSettledAt} - ${shift}`,
       legacyIncomeUntil: sql`${schema.users.legacyIncomeUntil} - ${shift}`,

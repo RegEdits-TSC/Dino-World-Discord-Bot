@@ -126,7 +126,7 @@ const closed = (content: string) => ({ content, components: [], allowedMentions:
 function pagePayload(p: Preview, rows: string[], page: number) {
   const pages = Math.max(1, Math.ceil((p.offers + p.records) / PAGE_SIZE));
   const lines = [
-    `Advance <@${p.target}> by **${p.hours} hours**? Personal timers will shift and hungry dinosaurs may escape.`,
+    `Advance <@${p.target}> by **${p.hours} hours**? Personal timers will shift and hungry dinosaurs may escape. Open ranked challenges involving this park will expire.`,
     `**${p.offers} pending trades** may expire earlier and free daily offer slots for their senders. **${p.records} duel records** move earlier for both players and can shorten pair cooldowns.`,
   ];
   if (p.practice) lines.push(`**${p.practice} practice ${p.practice === 1 ? 'cooldown' : 'cooldowns'}** involving this park will also move earlier.`);
