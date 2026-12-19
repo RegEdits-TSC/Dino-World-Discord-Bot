@@ -5,6 +5,7 @@ import { RARITY_WEIGHT } from '../../data/progression.js';
 import { allSpecies, getSpecies } from '../../data/species/index.js';
 import { seasonIndexFor } from '../../core/world.js';
 import { pointsFrom } from '../../data/seasons.js';
+import { liveRatings } from '../park/rating.js';
 import { attendanceByPark } from '../park/attendance.js';
 
 export type Metric = 'rating' | 'cash' | 'collection' | 'legacy' | 'stars' | 'duels' | 'season' | 'attendance';
@@ -172,16 +173,13 @@ function scored(
   }
   const u = schema.users;
   const users = memberIds?.length === 0 ? [] : ctx.db.select({
-    discordId: u.discordId, displayName: u.displayName, cash: u.cash, parkRating: u.parkRating, duelRating: u.duelRating,
+    discordId: u.discordId, displayName: u.displayName, cash: u.cash, duelRating: u.duelRating,
   }).from(u).where(memberIds && inArray(u.discordId, memberIds)).all();
   // One read per source table, never one per candidate — see the builders above. This
   // replaces the old `collectionScore(ctx, u.discordId)` call inside the map, which cost
   // a query per player and was the documented v1-scale limitation here.
-  // Limitation kept as-is: `rating` reads the stored parkRating without settling each
-  // ranked user's escapes first (settling everyone on every read would be expensive), so
-  // a board rating can lag an unsettled escape until that user next interacts.
-  // Note: parkRating is stored ×100 (stars×100); formatValue in index.ts divides for display.
-  const byUser = metric === 'collection' ? collectionScores(ctx, memberIds)
+  const byUser = metric === 'rating' ? liveRatings(ctx, memberIds)
+    : metric === 'collection' ? collectionScores(ctx, memberIds)
     : metric === 'legacy' ? legacyScores(ctx, memberIds)
     : metric === 'stars' ? starScores(ctx, memberIds)
     : metric === 'season' ? seasonScores(ctx, memberIds)
@@ -191,7 +189,6 @@ function scored(
     userId: u.discordId,
     displayName: u.displayName || u.discordId,
     value: metric === 'cash' ? u.cash
-      : metric === 'rating' ? u.parkRating
       : metric === 'duels' ? u.duelRating
       : byUser!.get(u.discordId) ?? 0,
   }));

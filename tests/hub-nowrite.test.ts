@@ -233,9 +233,7 @@ describe('the hub no-write gate', () => {
   });
 
   it('hubView moves no high-water on the users row', () => {
-    // These three are monotone latches. recomputeRating, bumpLegacyBest and the attendance
-    // bump each move one, and each is a write a READ screen must never perform — recompute
-    // in particular can drop parkRating below TRADE_MIN_RATING and kill pending offers.
+    // A Hub read must never update the saved rating or either historical best.
     seedLivePark();
     const before = ctx.db.select().from(schema.users).all();
     hubCardPayload(hubView(ctx, 'u1'), 'u1');

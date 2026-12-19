@@ -310,13 +310,9 @@ than once per subsystem's own screen, and each is a distinct, unrecoverable loss
 - `stampSeasonHint` moves `hintedRung` forward permanently (`src/modules/daily/season.ts`); a hub
   render that stamped it would forfeit the notification `dailyRouterHooks.postDispatch` was
   supposed to send.
-- `recomputeRating` (`src/modules/park/rating.ts`) writes the LIVE, non-monotone `parkRating`
-  column (`ratingHighWater` is the separate monotone one) — `trading/service.ts`'s `liveRating`
-  reads that same column, and both `createTrade` and `acceptTrade` refuse below
-  `TRADE_MIN_RATING`. A hub-triggered recompute that lands a lower live rating than the one on
-  file — a dino escaped, comfort dropped — can turn an otherwise-acceptable pending trade into a
-  rejected one the moment its recipient tries to accept, decided as a side effect of the SENDER
-  opening their own hub.
+- `recomputeRating` writes the last recorded rating and both high-water marks.
+  Hub hints use `ratingAt` on the loaded park. Trade eligibility is calculated
+  independently inside the offer or acceptance transaction.
 - `bumpLegacyBest` latches a monotone high-water (`src/modules/park/ranks.ts`); calling it from a
   read banks a legacy rank the player never asked to lock in.
 - `expireStale` closes a trade the instant its clock runs out, rather than leaving that judgment to

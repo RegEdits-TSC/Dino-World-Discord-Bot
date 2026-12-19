@@ -39,16 +39,8 @@ export const guestsModule: ModuleManifest = {
         // dispatch trap (a new subcommand silently rendering the dashboard and reporting
         // success for a command that did nothing) is what this shape exists to avoid.
         switch (i.options.getSubcommand()) {
-          // view is a PURE READ, and recomputeRating must never be hoisted back above this
-          // switch. It used to run for every subcommand, to stamp the attendance high-water
-          // before anything read it — but it writes three columns in one UPDATE, and one of
-          // them is parkRating, the LIVE value, which falls freely as comfort decays.
-          // liveRating (../trading/service.ts) is a plain SELECT of that column, checked
-          // against TRADE_MIN_RATING at both createTrade and acceptTrade, so opening this
-          // screen after a few hours of hunger drain could drop a park below the trade gate
-          // and kill a pending offer — a state change caused by reading a screen. /park view
-          // deliberately never recomputes either. The high-water still advances on every
-          // build, claim, feed, assign, upgrade and decorate, so nothing becomes unreachable.
+          // Views must leave recorded scores and historical unlocks untouched.
+          // Trading checks current comfort independently of visits to this screen.
           case 'view':
             await i.reply(guestsPayload(ctx, i.user.id));
             return;

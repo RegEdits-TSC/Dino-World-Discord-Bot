@@ -115,12 +115,9 @@ export function comfortAt(d: ClockDino, at: number): number {
 }
 
 /**
- * Comfort WITHOUT enrichment. recomputeRating (src/modules/park/rating.ts) is the only
- * caller, and that is the whole point: rating stays byte-identical to its
- * pre-enrichment value, so monotone ratingHighWater cannot hand out lot slots, sites,
- * shop tiers or the mythic unlock nobody earned. A Math.min(1, comfort) clamp is NOT a
- * substitute — it bounds the ceiling but not the sensitivity, so a hunger-80 dino at
- * fit 1.05 would still read 0.84 instead of 0.80.
+ * Score each resident without a direct enrichment bonus. A clamp would
+ * still turn 80% hunger at fit 1.05 into 0.84 instead of 0.80. Enrichment
+ * can separately delay escape and keep the resident in the average.
  */
 export function baseComfortAt(d: ClockDino, at: number): number {
   if (!d.paddock) return 0;

@@ -9,7 +9,7 @@ import { escapeAt } from '../src/core/clock.js';
 import { toClockDinos } from '../src/modules/park/clock-state.js';
 import { guestsPayload } from '../src/modules/guests/embeds.js';
 import { attendanceOf } from '../src/modules/park/attendance.js';
-import { displayScores, topPlayers, collectionScore, playerRank, collectionScores, starScores, legacyScores } from '../src/modules/leaderboards/service.js';
+import { type Metric, displayScores, topPlayers, collectionScore, playerRank, collectionScores, starScores, legacyScores } from '../src/modules/leaderboards/service.js';
 import { leaderboardsModule } from '../src/modules/leaderboards/index.js';
 import { schema } from '../src/core/db/index.js';
 import { legacyPoints } from '../src/modules/park/ranks.js';
@@ -218,11 +218,22 @@ function boardOf(size: number, guildId?: string) {
 }
 
 describe('leaderboard query cost', () => {
+  it('acknowledges a global rating request before reading the roster in a DM', async () => {
+    const board = countingCtx(makeCtx());
+    const command = fakeCommand({ name: 'top', user: 'viewer', options: { metric: 'rating' } });
+    const result = leaderboardsModule.commands[0].execute(board.ctx, command.asChatInput());
+    const atFirstAwait = { reads: board.queries(), replies: command.deferOpts.length };
+    await result;
+    expect(atFirstAwait).toEqual({ reads: 0, replies: 1 });
+    expect(command.replies).toHaveLength(1);
+    expect(board.queries()).toBe(3);
+  });
+
   // Driven through topPlayers, NOT the /top command: the command's footer branch calls
   // playerRank, which runs scored() a second time, and that branch flips between the two
   // fixture sizes (the caller is inside the top 10 at 3 players and outside it at 30) —
   // so a command-level count would differ for a reason that is not the N+1.
-  const cost = (size: number, metric: 'cash' | 'collection' | 'legacy' | 'stars' | 'duels' | 'season' | 'attendance') => {
+  const cost = (size: number, metric: Metric) => {
     const board = boardOf(size);
     topPlayers(board.ctx, metric, 'global', null);
     return board.queries();
@@ -232,6 +243,7 @@ describe('leaderboard query cost', () => {
   // equally wasteful at both sizes and would pass an equality-only assertion.
   it.each([
     ['cash', 1],          // the candidate scan alone
+    ['rating', 3],        // + lots and residents
     ['duels', 1],         // duel_rating rides on the users row — no extra read
     ['stars', 2],         // + battle_progress
     ['collection', 2],    // + dinos
@@ -249,7 +261,7 @@ describe('leaderboard query cost', () => {
   // only the roster's non-member count, which is what proves the extra leaderboard_members read,
   // the users slice, and the metric's own source-table read(s) all stay flat whether 1 of
   // 3 or 1 of 30 players is actually in the guild.
-  const serverCost = (size: number, metric: 'cash' | 'collection' | 'legacy' | 'stars' | 'duels' | 'season' | 'attendance') => {
+  const serverCost = (size: number, metric: Metric) => {
     const board = boardOf(size, 'g1');
     displayScores(board.ctx, metric, 'server', 'g1', new Map([['p0', 100]]));
     return board.queries();
@@ -257,6 +269,7 @@ describe('leaderboard query cost', () => {
 
   it.each([
     ['cash', 2],           // leaderboard_members + the candidate scan
+    ['rating', 4],
     ['duels', 2],
     ['stars', 3],          // + battle_progress
     ['collection', 3],     // + dinos
@@ -279,6 +292,7 @@ describe('leaderboard query cost', () => {
   // members at all is what actually exercises that branch.
   it.each([
     ['cash', 1],           // leaderboard_members only — no candidates, no further reads
+    ['rating', 1],
     ['duels', 1],
     ['stars', 1],
     ['collection', 1],

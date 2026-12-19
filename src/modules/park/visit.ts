@@ -9,6 +9,7 @@ import { withParkImage } from './embeds.js';
 import { featuredFor } from './showcase.js';
 import { attach, dinoImage } from '../../core/images.js';
 import { getSpecies } from '../../data/species/index.js';
+import { formatParkRating } from '../../data/progression.js';
 import { buildParkSnapshot, describeGrounds, type ParkSnapshot } from './snapshot.js';
 import { renderPark } from '../../core/render/client.js';
 
@@ -74,7 +75,7 @@ async function verifyShares(ctx: Ctx, guild: Guild | null, guildId: string, cand
   return { active, unknown, joins, absent };
 }
 
-/** Walk this server's rated parks in rating order, then by owner ID. */
+/** Keep the tour cursor in saved-score order. Each card displays the current score. */
 function* ringPages(ctx: Ctx, guildId: string, limit: number, afterUserId?: string) {
   const current = afterUserId ? sharedPark(ctx, guildId, afterUserId) : undefined;
   const eligible = and(eq(shares.guildId, guildId), gt(parks.parkRating, 0),
@@ -159,10 +160,11 @@ export function visitPayload(ctx: Ctx, target: string, guildId: string, grant: s
   map: { snapshot: ParkSnapshot; png: Buffer } | null, checked: VisitCheck | null): VisitPayload | null {
   if (!checked || !sharedSinceJoin(grant, checked.joinedAt) || showcaseGrant(ctx, guildId, target) !== grant) return null;
   const user = ctx.db.select({ discordId: parks.discordId, parkName: parks.parkName, motto: parks.motto,
-    parkRating: parks.parkRating, featuredDinoId: parks.featuredDinoId }).from(parks).where(eq(parks.discordId, target)).get();
+    featuredDinoId: parks.featuredDinoId }).from(parks).where(eq(parks.discordId, target)).get();
   if (!user) return null;
+  const snapshot = buildParkSnapshot(ctx, target, 'showcase');
   const embed = new EmbedBuilder().setColor(0x3ba55c).setTitle(`🏞️ ${user.parkName}`)
-    .addFields({ name: 'Park rating', value: (user.parkRating / 100).toFixed(1), inline: true });
+    .addFields({ name: 'Park rating', value: formatParkRating(snapshot.parkRating), inline: true });
   if (user.motto) embed.setDescription(user.motto);
   const next = checked.next && sharedPark(ctx, guildId, checked.next.id)?.grantId === checked.next.grantId
     ? nextParkRow(guildId, target) : null;
@@ -173,7 +175,6 @@ export function visitPayload(ctx: Ctx, target: string, guildId: string, grant: s
     embed.addFields({ name: 'Featured dinosaur', value: featured.name === species.name ? species.name : `${featured.name} · ${species.name}` });
     attach(embed, payload, 'thumbnail', dinoImage(species.id, species.archetype, species.diet));
   }
-  const snapshot = buildParkSnapshot(ctx, target, 'showcase');
   const counts = `${snapshot.lots.length} built lots · ${snapshot.attractions?.length ?? 0} guest attractions`;
   if (map && isDeepStrictEqual(map.snapshot, snapshot)) {
     embed.addFields({ name: 'Park grounds', value: counts });

@@ -1,3 +1,4 @@
+import { seedTradeParks } from './trade-park.js';
 import { describe, it, expect } from 'vitest';
 import { eq } from 'drizzle-orm';
 import type { ButtonInteraction } from 'discord.js';
@@ -22,7 +23,6 @@ import { runFight, BattleError } from '../src/modules/battles/service.js';
 import { chapterUnlocked, STAGES, type ProgressMap } from '../src/data/battle/chapters/index.js';
 import { locksFor } from '../src/core/locks.js';
 import { ENERGY_CAP, ENERGY_REGEN_MS } from '../src/data/battle/constants.js';
-import { TRADE_MIN_RATING } from '../src/data/trade.js';
 import { guestsModule } from '../src/modules/guests/index.js';
 import { ATTRACTIONS } from '../src/data/attractions.js';
 import { ATTENDANCE_MILESTONES } from '../src/data/attendance.js';
@@ -191,11 +191,10 @@ describe('journeys', () => {
     // for /trade list, and it still runs at the top of every /trade dispatch.
     const ctx = makeCtx(); ctx.setNow(0);
     getOrCreateUser(ctx, 'a', 'a'); getOrCreateUser(ctx, 'b', 'b');
-    ctx.db.update(schema.users).set({ parkRating: TRADE_MIN_RATING }).run();   // both sides ≥ 4★ gate
-    ctx.db.insert(schema.dinos).values({
+    seedTradeParks(ctx);
+    const dino = ctx.db.insert(schema.dinos).values({
       userId: 'a', speciesId: 'triceratops', hunger: 100, lastFedAt: 0, hatchedAt: 0,
-    }).run();
-    const dino = ctx.db.select().from(schema.dinos).all()[0];
+    }).returning().get();
     const offer = await dispatch(ctx, tradingModule, 'trade', {
       name: 'trade', sub: 'offer', user: 'a', options: { user: 'b', 'give-dinos': String(dino.id) },
     });
@@ -216,7 +215,7 @@ describe('journeys', () => {
     expect(replyText(accept.replies[0])).toMatch(/expired|no longer open/);
     expect(ctx.db.select().from(schema.trades).all()[0].status).toBe('expired');
     expect(locksFor(ctx, 'a').dinos.has(dino.id)).toBe(false);
-    expect(ctx.db.select().from(schema.dinos).all()[0].userId).toBe('a');
+    expect(ctx.db.select().from(schema.dinos).where(eq(schema.dinos.id, dino.id)).get()?.userId).toBe('a');
   });
 
   it('shard funnel: /trade offer egg → accept → incubate → crack → /sell pays 0 shards', async () => {
@@ -224,7 +223,7 @@ describe('journeys', () => {
     // before the fix hatchEgg dropped the flag and the hatchling sold at full shard value.
     const ctx = makeCtx(); ctx.setNow(1000);
     getOrCreateUser(ctx, 'a', 'a'); getOrCreateUser(ctx, 'b', 'b');
-    ctx.db.update(schema.users).set({ parkRating: TRADE_MIN_RATING }).run();   // both sides ≥ 4★ gate
+    seedTradeParks(ctx);
     const egg = ctx.db.insert(schema.eggs)
       .values({ userId: 'a', rarity: 'rare', source: 'expedition', obtainedAt: 0 }).returning().get();
 
@@ -246,7 +245,9 @@ describe('journeys', () => {
     ctx.setNow(ctx.now() + RARITY.rare.incubationMs + 1);
     await click(ctx, hatcheryModule, `hatch:crack:${egg.id}`, 'b');
 
-    const dino = ctx.db.select().from(schema.dinos).where(eq(schema.dinos.userId, 'b')).get()!;
+    const receipt = ctx.db.select().from(schema.hatchReceipts).where(eq(schema.hatchReceipts.eggId, egg.id)).get()!;
+    const dino = ctx.db.select().from(schema.dinos).where(eq(schema.dinos.id, receipt.dinoId)).get()!;
+    expect(dino.userId).toBe('b');
     expect(dino.viaTrade).toBe(true);
     const sale = sellDino(ctx, 'b', dino.id);
     expect(sale.shards).toBe(0);

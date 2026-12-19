@@ -1,10 +1,11 @@
+import { seedTradeParks } from './trade-park.js';
 import { describe, expect, it } from 'vitest';
 import { eq } from 'drizzle-orm';
 import { makeCtx } from './harness.js';
 import { schema } from '../src/core/db/index.js';
 import { TRADE_EXPIRY_MS, TRADE_MIN_RATING } from '../src/data/trade.js';
 import { getOrCreateUser } from '../src/modules/park/service.js';
-import { createTrade, acceptTrade } from '../src/modules/trading/service.js';
+import { createTrade, acceptTrade, liveRating } from '../src/modules/trading/service.js';
 import { adminReset, adminReverse } from '../src/modules/admin/service.js';
 import { duelRecord } from '../src/modules/duels/service.js';
 
@@ -14,7 +15,7 @@ const gift = { ...empty, cash: 10 };
 function parks() {
   const ctx = makeCtx({ nowMs: 1_000 });
   for (const id of ['sender', 'recipient', 'third']) getOrCreateUser(ctx, id, id);
-  ctx.db.update(schema.users).set({ parkRating: TRADE_MIN_RATING }).run();
+  seedTradeParks(ctx);
   return ctx;
 }
 
@@ -55,7 +56,7 @@ describe('other parks after an owner reset', () => {
     const ctx = parks();
     const deal = createTrade(ctx, 'sender', 'recipient', gift, empty);
     acceptTrade(ctx, 'recipient', deal.id);
-    ctx.db.update(schema.users).set({ parkRating: TRADE_MIN_RATING }).run();
+    seedTradeParks(ctx);
     createTrade(ctx, 'sender', 'recipient', gift, empty);
     createTrade(ctx, 'sender', 'third', gift, empty);
     const fourth = () => createTrade(ctx, 'sender', 'third', gift, empty);
@@ -69,7 +70,7 @@ describe('other parks after an owner reset', () => {
     ]);
     adminReset(ctx, 'third');
     expect(ctx.db.select().from(schema.personalOfferUsage).get()?.quantity).toBe(3);
-    ctx.db.update(schema.users).set({ parkRating: TRADE_MIN_RATING }).run();
+    seedTradeParks(ctx);
     ctx.setNow(1_000 + TRADE_EXPIRY_MS - 1);
     expect(fourth).toThrow(/3 trades/);
     ctx.setNow(1_000 + TRADE_EXPIRY_MS);
@@ -131,6 +132,8 @@ describe('other parks after an owner reset', () => {
 
   it('rolls the entire reset back if personal history cannot be saved', () => {
     const ctx = parks();
+    const saved = () => ctx.db.select().from(schema.users).where(eq(schema.users.discordId, 'recipient')).get();
+    const before = saved();
     const deal = createTrade(ctx, 'sender', 'recipient', gift, empty);
     ctx.db.insert(schema.duels).values({ challengerId: 'recipient', defenderId: 'sender',
       mode: 'ghost', result: 'win', eloDelta: 16, createdAt: 1 }).run();
@@ -141,7 +144,7 @@ describe('other parks after an owner reset', () => {
     expect(ctx.db.select().from(schema.duels).all()).toHaveLength(1);
     expect(ctx.db.select().from(schema.personalOfferUsage).all()).toEqual([]);
     expect(ctx.db.select().from(schema.txLog).all()).toEqual([]);
-    expect(ctx.db.select().from(schema.users).where(eq(schema.users.discordId, 'recipient')).get()?.parkRating)
-      .toBe(TRADE_MIN_RATING);
+    expect(saved()).toEqual(before);
+    expect(liveRating(ctx, 'recipient')).toBe(TRADE_MIN_RATING);
   });
 });

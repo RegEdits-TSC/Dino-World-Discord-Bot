@@ -1,3 +1,4 @@
+import { seedTradeParks } from './trade-park.js';
 import { setAvailability } from '../src/modules/trading/listings.js';
 import { describe, expect, it } from 'vitest';
 import { eq } from 'drizzle-orm';
@@ -8,7 +9,6 @@ import { collectIncome, pendingIncome } from '../src/modules/park/income.js';
 import { incomeCapAlertFor } from '../src/modules/park/alert-detect.js';
 import { toClockDinos, upgradeLot } from '../src/modules/park/service.js';
 import { createTrade, acceptTrade } from '../src/modules/trading/service.js';
-import { TRADE_MIN_RATING } from '../src/data/trade.js';
 import { settleEscapes } from '../src/modules/park/escapes.js';
 import { rescueDino } from '../src/modules/care/service.js';
 import { sellDino } from '../src/modules/shop/shards.js';
@@ -176,7 +176,7 @@ describe('earned park cash', () => {
     const { ctx, dino } = park();
     const other = 'other';
     ctx.db.insert(schema.users).values({ discordId: other, createdAt: 0, lastCollectAt: 0 }).run();
-    ctx.db.update(schema.users).set({ parkRating: TRADE_MIN_RATING }).run();
+    seedTradeParks(ctx);
     const enclosure = ctx.db.insert(schema.lots).values({ userId: other, type: 'paddock', kind: 'herbivore_paddock', name: 'Meadow' }).returning().get();
     const animal = ctx.db.insert(schema.dinos).values({ userId: other, lotId: enclosure.id, speciesId: 'triceratops', hunger: 80, lastFedAt: 0, hatchedAt: 0 }).returning().get();
     ctx.setNow(4 * HOUR);
@@ -186,7 +186,8 @@ describe('earned park cash', () => {
     setAvailability(ctx, other, `dino:${animal.id}`, 1);
     const trade = createTrade(ctx, player, other, side(dino.id), side(animal.id));
     acceptTrade(ctx, other, trade.id);
-    expect(ctx.db.select().from(schema.dinos).all().map(d => d.lotId)).toEqual([null, null]);
+    expect(ctx.db.select().from(schema.dinos).all().filter(d => d.id === dino.id || d.id === animal.id)
+      .map(d => d.lotId)).toEqual([null, null]);
     expect([collectIncome(ctx, player).amount, collectIncome(ctx, other).amount]).toEqual(amounts);
   });
 

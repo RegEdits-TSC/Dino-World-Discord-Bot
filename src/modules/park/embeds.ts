@@ -1,5 +1,6 @@
 import { EmbedBuilder, ActionRowBuilder, ButtonBuilder, ButtonStyle, AttachmentBuilder, StringSelectMenuBuilder, StringSelectMenuOptionBuilder } from 'discord.js';
 import type { Lot, User } from './service.js';
+import { formatParkRating } from '../../data/progression.js';
 import { emojiTag } from '../../core/emojis.js';
 import { eventHeaderLine } from '../world/embeds.js';
 import type { LandmarkDef } from '../../data/landmarks.js';
@@ -50,7 +51,7 @@ export function dashboardPayload(
     ].filter(Boolean).join('\n'))
     .addFields(
       { name: `${emojiTag('dw_cash')} Cash`, value: user.cash.toLocaleString(), inline: true },
-      { name: `${emojiTag('dw_star')} Rating`, value: (user.parkRating / 100).toFixed(1), inline: true },
+      { name: `${emojiTag('dw_star')} Rating`, value: formatParkRating(user.parkRating), inline: true },
       { name: '🦕 Dinos', value: dinoValue, inline: true },
     );
   if (opts.capped) {
@@ -279,7 +280,7 @@ export function prestigePayload(
     .setTitle(`🏛️ ${user.parkName} — Prestige`)
     .setColor(0xc9a227)
     .addFields(
-      { name: `${emojiTag('dw_star')} Rating`, value: (user.parkRating / 100).toFixed(1), inline: true },
+      { name: `${emojiTag('dw_star')} Rating`, value: formatParkRating(user.parkRating), inline: true },
       { name: '🎡 Attendance', value: `${(opts.attendance ?? 0).toLocaleString()} / ${ATTENDANCE_MAX.toLocaleString()}`, inline: true },
     );
   const earnedTiers = opts.earnedTiers ?? 0;

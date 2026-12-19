@@ -5,6 +5,7 @@ import type { ModuleManifest } from '../../core/modules.js';
 import { schema } from '../../core/db/index.js';
 import { displayScores, type Metric, type Scope } from './service.js';
 import { assetImage, attach } from '../../core/images.js';
+import { formatParkRating } from '../../data/progression.js';
 import { emojiTag } from '../../core/emojis.js';
 import { currentMemberJoins } from './membership.js';
 import { openShowcase, renderShowcaseMap, showcaseGrant, sharedSinceJoin, SHOWCASE_UNAVAILABLE, verifyVisit, visitPayload } from '../park/visit.js';
@@ -26,7 +27,7 @@ function metricLabel(metric: Metric): string {
   }[metric];
 }
 function formatValue(metric: Metric, value: number): string {
-  return metric === 'rating' ? (value / 100).toFixed(1) : value.toLocaleString();
+  return metric === 'rating' ? formatParkRating(value) : value.toLocaleString();
 }
 
 // Up to five Visit buttons, one per top row — discovery starts from the board you are
@@ -99,6 +100,8 @@ export const leaderboardsModule: ModuleManifest = {
             } else { unavailable = true; }
           }
         }
+        // The global rating calculation reads every park, even in DMs with no Visit buttons.
+        if (scope === 'global' && metric === 'rating') await i.deferReply();
         let scores = unavailable ? [] : displayScores(ctx, metric, scope, i.guildId, verified);
         if (multipleBatches && scores.length && i.guild) {
           const visible = scores.slice(0, 10).map(row => row.userId);
@@ -117,7 +120,7 @@ export const leaderboardsModule: ModuleManifest = {
         if (scope === 'global' && i.guild && i.guild.id === i.guildId) {
           const candidates = visitGrants(ctx, scores.slice(0, 10), i.guildId);
           if (candidates.length) {
-            await i.deferReply();
+            if (!i.deferred) await i.deferReply();
             try { verified = await currentMemberJoins(i.guild, candidates.map(g => g.userId), deadline); }
             catch { /* Scores remain visible when Discord cannot verify Visit buttons. */ }
             // An account can be renamed or deleted during the Discord lookup.

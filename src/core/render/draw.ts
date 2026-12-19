@@ -6,6 +6,7 @@ import { lotIcon, tilePalette, dinoGlyph, RARITY_COLOR } from '../../data/render
 import { EMPTY_ART, type ParkArt } from './art.js';
 import type { Season } from '../world.js';
 import { landmarkBandFor, landmarkFor } from '../../data/landmarks.js';
+import { formatParkRating } from '../../data/progression.js';
 import { attractionFor } from '../../data/attractions.js';
 
 const COLS = 3;
@@ -244,7 +245,7 @@ export function renderParkPng(snap: ParkSnapshot, art: ParkArt = EMPTY_ART): Buf
   c.fillStyle = '#ffffff';
   c.font = `24px "${SANS}"`; c.fillText(trunc(c, snap.parkName, dims.width * 0.42), PAD, 40);
   let sx = dims.width * 0.46;
-  sx = iconValue(c, sx, 40, '⭐', (snap.parkRating / 100).toFixed(1), 22) + 18;
+  sx = iconValue(c, sx, 40, '⭐', formatParkRating(snap.parkRating), 22) + 18;
   if (snap.cash !== null) {
     const cashIcon = hudCashIcon();
     sx = (cashIcon

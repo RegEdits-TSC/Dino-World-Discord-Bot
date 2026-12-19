@@ -212,13 +212,15 @@ describe('showcases after server departure', () => {
 
   it('keeps leaderboard scores but hides old Visit buttons after rejoining and enrolling again', async () => {
     player('a', 500); share('a');
+    ctx.db.insert(schema.lots).values({ userId: 'a', type: 'paddock', kind: 'herbivore_paddock', name: 'Meadow' }).run();
     ctx.config.modules.park = true;
     ctx.db.insert(schema.leaderboardMembers).values({ userId: 'a', guildId: 'g', discordJoinedAt: rejoin }).run();
     const guild = gatewayGuild('g', async () => new Map([['a', { guild: { id: 'g' }, joinedTimestamp: rejoin }]]));
     for (const scope of ['global', 'server']) {
       const board = fakeCommand({ name: 'top', user: 'viewer', guild: 'g', options: { metric: 'rating', scope } });
       const result = await dispatch(board, guild);
-      expect(result).toContain('5.0');
+      expect(board.deferOpts).toHaveLength(1);
+      expect(result).toContain('A — 0.09');
       expect(result).not.toContain('Visit #');
     }
     for (const prefix of ['local', 'global']) {
@@ -400,15 +402,23 @@ describe('server showcase', () => {
     try {
       const delivered = async () => (await named('a', 'g')).replies[0] as VisitPayload;
       const image = (card: VisitPayload) => card.files!.find(file => file.name === 'park.png')!.attachment as Buffer;
+      const before = buildParkSnapshot(ctx, 'a', 'showcase');
       const visitorBefore = image(await delivered());
       ctx.db.update(schema.users).set({ cash: 987654321 }).where(eq(schema.users.discordId, 'a')).run();
+      expect(image(await delivered()).equals(visitorBefore)).toBe(true);
       ctx.db.update(schema.dinos).set({ escapedAt: ctx.now() }).where(eq(schema.dinos.id, d.id)).run();
       const snapshot = buildParkSnapshot(ctx, 'a', 'showcase');
       expect(snapshot).toMatchObject({cash: null, dinoCount: 0, escapedCount: 0, lotCap: snapshot.lots.length});
       expect(snapshot.lots[0]).not.toHaveProperty('id');
       expect(renderParkPng(buildParkSnapshot(ctx, 'a')).equals(ownerBefore)).toBe(false);
       const card = await delivered();
-      expect(image(card).equals(visitorBefore)).toBe(true);
+      // Only the public score changes after the escape. No care details enter the image.
+      expect(snapshot.parkRating).toBe(11);
+      const normalized = { ...snapshot, parkRating: before.parkRating };
+      expect(normalized).toEqual(before);
+      expect(renderParkPng(normalized).equals(visitorBefore)).toBe(true);
+      expect(image(card).equals(renderParkPng(snapshot))).toBe(true);
+      expect(card.embeds[0].toJSON().fields![0].value).toBe('0.11');
       const description = card.files!.find(file => file.name === 'park.png')!.description;
       expect(description).toBe('Herbivore Paddock level 1.');
       render.mockRejectedValueOnce(new Error('unavailable'));

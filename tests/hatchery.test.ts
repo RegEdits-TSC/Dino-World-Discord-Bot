@@ -1,3 +1,4 @@
+import { seedTradeParks } from './trade-park.js';
 import { describe, it, expect, beforeEach, vi } from 'vitest';
 import type { ButtonInteraction } from 'discord.js';
 import { MessageFlags } from 'discord.js';
@@ -16,7 +17,6 @@ import { assetImage, dinoImage } from '../src/core/images.js';
 import { createTrade } from '../src/modules/trading/service.js';
 import { locksFor } from '../src/core/locks.js';
 import { traitLines } from '../src/core/trait-display.js';
-import { TRADE_MIN_RATING } from '../src/data/trade.js';
 import { MYTHIC_UNLOCK_RATING } from '../src/data/progression.js';
 
 // assetImage is a pass-through spy by default (calls the real implementation),
@@ -430,7 +430,7 @@ describe('egg list pagination', () => {
 
   it('an expired trade stops showing a padlock on /eggs, with no sweep', async () => {
     getOrCreateUser(ctx, 'u2', 'u2');
-    ctx.db.update(schema.users).set({ parkRating: TRADE_MIN_RATING }).run();
+    seedTradeParks(ctx);
     const egg = addEgg('common');
     createTrade(ctx, 'u1', 'u2', { dinoIds: [], eggIds: [egg.id], cash: 0, foods: {} },
       { dinoIds: [], eggIds: [], cash: 0, foods: {} });
@@ -449,7 +449,7 @@ describe('egg list pagination', () => {
     // Same expiry question as /eggs, one surface further in: paging is its own read of
     // the egg rows, and it must resolve the lock the same derived way.
     getOrCreateUser(ctx, 'u2', 'u2');
-    ctx.db.update(schema.users).set({ parkRating: TRADE_MIN_RATING }).run();
+    seedTradeParks(ctx);
     for (let n = 0; n < 10; n++) addEgg('common');
     const locked = addEgg('epic');                       // 11th row → index 10 → page 2's only item
     createTrade(ctx, 'u1', 'u2', { dinoIds: [], eggIds: [locked.id], cash: 0, foods: {} },
@@ -572,7 +572,7 @@ describe('/incubate execute', () => {
 
   it('rejects an egg locked in a pending trade, ephemeral', async () => {
     const ctx = makeCtx(); getOrCreateUser(ctx, 'u1', 'u1'); getOrCreateUser(ctx, 'u2', 'u2');
-    ctx.db.update(schema.users).set({ parkRating: TRADE_MIN_RATING }).run();   // both sides ≥ 4★ gate
+    seedTradeParks(ctx);
     const egg = ctx.db.insert(schema.eggs)
       .values({ userId: 'u1', rarity: 'common', source: 'shop', obtainedAt: 0 }).returning().get();
     createTrade(ctx, 'u1', 'u2', { dinoIds: [], eggIds: [egg.id], cash: 0, foods: {} },
@@ -588,7 +588,7 @@ describe('/incubate execute', () => {
     // The lock lapses on the clock: a dead trade can no longer reject with a
     // statement that is false, and no surface has to sweep to make that true.
     const ctx = makeCtx(); getOrCreateUser(ctx, 'u1', 'u1'); getOrCreateUser(ctx, 'u2', 'u2');
-    ctx.db.update(schema.users).set({ parkRating: TRADE_MIN_RATING }).run();
+    seedTradeParks(ctx);
     const egg = ctx.db.insert(schema.eggs)
       .values({ userId: 'u1', rarity: 'common', source: 'shop', obtainedAt: 0 }).returning().get();
     createTrade(ctx, 'u1', 'u2', { dinoIds: [], eggIds: [egg.id], cash: 0, foods: {} },
@@ -651,7 +651,7 @@ describe('/hatch execute', () => {
     // createTrade refuses an incubating egg, and incubateEgg refuses a locked one.
     // Trade first, then set the timer fields directly.
     const ctx = makeCtx(); getOrCreateUser(ctx, 'u1', 'u1'); getOrCreateUser(ctx, 'u2', 'u2');
-    ctx.db.update(schema.users).set({ parkRating: TRADE_MIN_RATING }).run();
+    seedTradeParks(ctx);
     const egg = ctx.db.insert(schema.eggs)
       .values({ userId: 'u1', rarity: 'common', source: 'shop', obtainedAt: 0 }).returning().get();
     createTrade(ctx, 'u1', 'u2', { dinoIds: [], eggIds: [egg.id], cash: 0, foods: {} },

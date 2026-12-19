@@ -1,3 +1,5 @@
+import { seedTradePark } from './trade-park.js';
+import { liveRating } from '../src/modules/park/rating.js';
 import { describe, it, expect } from 'vitest';
 import { eq } from 'drizzle-orm';
 import { makeDailyCtx as makeTestCtx } from './harness.js';
@@ -205,7 +207,9 @@ describe('rollDailyQuests: eligibility', () => {
         for (let i = 0; i < 100; i++) {
           const id = `park-${i}`;
           getOrCreateUser(ctx, id, id);
-          ctx.db.update(schema.users).set({ parkRating: rating, ratingHighWater: TRADE_MIN_RATING })
+          seedTradePark(ctx, id, rating < TRADE_MIN_RATING);
+          expect(liveRating(ctx, id)).toBe(rating);
+          ctx.db.update(schema.users).set({ parkRating: 400, ratingHighWater: TRADE_MIN_RATING })
             .where(eq(schema.users.discordId, id)).run();
           rollDailyQuests(ctx, id);
           const rows = rowsFor(ctx, id);
@@ -223,6 +227,7 @@ describe('rollDailyQuests: eligibility', () => {
   it('keeps the issued board and earned trade progress after a rating drop', () => {
     const found = findRoll((ctx, id) => {
       ctx.config.modules.trading = true;
+      seedTradePark(ctx, id);
       ctx.db.update(schema.users).set({ parkRating: TRADE_MIN_RATING, ratingHighWater: TRADE_MIN_RATING })
         .where(eq(schema.users.discordId, id)).run();
     }, row => row.questId === 'trade_1');
@@ -230,7 +235,8 @@ describe('rollDailyQuests: eligibility', () => {
     const { ctx, userId, rows, row } = found!;
     try {
       track(ctx, userId, 'trades_completed', 1);
-      ctx.db.update(schema.users).set({ parkRating: 350 }).where(eq(schema.users.discordId, userId)).run();
+      ctx.db.delete(schema.lots).where(eq(schema.lots.userId, userId)).run();
+      expect(liveRating(ctx, userId)).toBeLessThan(TRADE_MIN_RATING);
       rollDailyQuests(ctx, userId);
       expect(rowsFor(ctx, userId)).toEqual(rows);
       expect(questProgress(ctx, userId).find(q => q.row.id === row.id)?.complete).toBe(true);
