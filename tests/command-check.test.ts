@@ -84,6 +84,22 @@ describe('read-only command comparison', () => {
     }
   });
 
+  it('validates unexpected commands in both scopes before reporting drift', () => {
+    for (const patch of [{ options: 'invalid' }, { options: [null] }, { nsfw: 1 },
+      { options: [{ ...settings.options[0], options: [{ type: 3 }] }] }]) {
+      const invalid = { ...settings, ...patch, name: 'foreign' };
+      expect(() => compareCommands(current, [...current, invalid])).toThrow();
+      expect(() => compareCommands(current, current, [invalid])).toThrow();
+    }
+  });
+
+  it('counts overlapping disabled commands without printing untrusted names', () => {
+    const extra = { ...settings, name: 'foreign\ninput' };
+    expect(compareCommands([], [extra], [extra])).toEqual([
+      'Unexpected registrations also global: 1', 'Unexpected registrations: 1',
+    ]);
+  });
+
   it('reads only global commands without a development guild', async () => {
     const get = vi.fn().mockResolvedValue(current);
     const result = await readRegistrations({ get }, '123');

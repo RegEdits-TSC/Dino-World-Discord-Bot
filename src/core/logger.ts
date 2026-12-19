@@ -2,7 +2,7 @@
 // in pino's types they live inside `declare namespace pino`, so `pino.multistream(...)` fails
 // to typecheck (TS2339) even though it resolves at runtime.
 import { pino, multistream, destination } from 'pino';
-import { pathToFileURL } from 'node:url';
+import { basename } from 'node:path';
 
 // Silent under Vitest so intentional error-path tests keep pristine output; 'info' in production.
 const level = process.env.LOG_LEVEL ?? (process.env.VITEST ? 'silent' : 'info');
@@ -93,8 +93,8 @@ function runtimeErrorFields(error: unknown) {
 const options = { level, serializers: { err: runtimeErrorFields } };
 // The registration check loads command builders, including the logger
 // through their handlers. Keep that standalone CLI usable on read-only media.
-const checkingCommands = process.argv[1] && ['../check-commands.js', '../check-commands.ts']
-  .some(entry => new URL(entry, import.meta.url).href === pathToFileURL(process.argv[1]).href);
+// The release directory may be a symlink, so compare the entry name only.
+const checkingCommands = ['check-commands.js', 'check-commands.ts'].includes(basename(process.argv[1] ?? ''));
 export const logger = process.env.VITEST || checkingCommands
   ? pino(options)
   : pino(options, multistream([

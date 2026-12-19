@@ -1,14 +1,37 @@
+import { z } from 'zod';
 import { isDeepStrictEqual } from 'node:util';
 import { Routes, type REST } from 'discord.js';
 
 type Entry = Record<string, unknown>;
-type Command = Entry & { name: string };
+const translations = z.record(z.string(), z.string()).nullish();
+const label = { name: z.string().min(1), name_localizations: translations };
+const described = {
+  ...label, description: z.string(), description_localizations: translations, type: z.int().positive(),
+};
+const numbers = z.array(z.int()).nullish();
+const optionSchema = z.object({
+  ...described,
+  required: z.boolean().optional(), autocomplete: z.boolean().optional(),
+  min_value: z.number().optional(), max_value: z.number().optional(),
+  min_length: z.int().optional(), max_length: z.int().optional(),
+  channel_types: numbers,
+  choices: z.array(z.object({ ...label, value: z.union([z.string(), z.number()]) })).nullish(),
+  get options(): z.ZodType<Entry[] | null | undefined> { return z.array(optionSchema).nullish(); },
+});
+const commandSchema = z.object({
+  ...described,
+  default_member_permissions: z.string().regex(/^\d+$/).nullish(),
+  default_permission: z.boolean().nullish(), dm_permission: z.boolean().nullish(),
+  nsfw: z.boolean().optional(), contexts: numbers, integration_types: numbers,
+  options: z.array(optionSchema).nullish(),
+});
+type Command = z.infer<typeof commandSchema>;
 
 function index(commands: unknown): Map<string, Command> {
   if (!Array.isArray(commands)) throw new Error('Invalid command list');
   const result = new Map<string, Command>();
-  for (const c of commands) {
-    if (!c || typeof c.name !== 'string' || !c.name || !Number.isInteger(c.type)) throw new Error('Invalid command');
+  // Check both scopes, including entries that have no local builder.
+  for (const c of z.array(commandSchema).parse(commands)) {
     const key = c.type + ':' + c.name;
     if (result.has(key)) throw new Error('Duplicate command');
     result.set(key, c);
@@ -82,9 +105,14 @@ export function compareCommands(expected: unknown, actual: unknown, global?: unk
   if (extra) differences.push('Unexpected registrations: ' + extra);
   if (global !== undefined) {
     const globals = index(global);
-    for (const [key, cmd] of local) {
-      if (remote.has(key) && globals.has(key)) differences.push('Also registered globally /' + cmd.name);
+    let unknownOverlaps = 0;
+    for (const key of remote.keys()) {
+      if (!globals.has(key)) continue;
+      const cmd = local.get(key);
+      if (cmd) differences.push('Also registered globally /' + cmd.name);
+      else unknownOverlaps++;
     }
+    if (unknownOverlaps) differences.push('Unexpected registrations also global: ' + unknownOverlaps);
   }
   return differences.sort();
 }

@@ -287,7 +287,7 @@ Use the release checkout and its intended `modules.json`. For an authorized comp
 
 With `DEV_GUILD_ID` set, the comparison targets that guild and checks for duplicate global names. Otherwise it checks global registrations only. It does not enumerate other guilds, test the running bot, check Discord client caches or validate old buttons. Application-level context and installation defaults are outside the comparison unless explicitly set by a command builder.
 
-For an offline comparison, pipe a JSON array of Discord command objects for one scope into `npm run check-commands -- --stdin`. This mode does not load `.env` or contact Discord. Keep exports out of the repository.
+For an offline comparison, pipe a JSON array of Discord command objects for one scope (up to 8 MiB) into `npm run check-commands -- --stdin`. This mode does not load `.env` or contact Discord. Keep exports out of the repository.
 
 - Exit 0 means the selected definitions match.
 - Exit 1 reports missing commands, changed fields, extra registrations or overlapping names. Check the release, target and module flags before deciding whether to redeploy.

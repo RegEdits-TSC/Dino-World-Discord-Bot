@@ -1,8 +1,18 @@
-import { readFileSync } from 'node:fs';
 import { REST } from 'discord.js';
 import { compareCommands, readRegistrations } from './core/command-check.js';
 import { loadModules } from './core/config.js';
 import { ModuleRegistry } from './core/modules.js';
+
+async function readExport() {
+  const chunks: Buffer[] = [];
+  let bytes = 0;
+  for await (const chunk of process.stdin) {
+    bytes += chunk.length;
+    if (bytes > 8 * 1024 * 1024) throw new Error('Export too large');
+    chunks.push(chunk);
+  }
+  return JSON.parse(Buffer.concat(chunks).toString('utf8').replace(/^\uFEFF/, ''));
+}
 
 async function check() {
   const args = process.argv.slice(2);
@@ -16,7 +26,7 @@ async function check() {
   let scope = 'Offline';
   let actual: unknown, global: unknown;
   if (args[0] === '--stdin') {
-    actual = JSON.parse(readFileSync(0, 'utf8').replace(/^\uFEFF/, ''));
+    actual = await readExport();
   } else {
     const dotenv = await import('dotenv');
     dotenv.config({ quiet: true });
