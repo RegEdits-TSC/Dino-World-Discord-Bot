@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import { parkControlKey } from '../park/control-key.js';
-import { and, eq, isNull, isNotNull } from 'drizzle-orm';
+import { and, eq, gt, isNull, isNotNull } from 'drizzle-orm';
 import { schema } from '../../core/db/index.js';
 import type { Ctx } from '../../core/context.js';
 import type { Rarity } from '../../data/types.js';
@@ -8,7 +8,7 @@ import { getSpecies } from '../../data/species/index.js';
 import { InsufficientFundsError } from '../../core/economy.js';
 import { locksFor, lockLabel } from '../../core/locks.js';
 import { clockDino } from '../park/clock-state.js';
-import { currentHunger, hungerAgeMs, drainMsFor, escapeMoment } from '../../core/clock.js';
+import { dayKeyUTC, currentHunger, hungerAgeMs, drainMsFor, escapeMoment } from '../../core/clock.js';
 import { eventMods } from '../../core/world.js';
 import { breedingSlots } from '../park/service.js';
 import { withIncomeChange } from '../park/income.js';
@@ -31,6 +31,12 @@ export interface StartOpts {
   /** Validate and price the pairing without charging, inserting or scheduling. */
   dryRun?: boolean;
   order?: { messageId: string; quote: string; prepareAction?: (at?: number) => Ctx };
+}
+
+export function newerLabBoard(ctx: Ctx, userId: string, now: number): boolean {
+  const q = schema.dailyQuests;
+  return !!ctx.db.select({ id: q.id }).from(q)
+    .where(and(eq(q.userId, userId), gt(q.dayKey, dayKeyUTC(now)))).get();
 }
 
 const stalePairing = 'This pairing preview is out of date. Open /breed start again.';
@@ -183,6 +189,9 @@ export function startBreeding(
     }
 
     if (order && order.quote !== pairingTerms(ctx, a, b, readyAt - now).quote) throw new BreedError(stalePairing);
+    if (order && ctx.config.modules.daily && newerLabBoard(ctx, userId, now)) {
+      throw new BreedError('The clock is behind your quest board. No charge. Try again later.');
+    }
     const action = order?.prepareAction?.(now) ?? ctx;
     if (order) action.preparePlayerProgress?.({ ...action, now: () => now }, userId);
     const chargeId = ctx.economy.apply(userId, { cash: -fee }, `breed:${sa.rarity}`, now);

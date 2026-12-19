@@ -4,6 +4,9 @@ import { eq } from 'drizzle-orm';
 import { fakeButton, fakeCommand, makeCtx, replyText, testRegistry } from './harness.js';
 import { schema } from '../src/core/db/index.js';
 import { routeInteraction } from '../src/core/router.js';
+import { dayKeyUTC } from '../src/core/clock.js';
+import { QUESTS } from '../src/data/quests.js';
+import { questProgress } from '../src/modules/daily/service.js';
 import { SEASON_DAYS } from '../src/core/world.js';
 import { rollSeason, seasonPoints } from '../src/modules/daily/season.js';
 import { readStat, track } from '../src/core/stats.js';
@@ -40,6 +43,37 @@ function setup() {
 }
 
 describe('private pairing orders', () => {
+  it('preserves starter food on an invalid first preview', async () => {
+    const ctx = makeCtx({ nowMs: 1000 });
+    const first = fakeCommand({ name: 'breed', user: 'new', sub: 'start',
+      options: { 'parent-a': 10, 'parent-b': 20 } });
+    await routeInteraction(ctx, testRegistry, first.asInteraction(), dailyRouterHooks);
+    expect(first.replies[0]).toMatchObject({ flags: MessageFlags.Ephemeral });
+    expect(ctx.db.select().from(schema.users).get()?.discordId).toBe('new');
+    expect(ctx.db.select().from(schema.foodInventory).orderBy(schema.foodInventory.foodId).all())
+      .toMatchObject([{ foodId: 'ferns', qty: 10 }, { foodId: 'fish', qty: 10 }]);
+  });
+
+  it('refuses payment behind an issued quest day and accepts the preview after recovery', async () => {
+    const { ctx, preview, run, click, balance } = setup();
+    const tomorrow = 86_400_000;
+    ctx.db.update(schema.dinos).set({ lastFedAt: tomorrow - 1000 }).run();
+    ctx.setNow(tomorrow - 100);
+    const { customId } = await preview();
+    const cash = balance();
+    ctx.db.insert(schema.dailyQuests).values({ userId: 'keeper', slot: 0, dayKey: dayKeyUTC(tomorrow),
+      questId: 'breed_start', issuedDefinition: QUESTS.find(q => q.id === 'breed_start')!, baseline: 0, target: 1 }).run();
+    const early = click(customId);
+    await run(early);
+    expect(balance()).toBe(cash);
+    expect(replyText(early.replies[0])).toContain('clock');
+    ctx.setNow(tomorrow);
+    expect(questProgress(ctx, 'keeper')[0].progress).toBe(0);
+    await run(click(customId));
+    expect(balance()).toBe(cash - 200);
+    expect(questProgress(ctx, 'keeper')[0].progress).toBe(1);
+  });
+
   it('keeps the parents, timer and egg private on each command', async () => {
     const { ctx, preview, command, run, click } = setup();
     const { card, customId } = await preview();

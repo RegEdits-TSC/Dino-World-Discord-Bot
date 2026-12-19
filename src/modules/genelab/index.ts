@@ -92,9 +92,15 @@ export const geneLabModule: ModuleManifest = {
             getOrCreateUser(game, i.user.id, i.user.displayName);
             const action = { ...(prepareAction?.(now) ?? game), now: game.now };
             if (sub === 'start') {
-              const preview = previewPairing(action, i.user.id, i.options.getInteger('parent-a', true),
-                i.options.getInteger('parent-b', true), i.guildId);
-              return { kind: 'preview', preview } as const;
+              try {
+                const preview = previewPairing(action, i.user.id, i.options.getInteger('parent-a', true),
+                  i.options.getInteger('parent-b', true), i.guildId);
+                return { kind: 'preview', preview } as const;
+              } catch (error) {
+                // An invalid first pairing still opens the player's starter park.
+                if (error instanceof BreedError) return { kind: 'refused', message: error.message } as const;
+                throw error;
+              }
             }
             const rows = activeBreedings(action, i.user.id).map(b => ({ ...b, ready: b.readyAt <= now }));
             if (sub === 'status') return { kind: 'status', rows } as const;
@@ -103,7 +109,9 @@ export const geneLabModule: ModuleManifest = {
             const claim = claimBreeding(action, i.user.id, ready[0].id);
             return { kind: 'claimed', ...claim, remaining: ready.length - 1 } as const;
           }, { behavior: 'immediate' });
-          if (result.kind === 'preview') {
+          if (result.kind === 'refused') {
+            await i.reply({ content: result.message, flags: MessageFlags.Ephemeral });
+          } else if (result.kind === 'preview') {
             await i.reply({ ...confirmPayload(result.preview), flags: MessageFlags.Ephemeral });
           } else if (result.kind === 'status') {
             await i.reply({ ...statusPayload(result.rows, i.user.id), flags: MessageFlags.Ephemeral });
