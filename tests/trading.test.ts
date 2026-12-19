@@ -1,3 +1,4 @@
+import { seedTradePark, seedTradeParks } from './trade-park.js';
 import { setAvailability } from '../src/modules/trading/listings.js';
 import { describe, it, expect, beforeEach, vi } from 'vitest';
 import { logger } from '../src/core/logger.js';
@@ -24,7 +25,7 @@ import { rollSeason, seasonBadges, seasonView } from '../src/modules/daily/seaso
 let ctx: ReturnType<typeof makeCtx>;
 beforeEach(() => { ctx = makeCtx();
   getOrCreateUser(ctx, 'a', 'A'); getOrCreateUser(ctx, 'b', 'B');
-  ctx.db.update(schema.users).set({ parkRating: TRADE_MIN_RATING }).run();   // both at 4★ so the gate passes
+  seedTradeParks(ctx);
 });
 const empty = { dinoIds: [] as number[], eggIds: [] as number[], cash: 0, foods: {} as Record<string, number> };
 const addDino = (user: string, speciesId = 'triceratops', over: Record<string, unknown> = {}) =>
@@ -35,7 +36,7 @@ const addDino = (user: string, speciesId = 'triceratops', over: Record<string, u
 // gate passes, a tradeable dino owned by 'a', locked into a pending a->b trade.
 function seedPendingTrade(c: ReturnType<typeof makeCtx>): { tradeId: number; dinoId: number } {
   getOrCreateUser(c, 'a', 'A'); getOrCreateUser(c, 'b', 'B');
-  c.db.update(schema.users).set({ parkRating: TRADE_MIN_RATING }).run();
+  seedTradeParks(c);
   const d = c.db.insert(schema.dinos).values({
     userId: 'a', speciesId: 'triceratops', hunger: 100, lastFedAt: 0, hatchedAt: 0,
   }).returning().get();
@@ -107,7 +108,7 @@ describe('createTrade', () => {
     expect(() => createTrade(ctx, 'a', 'b', { ...empty, dinoIds: [m.id] }, empty)).toThrow(TradeError);
   });
   it('rejects when the offerer is below 4★', () => {
-    ctx.db.update(schema.users).set({ parkRating: 150 }).where(eq(schema.users.discordId, 'a')).run();
+    ctx.db.delete(schema.lots).where(eq(schema.lots.userId, 'a')).run();
     const d = addDino('a');
     expect(() => createTrade(ctx, 'a', 'b', { ...empty, dinoIds: [d.id] }, empty)).toThrow(TradeError);
   });
@@ -249,6 +250,7 @@ describe('acceptTrade', () => {
       getOrCreateUser(ctx, id, id);
       ctx.db.update(schema.users).set({ parkRating: TRADE_MIN_RATING, ratingHighWater: TRADE_MIN_RATING })
         .where(eq(schema.users.discordId, id)).run();
+      seedTradePark(ctx, id);
       track(ctx, id, 'trades_completed', 2);
       rollSeason(ctx, id);
       rollDailyQuests(ctx, id);
@@ -402,7 +404,7 @@ describe('trading module', () => {
     expect(ctx.notifications).toEqual([]);
   });
   it('/trade offer then /trade accept moves the dino', async () => {
-    ctx.db.update(schema.users).set({ parkRating: TRADE_MIN_RATING }).run();   // both 4★ (beforeEach may already do this)
+    seedTradeParks(ctx);
     const d = addDino('a');
     const offerCmd = fakeCommand({ name: 'trade', sub: 'offer', user: 'a', options: { user: 'b', 'give-dinos': String(d.id) } });
     await tradingModule.commands[0].execute(ctx, offerCmd.asChatInput());
@@ -483,7 +485,7 @@ describe('trade notifications', () => {
   });
   it('shares a rolling recipient DM window across senders, servers and restarted handlers', async () => {
     for (const id of ['c', 'd']) getOrCreateUser(ctx, id, id);
-    ctx.db.update(schema.users).set({ parkRating: TRADE_MIN_RATING }).run();
+    seedTradeParks(ctx);
     const offer = async (c: typeof ctx, from: string, to: string, guild: string) => {
       const i = fakeCommand({ name: 'trade', sub: 'offer', user: from, guild, options: { user: to, 'give-cash': 1 } });
       await tradingModule.commands[0].execute(c, i.asChatInput());
@@ -500,7 +502,7 @@ describe('trade notifications', () => {
     expect(restarted.notifications.map(n => n.userId)).toEqual(['a']);
     expect(listTrades(restarted, 'b')).toHaveLength(3);
     adminReset(restarted, 'b');
-    restarted.db.update(schema.users).set({ parkRating: TRADE_MIN_RATING }).where(eq(schema.users.discordId, 'b')).run();
+    seedTradePark(restarted, 'b');
     await offer(restarted, 'a', 'b', 'four');
     expect(listTrades(restarted, 'b')).toMatchObject([{ fromUser: 'a', createdAt: restarted.now() }]);
     expect(restarted.notifications.map(n => n.userId)).toEqual(['a']);

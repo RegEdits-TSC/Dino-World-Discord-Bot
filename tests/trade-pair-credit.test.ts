@@ -1,3 +1,4 @@
+import { seedTradeParks } from './trade-park.js';
 import { describe, expect, it, vi } from 'vitest';
 import { eq } from 'drizzle-orm';
 import { makeCtx } from './harness.js';
@@ -19,7 +20,7 @@ describe('daily trade credit for a pair', () => {
     const credit = (user: string) => readStat(ctx, user, 'trades_completed');
     const deal = (from: string, to: string, offer: TradeSide, request: TradeSide = empty) => {
       // This fixture isolates rewards from the facilities needed to maintain a 4-star park.
-      ctx.db.update(schema.users).set({ parkRating: 410 }).run();
+      seedTradeParks(ctx);
       return acceptTrade(ctx, to, createTrade(ctx, from, to, offer, request).id);
     };
     const equal = { ...empty, cash: 2, foods: { fish: 1 } };
@@ -50,7 +51,7 @@ describe('daily trade credit for a pair', () => {
   it.each(['cancel', 'decline'])('keeps the settled transfer if acceptance wins a concurrent %s', action => {
     const ctx = makeCtx();
     for (const user of ['a', 'b']) getOrCreateUser(ctx, user, user);
-    ctx.db.update(schema.users).set({ parkRating: 410 }).run();
+    seedTradeParks(ctx);
     const trade = createTrade(ctx, 'a', 'b', { ...empty, cash: 2 }, empty);
     const update = ctx.db.update.bind(ctx.db);
     // Interleave the acceptance after the close read the pending state and before its write.
@@ -68,7 +69,7 @@ describe('daily trade credit for a pair', () => {
   it('rolls back the daily allowance if a later transfer write fails', () => {
     const ctx = makeCtx();
     for (const user of ['a', 'b']) getOrCreateUser(ctx, user, user);
-    ctx.db.update(schema.users).set({ parkRating: 410 }).run();
+    seedTradeParks(ctx);
     const trade = createTrade(ctx, 'a', 'b', { ...empty, cash: 2 }, empty);
     ctx.db.$client.exec("CREATE TRIGGER interrupted BEFORE UPDATE OF park_rating ON users WHEN NEW.discord_id='b' BEGIN SELECT RAISE(ABORT, 'synthetic failure'); END");
     expect(() => acceptTrade(ctx, 'b', trade.id)).toThrow(/synthetic failure/);

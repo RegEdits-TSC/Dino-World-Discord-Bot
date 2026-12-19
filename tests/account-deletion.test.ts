@@ -1,3 +1,4 @@
+import { seedTradeParks } from './trade-park.js';
 import { describe, expect, it, vi } from 'vitest';
 import { MessageFlags } from 'discord.js';
 import { eq } from 'drizzle-orm';
@@ -7,7 +8,7 @@ import { routeInteraction } from '../src/core/router.js';
 import { ModuleRegistry } from '../src/core/modules.js';
 import { ALL_MODULES } from '../src/core/module-list.js';
 import { getOrCreateUser } from '../src/modules/park/service.js';
-import { TRADE_DAILY_CAP, TRADE_MIN_RATING, TRADE_EXPIRY_MS } from '../src/data/trade.js';
+import { TRADE_DAILY_CAP, TRADE_EXPIRY_MS } from '../src/data/trade.js';
 import { createTrade } from '../src/modules/trading/service.js';
 import { locksFor } from '../src/core/locks.js';
 import { logger } from '../src/core/logger.js';
@@ -162,7 +163,7 @@ describe('private account deletion', () => {
   it('preserves only the surviving sender’s usage until the original offer deadline', () => {
     const ctx = makeCtx();
     for (const id of [actor, partner, third]) getOrCreateUser(ctx, id, id);
-    ctx.db.update(schema.users).set({ parkRating: TRADE_MIN_RATING }).run();
+    seedTradeParks(ctx);
     const offer = () => createTrade(ctx, partner, third, { ...empty, cash: 1 }, empty);
     for (let i = 0; i < TRADE_DAILY_CAP; i++) createTrade(ctx, partner, actor, { ...empty, cash: 1 }, empty);
     expect(resolveDeletion(ctx, actor, beginDeletion(ctx, actor)!, true)).toBe('deleted');

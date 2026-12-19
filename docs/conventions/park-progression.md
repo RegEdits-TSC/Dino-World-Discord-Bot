@@ -21,7 +21,7 @@ everything under `src/modules/guests/`, the `src/data/` tables `paddocks.ts`,
 - Park rating is a 1000-point scale (`RATING_SCALE`): every star figure anywhere in the game or its docs is `rating / 100`, ceiling 10.0★. §rating-scale-1000
 - `PARK_TARGET` (40) must never move for any reason — it is the denominator of the rating's park term, so raising it is a retroactive rating CUT landing on accounts that did nothing wrong; the same freeze, for the same reason, covers `COLLECTION_TARGET`, `ATTENDANCE_SPECIES_TARGET` and `ATTRACTION_DRAW_TARGET`. §park-target-frozen
 - The park term has always been saturable on lot levels alone — `VC L5 + 9 paddocks L4` reaches `parkRaw` 41 with zero decor ever placed — so never balance against a mandatory-decor constraint that does not exist. §park-term-saturable-without-decor
-- `TRADE_MIN_RATING` is checked against the LIVE, droppable `parkRating` at both `createTrade` and `acceptTrade`, so anything that lowers that column can silently revoke `/trade` and kill offers already pending in a recipient's inbox. §trade-gate-reads-droppable-rating
+- Check current comfort and escapes at offer and acceptance. Keep blocked offers open until expiry. §trade-gate-reads-droppable-rating
 - `paddockFitBase` versus `paddockFit` is a REAL split, not a display-only clamp: `Math.min(1, comfort)` bounds the ceiling and not the sensitivity, so a hunger-80 dino at fit 1.05 still reads 0.84 where the correct pre-enrichment value is 0.80. §base-vs-enriched-fit-is-a-real-split
 - `recomputeRating` stamps `ratingHighWater` and `attendanceHighWater` in ONE `UPDATE`; never add a second stamping helper, or the two drift apart and every existing call site has to be found again. §recompute-stamps-two-highwaters
 - A pure read must never write, and a monotone high-water is stamped separately, only in a write context — `legacyRank` reads, `bumpLegacyBest` writes, because `visit.ts` calls the read for ANOTHER player's id. §legacy-high-water-write-split
@@ -30,7 +30,7 @@ everything under `src/modules/guests/`, the `src/data/` tables `paddocks.ts`,
 - Attendance is derived at read time and stored never — a fifth progression axis with no stored value to drift. §attendance-derived-read-time
 - `attendanceOf` is PURE and must never write, because it is read for OTHER players' parks: `/top`, a visit, another player's card. §attendance-of-is-pure
 - Never rely on stored `escapedAt` alone in `attendanceOf` — its predicate is `escapeMoment(d, now) === null`, and the stored-column version let the monotone `attendanceHighWater` bank guests from dinos that were long gone. §attendance-predicate-is-time-aware
-- `recomputeRating` must never be hoisted back above `/guests`' subcommand switch: it writes the live `parkRating`, so opening `/guests view` after a few hours of hunger drain could drop a park below the trade gate and kill a pending offer — a state change caused by reading a screen. §recompute-not-above-guests-switch
+- Keep `/guests view` read-only. Recomputing stored ratings would change high-water marks during a view. §recompute-not-above-guests-switch
 - Landmarks live on `users.landmarkTier` and not as a `DECOR` kind: a decor-shaped cosmetic would be worth +8.75 rating per tile to a park below saturation and exactly 0 to a maxed one, precisely backwards for a sink whose job is to matter most at the endgame. §landmark-users-column-not-decor
 - `buyLandmark` takes no tier argument — the only legal purchase is always `landmarkTierOf(ctx, userId) + 1`, which is what REMOVES the refund path rather than merely deferring it. §landmark-monotone-ladder
 - The top of the ladder is deliberately NOT pre-rejected: the click falls through to `LandmarkMaxedError`, whose text names `LANDMARKS[MAX_LANDMARK_TIER - 1].name` rather than a retyped literal. §landmark-top-rung-error-text
@@ -128,9 +128,8 @@ every star figure anywhere in the game or its docs is `rating / 100`, ceiling
 `PARK_TARGET` (`src/data/progression.ts`, 40) must never move, for any reason,
 including to compensate for a new cash sink or a new content ceiling. It's the
 denominator of the rating's park term, so raising it is a retroactive rating CUT for
-every park already at or past today's cap — and since stored `parkRating` only
-updates on a rating-changing action (see "When it actually updates" in
-`docs/gameplay.md`), the cut lands on accounts that did nothing wrong.
+every park already at or past today's cap. The change would affect the next
+view and trade check even for players who made no park changes.
 
 **This is the home of the frozen-denominator rule, and four constants share it.** The
 argument is one sentence, stated here once: a denominator that became a LIVE count over
@@ -163,19 +162,17 @@ build, never of the game.
 
 ## trade-gate-reads-droppable-rating
 
-`TRADE_MIN_RATING`
-(400, `src/data/trade.ts`) is checked against the same droppable stored `parkRating` at
-both `createTrade` and `acceptTrade` (`src/modules/trading/service.ts`) — the LIVE
-value, which falls freely as comfort decays, not the monotone `ratingHighWater`. So a
-`PARK_TARGET` raise can silently revoke `/trade` for players already sitting near the
-gate and can kill trades already pending in a recipient's inbox, not just future ones —
-and so can anything else that writes that column on a read path, which is what
-`§recompute-not-above-guests-switch` exists to prevent.
+The trade threshold is 400 hundredths of a star. At offer and acceptance,
+`liveRatings` evaluates both parks at one instant inside the trade transaction.
+A rejected acceptance preserves the pending offer, expiry and reservations.
+New trade quests use the same `ratingAt` calculation. Existing boards keep
+their objectives and credit. Stored `parkRating` records the most recent
+write and can lag hunger and escapes. Keep `ratingHighWater` for unlocks.
 
 ## base-vs-enriched-fit-is-a-real-split
 
 `paddockFitBase` (no enrichment) vs `paddockFit` (enrichment included) is a REAL split,
-not a display-only clamp: `recomputeRating` (`src/modules/park/rating.ts`) is
+not a display-only clamp: `ratingAt` (`src/modules/park/rating.ts`) is
 `baseComfortAt`'s ONLY caller, specifically so `ratingHighWater` — monotone, and the gate
 behind lot slots, expedition sites, battle chapters, the shop ceiling and the Mythic
 unlock — can never move just because a paddock got decorated past its first match. A
@@ -281,16 +278,8 @@ that were long gone, since neither `/guests build` nor `/build` nor `/upgrade` c
 
 ## recompute-not-above-guests-switch
 
-`recomputeRating` must never be hoisted back above `/guests`' subcommand switch
-(`src/modules/guests/index.ts`). It used to run unconditionally for every subcommand,
-to stamp the attendance high-water before anything read it — but it writes three
-columns in one `UPDATE`, and one of them is `parkRating`, the LIVE value, which falls
-freely as comfort decays. `liveRating` (`src/modules/trading/service.ts`) is a plain
-`SELECT` of that same column, checked against `TRADE_MIN_RATING` at both `createTrade`
-and `acceptTrade`, so opening `/guests view` after a few hours of hunger drain could
-have dropped a park below the trade gate and killed a pending offer — a state change
-caused by reading a screen. That consequence is unique to this site and is why the
-general rule (`§legacy-high-water-write-split`) is not enough on its own here.
+Keep `/guests view` read-only. Updating recorded scores on a view could change
+historical unlocks. Trading evaluates current stars independently of this screen.
 When an attraction purchase needs to check an unlock for an older park,
 `buildAttraction` refreshes the high-water inside its write transaction.
 Both building and upgrading recompute the scores before committing the charge.

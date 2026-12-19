@@ -1,3 +1,4 @@
+import { seedTradeParks } from './trade-park.js';
 import { beginDeletion, resolveDeletion } from '../src/modules/account/service.js';
 import { describe, it, expect, beforeEach, vi } from 'vitest';
 import { MessageFlags } from 'discord.js';
@@ -22,7 +23,7 @@ import { hatchEgg, incubateEgg } from '../src/modules/hatchery/service.js';
 import { buyEgg } from '../src/modules/shop/service.js';
 import { createTrade } from '../src/modules/trading/service.js';
 import { locksFor } from '../src/core/locks.js';
-import { TRADE_MIN_RATING, TRADE_EXPIRY_MS } from '../src/data/trade.js';
+import { TRADE_EXPIRY_MS } from '../src/data/trade.js';
 import { ENERGY_CAP, DUEL_START_RATING, DUEL_PAIR_COOLDOWN_MS } from '../src/data/battle/constants.js';
 import { settleEnergy } from '../src/data/battle/energy.js';
 import { track } from '../src/core/stats.js';
@@ -136,7 +137,7 @@ describe('adminReset + trades', () => {
   it('unlocks a counterparty’s escrowed items when the reset target is the recipient', () => {
     getOrCreateUser(ctx, 'o', 'O');
     getOrCreateUser(ctx, 't', 'T');
-    ctx.db.update(schema.users).set({ parkRating: TRADE_MIN_RATING }).run();   // both 4★ so createTrade passes
+    seedTradeParks(ctx);
     const dino = ctx.db.insert(schema.dinos).values({ userId: 'o', speciesId: 'triceratops', hunger: 100, lastFedAt: 0, hatchedAt: 0 }).returning().get();
     createTrade(ctx, 'o', 't', { dinoIds: [dino.id], eggIds: [], cash: 0, foods: {} }, { dinoIds: [], eggIds: [], cash: 0, foods: {} });
     // dino now escrowed, owned by o, in a pending o->t trade
@@ -271,7 +272,7 @@ describe('adminFastForward + trades', () => {
   it('expires a pending trade and releases the escrow it held', () => {
     getOrCreateUser(ctx, 'o', 'O');
     getOrCreateUser(ctx, 't', 'T');
-    ctx.db.update(schema.users).set({ parkRating: TRADE_MIN_RATING }).run();
+    seedTradeParks(ctx);
     const dino = ctx.db.insert(schema.dinos)
       .values({ userId: 'o', speciesId: 'triceratops', hunger: 100, lastFedAt: 0, hatchedAt: 0 }).returning().get();
     createTrade(ctx, 'o', 't', { dinoIds: [dino.id], eggIds: [], cash: 0, foods: {} }, { dinoIds: [], eggIds: [], cash: 0, foods: {} });

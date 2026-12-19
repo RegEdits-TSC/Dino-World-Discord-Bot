@@ -353,7 +353,7 @@ describe('/guests', () => {
     expect(JSON.stringify(embed)).toMatch(/attendance/i);
   });
 
-  it('view never restamps the live park rating, so reading the screen cannot revoke /trade', async () => {
+  it('view never restamps the saved park rating as comfort falls', async () => {
     // No rich(): this fixture is about parkRating, not cash. Eight herbivore species in
     // one L1 herbivore paddock, all fed at t=0 — parkRaw 1, collection weight 22/190,
     // comfort 0.75 (correct diet, no decor).
@@ -380,8 +380,7 @@ describe('/guests', () => {
     const i = fakeCommand({ name: 'guests', sub: 'view', user: 'u1' });
     await cmd().execute(ctx, i.asChatInput());
 
-    // The whole point: a read path may not move the column liveRating() checks against
-    // TRADE_MIN_RATING at both createTrade and acceptTrade.
+    // The view must preserve the recorded score even when current comfort has fallen.
     expect(ctx.db.select().from(schema.users).all()[0].parkRating).toBe(before);
     expect(i.replies).toHaveLength(1);   // and the screen still rendered
 

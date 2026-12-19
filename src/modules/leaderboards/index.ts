@@ -5,6 +5,7 @@ import type { ModuleManifest } from '../../core/modules.js';
 import { schema } from '../../core/db/index.js';
 import { displayScores, type Metric, type Scope } from './service.js';
 import { assetImage, attach } from '../../core/images.js';
+import { formatParkRating } from '../../data/progression.js';
 import { emojiTag } from '../../core/emojis.js';
 import { currentMemberJoins } from './membership.js';
 import { openShowcase, renderShowcaseMap, showcaseGrant, sharedSinceJoin, SHOWCASE_UNAVAILABLE, verifyVisit, visitPayload } from '../park/visit.js';
@@ -26,7 +27,7 @@ function metricLabel(metric: Metric): string {
   }[metric];
 }
 function formatValue(metric: Metric, value: number): string {
-  return metric === 'rating' ? (value / 100).toFixed(1) : value.toLocaleString();
+  return metric === 'rating' ? formatParkRating(value) : value.toLocaleString();
 }
 
 // Up to five Visit buttons, one per top row — discovery starts from the board you are

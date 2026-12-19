@@ -7,6 +7,7 @@ import { landmarkFor } from '../../data/landmarks.js';
 import { attractionFor } from '../../data/attractions.js';
 import { PADDOCKS } from '../../data/paddocks.js';
 import { FACILITIES } from '../../data/facilities.js';
+import { liveRating } from './rating.js';
 import { lotSlots } from '../../data/progression.js';
 import { settleEscapes } from './escapes.js';
 import { seasonFor, type Season } from '../../core/world.js';
@@ -82,7 +83,7 @@ export function buildParkSnapshot(ctx: Ctx, userId: string, audience: 'owner' | 
   }
 
   return {
-    parkName: user.parkName, cash: owner ? user.cash : null, parkRating: user.parkRating,
+    parkName: user.parkName, cash: owner ? user.cash : null, parkRating: liveRating(ctx, userId),
     dinoCount: dinos.length, escapedCount, lotCap: owner ? lotSlots(user.ratingHighWater) : lots.length,
     season: seasonFor(ctx.now()),
     ...(user.landmarkTier > 0 ? { landmarkTier: user.landmarkTier } : {}),

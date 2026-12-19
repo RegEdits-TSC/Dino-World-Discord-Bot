@@ -1,3 +1,4 @@
+import { seedTradeParks } from './trade-park.js';
 import { describe, it, expect } from 'vitest';
 import { makeCtx, fakeAutocomplete, installTestEmojiMap } from './harness.js';
 import { shopModule } from '../src/modules/shop/index.js';
@@ -9,7 +10,6 @@ import type { Rarity } from '../src/data/types.js';
 import { eq } from 'drizzle-orm';
 import { createTrade } from '../src/modules/trading/service.js';
 import { locksFor } from '../src/core/locks.js';
-import { TRADE_MIN_RATING } from '../src/data/trade.js';
 
 const cmd = (name: string) => shopModule.commands.find((c) => c.data.name === name)!;
 
@@ -44,30 +44,30 @@ describe('/sell dino autocomplete', () => {
   it('tags mythic and trade-locked dinos, appends sale value to valid ones', async () => {
     const ctx = makeCtx();
     getOrCreateUser(ctx, 'u1', 'u1'); getOrCreateUser(ctx, 'u2', 'u2');
-    ctx.db.update(schema.users).set({ parkRating: TRADE_MIN_RATING }).run();   // both 4★ so createTrade passes
+    seedTradeParks(ctx);
     const mk = (over: Partial<typeof schema.dinos.$inferInsert>) =>
       ctx.db.insert(schema.dinos).values({ userId: 'u1', speciesId: 'velociraptor', lastFedAt: 0, hatchedAt: 0, ...over }).returning().get();
     const ok = mk({});                                         // velociraptor is rare -> 500 cash
     const traded = mk({ speciesId: 'triceratops', viaTrade: true });
     const locked = mk({ speciesId: 'stegosaurus' });
-    const mythic = mk({ speciesId: 'indominus' });
+    const mythic = ctx.db.select().from(schema.dinos).where(eq(schema.dinos.userId, 'u1')).get()!;
     // Escrow is derived from the pending trade, so the lock has to come from a real one.
     createTrade(ctx, 'u1', 'u2', { dinoIds: [locked.id], eggIds: [], cash: 0, foods: {} },
       { dinoIds: [], eggIds: [], cash: 0, foods: {} });
     const i = fakeAutocomplete({ name: 'sell', user: 'u1', focused: { name: 'dino', value: '' } });
     await cmd('sell').autocomplete!(ctx, i.asAutocomplete());
     const rows = i.replies[0] as Array<{ name: string; value: number }>;
-    expect(rows.map((r) => r.value)).toEqual([ok.id, traded.id, locked.id, mythic.id]);
+    expect(rows.map((r) => r.value)).toEqual([ok.id, traded.id, mythic.id, locked.id]);
     expect(rows[0].name).toBe(`🦖 #${ok.id} Velociraptor — 500 cash`);
     expect(rows[1].name).toBe(`🦖 #${traded.id} Triceratops — 50 cash, 0 shards (via trade)`);
-    expect(rows[2].name).toBe(`🦖 #${locked.id} Stegosaurus — locked in a trade`);
-    expect(rows[3].name).toBe(`🦖 #${mythic.id} Indominus rex — MYTHIC, can't sell`);
+    expect(rows[3].name).toBe(`🦖 #${locked.id} Stegosaurus — locked in a trade`);
+    expect(rows[2].name).toBe(`🦖 #${mythic.id} Indominus rex — MYTHIC, can't sell`);
   });
 
   it('an expired trade stops hiding a sellable dino with no sweep at all', async () => {
     const ctx = makeCtx();
     getOrCreateUser(ctx, 'u1', 'u1'); getOrCreateUser(ctx, 'u2', 'u2');
-    ctx.db.update(schema.users).set({ parkRating: TRADE_MIN_RATING }).run();
+    seedTradeParks(ctx);
     const dino = ctx.db.insert(schema.dinos)
       .values({ userId: 'u1', speciesId: 'velociraptor', lastFedAt: 0, hatchedAt: 0 }).returning().get();
     createTrade(ctx, 'u1', 'u2', { dinoIds: [dino.id], eggIds: [], cash: 0, foods: {} },

@@ -11,6 +11,12 @@ export const PARK_TARGET = 40;
 // paths to the same target, which is why the caller clamps at 1.
 export const COLLECTION_TARGET = 190;
 export const RATING_SCALE = 1000;
+
+// Keep whole tenths compact without rounding a locked 3.99 up to 4.0.
+export function formatParkRating(score: number): string {
+  return (score / 100).toFixed(score % 10 === 0 ? 1 : 2);
+}
+
 export const BASE_LOT_SLOTS_FALLBACK = 3;
 export const LOT_SLOT_THRESHOLDS = [100, 200, 400, 600, 800, 880, 950];   // high-water for slots 4..10
 export const SHOP_CEILING: Array<{ atLeast: number; ceiling: Rarity }> = [

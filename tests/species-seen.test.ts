@@ -1,3 +1,4 @@
+import { seedTradeParks } from './trade-park.js';
 import { describe, it, expect, beforeEach, vi } from 'vitest';
 import { makeCtx } from './harness.js';
 import { getOrCreateUser } from '../src/modules/park/service.js';
@@ -6,7 +7,6 @@ import { schema } from '../src/core/db/index.js';
 import { incubateEgg, hatchEgg } from '../src/modules/hatchery/service.js';
 import { adminGive } from '../src/modules/admin/service.js';
 import { createTrade, acceptTrade } from '../src/modules/trading/service.js';
-import { TRADE_MIN_RATING } from '../src/data/trade.js';
 import { backfillSpeciesSeen } from '../scripts/backfill-species-seen.js';
 
 // recordSpeciesSeen is a pass-through spy by default (calls the real implementation),
@@ -67,7 +67,7 @@ describe('write sites', () => {
 
   it('a trade credits the RECIPIENT for the dino they receive', () => {
     getOrCreateUser(ctx, 'u2', 'u2');
-    ctx.db.update(schema.users).set({ parkRating: TRADE_MIN_RATING }).run();
+    seedTradeParks(ctx);
     const dino = ctx.db.insert(schema.dinos)
       .values({ userId: 'u1', speciesId: 'triceratops', hunger: 100, lastFedAt: 0, hatchedAt: 0 })
       .returning().get();
