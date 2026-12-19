@@ -5,6 +5,7 @@ import type { Ctx } from '../../core/context.js';
 import type { Rarity } from '../../data/types.js';
 import { FOODS, STARTER_FOOD, type FoodId } from '../../data/foods.js';
 import { RARITY_LADDER } from '../../data/breeding.js';
+import { dayIndex } from '../../core/world.js';
 import { getSpecies } from '../../data/species/index.js';
 import { recomputeRating } from '../park/rating.js';
 import { settleEscapes } from '../park/escapes.js';
@@ -220,8 +221,16 @@ export function adminReset(ctx: Ctx, targetId: string, issuedAt = ctx.now()): vo
     // the same guarantee every other row this function deletes or rewrites already gets.
     const before = ownerTotals(ctx, targetId, 'reset');
     // Only reset clears this cosmetic. Keep its read local to this operation.
-    before['Landmark tier'] = ctx.db.select({ tier: schema.users.landmarkTier }).from(schema.users)
-      .where(eq(schema.users.discordId, targetId)).get()!.tier;
+    const u = schema.users;
+    const resetState = ctx.db.select({
+      tier: u.landmarkTier, shop: u.lastShopCreditDay, collection: u.lastCollectionCreditDay,
+    }).from(u).where(eq(u.discordId, targetId)).get()!;
+    before['Landmark tier'] = resetState.tier;
+    // daily/action-credit accepts only a missing or earlier marker. Capture
+    // just the gates this reset clears, including after a clock rollback.
+    const today = dayIndex(ctx.now());
+    before['Shop credit lock'] = Number(resetState.shop !== null && resetState.shop >= today);
+    before['Collection credit lock'] = Number(resetState.collection !== null && resetState.collection >= today);
     recordParkRemoval(ctx, issuedAt);
     // Deleting the trade rows below IS the unlock, including for the counterparty: escrow is
     // derived from pending trades (src/core/locks.ts), never stored on the dino/egg. When

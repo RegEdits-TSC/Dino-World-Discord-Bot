@@ -103,6 +103,21 @@ describe('private owner action history', () => {
     expect(JSON.stringify(records(ctx))).not.toMatch(/Private|87432|other|egg_hatch/);
   });
 
+  it.each([null, -1, 0, 1])('reports active daily credit gates without retaining marker dates (%s)', offset => {
+    const ctx = park();
+    const day = 20_123;
+    ctx.setNow(day * DAY_MS + 1000);
+    ctx.db.update(schema.users).set({
+      lastShopCreditDay: offset === null ? null : day + offset,
+      lastCollectionCreditDay: offset === null ? day : day - 1,
+    }).run();
+    adminReset(ctx, 'park1');
+    const changes = records(ctx)[0].changes;
+    expect(changes['Shop credit lock']).toEqual(offset !== null && offset >= 0 ? [1, 0] : undefined);
+    expect(changes['Collection credit lock']).toEqual(offset === null ? [1, 0] : undefined);
+    expect(JSON.stringify(changes)).not.toMatch(/2012[234]/);
+  });
+
   it('links an actual reversal once and keeps the reason out of history', () => {
     const ctx = park();
     adminGive(ctx, 'park1', { cash: 250 });
