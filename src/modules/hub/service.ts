@@ -513,7 +513,7 @@ export function hubView(ctx: Ctx, userId: string, issuedAt?: number): HubSignal[
     out.push({
       id: 'goal-rating',
       section: 'goals',
-      // ★ is rating/100 to one decimal — the house format, matching the lot-slot sentence in
+      // Keep hundredths when needed, matching the lot-slot sentence in
       // src/modules/park/index.ts. Current stars and the monotone high-water are BOTH
       // shown because the gates key off the high-water while the player sees the live number
       // move, and showing only one makes the gap look like a bug.

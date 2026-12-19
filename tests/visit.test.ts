@@ -402,6 +402,7 @@ describe('server showcase', () => {
     try {
       const delivered = async () => (await named('a', 'g')).replies[0] as VisitPayload;
       const image = (card: VisitPayload) => card.files!.find(file => file.name === 'park.png')!.attachment as Buffer;
+      const before = buildParkSnapshot(ctx, 'a', 'showcase');
       const visitorBefore = image(await delivered());
       ctx.db.update(schema.users).set({ cash: 987654321 }).where(eq(schema.users.discordId, 'a')).run();
       expect(image(await delivered()).equals(visitorBefore)).toBe(true);
@@ -413,6 +414,9 @@ describe('server showcase', () => {
       const card = await delivered();
       // Only the public score changes after the escape. No care details enter the image.
       expect(snapshot.parkRating).toBe(11);
+      const normalized = { ...snapshot, parkRating: before.parkRating };
+      expect(normalized).toEqual(before);
+      expect(renderParkPng(normalized).equals(visitorBefore)).toBe(true);
       expect(image(card).equals(renderParkPng(snapshot))).toBe(true);
       expect(card.embeds[0].toJSON().fields![0].value).toBe('0.11');
       const description = card.files!.find(file => file.name === 'park.png')!.description;

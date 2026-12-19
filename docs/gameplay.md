@@ -995,8 +995,10 @@ dinosaurs still count toward your collection but no longer contribute to
 average comfort. Reopen the view to see changes since the card was posted.
 
 Both partners need at least 4★ when making and accepting an offer. If either
-park falls short, the offer and its reservations stay in place until it
-expires or someone closes it. You can try again after both parks recover.
+park falls short at creation, no offer is made and nothing is reserved.
+If that happens at acceptance, the existing offer and reservations stay in
+place until the original expiry or someone closes it. Try accepting again
+after both parks recover.
 A fresh daily board checks the same minimum for trade quests. A later drop
 leaves your existing board and earned credit intact.
 
