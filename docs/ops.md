@@ -104,9 +104,13 @@ process working directory, so run the bot from the repo root (the systemd unit
 already sets `WorkingDirectory`). The render worker preloads the park art once
 at startup, which delays the first render only; every asset is individually
 optional, and a missing or undecodable file degrades that one element back to a
-flat fill or a unicode glyph rather than failing. If rendering fails or exceeds
-~3s, `/park view` automatically falls back to the text-only embed — the command
-never fails because of the renderer.
+flat fill or a unicode glyph rather than failing.
+
+The three-second map budget includes queue time. On failure or timeout,
+`/park view` uses the text fallback. Discord delivery time is separate.
+Skip expired requests before starting a render. If drawing has
+already started, discard the late result. Only restart a stalled worker
+after three seconds of execution so a long wait cannot interrupt healthy work.
 
 ## Running as a Service
 

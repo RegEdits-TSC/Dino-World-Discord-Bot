@@ -4,7 +4,7 @@ import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { isMainThread } from 'node:worker_threads';
 import { handleRenderRequest } from '../src/core/render/protocol.js';
-import { createRunner } from '../src/core/render/client.js';
+import { createRunner, renderPark } from '../src/core/render/client.js';
 
 describe('handleRenderRequest', () => {
   it('returns ok with the png for a successful render', () => {
@@ -26,6 +26,21 @@ class FakeWorker extends EventEmitter {
 }
 
 describe('createRunner', () => {
+  it('releases request listeners after a timeout, send failure or unexpected exit', async () => {
+    for (const failure of ['timeout', 'send', 'exit']) {
+      const w = new FakeWorker();
+      w.postMessage = () => {
+        if (failure === 'send') throw new Error('send failed');
+        if (failure === 'exit') queueMicrotask(() => w.emit('exit', 1));
+      };
+      await expect(renderPark({} as never, createRunner(() => w), 20)).rejects.toThrow(failure);
+      // The worker execution budget starts after admission. A subsequent
+      // render runs only once cleanup has completed.
+      await renderPark({} as never, async () => Buffer.from('next'));
+      expect(w.eventNames()).toEqual([]);
+    }
+  });
+
   it('resolves with a Buffer and ignores stale replies for older ids', async () => {
     const w = new FakeWorker();
     const run = createRunner(() => w as never);
