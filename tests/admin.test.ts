@@ -16,6 +16,7 @@ import { setMotto, setFeaturedDino } from '../src/modules/park/showcase.js';
 import { adminModule } from '../src/modules/admin/index.js';
 import { ledgerPayload } from '../src/modules/admin/ledger.js';
 import { PAGE_SIZE } from '../src/core/paginate.js';
+import { buyEgg } from '../src/modules/shop/service.js';
 import { createTrade } from '../src/modules/trading/service.js';
 import { locksFor } from '../src/core/locks.js';
 import { TRADE_MIN_RATING, TRADE_EXPIRY_MS } from '../src/data/trade.js';
@@ -1438,6 +1439,153 @@ describe('/admin reverse', () => {
   const reversalOf = (c: ReturnType<typeof makeCtx>, id: number) =>
     c.db.select().from(schema.txLog).all().find((r) => r.reversesId === id);
 
+  function action(i: ReturnType<typeof fakeCommand>, index = 0) {
+    const card = i.replies[0] as { flags: number; components: Array<{ toJSON(): { components: { custom_id: string }[] } }> };
+    expect(card.flags).toBe(MessageFlags.Ephemeral);
+    return card.components[0].toJSON().components[index].custom_id;
+  }
+
+  async function confirm(ctx: ReturnType<typeof makeCtx>, i: ReturnType<typeof fakeCommand>) {
+    const click = fakeButton({ user: 'owner', customId: action(i), ephemeral: true });
+    await routeInteraction(ctx, testRegistry, click.asInteraction());
+    expect(click.replyKinds).toEqual(['editReply']);
+    expect(click.replies[0]).toMatchObject({ components: [] });
+    return replyText(click.replies[0]);
+  }
+
+  async function preview(ctx: ReturnType<typeof makeCtx>, tx: number, note?: string) {
+    const i = fakeCommand({ name: 'admin', sub: 'reverse', user: 'owner',
+      options: { user: 'u1', tx, ...(note ? { note } : {}) } });
+    await routeInteraction(ctx, testRegistry, i.asInteraction());
+    return i;
+  }
+
+  it('refunds one egg charge without pulling an egg back from another park', async () => {
+    const ctx = makeCtx();
+    getOrCreateUser(ctx, 'u1', 'One');
+    getOrCreateUser(ctx, 'u2', 'Two');
+    const egg = buyEgg(ctx, 'u1', 'common');
+    const charge = ctx.db.select().from(schema.txLog).all().find(r => r.reason === 'shop-egg:common')!;
+    const i = await preview(ctx, charge.id);
+    expect(replyText(i.replies[0])).toContain('+500 cash');
+    expect(replyText(i.replies[0])).toContain('egg');
+    expect(cashOf(ctx, 'u1')).toBe(0);
+    ctx.db.update(schema.eggs).set({ userId: 'u2' }).where(eq(schema.eggs.id, egg.id)).run();
+    expect(await confirm(ctx, i)).toContain('+500 cash');
+    expect(ctx.db.select().from(schema.eggs).where(eq(schema.eggs.id, egg.id)).get()?.userId).toBe('u2');
+    expect(cashOf(ctx, 'u1')).toBe(500);
+  });
+
+  it('distinguishes a food clawback from its separate purchase charge and previews a batch refund', async () => {
+    const ctx = makeCtx();
+    getOrCreateUser(ctx, 'u1', 'One');
+    ctx.economy.apply('u1', { cash: -10, foods: { ferns: 2 } }, 'shop-food:ferns:2', 10);
+    const food = ctx.db.select().from(schema.txLog).all().find(r => r.foodDelta === 2)!;
+    const i = await preview(ctx, food.id);
+    expect(replyText(i.replies[0])).toContain('-2 Ferns');
+    expect(replyText(i.replies[0])).toContain('cash charge');
+    expect(await confirm(ctx, i)).toContain('-2 Ferns');
+    expect(cashOf(ctx, 'u1')).toBe(490);
+    const batch = ctx.economy.chargeFeedBatch('u1', { foods: { ferns: 5 }, housed: 1, stored: 0 }, 11);
+    const refund = await preview(ctx, batch);
+    expect(replyText(refund.replies[0])).toContain('+5 Ferns');
+    expect(replyText(refund.replies[0])).toContain('stay fed');
+    expect(await confirm(ctx, refund)).toContain('+5 Ferns');
+    expect(ctx.economy.getFoodInventory('u1').ferns).toBe(10);
+  });
+
+  it('requires acknowledgement first and preserves the private receipt when editing fails', async () => {
+    const ctx = makeCtx();
+    const row = seed(ctx);
+    const i = await preview(ctx, row.id, 'private note');
+    const click = () => fakeButton({ user: 'owner', customId: action(i), ephemeral: true });
+    const denied = click();
+    Object.assign(denied.asInteraction(), { deferUpdate: async () => { throw new Error('private error'); } });
+    await routeInteraction(ctx, testRegistry, denied.asInteraction());
+    expect(reversalOf(ctx, row.id)).toBeUndefined();
+    expect(ctx.notifications).toHaveLength(0);
+    const retry = click();
+    Object.assign(retry.asInteraction(), { editReply: async () => { throw new Error('private error'); } });
+    await routeInteraction(ctx, testRegistry, retry.asInteraction());
+    expect(retry.replyKinds).toEqual(['followUp']);
+    expect(retry.replies[0]).toMatchObject({ flags: MessageFlags.Ephemeral });
+    expect(replyText(retry.replies[0])).toContain('+300 cash');
+    expect(ctx.notifications).toHaveLength(1);
+  });
+
+  it('privately previews the exact effect and consumes no funds or note on cancellation', async () => {
+    const ctx = makeCtx();
+    const row = seed(ctx);
+    const i = await preview(ctx, row.id, 'private note');
+    expect(replyText(i.replies[0])).toContain(`#${row.id} for <@u1>`);
+    expect(replyText(i.replies[0])).toContain('+300 cash');
+    expect(replyText(i.replies[0])).toContain('lot still stands');
+    expect(action(i)).not.toContain('private note');
+    expect(cashOf(ctx, 'u1')).toBe(200);
+    expect(reversalOf(ctx, row.id)).toBeUndefined();
+    const cancel = fakeButton({ user: 'owner', customId: action(i, 1), ephemeral: true });
+    await routeInteraction(ctx, testRegistry, cancel.asInteraction());
+    expect(replyText(cancel.replies[0])).toMatch(/cancelled/i);
+    const late = fakeButton({ user: 'owner', customId: action(i), ephemeral: true });
+    await routeInteraction(ctx, testRegistry, late.asInteraction());
+    expect(late.replyKinds).toEqual(['followUp']);
+    expect(cashOf(ctx, 'u1')).toBe(200);
+    expect(ctx.notifications).toHaveLength(0);
+    expect(reversalOf(ctx, row.id)).toBeUndefined();
+  });
+
+  it('rejects a public or unoffered button, a non-owner and a replaced preview before posting once', async () => {
+    const ctx = makeCtx();
+    const row = seed(ctx);
+    const old = await preview(ctx, row.id);
+    const i = await preview(ctx, row.id, 'private note');
+    const hooks = { preDispatch: vi.fn(), postDispatch: vi.fn() };
+    for (const patch of [{ user: 'stranger' }, { ephemeral: false }, { componentIds: [] },
+      { customId: action(old) }, { customId: action(i) + ':extra' }]) {
+      const click = fakeButton({ user: 'owner', customId: action(i), ephemeral: true, ...patch });
+      await routeInteraction(ctx, testRegistry, click.asInteraction(), hooks);
+    }
+    expect(hooks.preDispatch).not.toHaveBeenCalled();
+    expect(hooks.postDispatch).not.toHaveBeenCalled();
+    expect(cashOf(ctx, 'u1')).toBe(200);
+    expect(ctx.notifications).toHaveLength(0);
+    const clicks = [1, 2].map(() => fakeButton({ user: 'owner', customId: action(i), ephemeral: true }));
+    await Promise.all(clicks.map(click => routeInteraction(ctx, testRegistry, click.asInteraction(), hooks)));
+    expect(clicks.flatMap(click => click.replyKinds).sort()).toEqual(['editReply', 'followUp']);
+    expect(cashOf(ctx, 'u1')).toBe(500);
+    expect(ctx.notifications).toHaveLength(1);
+    expect(hooks.postDispatch).not.toHaveBeenCalled();
+    expect(replyText((await preview(ctx, row.id)).replies[0])).toMatch(/already reversed/);
+  });
+
+  it('refuses an expired or materially changed debit, then checks the reset boundary again', async () => {
+    const ctx = makeCtx();
+    const row = seed(ctx);
+    const i = await preview(ctx, row.id);
+    ctx.setNow(300_000);
+    expect(await confirm(ctx, i)).toMatch(/expired/i);
+    const stale = await preview(ctx, row.id);
+    ctx.db.update(schema.txLog).set({ cashDelta: -301 }).where(eq(schema.txLog.id, row.id)).run();
+    expect(await confirm(ctx, stale)).toMatch(/changed/i);
+    expect(cashOf(ctx, 'u1')).toBe(200);
+    const beforeReset = await preview(ctx, row.id);
+    adminReset(ctx, 'u1');
+    expect(await confirm(ctx, beforeReset)).toMatch(/reset/i);
+    expect(reversalOf(ctx, row.id)).toBeUndefined();
+  });
+
+  it('rechecks available funds for a clawback and sends no note on refusal', async () => {
+    const ctx = makeCtx();
+    getOrCreateUser(ctx, 'u1', 'One');
+    const tx = ctx.economy.apply('u1', { cash: 40 }, 'collect', 0);
+    const i = await preview(ctx, tx, 'private note');
+    expect(replyText(i.replies[0])).toContain('-40 cash');
+    ctx.economy.apply('u1', { cash: -540 }, 'build:paddock_plains', 1);
+    expect(await confirm(ctx, i)).toMatch(/short/i);
+    expect(reversalOf(ctx, tx)).toBeUndefined();
+    expect(ctx.notifications).toHaveLength(0);
+  });
+
   it('reverses and reports what the money did not undo', () => {
     const ctx = makeCtx();
     const charge = seed(ctx);
@@ -1597,7 +1745,7 @@ describe('/admin reverse', () => {
     const i = fakeCommand({ name: 'admin', sub: 'reverse', user: 'owner',
       options: { user: 'u1', tx: payout.id } });
     await adminModule.commands[0].execute(ctx, i.asChatInput());
-    const text = replyText(i.replies[0]);
+    const text = await confirm(ctx, i);
     expect(text).toMatch(/reversed/i);
     expect(text).not.toMatch(/unrecognised/i);
     expect(text).not.toMatch(/not undone/i);
@@ -1650,7 +1798,7 @@ describe('/admin reverse', () => {
     const i = fakeCommand({ name: 'admin', sub: 'reverse', user: 'owner',
       options: { user: 'u1', tx: charge.id, note: 'double-charged by a stale button' } });
     await adminModule.commands[0].execute(ctx, i.asChatInput());
-    const text = replyText(i.replies[0]);
+    const text = await confirm(ctx, i);
     expect(text).toMatch(/lot still stands/i);
     // Delivery depends on the player's routing and mute settings, so the reply must claim
     // only that the note was queued.
@@ -1672,7 +1820,7 @@ describe('/admin reverse', () => {
     const i = fakeCommand({ name: 'admin', sub: 'reverse', user: 'owner',
       options: { user: 'u1', tx: charge.id } });
     await adminModule.commands[0].execute(ctx, i.asChatInput());
-    const text = replyText(i.replies[0]);
+    const text = await confirm(ctx, i);
     expect(text).toContain(`#${charge.id}`);                 // which row
     expect(text).toContain('+5,000,000 cash');               // what moved
     expect(text).toContain('9,000,500 cash · 0 shards');     // what they hold now
@@ -1688,7 +1836,7 @@ describe('/admin reverse', () => {
     const i = fakeCommand({ name: 'admin', sub: 'reverse', user: 'owner',
       options: { user: 'u1', tx: payout.id } });
     await adminModule.commands[0].execute(ctx, i.asChatInput());
-    const text = replyText(i.replies[0]);
+    const text = await confirm(ctx, i);
     expect(text).toContain('-40 cash');
     expect(text).toContain('500 cash · 0 shards');
   });
