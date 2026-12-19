@@ -226,11 +226,12 @@ export function adminReset(ctx: Ctx, targetId: string, issuedAt = ctx.now()): vo
       tier: u.landmarkTier, shop: u.lastShopCreditDay, collection: u.lastCollectionCreditDay,
     }).from(u).where(eq(u.discordId, targetId)).get()!;
     before['Landmark tier'] = resetState.tier;
-    // daily/action-credit accepts only a missing or earlier marker. Capture
-    // just the gates this reset clears, including after a clock rollback.
-    const today = dayIndex(ctx.now());
-    before['Shop credit lock'] = Number(resetState.shop !== null && resetState.shop >= today);
-    before['Collection credit lock'] = Number(resetState.collection !== null && resetState.collection >= today);
+    // Match daily/action-credit. Paused Daily ignores both markers.
+    if (ctx.config.modules.daily) {
+      const today = dayIndex(ctx.now());
+      before['Shop credit lock'] = Number(resetState.shop !== null && resetState.shop >= today);
+      before['Collection credit lock'] = Number(resetState.collection !== null && resetState.collection >= today);
+    }
     recordParkRemoval(ctx, issuedAt);
     // Deleting the trade rows below IS the unlock, including for the counterparty: escrow is
     // derived from pending trades (src/core/locks.ts), never stored on the dino/egg. When

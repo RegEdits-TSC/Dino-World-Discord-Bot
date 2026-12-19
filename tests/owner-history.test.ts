@@ -118,6 +118,19 @@ describe('private owner action history', () => {
     expect(JSON.stringify(changes)).not.toMatch(/2012[234]/);
   });
 
+  it('clears both daily markers without reporting active locks while Daily is paused', () => {
+    const ctx = park();
+    ctx.config.modules.daily = false;
+    ctx.db.update(schema.users).set({ lastShopCreditDay: 0, lastCollectionCreditDay: 0 }).run();
+    adminReset(ctx, 'park1');
+    const changes = records(ctx)[0].changes;
+    expect(changes).not.toHaveProperty('Shop credit lock');
+    expect(changes).not.toHaveProperty('Collection credit lock');
+    expect(ctx.db.select().from(schema.users).get()).toMatchObject({
+      lastShopCreditDay: null, lastCollectionCreditDay: null,
+    });
+  });
+
   it('links an actual reversal once and keeps the reason out of history', () => {
     const ctx = park();
     adminGive(ctx, 'park1', { cash: 250 });
