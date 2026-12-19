@@ -94,6 +94,20 @@ export const users = sqliteTable('users', {
   check('energy_nonneg', sql`${t.energy} >= 0`),
 ]);
 
+// Operational evidence is separate from reversible transactions. Retain across
+// progress resets, remove with the account, and expire independently of gameplay.
+export const ownerActions = sqliteTable('owner_actions', {
+  id: integer('id').primaryKey({ autoIncrement: true }),
+  userId: text('user_id').notNull().references(() => users.discordId, { onDelete: 'cascade' }),
+  role: text('role', { enum: ['owner'] }).notNull(),
+  action: text('action', { enum: ['give', 'reset', 'fast-forward', 'reverse'] }).notNull(),
+  createdAt: integer('created_at_ms').notNull(),
+  changes: text('changes', { mode: 'json' }).$type<Record<string, [number, number] | number>>().notNull(),
+}, t => [
+  index('owner_actions_park').on(t.userId, t.id),
+  index('owner_actions_expiry').on(t.createdAt),
+]);
+
 // A legacy presence row can outlive a park, so its owner can also request erasure.
 export const accountDeletionRequests = sqliteTable('account_deletion_requests', {
   userId: text('user_id').primaryKey(),

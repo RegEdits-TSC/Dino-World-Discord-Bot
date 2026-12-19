@@ -13,6 +13,8 @@ drive, and `/help` walks you through your first ten minutes in Discord.
 
 Run `/account delete` for a private review. Choose **Permanently delete my account** within five minutes to erase your active game data across all servers. **Keep my park** cancels. Opening a second request replaces the first. Other players keep their own assets, balances and duel results. Your identity and shared trade terms are removed from those game records. You may start a fresh park later.
 
+A park reset keeps a private history of owner adjustments for up to 30 days. Permanent account deletion removes this history from the active game. It contains the affected park, owner role, time, action and changes. Reset records group items by category. This history excludes names, operator IDs and notes.
+
 ## 🏞️ Park and building
 
 New roster replies and confirmations for changing a name, motto or featured dinosaur are private. Earlier public messages remain visible. Names and other choices can still appear in your shared showcase or during public play.
@@ -164,7 +166,7 @@ A return reminder can name the dig site and mention you in the server's configur
 | `/settings channel` | Set where the bot posts hatch, expedition, breeding, and world-bulletin notifications | **Manage Server by default.** Server admins can delegate `/settings` in Discord’s integration settings. Doesn't cover the three proactive park alerts (escape warning, income cap, season ending) — those are always a DM, toggled per-player with `/park alerts` |
 | `/settings world-news` | Turn the daily world bulletin on or off for this server | **Manage Server by default.** Server admins can delegate `/settings` in Discord’s integration settings. Posts to the channel set by `/settings channel` — needs one configured to actually post |
 | `/admin give` | Grant resources after the player opens their own park | Autocomplete: dino-species. **Bot owner only** |
-| `/admin inspect` | Dump a player's raw state | **Bot owner only** |
+| `/admin inspect` | Inspect a park privately. Choose **History** to view grants, reversals, clock changes and resets from the last 30 days. **Older** and **Newer** move between actions. | **Bot owner only** |
 | `/admin reminders user:<player> [page]` | Review activity reminder outcomes from the past 30 days, newest first | Ten per page. Private reply. **Bot owner only** |
 | `/admin ledger` | Read a player's transaction ledger | Rows that moved nothing — every feed writes one alongside its food row — are hidden by default and the footer says how many; `show-all: true` lists them. Hiding is display only: `/admin reverse` still takes a hidden row's id. **Bot owner only** |
 | `/admin reverse` | Reverse one ledger transaction | Review the player, row, signed balance change and remaining effects privately. Choose Confirm within five minutes or Cancel. Opening a new reversal preview replaces the previous one. Only that row is reversed. Eggs and dinosaurs stay with their current owners. A credit reversal takes resources back, including food for a food credit. Rows before a recorded reset are ineligible. An optional note is queued to the player only after confirmation succeeds. **Bot owner only** |

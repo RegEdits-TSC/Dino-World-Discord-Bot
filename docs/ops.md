@@ -307,7 +307,7 @@ After `npm run deploy-commands`, confirm the new command set is live by exercisi
 - `/top metric:rating` and `/top metric:collection scope:global` — leaderboards render.
 - `/guests view` — attendance and the attraction catalog render; `/guests build attraction:picnic_lawn` responds.
 - `/admin reminders user:@player` shows the latest recorded outcome and attempt count per egg, expedition or breeding reminder. Use the optional page number for earlier results. The bot owner receives a private response. Discord acceptance confirms submission, and an interrupted or ambiguous send appears as unconfirmed. Earlier releases have no activity delivery evidence. Support lookup hides records at 30 days. Cleanup runs at startup and every 15 minutes while the bot is running. A player reset removes their records. The existing timer queue and previously created backups have separate lifetimes.
-- `/admin inspect user:@you` — returns your raw state (owner only).
+- `/admin inspect user:@you` shows your park state. Choose **History** to check recorded owner adjustments. Only the bot owner can use these controls. Reopen the inspection for the latest change. Use the transaction numbers shown for reversals with `/admin ledger`. A history entry is never a refund target.
 - `/world` — today's event, season, and turnover countdown render, with the event banner image; `/settings world-news state:on` — confirms the opt-in bulletin toggle (run as a user with Manage Guild permission).
 
 All commands should reply without an "application did not respond" timeout. If a command is missing, re-run `npm run deploy-commands` (guild deploys are instant; global takes up to ~1h).
@@ -672,6 +672,10 @@ WHERE claimed_at_ms IS NULL AND reward_terms IS NOT NULL;
 ```
 
 If the count is positive, keep the snapshot-aware claim handler available so those players can collect their promised rewards. An older handler would price those trips using the collection-day event.
+
+## Owner adjustment history
+
+Migration 0047 starts with an empty support history. Use the matching build and stop older writers before migrating. Older actions are unavailable. The history entry and the adjustment commit together. If a private reply fails, check History before repeating a grant. Existing ledger notes and their delivery rules are separate. Records become unreadable in the bot at 30 days. Cleanup runs at startup and every 15 minutes, including when Admin is disabled. If cleanup fails, check storage health and confirm that the next sweep succeeds. Account deletion removes the park’s history in the same transaction. A progress reset keeps it. Existing backup retention still applies.
 
 ## Stalled reminders
 

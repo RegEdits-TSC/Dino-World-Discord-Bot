@@ -1,9 +1,10 @@
-import { eq, ne, or, and, gt, isNull, isNotNull, sql } from 'drizzle-orm';
+import { count, eq, ne, or, and, gt, isNull, isNotNull, sql } from 'drizzle-orm';
 import { schema } from '../../core/db/index.js';
 import { detachSharedHistory } from '../../core/shared-history.js';
 import type { Ctx } from '../../core/context.js';
 import type { Rarity } from '../../data/types.js';
 import { FOODS, STARTER_FOOD, type FoodId } from '../../data/foods.js';
+import { RARITY_LADDER } from '../../data/breeding.js';
 import { getSpecies } from '../../data/species/index.js';
 import { recomputeRating } from '../park/rating.js';
 import { settleEscapes } from '../park/escapes.js';
@@ -13,6 +14,7 @@ import { FEED_BATCH_REASON, FEED_REFUND_REASON, readFeedBatch, InsufficientFunds
 import { knownSideEffectFor, UNRECOGNISED_SIDE_EFFECT } from '../../data/tx-reasons.js';
 import { deliveryErrorFields, logger } from '../../core/logger.js';
 
+import { ownerTotals, recordOwnerAction } from './history.js';
 import { parkControlKey, recordParkRemoval, RESET_MARKER_REASON } from '../park/control-key.js';
 
 export class AdminError extends Error {}
@@ -182,12 +184,14 @@ export function requireExistingPark(ctx: Ctx, targetId: string) {
 export function adminGive(ctx: Ctx, targetId: string, args: GiveArgs): void {
   const { cash = 0, food, shards = 0, eggRarity, dinoSpecies } = args;
   if (!cash && !food && !shards && !eggRarity && !dinoSpecies) throw new AdminError('Nothing to give.');
-  if (food && !(food.foodId in FOODS)) throw new AdminError(`Unknown food: ${food.foodId}`);
+  if (eggRarity && !RARITY_LADDER.includes(eggRarity)) throw new AdminError('Unknown egg rarity.');
+  if (food && !Object.hasOwn(FOODS, food.foodId)) throw new AdminError(`Unknown food: ${food.foodId}`);
   if (dinoSpecies) {
     try { getSpecies(dinoSpecies); } catch { throw new AdminError(`Unknown species: ${dinoSpecies}`); }
   }
   ctx.db.transaction(() => {
     requireExistingPark(ctx, targetId);
+    const before = ownerTotals(ctx, targetId, 'give');
     if (cash || food || shards) ctx.economy.apply(targetId,
       { cash, shards, foods: food ? { [food.foodId]: food.qty } : {} }, 'admin:give', ctx.now());
     if (eggRarity) ctx.db.insert(schema.eggs).values({
@@ -200,6 +204,7 @@ export function adminGive(ctx: Ctx, targetId: string, args: GiveArgs): void {
       recordSpeciesSeen(ctx, targetId, dinoSpecies);
     }
     recomputeRating(ctx, targetId);
+    recordOwnerAction(ctx, targetId, 'give', {}, before);
   }, { behavior: 'immediate' });
 }
 
@@ -213,6 +218,10 @@ export function adminReset(ctx: Ctx, targetId: string, issuedAt = ctx.now()): vo
     // because tx_log has no other reader that can see "a reset happened here." It has to be
     // written in THIS transaction, not after it: a rolled-back reset must leave no marker,
     // the same guarantee every other row this function deletes or rewrites already gets.
+    const before = ownerTotals(ctx, targetId, 'reset');
+    // Only reset clears this cosmetic. Keep its read local to this operation.
+    before['Landmark tier'] = ctx.db.select({ tier: schema.users.landmarkTier }).from(schema.users)
+      .where(eq(schema.users.discordId, targetId)).get()!.tier;
     recordParkRemoval(ctx, issuedAt);
     // Deleting the trade rows below IS the unlock, including for the counterparty: escrow is
     // derived from pending trades (src/core/locks.ts), never stored on the dino/egg. When
@@ -302,7 +311,8 @@ export function adminReset(ctx: Ctx, targetId: string, issuedAt = ctx.now()): vo
     ctx.db.insert(schema.txLog).values({
       userId: targetId, cashDelta: 0, shardsDelta: 0, reason: RESET_MARKER_REASON, createdAt: ctx.now(),
     }).run();
-  });
+    recordOwnerAction(ctx, targetId, 'reset', {}, before);
+  }, { behavior: 'immediate' });
 }
 
 const HOUR_MS = 3_600_000;
@@ -315,6 +325,18 @@ export function adminFastForward(ctx: Ctx, targetId: string, hours: number): num
   const shift = hours * HOUR_MS;
   return ctx.db.transaction(() => {
     requireExistingPark(ctx, targetId);
+    // SQLite counts updated rows even for NULL - shift. Capture which
+    // optional clocks actually exist before settlement stamps new escapes.
+    const u = schema.users;
+    const optionalClocks = ctx.db.select({
+      'Income settlements shifted': count(u.incomeSettledAt),
+      'Legacy deadlines shifted': count(u.legacyIncomeUntil),
+      'Income windows shifted': count(u.incomeWindowStart),
+    }).from(u).where(eq(u.discordId, targetId)).get()!;
+    const previousEscapes = ctx.db.select({ n: count(schema.dinos.escapedAt) }).from(schema.dinos)
+      .where(eq(schema.dinos.userId, targetId)).get()!.n;
+    const hatchDeadlines = ctx.db.select({ n: count(schema.eggs.hatchesAt) }).from(schema.eggs)
+      .where(and(eq(schema.eggs.userId, targetId), isNotNull(schema.eggs.incubationStartedAt))).get()!.n;
     ctx.db.update(schema.users).set({
       lastCollectAt: sql`${schema.users.lastCollectAt} - ${shift}`,
       incomeSettledAt: sql`${schema.users.incomeSettledAt} - ${shift}`,
@@ -344,7 +366,7 @@ export function adminFastForward(ctx: Ctx, targetId: string, hours: number): num
     // season_progress/season_claims are deliberately NOT touched, for the same reason:
     // seasonIndex derives from the UTC calendar, which fast-forward cannot move. There is
     // no season streak, so there is no claim anchor worth shifting either.
-    ctx.db.update(schema.users)
+    const questClock = ctx.db.update(schema.users)
       .set({ lastQuestClaimAt: sql`${schema.users.lastQuestClaimAt} - ${shift}` })
       .where(and(eq(schema.users.discordId, targetId), gt(schema.users.lastQuestClaimAt, 0))).run();
     // escapedAt rides along with lastFedAt: accruedIncome clamps a dino's accrual
@@ -353,19 +375,19 @@ export function adminFastForward(ctx: Ctx, targetId: string, hours: number): num
     // already-paid escaped dino resume earning. SQL NULL arithmetic keeps a
     // never-escaped dino's NULL exactly NULL, so this is safe to apply unconditionally
     // alongside lastFedAt rather than needing its own escapedAt IS NOT NULL filter.
-    ctx.db.update(schema.dinos).set({
+    const dinos = ctx.db.update(schema.dinos).set({
       lastFedAt: sql`${schema.dinos.lastFedAt} - ${shift}`,
       escapedAt: sql`${schema.dinos.escapedAt} - ${shift}`,
     }).where(eq(schema.dinos.userId, targetId)).run();
-    ctx.db.update(schema.eggs).set({
+    const eggs = ctx.db.update(schema.eggs).set({
       incubationStartedAt: sql`${schema.eggs.incubationStartedAt} - ${shift}`,
       hatchesAt: sql`${schema.eggs.hatchesAt} - ${shift}`,
     }).where(and(eq(schema.eggs.userId, targetId), isNotNull(schema.eggs.incubationStartedAt))).run();
-    ctx.db.update(schema.expeditions).set({
+    const expeditions = ctx.db.update(schema.expeditions).set({
       departedAt: sql`${schema.expeditions.departedAt} - ${shift}`,
       returnsAt: sql`${schema.expeditions.returnsAt} - ${shift}`,
     }).where(eq(schema.expeditions.userId, targetId)).run();
-    ctx.db.update(schema.timers).set({ firesAt: sql`${schema.timers.firesAt} - ${shift}` })
+    const timers = ctx.db.update(schema.timers).set({ firesAt: sql`${schema.timers.firesAt} - ${shift}` })
       .where(and(eq(schema.timers.userId, targetId), isNull(schema.timers.handledAt))).run();
     // breedings.readyAt is a live timer — claimBreeding rejects while readyAt > now — and
     // the scheduler row that ANNOUNCES the pairing is shifted just above. Leaving this
@@ -373,7 +395,7 @@ export function adminFastForward(ctx: Ctx, targetId: string, hours: number): num
     // still refused it, which is what made a fast-forwarded pairing look stuck. startedAt
     // rides along so the pairing's own duration stays consistent with its ready time.
     // Claimed rows are history rather than timers and are left alone.
-    ctx.db.update(schema.breedings).set({
+    const breedings = ctx.db.update(schema.breedings).set({
       startedAt: sql`${schema.breedings.startedAt} - ${shift}`,
       readyAt: sql`${schema.breedings.readyAt} - ${shift}`,
     }).where(and(eq(schema.breedings.userId, targetId), isNull(schema.breedings.claimedAt))).run();
@@ -387,7 +409,7 @@ export function adminFastForward(ctx: Ctx, targetId: string, hours: number): num
     // Two-sided like the duel log below — shifting a trade the target is party to also moves
     // it for the counterparty, which is correct: expiry is a property of the trade, not of
     // one side of it.
-    ctx.db.update(schema.trades).set({ createdAt: sql`${schema.trades.createdAt} - ${shift}` })
+    const offers = ctx.db.update(schema.trades).set({ createdAt: sql`${schema.trades.createdAt} - ${shift}` })
       .where(and(eq(schema.trades.status, 'pending'),
         or(eq(schema.trades.fromUser, targetId), eq(schema.trades.toUser, targetId)))).run();
     // The duel log is history AND the only anchor of the pair cooldown, which is what
@@ -397,9 +419,18 @@ export function adminFastForward(ctx: Ctx, targetId: string, hours: number): num
     // already moves lastFedAt. A duel row is two-sided, so shifting "this player's" rows
     // also lapses the opponent's cooldown against them, which is correct: the cooldown
     // is a property of the pair.
-    ctx.db.update(schema.duels).set({ createdAt: sql`${schema.duels.createdAt} - ${shift}` })
+    const matches = ctx.db.update(schema.duels).set({ createdAt: sql`${schema.duels.createdAt} - ${shift}` })
       .where(or(eq(schema.duels.challengerId, targetId), eq(schema.duels.defenderId, targetId))).run();
-    return settleEscapes(ctx, targetId).length;
+    const escaped = settleEscapes(ctx, targetId).length;
+    recordOwnerAction(ctx, targetId, 'fast-forward', {
+      'Hours advanced': hours, 'Quest claim clocks shifted': questClock.changes,
+      ...optionalClocks, 'Previous escapes shifted': previousEscapes, 'Hatch deadlines shifted': hatchDeadlines,
+      'Dinosaur clocks': dinos.changes, 'Incubations': eggs.changes,
+      'Expeditions': expeditions.changes, 'Timers': timers.changes, 'Pairings': breedings.changes,
+      'Pending offers shifted': offers.changes,
+      'Duel times shifted': matches.changes, 'Escapes settled': escaped,
+    });
+    return escaped;
   }, { behavior: 'immediate' });
 }
 
@@ -523,6 +554,7 @@ export function adminReverse(
         throw new AdminError('This transaction changed. Run /admin reverse again.');
       }
     }
+    const before = ownerTotals(ctx, targetId, 'reverse');
     let reversalId: number;
     try {
       ({ reversalId } = ctx.economy.reverse(txId, ctx.now(), trimmed));
@@ -543,6 +575,7 @@ export function adminReverse(
     if (preview && (preview.expired() || movementOf(applied) !== preview.quote.moved)) {
       throw new AdminError('The preview expired or changed. No adjustment made. Run /admin reverse again.');
     }
+    recordOwnerAction(ctx, targetId, 'reverse', { 'Original transaction': txId, 'Reversal transaction': applied.id }, before);
     return { row, applied };
   }, { behavior: 'immediate' });
 
