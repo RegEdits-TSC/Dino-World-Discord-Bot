@@ -312,11 +312,12 @@ describe('short daily boards', () => {
     } finally { ctx.db.$client.close(); }
   });
 
-  it.each(['hub', 'hub:refresh:park'])('reconciles consecutive private visits dispatched in reverse across midnight (%s)', async action => {
+  it.each([['hub', 20], ['hub:refresh:park', 20], ['hub', -20], ['hub:refresh:park', -20]] as const)(
+    'reconciles consecutive private visits dispatched in reverse across midnight (%s, host offset %i ms)', async (action, offset) => {
     const ctx = pausedPark();
     try {
       expect(ctx.db.select().from(schema.users).where(eq(schema.users.discordId, owner)).get()).toMatchObject({ hubOpenedAt: null, foodOrdersAfter: null });
-      ctx.setNow(2 * DAY_MS + 20);
+      ctx.setNow(2 * DAY_MS + offset);
       await routeVisit(ctx, action, owner, 2 * DAY_MS + 1);
       const reconciled = await routeVisit(ctx, action, owner, 2 * DAY_MS - 1);
       expect(reconciled.replies[0]).toMatchObject({ content: expect.stringContaining('1970-01-02 and 1970-01-03') });
@@ -325,6 +326,35 @@ describe('short daily boards', () => {
       await routeVisit(ctx, 'daily');
       track(ctx, owner, 'expeditions_claimed', 2);
       expect(claimQuests(ctx, owner)).toMatchObject({ streak: 7, chest: { claimDays: 7 } });
+    } finally { ctx.db.$client.close(); }
+  });
+
+  it('keeps a protected predecessor when the next two visits arrive in reverse', async () => {
+    const ctx = pausedPark();
+    try {
+      await routeVisit(ctx);
+      ctx.setNow(3 * DAY_MS + 100);
+      await routeVisit(ctx, 'hub', owner, 3 * DAY_MS + 1);
+      const earlier = await routeVisit(ctx, 'hub', owner, 3 * DAY_MS - 1);
+      expect(JSON.stringify(earlier.replies)).toContain('1970-01-03 and 1970-01-04');
+      ctx.setNow(4 * DAY_MS + 100);
+      ctx.config.modules.daily = true;
+      await open(ctx);
+      track(ctx, owner, 'expeditions_claimed', 2);
+      expect(claimQuests(ctx, owner)).toMatchObject({ streak: 7, claimDays: 7 });
+    } finally { ctx.db.$client.close(); }
+  });
+
+  it('uses the Discord visit date when the paused Hub opens just ahead of the host clock', async () => {
+    const ctx = pausedPark();
+    try {
+      preparePausedClaims(ctx, false);
+      ctx.setNow(2 * DAY_MS - 1);
+      const hub = await routeVisit(ctx, 'hub', owner, 2 * DAY_MS + 1);
+      expect(JSON.stringify(hub.replies)).not.toMatch(/hubdaily:|ready to claim before UTC midnight/);
+      expect(ctx.db.select().from(schema.dailyQuests).all()).toMatchObject([{ dayKey: '1970-01-03', slot: -2 }]);
+      expect(ctx.db.select().from(schema.questChestDates).all()).toHaveLength(0);
+      expect(ctx.db.select().from(schema.txLog).all()).toHaveLength(0);
     } finally { ctx.db.$client.close(); }
   });
 

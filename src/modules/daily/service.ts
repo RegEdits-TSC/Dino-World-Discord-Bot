@@ -144,13 +144,19 @@ export function protectPausedHubVisit(ctx: Ctx, owner: string, issuedAt: number)
   if (ctx.config.modules.daily || !ctx.config.modules.hub) return;
   const now = ctx.now();
   const day = dayKeyUTC(issuedAt);
-  if (day > dayKeyUTC(now) || day < dayKeyUTC(now - DAY_MS)) return;
+  // Discord can already be on the next UTC day when the host is just
+  // behind midnight. This establishes a visit date, never a payout.
+  if (day > dayKeyUTC(now + DAY_MS) || day < dayKeyUTC(now - DAY_MS)) return;
+  const nextDay = dayKeyUTC(issuedAt + DAY_MS);
   const q = schema.dailyQuests;
-  if (ctx.db.select({ id: q.id }).from(q).where(and(eq(q.userId, owner), gt(q.dayKey, dayKeyUTC(now)))).get()) return;
+  if (ctx.db.select({ id: q.id }).from(q).where(and(eq(q.userId, owner), gt(q.dayKey, nextDay))).get()) return;
   // Remember a later visit even without a streak so a clock correction
   // cannot resurrect yesterday's quests. Keep the continuity markers.
   ctx.db.delete(q).where(and(eq(q.userId, owner), lt(q.dayKey, day), gt(q.slot, -1))).run();
-  ctx.db.delete(q).where(and(eq(q.userId, owner), eq(q.slot, HUB_VISIT_SLOT), lt(q.dayKey, dayKeyUTC(issuedAt - DAY_MS)))).run();
+  // A delayed visit for yesterday may still need the protected day
+  // before it as a bridge. Older provisional visits cannot help.
+  ctx.db.delete(q).where(and(eq(q.userId, owner), eq(q.slot, HUB_VISIT_SLOT), lt(q.dayKey, dayKeyUTC(issuedAt - DAY_MS)),
+    or(lt(q.dayKey, dayKeyUTC(issuedAt - 2 * DAY_MS)), ne(q.questId, PROTECTED_BOARD)))).run();
   if (!protectActiveStreak(ctx, owner, issuedAt, HUB_VISIT_SLOT)) {
     // A provisional visit pays nothing. Only an eligible earlier visit
     // arriving out of order can promote it to streak protection.
@@ -158,7 +164,6 @@ export function protectPausedHubVisit(ctx: Ctx, owner: string, issuedAt: number)
       .onConflictDoNothing().run();
     return;
   }
-  const nextDay = dayKeyUTC(issuedAt + DAY_MS);
   const promoted = ctx.db.update(q).set({ questId: PROTECTED_BOARD }).where(and(eq(q.userId, owner), eq(q.slot, HUB_VISIT_SLOT),
     eq(q.dayKey, nextDay), eq(q.questId, PENDING_HUB_VISIT))).run();
   return promoted.changes ? `${day} and ${nextDay}` : day;
@@ -170,9 +175,10 @@ export function protectPausedHubVisit(ctx: Ctx, owner: string, issuedAt: number)
 export function reconcileEarlierHubVisit(ctx: Ctx, owner: string, issuedAt: number): string | undefined {
   if (ctx.config.modules.daily || !ctx.config.modules.hub || !Number.isSafeInteger(issuedAt)) return;
   const now = ctx.now();
-  if (dayKeyUTC(issuedAt) !== dayKeyUTC(now - DAY_MS)) return;
+  const day = dayKeyUTC(issuedAt);
+  if (day < dayKeyUTC(now - DAY_MS) || day > dayKeyUTC(now)) return;
   const q = schema.dailyQuests;
-  const pending = ctx.db.select({ id: q.id }).from(q).where(and(eq(q.userId, owner), eq(q.dayKey, dayKeyUTC(now)),
+  const pending = ctx.db.select({ id: q.id }).from(q).where(and(eq(q.userId, owner), eq(q.dayKey, dayKeyUTC(issuedAt + DAY_MS)),
     eq(q.slot, HUB_VISIT_SLOT), eq(q.questId, PENDING_HUB_VISIT))).get();
   if (!pending) return;
   const park = ctx.db.select({ createdAt: schema.users.createdAt, opened: schema.users.hubOpenedAt })
