@@ -50,6 +50,16 @@ export function releaseHistory(db: Database.Database) {
   return { applied: known.slice(0, applied.length), current: applied.length === known.length };
 }
 
+// A restored schedule must apply one valid cutoff to every park.
+export function verifyTradeSeasonRelease(db: Database.Database): void {
+  const rows = db.prepare('SELECT id, first_season FROM trade_season_release LIMIT 2').all() as
+    Array<{ id: number; first_season: number }>;
+  const row = rows[0];
+  if (!row || rows.length !== 1 || row.id !== 1 || !Number.isSafeInteger(row.first_season) || row.first_season < 1) {
+    throw new GameStartupError('GAME_SEASON_REWARDS', 'Missing or invalid trade season schedule.');
+  }
+}
+
 // The schema and journal can be intact even if a recovered file lost its published prize data.
 export function verifySeasonRewardSchedule(db: Database.Database): void {
   // Release 0044 publishes one ladder. An extra row could supersede valid opening terms.
@@ -98,6 +108,7 @@ export function verifyReleaseSchema(db: Database.Database, history: ReturnType<t
       }
     }
     if (required.some(object => object.name === 'game_control_epoch')) readControlEpoch(db);
+    if (required.some(object => object.name === 'trade_season_release')) verifyTradeSeasonRelease(db);
     if (required.some(object => object.name === 'season_reward_ladders')) verifySeasonRewardSchedule(db);
   } finally { reference.close(); }
 }

@@ -1,7 +1,7 @@
-import { and, desc, eq, gte, isNotNull, isNull, lte, sql } from 'drizzle-orm';
+import { and, desc, eq, gte, isNotNull, isNull, lt, lte, or, sql } from 'drizzle-orm';
 import { schema } from '../../core/db/index.js';
 import type { Ctx } from '../../core/context.js';
-import { seasonIndexFor, seasonFor, seasonDay, seasonNumberOf, SEASON_DAYS, type Season } from '../../core/world.js';
+import { dayIndex, seasonIndexFor, seasonFor, seasonDay, seasonNumberOf, SEASON_DAYS, type Season } from '../../core/world.js';
 import { readStats, STATS, track, type StatId } from '../../core/stats.js';
 import {
   HEAD_START_CAP, SEASON_SOURCES, SEASON_CAPSTONE, pointsFrom,
@@ -71,9 +71,26 @@ export function rollSeason(ctx: Ctx, userId: string): void {
     .where(eq(schema.seasonProgress.userId, userId)).get() === undefined;
   ctx.db.insert(schema.seasonProgress).values({
     userId, seasonIndex, baselines,
+    tradeCredits: singleTradeCredit(ctx, seasonIndex) ? 0 : null,
     headStart: isFirstEver ? headStartFor(ctx, userId) : 0,
     createdAt: now,
   }).onConflictDoNothing().run();
+}
+
+function singleTradeCredit(ctx: Ctx, index: number): boolean {
+  const release = ctx.db.select().from(schema.tradeSeasonRelease).where(eq(schema.tradeSeasonRelease.id, 1)).get();
+  if (!release) throw new Error('Missing trade season schedule');
+  return index >= release.firstSeason;
+}
+
+// Trade acceptance has already opened both season rows inside its writer transaction.
+// Claim separately so one partner can still earn points after the other has earned theirs.
+function creditTradeDay(ctx: Ctx, userId: string, index: number): void {
+  const p = schema.seasonProgress;
+  const day = dayIndex(ctx.now());
+  ctx.db.update(p).set({ tradeCreditDay: day, tradeCredits: sql`${p.tradeCredits} + 1` })
+    .where(and(eq(p.userId, userId), eq(p.seasonIndex, index), isNotNull(p.tradeCredits),
+      or(isNull(p.tradeCreditDay), lt(p.tradeCreditDay, day)))).run();
 }
 
 export interface SeasonBreakdown { source: SeasonSource; points: number }
@@ -81,6 +98,7 @@ export interface SeasonRungView { idx: number; rung: SeasonRung; unlocked: boole
 export interface SeasonView {
   index: number; number: number; season: Season;
   dayOfSeason: number; daysLeft: number;
+  singleTradeCredit: boolean;
   headStart: number; points: number;
   breakdown: SeasonBreakdown[]; rungs: SeasonRungView[];
   badgeAt: number | null;
@@ -96,7 +114,7 @@ export function seasonPoints(ctx: Ctx, userId: string): number {
   const row = currentRow(ctx, userId);
   if (!row) return 0;
   const stats = readStats(ctx, userId);
-  return pointsFrom(row.baselines, stats, row.headStart).total;
+  return pointsFrom(row.baselines, stats, row.headStart, row.tradeCredits).total;
 }
 
 export function seasonView(ctx: Ctx, userId: string): SeasonView | null {
@@ -104,7 +122,7 @@ export function seasonView(ctx: Ctx, userId: string): SeasonView | null {
   if (!row) return null;
   const now = ctx.now();
   const stats = readStats(ctx, userId);
-  const { total: points, breakdown } = pointsFrom(row.baselines, stats, row.headStart);
+  const { total: points, breakdown } = pointsFrom(row.baselines, stats, row.headStart, row.tradeCredits);
   const ladder = ctx.db.select({ rungs: schema.seasonRewardLadders.rungs }).from(schema.seasonRewardLadders)
     .where(lte(schema.seasonRewardLadders.firstSeason, row.seasonIndex))
     .orderBy(desc(schema.seasonRewardLadders.firstSeason)).limit(1).get();
@@ -116,6 +134,7 @@ export function seasonView(ctx: Ctx, userId: string): SeasonView | null {
     )).all().map((c) => c.rung));
   return {
     index: row.seasonIndex,
+    singleTradeCredit: row.tradeCredits !== null,
     number: seasonNumberOf(row.seasonIndex),
     season: seasonFor(now),
     dayOfSeason: seasonDay(now),
@@ -226,7 +245,7 @@ export function stampSeasonBadge(context: Ctx, userId: string): boolean {
     const row = currentRow(ctx, userId);
     if (!row || row.badgeAt !== null || hasNewerSeason(ctx, userId, row.seasonIndex)) return false;
     const keeper = row.keeperDays >= KEEPER_DAYS && keeperAvailable(ctx, row.seasonIndex);
-    if (!keeper && pointsFrom(row.baselines, readStats(ctx, userId), row.headStart).total < SEASON_CAPSTONE) return false;
+    if (!keeper && pointsFrom(row.baselines, readStats(ctx, userId), row.headStart, row.tradeCredits).total < SEASON_CAPSTONE) return false;
     return ctx.db.update(schema.seasonProgress).set({ badgeAt: now }).where(and(
       eq(schema.seasonProgress.userId, userId), eq(schema.seasonProgress.seasonIndex, row.seasonIndex),
       isNull(schema.seasonProgress.badgeAt),
@@ -260,6 +279,7 @@ export function trackSeasonAction(context: Ctx, userId: string, stat: StatId, de
   }
   const keeper = keeperAvailable(ctx, index);
   if (keeper) rollSeason(ctx, userId);
+  if (stat === 'trades_completed') creditTradeDay(ctx, userId, index);
   track(ctx, userId, stat, delta);
   if (keeper && activity) {
     const row = currentRow(ctx, userId);

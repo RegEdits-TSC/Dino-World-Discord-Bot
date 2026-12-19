@@ -13,7 +13,8 @@ export function seasonPayload(view: SeasonView, userId: string, park: string, sh
     .filter((b) => b.points > 0)
     .map(({ source, points }) => {
       if (source.id === 'collections') return `${source.name} **${points}** (1 per UTC day)`;
-      const note = source.id === 'commerce' ? ' (shopping: 1 per UTC day)' : '';
+      const note = source.id !== 'commerce' ? '' : view.singleTradeCredit
+        ? ' (per UTC day: first qualifying trade or gift 15, shopping 1)' : ' (shopping: 1 per UTC day)';
       return `${source.name} **${points}**/${source.cap}${note}`;
     })
     .join(' · ') || 'No progress yet — play anything.';

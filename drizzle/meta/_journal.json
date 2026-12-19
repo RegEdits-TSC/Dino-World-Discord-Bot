@@ -358,6 +358,13 @@
       "when": 1797706167841,
       "tag": "0050_duel_instance",
       "breakpoints": true
+    },
+    {
+      "idx": 51,
+      "version": "6",
+      "when": 1797708357346,
+      "tag": "0051_trade_season_credit",
+      "breakpoints": true
     }
   ]
 }

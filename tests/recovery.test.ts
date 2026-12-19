@@ -189,6 +189,15 @@ describe('database recovery', () => {
     expect(existsSync(join(out, 'park.db'))).toBe(false);
   });
 
+  it.each(['DELETE FROM trade_season_release', 'UPDATE trade_season_release SET first_season = -1',
+    'INSERT INTO trade_season_release VALUES (2, 720)'])('rejects damaged trade terms at startup and restore (%s)', async damage => {
+    db.$client.exec(damage);
+    expect(() => openGameDb(source())).toThrow(/trade season schedule/i);
+    const out = join(root, 'candidate');
+    await expect(prepareDatabase('restore', source(), out)).rejects.toThrow(/trade season schedule/i);
+    expect(existsSync(join(out, 'park.db'))).toBe(false);
+  });
+
   it.each(['missing', 'repriced', 'superseded', 'malformed'])('refuses a %s opening ladder at startup and restore', async damage => {
     // Arrange damaged data before the synthetic first season. Keep the release schema and triggers intact.
     db.$client.function('unixepoch', (_now: string) => -2_592_000);

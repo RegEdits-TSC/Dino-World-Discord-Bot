@@ -4,7 +4,7 @@ import { migrate } from 'drizzle-orm/better-sqlite3/migrator';
 import type { Database as DatabaseType } from 'better-sqlite3';
 import { resolve } from 'node:path';
 import { closeSync, lstatSync, openSync } from 'node:fs';
-import { GameStartupError, DINO_APPLICATION_ID, readControlEpoch, migrationsFolder, releaseHistory, verifySeasonRewardSchedule } from './release-schema.js';
+import { GameStartupError, DINO_APPLICATION_ID, readControlEpoch, migrationsFolder, releaseHistory, verifySeasonRewardSchedule, verifyTradeSeasonRelease } from './release-schema.js';
 import * as schema from './schema.js';
 import { preserveLegacyIncome } from './income-cutover.js';
 
@@ -73,6 +73,7 @@ export function openGameDb(input: string): Db {
     if (temporary) initializeGame(db);
     else migrateDb(db);
     verifySeasonRewardSchedule(sqlite);
+    verifyTradeSeasonRelease(sqlite);
     // Immutable for this file. Read once per connection, never per Discord click.
     return Object.assign(db, { controlsAfterMs: readControlEpoch(sqlite) });
   } catch (error) {

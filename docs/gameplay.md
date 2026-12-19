@@ -951,10 +951,16 @@ nothing changes hands. Cash and food always net out exactly between the two
 players, so a trade never creates currency out of nothing.
 
 Each UTC day, the first accepted deal between two players that changes their holdings
-gives both players quest, achievement and season credit. Gifts count. Matching
+gives both players quest and achievement credit. Gifts count. Matching
 cash or identical food on both sides earns no credit by itself. Additional deals still
 transfer the agreed assets. Switching servers or swapping who sends the offer keeps the
 same daily allowance.
+
+Starting with the first full season after the update, your first qualifying deal
+each UTC day earns 15 Commerce points across all partners. If you already earned
+yours, a new partner can still earn theirs. Your first paid purchase still earns
+one point independently. The season in progress at the update keeps 15 points
+per qualifying pair per day. Commerce remains capped at 60 points each season.
 
 When a trade goes through, both players' park ratings are recalculated
 immediately, and any dinos received arrive unassigned — you'll need to place
@@ -1533,7 +1539,7 @@ doing, each worth points only up to its own ceiling:
 | Dino care | Feeding a dino — 1 point per 3 feeds | 120 |
 | Sales | Selling a dino — 3 points each | 100 |
 | Splicing | Splicing a trait — 15 points each | 90 |
-| Commerce | A completed trade (15 points) or your first food or egg purchase of the UTC day (1 point) | 60 |
+| Commerce | First qualifying trade or gift (15 points) and first paid food or egg purchase (1 point) each UTC day, starting next full season | 60 |
 | Park collections | First park collection that pays cash each UTC day — 1 point | 60 |
 
 The source caps total 1,335. In a fresh 30-day season the daily collection
