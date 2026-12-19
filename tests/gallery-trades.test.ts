@@ -12,11 +12,15 @@ it('renders all trade gallery steps with current four-star parks and accepts onl
     const scores = liveRatings(gallery.ctx);
     expect(scores.size).toBe(2);
     for (const score of scores.values()) expect(score).toBeGreaterThanOrEqual(TRADE_MIN_RATING);
+    const original = db.select().from(schema.trades).get()!;
     const list = await gallery.list();
-    expect(JSON.stringify(list.replies)).toContain('Pending trades');
+    expect(JSON.stringify(list.replies)).toContain(`**#${original.id}**`);
     await expect(gallery.accept()).rejects.toThrow('cash offer');
     const sent = await gallery.offer();
+    const cash = db.select().from(schema.trades).all().find(t => t.offer.cash === 250)!;
+    expect(JSON.stringify(sent.replies)).toContain(`Trade #${cash.id} sent`);
     const accepted = await gallery.accept();
+    expect(JSON.stringify(accepted.replies)).toContain(`Trade #${cash.id} completed!`);
     for (const i of [list, sent, accepted]) {
       expect(i.replies[0]).toMatchObject({ flags: MessageFlags.Ephemeral, embeds: expect.any(Array) });
     }
