@@ -29,7 +29,7 @@ everything under `src/modules/guests/`, the `src/data/` tables `paddocks.ts`,
 - The achievement term is only transitively complete: 7 of the 12 tracks sit on counters 0006 never backfilled, so 13.7% of the ceiling inherits the very gap `user_stats` was rejected to avoid. Do not "fix" it by re-deriving the rank from counters. §achievement-term-inherits-gap
 - Attendance is derived at read time and stored never — a fifth progression axis with no stored value to drift. §attendance-derived-read-time
 - `attendanceOf` is PURE and must never write, because it is read for OTHER players' parks: `/top`, a visit, another player's card. §attendance-of-is-pure
-- Never filter `attendanceOf` on the stored `escapedAt` — its predicate is `escapeMoment(d, now) === null`, and the stored-column version let the monotone `attendanceHighWater` bank guests from dinos that were long gone. §attendance-predicate-is-time-aware
+- Never rely on stored `escapedAt` alone in `attendanceOf` — its predicate is `escapeMoment(d, now) === null`, and the stored-column version let the monotone `attendanceHighWater` bank guests from dinos that were long gone. §attendance-predicate-is-time-aware
 - `recomputeRating` must never be hoisted back above `/guests`' subcommand switch: it writes the live `parkRating`, so opening `/guests view` after a few hours of hunger drain could drop a park below the trade gate and kill a pending offer — a state change caused by reading a screen. §recompute-not-above-guests-switch
 - Landmarks live on `users.landmarkTier` and not as a `DECOR` kind: a decor-shaped cosmetic would be worth +8.75 rating per tile to a park below saturation and exactly 0 to a maxed one, precisely backwards for a sink whose job is to matter most at the endgame. §landmark-users-column-not-decor
 - `buyLandmark` takes no tier argument — the only legal purchase is always `landmarkTierOf(ctx, userId) + 1`, which is what REMOVES the refund path rather than merely deferring it. §landmark-monotone-ladder
@@ -265,14 +265,13 @@ a write context, by `recomputeRating` (`src/modules/park/rating.ts`) —
 
 ## attendance-predicate-is-time-aware
 
-`/guests view` and `/guests claim`
-(`src/modules/guests/embeds.ts`, via `attendanceOf` → `toClockDinos`) are two surfaces
-that render attendance without calling `settleEscapes` first, unlike the park card
-(own or visited), which always settles before rendering it. This is safe, not merely
-tolerated, because `attendanceOf`'s own dino predicate is TIME-AWARE: it filters on
-`escapeMoment(d, now) === null` (`src/modules/park/attendance.ts`), not the stored
-`escapedAt` column, so a live-escaped-but-unsettled dino stops counting toward the
-variety term the instant it crosses, with no settle call needed.
+`/guests view`, guest claim displays and both attendance ranking scopes use
+`attendanceByPark` in `src/modules/park/attendance.ts`. The batched queries exclude
+stored residents and recorded escapes up front. An empty escape timestamp still
+requires a live check. Only count a species with at least one recognized resident
+in a recognized paddock owned by that park for which `escapeMoment(d, now) === null`.
+Compute that check at a single timestamp, including prior hunger intervals and
+remaining escape grace. Opening a ranking must leave all park records untouched.
 
 Never filter `attendanceOf` on the stored
 column instead of `escapeMoment` — that was the pre-fix behaviour (defect F2), and it

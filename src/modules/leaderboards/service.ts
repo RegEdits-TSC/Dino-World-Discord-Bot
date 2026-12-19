@@ -5,9 +5,7 @@ import { RARITY_WEIGHT } from '../../data/progression.js';
 import { allSpecies, getSpecies } from '../../data/species/index.js';
 import { seasonIndexFor } from '../../core/world.js';
 import { pointsFrom } from '../../data/seasons.js';
-import { attendanceFrom } from '../../data/attendance.js';
-import { attractionFor } from '../../data/attractions.js';
-import { facilityLevel, levelValue } from '../park/service.js';
+import { attendanceByPark } from '../park/attendance.js';
 
 export type Metric = 'rating' | 'cash' | 'collection' | 'legacy' | 'stars' | 'duels' | 'season' | 'attendance';
 export type Scope = 'server' | 'global';
@@ -149,82 +147,11 @@ export function seasonScores(ctx: Ctx, userIds?: string[]): Map<string, number> 
   return out;
 }
 
-/**
- * The board-wide twin of attendanceOf (../park/attendance.ts) — deliberately NOT calling
- * attendanceOf per candidate, which is the exact per-user-query trap collectionScores was
- * introduced to retire (see that function's own comment): one dinos + one lots + one
- * attractions read PER PLAYER on a global board. Three reads for the whole board instead,
- * grouped in JS, then recomputed through attendanceFrom exactly like attendanceOf does —
- * so the board and /guests view can never disagree on the formula.
- *
- * The dino predicate matches recomputeRating's `assigned` filter: a dino counts only when
- * its lot is PADDOCK-typed (never a facility) and its stored escapedAt is null. It is
- * deliberately LAXER than attendanceOf, which resolves the live escape instant through
- * escapeMoment — so a board row can read higher than that player's own /guests view for a
- * park whose escapes nothing has settled yet, and converges the next time any command
- * touches it. Accepted: this board is a standing, and only the high-water attendanceOf
- * feeds — the column milestone payouts gate on, with no path back down — had to be exact.
- *
- * All three reads use the same global, server and empty-member scopes as
- * collectionScores; a user with no row in any of the three tables is simply absent from
- * the output map and scores 0 via scored()'s `?? 0`, same as every other builder here.
- */
+// Reuse the guest view's three batched reads. Only the public count leaves this function.
 export function attendanceScores(ctx: Ctx, userIds?: string[]): Map<string, number> {
-  if (userIds?.length === 0) return new Map();
-  const { dinos, lots, attractions } = schema;
-  const dinoRows = ctx.db.select({
-    userId: dinos.userId, speciesId: dinos.speciesId, lotId: dinos.lotId, escapedAt: dinos.escapedAt,
-  }).from(dinos).where(userIds && inArray(dinos.userId, userIds)).all();
-  const lotRows = ctx.db.select({
-    id: lots.id, userId: lots.userId, type: lots.type, kind: lots.kind, level: lots.level,
-  }).from(lots).where(userIds && inArray(lots.userId, userIds)).all();
-  const attractionRows = ctx.db.select({
-    userId: attractions.userId, kind: attractions.kind, level: attractions.level,
-  }).from(attractions).where(userIds && inArray(attractions.userId, userIds)).all();
-
-  const lotById = new Map(lotRows.map((l) => [l.id, l]));
-  const lotsByUser = new Map<string, typeof lotRows>();
-  for (const l of lotRows) {
-    let arr = lotsByUser.get(l.userId);
-    if (!arr) { arr = []; lotsByUser.set(l.userId, arr); }
-    arr.push(l);
-  }
-
-  const speciesByUser = new Map<string, Set<string>>();
-  for (const d of dinoRows) {
-    if (d.escapedAt !== null) continue;
-    const lot = d.lotId != null ? lotById.get(d.lotId) : undefined;
-    if (!lot || lot.type !== 'paddock') continue;
-    let set = speciesByUser.get(d.userId);
-    if (!set) { set = new Set(); speciesByUser.set(d.userId, set); }
-    set.add(d.speciesId);
-  }
-
-  const drawByUser = new Map<string, number>();
-  for (const r of attractionRows) {
-    // An unknown or retired kind contributes 0 rather than throwing — the same
-    // tolerance attendanceOf gives it.
-    const draw = levelValue(attractionFor(r.kind)?.draw, r.level, 0);
-    drawByUser.set(r.userId, (drawByUser.get(r.userId) ?? 0) + draw);
-  }
-
-  // Candidates are the union of every user who appears in any of the three tables —
-  // never derived from the formula's own zero cases (e.g. skipping anyone with 0
-  // distinct species), which would silently couple this loop to attendanceFrom's
-  // internals instead of just calling it.
-  const candidateIds = new Set<string>();
-  for (const d of dinoRows) candidateIds.add(d.userId);
-  for (const r of attractionRows) candidateIds.add(r.userId);
-  for (const l of lotRows) candidateIds.add(l.userId);
-
-  const out = new Map<string, number>();
-  for (const userId of candidateIds) {
-    const distinctSpecies = speciesByUser.get(userId)?.size ?? 0;
-    const drawTotal = drawByUser.get(userId) ?? 0;
-    const vcLevel = facilityLevel(lotsByUser.get(userId) ?? [], 'visitor_center');
-    out.set(userId, attendanceFrom(distinctSpecies, drawTotal, vcLevel));
-  }
-  return out;
+  const scores = new Map<string, number>();
+  for (const [id, data] of attendanceByPark(ctx, userIds)) scores.set(id, data.attendance);
+  return scores;
 }
 
 function scored(

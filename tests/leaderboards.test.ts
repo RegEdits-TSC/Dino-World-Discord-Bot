@@ -5,6 +5,9 @@ import { eq } from 'drizzle-orm';
 import { makeCtx, fakeCommand, fakeButton, replyText } from './harness.js';
 import { getOrCreateUser, buildLot } from '../src/modules/park/service.js';
 import { recomputeRating } from '../src/modules/park/rating.js';
+import { escapeAt } from '../src/core/clock.js';
+import { toClockDinos } from '../src/modules/park/clock-state.js';
+import { guestsPayload } from '../src/modules/guests/embeds.js';
 import { attendanceOf } from '../src/modules/park/attendance.js';
 import { displayScores, topPlayers, collectionScore, playerRank, collectionScores, starScores, legacyScores } from '../src/modules/leaderboards/service.js';
 import { leaderboardsModule } from '../src/modules/leaderboards/index.js';
@@ -422,6 +425,63 @@ describe('new metrics', () => {
     }
     recomputeRating(ctx, id);
   };
+
+  it('matches live escapes at the boundary in both scopes without settling parks or changing records', () => {
+    seedAttendance('u1', ['triceratops', 'stegosaurus']);
+    const members = new Map([['u1', 100]]);
+    ctx.db.insert(schema.leaderboardMembers).values({ userId: 'u1', guildId: 'g1', discordJoinedAt: 100 }).run();
+    ctx.db.update(schema.lots).set({ decor: ['fern'] }).where(eq(schema.lots.userId, 'u1')).run();
+    ctx.db.update(schema.dinos).set({ traits: ['hardy'], habitatClock: { sinceAgeMs: 0, graceUsedMs: 3_600_000 },
+      hungerHistory: [{ endAgeMs: 7_200_000, drainMs: 36_000_000 }] }).where(eq(schema.dinos.speciesId, 'triceratops')).run();
+    const times = toClockDinos(ctx, 'u1').clockDinos.map(d => escapeAt(d)!).sort((a, b) => a - b);
+    expect(times[0]).toBeLessThan(times[1]);
+    const changes = () => ctx.db.$client.prepare('SELECT total_changes()').pluck().get();
+    const before = changes();
+    const cases = [[times[0] - 1, 50], [times[0], 25], [times[1] - 1, 25], [times[1], 0], [365 * 86_400_000, 0]];
+    for (const [now, expected] of cases) {
+      ctx.setNow(now);
+      expect(attendanceOf(ctx, 'u1').attendance).toBe(expected);
+      expect(topPlayers(ctx, 'attendance', 'global', null).find(r => r.userId === 'u1')!.value).toBe(expected);
+      expect(displayScores(ctx, 'attendance', 'server', 'g1', members).map(r => [r.userId, r.value])).toEqual([['u1', expected]]);
+      expect(displayScores(ctx, 'attendance', 'server', 'g1', new Map([['u1', 200]]))).toEqual([]);
+    }
+    expect(changes()).toBe(before);
+  });
+
+  it('counts a species while one duplicate is still on display and excludes other parks’ lots', () => {
+    seedAttendance('u1', ['triceratops', 'triceratops']);
+    getOrCreateUser(ctx, 'a', 'A');
+    const [old, fresh] = ctx.db.select().from(schema.dinos).where(eq(schema.dinos.userId, 'u1')).all();
+    ctx.setNow(7 * 86_400_000);
+    ctx.db.update(schema.dinos).set({ lastFedAt: ctx.now() }).where(eq(schema.dinos.id, fresh.id)).run();
+    ctx.db.insert(schema.dinos).values({ userId: 'a', speciesId: 'stegosaurus', lotId: old.lotId,
+      hunger: 100, lastFedAt: ctx.now(), hatchedAt: ctx.now() }).run();
+    const board = topPlayers(ctx, 'attendance', 'global', null);
+    expect(board.find(r => r.userId === 'u1')!.value).toBe(25);
+    expect(board.find(r => r.userId === 'a')!.value).toBe(0);
+    expect(attendanceOf(ctx, 'a').attendance).toBe(0);
+  });
+
+  it('isolates a retired species and excludes stored or already escaped residents', () => {
+    seedAttendance('u1', ['triceratops']);
+    const [{ lotId }] = ctx.db.select().from(schema.dinos).all();
+    const base = { userId: 'u1', lastFedAt: 0, hatchedAt: 0 };
+    ctx.db.insert(schema.dinos).values([
+      { ...base, speciesId: 'retired', lotId },
+      { ...base, speciesId: 'gallimimus', lotId, escapedAt: 0 },
+      { ...base, speciesId: 'stegosaurus', lotId: null },
+    ]).run();
+    seedAttendance('u2', ['triceratops', 'stegosaurus']);
+    expect(topPlayers(ctx, 'attendance', 'global', null).map(r => [r.userId, r.value])).toEqual([['u2', 50], ['u1', 25]]);
+    expect(guestsPayload(ctx, 'u1').embeds[0].toJSON().description).toContain('**Attendance:** 25 /');
+  });
+
+  it('excludes an unknown paddock from both live displays', () => {
+    seedAttendance('u1', ['triceratops']);
+    ctx.db.update(schema.lots).set({ kind: 'retired' }).where(eq(schema.lots.userId, 'u1')).run();
+    expect(topPlayers(ctx, 'attendance', 'global', null)[0].value).toBe(0);
+    expect(guestsPayload(ctx, 'u1').embeds[0].toJSON().description).toContain('**Attendance:** 0 /');
+  });
 
   it('ranks parks by attendance, most varied first', () => {
     seedAttendance('u1', ['triceratops']);
