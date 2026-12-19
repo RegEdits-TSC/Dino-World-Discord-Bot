@@ -241,6 +241,7 @@ export function adminReset(ctx: Ctx, targetId: string, issuedAt = ctx.now()): vo
     ctx.db.delete(schema.parkTourShares).where(eq(schema.parkTourShares.userId, targetId)).run();
     ctx.db.delete(schema.dinos).where(eq(schema.dinos.userId, targetId)).run();
     ctx.db.delete(schema.eggs).where(eq(schema.eggs.userId, targetId)).run();
+    ctx.db.delete(schema.hatchReceipts).where(eq(schema.hatchReceipts.userId, targetId)).run();
     ctx.db.delete(schema.lots).where(eq(schema.lots.userId, targetId)).run();
     ctx.db.delete(schema.expeditions).where(eq(schema.expeditions.userId, targetId)).run();
     ctx.db.delete(schema.timers).where(eq(schema.timers.userId, targetId)).run();
