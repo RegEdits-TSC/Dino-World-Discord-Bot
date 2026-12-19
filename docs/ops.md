@@ -111,8 +111,8 @@ The three-second map budget includes queue time. On failure or timeout,
 Skip expired requests before starting a render. If drawing has
 already started, discard the late result. A warm worker has three
 seconds of execution before retirement. The first request includes art
-preload, so allow another 30 seconds for its first reply after the player
-gets text. During that grace period or shutdown, new requests get text.
+preload, so the worker gets 30 extra seconds after its first execution
+timeout. During that grace period or shutdown, new requests get text.
 Start a replacement only after the previous worker exits.
 
 ## Running as a Service

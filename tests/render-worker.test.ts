@@ -1,4 +1,4 @@
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, vi } from 'vitest';
 import { EventEmitter } from 'node:events';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
@@ -27,18 +27,22 @@ class FakeWorker extends EventEmitter {
 
 describe('createRunner', () => {
   it('releases request listeners after a timeout, send failure or unexpected exit', async () => {
-    for (const failure of ['timeout', 'send', 'exit']) {
-      const w = new FakeWorker();
-      w.postMessage = () => {
-        if (failure === 'send') throw new Error('send failed');
-        if (failure === 'exit') queueMicrotask(() => w.emit('exit', 1));
-      };
-      await expect(renderPark({} as never, createRunner(() => w), 20)).rejects.toThrow(failure);
-      // The worker execution budget starts after admission. A subsequent
-      // render runs only once cleanup has completed.
-      await renderPark({} as never, async () => Buffer.from('next'));
-      expect(w.eventNames()).toEqual([]);
-    }
+    vi.useFakeTimers();
+    try {
+      for (const failure of ['timeout', 'send', 'exit']) {
+        const w = new FakeWorker();
+        w.postMessage = vi.fn(() => {
+          if (failure === 'send') throw new Error('send failed');
+          if (failure === 'exit') queueMicrotask(() => w.emit('exit', 1));
+        });
+        const rejected = expect(renderPark({} as never, createRunner(() => w), 20)).rejects.toThrow(failure);
+        await vi.advanceTimersByTimeAsync(0);
+        expect(w.postMessage).toHaveBeenCalledOnce();
+        if (failure === 'timeout') await vi.advanceTimersByTimeAsync(20);
+        await rejected;
+        expect(w.eventNames()).toEqual([]);
+      }
+    } finally { vi.useRealTimers(); }
   });
 
   it('resolves with a Buffer and ignores stale replies for older ids', async () => {
