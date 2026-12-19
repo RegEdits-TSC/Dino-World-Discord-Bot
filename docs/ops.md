@@ -281,6 +281,20 @@ Disabling `world` pauses `/world` and server bulletins. Guilds keep their news a
 
 If a disabled command is still registered, or a valid button or menu on an unexpired message belongs to a disabled module, the bot explains the pause privately without updating player data. Fresh-game expiry takes precedence. Invalid component submissions cannot run the disabled action. Redeploy the command list to remove obsolete entries. The account privacy command remains available.
 
+### Check registered commands without changing them
+
+Use the release checkout and its intended `modules.json`. For an authorized comparison, run `npm run check-commands -- --live` or `node dist/check-commands.js --live`. This reads the [Discord application command list](https://docs.discord.com/developers/interactions/application-commands) with the configured bot token and application ID. It does not register commands, open the game database, start a gateway session or send messages.
+
+With `DEV_GUILD_ID` set, the comparison targets that guild and checks for duplicate global names. Otherwise it checks global registrations only. It does not enumerate other guilds, test the running bot, check Discord client caches or validate old buttons. Application-level context and installation defaults are outside the comparison unless explicitly set by a command builder.
+
+For an offline comparison, pipe a JSON array of Discord command objects for one scope (up to 8 MiB) into `npm run check-commands -- --stdin`. This mode does not load `.env` or contact Discord. Keep exports out of the repository.
+
+- Exit 0 means the selected definitions match.
+- Exit 1 reports missing commands, changed fields, extra registrations or overlapping names. Check the release, target and module flags before deciding whether to redeploy.
+- Exit 2 means the check could not complete. Verify the input or access before trying again.
+
+Repeat the comparison after a rollback using the restored release. A mismatch does not trigger automatic deployment.
+
 ### Post-Deploy Smoke Check
 
 After `npm run deploy-commands`, confirm the new command set is live by exercising one command per module in Discord:

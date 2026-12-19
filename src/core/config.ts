@@ -19,11 +19,13 @@ export function parseModules(raw: unknown): Record<string, boolean> {
   return modulesSchema.parse(raw);
 }
 
+export function loadModules(): Record<string, boolean> {
+  return parseModules(JSON.parse(readFileSync(new URL('../../modules.json', import.meta.url), 'utf8')));
+}
+
 export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
   const e = envSchema.parse(env);
-  const modules = parseModules(
-    JSON.parse(readFileSync(new URL('../../modules.json', import.meta.url), 'utf8')),
-  );
+  const modules = loadModules();
   return {
     token: e.DISCORD_TOKEN, clientId: e.DISCORD_CLIENT_ID,
     databasePath: e.DATABASE_PATH, ownerId: e.OWNER_ID, modules,
