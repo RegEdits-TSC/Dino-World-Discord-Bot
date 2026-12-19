@@ -57,7 +57,7 @@ describe('other parks after an owner reset', () => {
     adminReset(ctx, 'sender');
     const after = rows();
     expect(after.slice(0, before.length).map(row => [row.id, row.userId, row.cashDelta, row.reversesId])).toEqual(before);
-    expect(after.filter(row => row.reason === 'trade').map(row => row.cashDelta).sort((a,b) => a-b)).toEqual([-10, 10]);
+    expect(after.filter(row => row.reason === 'trade').map(row => row.cashDelta).sort((a, b) => a - b)).toEqual([-10, 10]);
     expect(after.find(row => row.reversesId === original.id)?.note).toBeNull();
     expect(after.find(row => row.reversesId === unrelated)?.note).toBe('unrelated note');
     expect(ctx.db.select().from(schema.tradeCreditPairs).all()).toHaveLength(1);
@@ -82,6 +82,19 @@ describe('other parks after an owner reset', () => {
     expect(ctx.db.select().from(schema.duels).all()).toHaveLength(1);
     adminReset(ctx, 'sender');
     expect(ctx.db.select().from(schema.personalDuelResults).all().map(row => row.userId)).toEqual(['third']);
+  });
+
+  it('keeps the same result at the recent limit when timestamps tie across tables', () => {
+    const ctx = parks();
+    for (const [defenderId, eloDelta] of [['recipient', 16], ['third', 8]] as const) {
+      ctx.db.insert(schema.duels).values({ challengerId: 'sender', defenderId,
+        mode: 'ghost', result: 'win', eloDelta, createdAt: 1 }).run();
+    }
+    const before = duelRecord(ctx, 'sender', 1);
+    expect(before.recent[0].eloDelta).toBe(16);
+    adminReset(ctx, 'recipient');
+    expect(duelRecord(ctx, 'sender', 1)).toEqual({ ...before,
+      recent: [{ ...before.recent[0], opponentId: null, opponentName: 'Former player' }] });
   });
 
   it('rolls the entire reset back if personal history cannot be saved', () => {
