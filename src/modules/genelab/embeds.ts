@@ -102,6 +102,13 @@ export function splicePreviewPayload(opts: {
   return payload;
 }
 
+export function spliceReceiptRow(dinoId: number, slot: number, quote: string) {
+  return new ActionRowBuilder<ButtonBuilder>().addComponents(
+    new ButtonBuilder().setCustomId(`splice:receipt:${dinoId}:${slot}:${quote}`)
+      .setLabel('View receipt').setStyle(ButtonStyle.Secondary),
+  );
+}
+
 export function splicedPayload(opts: {
   dinoId: number; speciesName: string; before: string[]; after: string[]; slot: number;
 }): Payload {

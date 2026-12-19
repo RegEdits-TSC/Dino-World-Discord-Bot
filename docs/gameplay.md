@@ -903,8 +903,8 @@ and `/trade`, **Mythic dinos can be spliced** — nothing about the trait
 system gates on rarity.
 
 The preview and result are private. Each preview can pay for one roll.
-Clicking the same button again shows that roll’s original result without
-charging you again. If the result fails to appear, retry the same button.
+Choose **View receipt** on the result to see the original roll and cost.
+If the result fails to appear, retry the same button without paying twice.
 Run `/splice` again for a new paid roll. If the current traits or price
 change before confirmation, review a fresh preview first.
 

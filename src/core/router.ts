@@ -84,7 +84,8 @@ export async function routeInteraction(
   const dailyClaim = isButton && /^daily:claim(:|$)/.test(interaction.customId);
   const splice = isButton && interaction.customId.startsWith('splice:');
   const transactional = splice || dailyClaim || guestPurchase || bulkFeed || eggPurchase || expeditionAction || eggAction;
-  const logOperation = splice ? 'genelab.splice' : isButton && interaction.customId.startsWith('hatch:') ? 'hatchery' : expeditionAction ? 'expedition' : eggPurchase ? 'egg.buy'
+  const spliceAction = splice || (isCommand && interaction.commandName === 'splice');
+  const logOperation = spliceAction ? 'genelab.splice' : isButton && interaction.customId.startsWith('hatch:') ? 'hatchery' : expeditionAction ? 'expedition' : eggPurchase ? 'egg.buy'
     : bulkFeed ? 'care.feed' : guestPurchase ? 'guests.buy' : rescueAction ? 'care.rescue'
     : isButton && interaction.customId.startsWith('care:') ? 'care.feed'
     : dailyClaim || (isButton && interaction.customId.startsWith('hubdaily:')) ? 'quest.claim'
@@ -299,6 +300,6 @@ export async function routeInteraction(
     const payload: InteractionReplyOptions = { content, flags: MessageFlags.Ephemeral };
     if (i.deferred || i.replied) await i.followUp(payload).catch(() => {});
     else await i.reply(payload).catch(() => {});
-    logger.error(splice || rescueAction || guestPurchase || eggPurchase || expeditionAction || logOperation === 'hatchery' ? { operation: logOperation, stage: 'dispatch' } : privateOperation ? { operation: privateOperation } : { operation, stage: 'dispatch', ...deliveryErrorFields(err) }, 'interaction handling failed');
+    logger.error(spliceAction || rescueAction || guestPurchase || eggPurchase || expeditionAction || logOperation === 'hatchery' ? { operation: logOperation, stage: 'dispatch' } : privateOperation ? { operation: privateOperation } : { operation, stage: 'dispatch', ...deliveryErrorFields(err) }, 'interaction handling failed');
   }
 }

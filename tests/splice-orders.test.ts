@@ -1,5 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import { MessageFlags } from 'discord.js';
+import Database from 'better-sqlite3';
+import { drizzle } from 'drizzle-orm/better-sqlite3';
 import { eq } from 'drizzle-orm';
 import { makeCtx, fakeCommand, fakeButton, testRegistry, replyText } from './harness.js';
 import { schema } from '../src/core/db/index.js';
@@ -10,8 +12,7 @@ import { getOrCreateUser } from '../src/modules/park/service.js';
 import { adminReset, adminReverse } from '../src/modules/admin/service.js';
 import { beginDeletion, resolveDeletion } from '../src/modules/account/service.js';
 
-function setup() {
-  const ctx = makeCtx({ nowMs: 1000 });
+function setup(ctx = makeCtx({ nowMs: 1000 })) {
   ctx.config.modules.daily = true;
   getOrCreateUser(ctx, 'owner', 'Park');
   ctx.economy.apply('owner', { shards: 100 }, 'seed', 0);
@@ -33,16 +34,47 @@ function setup() {
 }
 
 describe('private splice orders', () => {
-  it('shows private terms and closes the original card with a private result', async () => {
-    const { preview, click, run } = setup();
+  it('reads the preview animal and its park key in the same transaction', async () => {
+    const trace: string[] = [];
+    const raw = new Database(':memory:', { verbose: sql => trace.push(String(sql)) });
+    try {
+      const { preview } = setup(makeCtx({ db: drizzle(raw, { schema }), nowMs: 1000 }));
+      trace.length = 0;
+      await preview();
+      const key = trace.findLastIndex(sql => sql.includes('park_instance AS instance'));
+      const start = trace.slice(0, key).findLastIndex(sql => /^(BEGIN|COMMIT|ROLLBACK)/i.test(sql));
+      expect(key).toBeGreaterThan(0);
+      expect(trace[start]).toMatch(/^BEGIN/i);
+      expect(trace.slice(start, key).some(sql => /from "dinos"/i.test(sql))).toBe(true);
+    } finally {
+      raw.close();
+    }
+  });
+
+  it('reopens the private receipt from the edited card without another action', async () => {
+    const { ctx, preview, click, run, balance } = setup();
     const { card, customId } = await preview();
     expect(card.flags).toBe(MessageFlags.Ephemeral);
     expect(JSON.stringify(card)).toContain('Hardy');
     const confirm = click(customId);
     await run(confirm);
     expect(confirm.replyKinds).toEqual(['update']);
-    expect(confirm.replies[0]).toMatchObject({ components: [] });
-    expect(JSON.stringify(confirm.replies)).toContain('Splice complete');
+    const edited = confirm.replies[0] as typeof card;
+    expect(JSON.stringify(edited)).toContain('View receipt');
+    const receipt = edited.components[0].toJSON().components[0].custom_id;
+    expect(receipt).not.toBe(customId);
+    const read = click(receipt);
+    await run(read);
+    expect(read.replies[0]).toMatchObject({ flags: MessageFlags.Ephemeral });
+    expect(JSON.stringify(read.replies)).toContain('No additional charge');
+    expect(JSON.stringify(read.replies)).toContain('Hardy');
+    for (const invalid of [click(receipt, 'other'), click(receipt, 'preview-1', 'other')]) {
+      await run(invalid);
+      expect(JSON.stringify(invalid.replies)).not.toContain('Hardy');
+      expect(replyText(invalid.replies[0])).toContain('/splice');
+    }
+    expect(balance()).toBe(85);
+    expect(readStat(ctx, 'owner', 'splices_done')).toBe(1);
   });
 
   it('charges once across two clicks and recovers the original result after another roll and restart', async () => {

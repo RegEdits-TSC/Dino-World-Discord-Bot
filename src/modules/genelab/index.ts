@@ -11,10 +11,10 @@ import { settleEscapes } from '../park/escapes.js';
 import { traitDefs } from '../../data/traits.js';
 import { BREED_FEE, BREED_UPGRADE_CHANCE, SPLICE_SHARD_COST, breedableRarity } from '../../data/breeding.js';
 import {
-  startBreeding, claimBreeding, activeBreedings, breedCooldowns, BreedError, escapedForSplice,
+  startBreeding, claimBreeding, activeBreedings, breedCooldowns, BreedError,
 } from './service.js';
-import { confirmSplice, spliceQuote } from './splice-order.js';
-import { confirmPayload, statusPayload, claimPayload, splicePreviewPayload, splicedPayload } from './embeds.js';
+import { confirmSplice, previewSplice } from './splice-order.js';
+import { confirmPayload, statusPayload, claimPayload, splicePreviewPayload, spliceReceiptRow, splicedPayload } from './embeds.js';
 import { incubateRow } from '../hatchery/embeds.js';
 
 // Autocomplete labels use TraitDef.fallback, never emojiTag — Discord renders a
@@ -180,38 +180,15 @@ export const geneLabModule: ModuleManifest = {
       },
 
       async execute(ctx, i) {
-        const user = getOrCreateUser(ctx, i.user.id, i.user.displayName);
         const dinoId = i.options.getInteger('dino', true);
-        const slot = i.options.getInteger('slot', true) - 1;   // 1/2 on the wire, 0-based for spliceTrait
-        const d = ctx.db.select().from(schema.dinos).where(eq(schema.dinos.id, dinoId)).get();
-        if (!d || d.userId !== i.user.id) {
-          await i.reply({ content: 'You do not own that dino.', flags: MessageFlags.Ephemeral });
+        const slot = i.options.getInteger('slot', true) - 1;
+        const preview = previewSplice(ctx, i.user.id, i.user.displayName, dinoId, slot);
+        if ('error' in preview) {
+          await i.reply({ content: preview.error, flags: MessageFlags.Ephemeral });
           return;
         }
-        // Mirrors spliceDino's own checks (src/modules/genelab/service.ts) so the confirm
-        // button is never shown for a splice the real call is guaranteed to refuse — a UX
-        // preflight only. The button re-validates everything server-side regardless, since
-        // ownership/lock/escape state can change in the gap between preview and confirm.
-        if (locksFor(ctx, i.user.id).dinos.has(dinoId)) {
-          await i.reply({ content: 'That dino is busy — it is locked in a trade or breeding.', flags: MessageFlags.Ephemeral });
-          return;
-        }
-        if (escapedForSplice(ctx, d, ctx.now())) {
-          await i.reply({ content: 'That dino has escaped — rescue it first.', flags: MessageFlags.Ephemeral });
-          return;
-        }
-        if (slot < 0 || slot > Math.min(d.traits.length, 1)) {
-          await i.reply({ content: 'That dino has no trait in slot 2 yet — splice slot 1 first.', flags: MessageFlags.Ephemeral });
-          return;
-        }
-        if (user.shards < SPLICE_SHARD_COST) {
-          await i.reply({ content: `Splicing costs ${SPLICE_SHARD_COST} shards — you have ${user.shards}.`, flags: MessageFlags.Ephemeral });
-          return;
-        }
-        const species = getSpecies(d.speciesId);
         await i.reply({ ...splicePreviewPayload({
-          dinoId, speciesName: species.name, traits: d.traits, slot, cost: SPLICE_SHARD_COST,
-          quote: spliceQuote(ctx, d, slot),
+          ...preview, speciesName: getSpecies(preview.speciesId).name,
         }), flags: MessageFlags.Ephemeral });
       },
     },
@@ -269,15 +246,16 @@ export const geneLabModule: ModuleManifest = {
       prefix: 'splice',
       async execute(ctx, i, prepareAction) {
         // Updating a public or legacy card could expose a player's new traits.
-        const match = /^splice:confirm2:([1-9]\d*):([01]):([\w-]{22})$/.exec(i.customId);
+        const match = /^splice:(confirm2|receipt):([1-9]\d*):([01]):([\w-]{22})$/.exec(i.customId);
         if (!match || !i.message.flags.has(MessageFlags.Ephemeral)) {
           await i.reply({ content: 'Open /splice for a new private preview.', flags: MessageFlags.Ephemeral });
           return;
         }
-        const dinoId = Number(match[1]), slot = Number(match[2]);
+        const receiptOnly = match[1] === 'receipt';
+        const dinoId = Number(match[2]), slot = Number(match[3]), quote = match[4];
         let result;
         try {
-          result = confirmSplice(ctx, i.user.id, { messageId: i.message.id, dinoId, slot, quote: match[3] }, prepareAction);
+          result = confirmSplice(ctx, i.user.id, { messageId: i.message.id, dinoId, slot, quote, receiptOnly }, prepareAction);
         } catch (e) {
           if (e instanceof BreedError) await i.reply({ content: e.message, flags: MessageFlags.Ephemeral });
           else if (e instanceof InsufficientFundsError) await i.reply({ content: `Not enough shards — this splice ${shortfallLine(e)}.`, flags: MessageFlags.Ephemeral });
@@ -286,9 +264,14 @@ export const geneLabModule: ModuleManifest = {
         }
         const { before, after, speciesId, replay } = result;
         const card = splicedPayload({ dinoId, speciesName: getSpecies(speciesId).name, before, after, slot });
-        const content = replay ? 'Original splice result. No additional charge.' : 'Open /splice for another roll.';
+        const receipt = `Receipt #${result.receiptId} · ${result.cost} shards.`;
+        const content = replay ? `${receipt} Original splice result. No additional charge.` : `${receipt} Open /splice for another roll.`;
+        if (receiptOnly) {
+          await i.reply({ ...card, content, flags: MessageFlags.Ephemeral });
+          return;
+        }
         try {
-          await i.update({ ...card, content, components: [], attachments: [] });
+          await i.update({ ...card, content, components: [spliceReceiptRow(dinoId, slot, quote)], attachments: [] });
         } catch {
           // The payment and receipt have committed. Reuse the outcome even
           // when Discord accepted the edit but lost its acknowledgement.
