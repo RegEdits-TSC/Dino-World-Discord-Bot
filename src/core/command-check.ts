@@ -1,16 +1,16 @@
 import { z } from 'zod';
 import { isDeepStrictEqual } from 'node:util';
-import { Routes, type REST } from 'discord.js';
+import { ApplicationCommandOptionType, ApplicationCommandType, Routes, type REST } from 'discord.js';
 
 type Entry = Record<string, unknown>;
 const translations = z.record(z.string(), z.string()).nullish();
 const label = { name: z.string().min(1), name_localizations: translations };
 const described = {
-  ...label, description: z.string(), description_localizations: translations, type: z.int().positive(),
+  ...label, description: z.string(), description_localizations: translations,
 };
 const numbers = z.array(z.int()).nullish();
 const optionSchema = z.object({
-  ...described,
+  ...described, type: z.enum(ApplicationCommandOptionType),
   required: z.boolean().optional(), autocomplete: z.boolean().optional(),
   min_value: z.number().optional(), max_value: z.number().optional(),
   min_length: z.int().optional(), max_length: z.int().optional(),
@@ -19,7 +19,7 @@ const optionSchema = z.object({
   get options(): z.ZodType<Entry[] | null | undefined> { return z.array(optionSchema).nullish(); },
 });
 const commandSchema = z.object({
-  ...described,
+  ...described, type: z.enum(ApplicationCommandType),
   default_member_permissions: z.string().regex(/^\d+$/).nullish(),
   default_permission: z.boolean().nullish(), dm_permission: z.boolean().nullish(),
   nsfw: z.boolean().optional(), contexts: numbers, integration_types: numbers,

@@ -93,6 +93,13 @@ describe('read-only command comparison', () => {
     }
   });
 
+  it('rejects unknown Discord types even when the guild matches and the global entry is unrelated', () => {
+    const other = { ...settings, name: 'foreign' };
+    for (const invalid of [{ ...other, type: 999 }, { ...other, options: [{ ...settings.options[0], type: 999 }] }]) {
+      expect(() => compareCommands(current, current, [invalid])).toThrow();
+    }
+  });
+
   it('counts overlapping disabled commands without printing untrusted names', () => {
     const extra = { ...settings, name: 'foreign\ninput' };
     expect(compareCommands([], [extra], [extra])).toEqual([

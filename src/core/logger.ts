@@ -94,7 +94,7 @@ const options = { level, serializers: { err: runtimeErrorFields } };
 // The registration check loads command builders, including the logger
 // through their handlers. Keep that standalone CLI usable on read-only media.
 // The release directory may be a symlink, so compare the entry name only.
-const checkingCommands = ['check-commands.js', 'check-commands.ts'].includes(basename(process.argv[1] ?? ''));
+const checkingCommands = ['check-commands.js', 'check-commands.ts'].includes(basename(process.argv[1] ?? '').toLowerCase());
 export const logger = process.env.VITEST || checkingCommands
   ? pino(options)
   : pino(options, multistream([
