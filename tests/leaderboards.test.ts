@@ -7,6 +7,7 @@ import { getOrCreateUser, buildLot } from '../src/modules/park/service.js';
 import { recomputeRating } from '../src/modules/park/rating.js';
 import { escapeAt } from '../src/core/clock.js';
 import { toClockDinos } from '../src/modules/park/clock-state.js';
+import { guestsPayload } from '../src/modules/guests/embeds.js';
 import { attendanceOf } from '../src/modules/park/attendance.js';
 import { displayScores, topPlayers, collectionScore, playerRank, collectionScores, starScores, legacyScores } from '../src/modules/leaderboards/service.js';
 import { leaderboardsModule } from '../src/modules/leaderboards/index.js';
@@ -470,6 +471,14 @@ describe('new metrics', () => {
     ]).run();
     seedAttendance('u2', ['triceratops', 'stegosaurus']);
     expect(topPlayers(ctx, 'attendance', 'global', null).map(r => [r.userId, r.value])).toEqual([['u2', 50], ['u1', 25]]);
+    expect(guestsPayload(ctx, 'u1').embeds[0].toJSON().description).toContain('**Attendance:** 25 /');
+  });
+
+  it('excludes an unknown paddock from both live displays', () => {
+    seedAttendance('u1', ['triceratops']);
+    ctx.db.update(schema.lots).set({ kind: 'retired' }).where(eq(schema.lots.userId, 'u1')).run();
+    expect(topPlayers(ctx, 'attendance', 'global', null)[0].value).toBe(0);
+    expect(guestsPayload(ctx, 'u1').embeds[0].toJSON().description).toContain('**Attendance:** 0 /');
   });
 
   it('ranks parks by attendance, most varied first', () => {
