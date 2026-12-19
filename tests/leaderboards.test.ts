@@ -437,11 +437,12 @@ describe('new metrics', () => {
     expect(times[0]).toBeLessThan(times[1]);
     const changes = () => ctx.db.$client.prepare('SELECT total_changes()').pluck().get();
     const before = changes();
-    for (const now of [times[0] - 1, times[0], times[1] - 1, times[1], 365 * 86_400_000]) {
+    const cases = [[times[0] - 1, 50], [times[0], 25], [times[1] - 1, 25], [times[1], 0], [365 * 86_400_000, 0]];
+    for (const [now, expected] of cases) {
       ctx.setNow(now);
-      const actual = attendanceOf(ctx, 'u1').attendance;
-      expect(topPlayers(ctx, 'attendance', 'global', null).find(r => r.userId === 'u1')!.value).toBe(actual);
-      expect(displayScores(ctx, 'attendance', 'server', 'g1', members).map(r => [r.userId, r.value])).toEqual([['u1', actual]]);
+      expect(attendanceOf(ctx, 'u1').attendance).toBe(expected);
+      expect(topPlayers(ctx, 'attendance', 'global', null).find(r => r.userId === 'u1')!.value).toBe(expected);
+      expect(displayScores(ctx, 'attendance', 'server', 'g1', members).map(r => [r.userId, r.value])).toEqual([['u1', expected]]);
       expect(displayScores(ctx, 'attendance', 'server', 'g1', new Map([['u1', 200]]))).toEqual([]);
     }
     expect(changes()).toBe(before);
@@ -457,7 +458,8 @@ describe('new metrics', () => {
       hunger: 100, lastFedAt: ctx.now(), hatchedAt: ctx.now() }).run();
     const board = topPlayers(ctx, 'attendance', 'global', null);
     expect(board.find(r => r.userId === 'u1')!.value).toBe(25);
-    expect(board.find(r => r.userId === 'a')!.value).toBe(attendanceOf(ctx, 'a').attendance);
+    expect(board.find(r => r.userId === 'a')!.value).toBe(0);
+    expect(attendanceOf(ctx, 'a').attendance).toBe(0);
   });
 
   it('isolates a retired species and excludes stored or already escaped residents', () => {
