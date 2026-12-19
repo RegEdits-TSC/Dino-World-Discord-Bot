@@ -5,8 +5,8 @@ import { TRADE_EXPIRY_MS } from '../../data/trade.js';
 
 // Use inside the caller's transaction. Resolved trades still consume a slot.
 // A partner reset or deletion can move that usage to an anonymous counter.
-export function outgoingOffersUsed(ctx: Ctx, userId: string): number {
-  const since = ctx.now() - TRADE_EXPIRY_MS;
+export function outgoingOffersUsed(ctx: Ctx, userId: string, now = ctx.now()): number {
+  const since = now - TRADE_EXPIRY_MS;
   const { trades, personalOfferUsage } = schema;
   const recent = ctx.db.select({ n: count() }).from(trades)
     .where(and(eq(trades.fromUser, userId), gt(trades.createdAt, since))).get()!;

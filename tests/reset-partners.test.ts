@@ -19,6 +19,17 @@ function parks() {
 }
 
 describe('other parks after an owner reset', () => {
+  it.each([-1, 0])('counts only live offers in reset history at expiry offset %i', offset => {
+    const ctx = parks();
+    createTrade(ctx, 'sender', 'recipient', gift, empty);
+    createTrade(ctx, 'recipient', 'third', gift, empty);
+    ctx.setNow(1_000 + TRADE_EXPIRY_MS + offset);
+    adminReset(ctx, 'recipient');
+    const changes = ctx.db.select().from(schema.ownerActions).get()!.changes;
+    expect(changes['Pending offers']).toEqual(offset < 0 ? [2, 0] : undefined);
+    expect(changes['Outgoing offers used (24h)']).toEqual(offset < 0 ? [1, 0] : undefined);
+  });
+
   it.each([false, true])('records outgoing usage even with no pending deals (partner reset %s)', resetPartner => {
     const ctx = parks();
     const deal = createTrade(ctx, 'sender', 'recipient', gift, empty);
