@@ -1720,9 +1720,8 @@ Wait six hours after a practice match or after an opponent accepts your live
 challenge before practicing against that opponent again. They can practice
 against you immediately. Practice never blocks a live challenge.
 
-Posting a challenge alone starts no cooldown. If you have several open
-challenges to the same player, accepting one closes the others for scoring.
-Post a fresh challenge after the match to play again.
+Posting a challenge alone starts no cooldown. Use one challenge at a time
+per opponent. Post a fresh challenge after the match to play again.
 
 ## 21. Park guests
 
