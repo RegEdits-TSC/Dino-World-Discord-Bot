@@ -68,8 +68,10 @@ export async function routeInteraction(
   const rescueAction = isCommand ? interaction.commandName === 'rescue' : interaction.customId.startsWith('rescuelist:');
   const isReversal = (isCommand && interaction.commandName === 'admin' && interaction.options.getSubcommand(false) === 'reverse')
     || (isButton && /^admin:reverse(:|$)/.test(interaction.customId));
+  const isHistory = (isCommand && interaction.commandName === 'admin' && interaction.options.getSubcommand(false) === 'inspect')
+    || (isButton && /^admin:history(:|$)/.test(interaction.customId));
   const privateOperation = accountAction ? 'account.delete' : isClockTool ? 'admin.fast-forward'
-    : isReversal ? 'admin.reverse' : undefined;
+    : isReversal ? 'admin.reverse' : isHistory ? 'admin.history' : undefined;
   const guestPurchase = isButton && interaction.customId.startsWith('guests:buy:');
   const bulkFeed = (isCommand && interaction.commandName === 'feed' && interaction.options.getSubcommand(false) === 'all')
     || (isButton && /^(care:bulk|(hub|park|alert):feedall)(:|$)/.test(interaction.customId));
