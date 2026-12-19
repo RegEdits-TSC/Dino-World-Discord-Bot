@@ -4,12 +4,13 @@ import type { ModuleManifest } from '../../core/modules.js';
 import type { Ctx } from '../../core/context.js';
 import type { Rarity } from '../../data/types.js';
 import { schema } from '../../core/db/index.js';
+import { openReversal, reversalButton } from './reversal.js';
 import { fastForwardButton, previewFastForward } from './fast-forward.js';
 import { settleEscapes } from '../park/escapes.js';
 import { allSpecies } from '../../data/species/index.js';
 import { matches, respondRanked, emptyRow } from '../../core/autocomplete.js';
 import { requireOwner } from './guard.js';
-import { adminGive, adminReset, adminReverse, AdminError, NOTE_MAX } from './service.js';
+import { adminGive, adminReset, AdminError, NOTE_MAX } from './service.js';
 import { FOODS, type FoodId } from '../../data/foods.js';
 import { emojiTag } from '../../core/emojis.js';
 import { activityHistory } from '../../core/activity-history.js';
@@ -128,27 +129,7 @@ export const adminModule: ModuleManifest = {
             const showAll = i.options.getBoolean('show-all') ?? false;
             await i.reply({ ...ledgerPayload(ctx, target.id, page, showAll), flags: MessageFlags.Ephemeral });
           } else if (sub === 'reverse') {
-            const out = adminReverse(ctx, target.id, i.options.getInteger('tx', true),
-              i.options.getString('note') ?? undefined);
-            // "queued", never "sent": adminReverse passes a null origin guild, so
-            // deliverNotification skips the channel branch entirely and this note is a DM —
-            // and a DM to a player who has closed them fails silently, so claiming delivery
-            // would imply a confirmation the bot never gets. NOT a mute claim:
-            // users.alertsEnabled gates the park alert sweep, never this path, so
-            // /park alerts off does not stop a reversal note.
-            await i.reply({
-              // The row, the amount and the resulting balance, all three. The redundant `user`
-              // option cannot catch a transposed digit that still lands on a row belonging to
-              // the right player — reading them back is what makes that visible before it
-              // becomes a support ticket. No side-effect clause when it is empty: a payout
-              // under a reason the table has never heard of, where the fallback text would
-              // only be noise. A reason WITH an entry always prints: see sideEffectNoteFor.
-              content: `↩ Reversed #${out.txId} for <@${target.id}>: ${out.moved}.`
-                + ` They now hold ${out.balance}.`
-                + (out.sideEffect ? ` Not undone: ${out.sideEffect}.` : '')
-                + (out.notified ? ' Note queued to the player.' : ''),
-              flags: MessageFlags.Ephemeral,
-            });
+            await openReversal(ctx, i, target.id, i.options.getInteger('tx', true), i.options.getString('note') ?? undefined);
           } else if (sub === 'fast-forward') {
             await i.deferReply({ flags: MessageFlags.Ephemeral });
             const preview = previewFastForward(ctx, target.id, i.options.getInteger('hours', true));
@@ -158,6 +139,7 @@ export const adminModule: ModuleManifest = {
           }
         } catch (e) {
           // A Discord error can carry the rendered private history in its request body.
+          if (sub === 'reverse' && !(e instanceof AdminError)) throw new Error('Private reversal preview failed');
           if (sub === 'reminders') throw new Error('Activity reminder lookup failed');
           if (e instanceof AdminError) {
             if (i.deferred) await i.editReply({ content: e.message, components: [] });
@@ -191,6 +173,11 @@ export const adminModule: ModuleManifest = {
       prefix: 'admin',
       async execute(ctx, i) {
         const [, action, targetId, pageStr, showAllSlug] = i.customId.split(':');
+        if (action === 'reverse') {
+          try { await reversalButton(ctx, i); }
+          catch { throw new Error('Private reversal interaction failed'); }
+          return;
+        }
         if (action === 'time') {
           try { await fastForwardButton(ctx, i); }
           catch { throw new Error('Private fast-forward interaction failed'); }

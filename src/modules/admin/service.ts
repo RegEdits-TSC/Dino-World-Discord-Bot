@@ -10,9 +10,9 @@ import { ENERGY_CAP, DUEL_START_RATING } from '../../data/battle/constants.js';
 import { recordSpeciesSeen } from '../../core/species-seen.js';
 import { FEED_BATCH_REASON, FEED_REFUND_REASON, readFeedBatch, InsufficientFundsError, ReversalError } from '../../core/economy.js';
 import { knownSideEffectFor, UNRECOGNISED_SIDE_EFFECT } from '../../data/tx-reasons.js';
-import { logger } from '../../core/logger.js';
+import { deliveryErrorFields, logger } from '../../core/logger.js';
 
-import { recordParkRemoval, RESET_MARKER_REASON } from '../park/control-key.js';
+import { parkControlKey, recordParkRemoval, RESET_MARKER_REASON } from '../park/control-key.js';
 
 export class AdminError extends Error {}
 
@@ -158,6 +158,11 @@ function isCharge(r: typeof schema.txLog.$inferSelect): boolean {
 // this; both call here.
 export function sideEffectNoteFor(r: typeof schema.txLog.$inferSelect): string {
   if (r.reason === FEED_BATCH_REASON) return 'the dinosaurs stay fed';
+  if (r.foodId && r.foodDelta > 0) {
+    if (r.reason.startsWith('shop-food:')) return 'the cash charge stays on its own ledger row';
+    if (r.reason.startsWith('expedition-loot:')) return 'the expedition stays claimed and its other rewards stay in place';
+    if (r.reason === 'admin:give') return 'the rest of the grant stays in place';
+  }
   return knownSideEffectFor(r.reason) ?? (isCharge(r) ? UNRECOGNISED_SIDE_EFFECT : '');
 }
 
@@ -436,9 +441,68 @@ export interface ReversalOutcome {
   notified: boolean;
 }
 
-// Reverses one ledger row for a named player. The user id is required and checked against the
-// row on purpose: it is the confirmation step, so a mistyped transaction id becomes a refusal
-// rather than a refund to the wrong person.
+function reversalTarget(ctx: Ctx, targetId: string, txId: number) {
+  const row = ctx.db.select().from(schema.txLog).where(eq(schema.txLog.id, txId)).get();
+  if (!row) throw new AdminError(`No transaction #${txId}.`);
+  if (row.userId !== targetId) throw new AdminError(`#${txId} belongs to a different player.`);
+  // A marker moved no money, so reversing it is economically inert — but it would mint a
+  // nonsense "reverses #<marker>" row into the very ledger this feature exists to make
+  // readable, and EconomyService.reverse would accept it: its guards know nothing about
+  // markers. The refusal lives HERE rather than in core because a reset marker is an admin
+  // concept, and core has no business knowing the reason string this module stamps.
+  if (row.reason === RESET_MARKER_REASON) {
+    throw new AdminError(`#${txId} marks an account reset, not a charge — there is nothing to reverse.`);
+  }
+  const resetBoundary = resetBoundaryOf(ctx.db.select().from(schema.txLog)
+    .where(and(eq(schema.txLog.userId, targetId), eq(schema.txLog.reason, RESET_MARKER_REASON))).all());
+  // adminReset clears every per-player table except this one and restores new-player defaults,
+  // so a charge from before that line names money this account has nothing left to show for.
+  // Crediting it back would pay a fresh start for a park that was already erased. Compared on
+  // the ledger ID, exactly as the ledger view compares it — see resetBoundaryOf for why the
+  // timestamp is the wrong key and for what this cannot see.
+  if (row.id < resetBoundary) {
+    throw new AdminError(`#${txId} predates this player’s reset and cannot be reversed.`);
+  }
+  return row;
+}
+
+type LedgerRow = typeof schema.txLog.$inferSelect;
+export interface ReversalQuote {
+  key: string;
+  reducesFood: boolean;
+  moved: string;
+  sideEffect: string;
+}
+
+function reversalKey(ctx: Ctx, row: LedgerRow): string {
+  const park = parkControlKey(ctx, row.userId);
+  if (!park) throw new AdminError('This park no longer exists.');
+  return JSON.stringify([park, row.id, row.userId, row.reason, row.cashDelta, row.shardsDelta,
+    row.foodId, row.foodDelta, row.feedBatch, row.reversesId]);
+}
+
+// Read only. The economy service still owns all balance checks and posting.
+export function quoteReversal(ctx: Ctx, targetId: string, txId: number): ReversalQuote {
+  return ctx.db.transaction(() => {
+    const row = reversalTarget(ctx, targetId, txId);
+    if (row.reversesId !== null) throw new AdminError('A reversal cannot itself be reversed.');
+    const prior = ctx.db.select({ id: schema.txLog.id }).from(schema.txLog)
+      .where(eq(schema.txLog.reversesId, txId)).get();
+    if (prior) throw new AdminError(`#${txId} was already reversed by #${prior.id}.`);
+    let batch;
+    try { batch = readFeedBatch(row); }
+    catch (error) {
+      if (error instanceof ReversalError) throw new AdminError(error.message);
+      throw error;
+    }
+    const moved = movementOf({ ...row, reason: batch ? FEED_REFUND_REASON : 'reverse',
+      cashDelta: -row.cashDelta, shardsDelta: -row.shardsDelta, foodDelta: -row.foodDelta });
+    return { key: reversalKey(ctx, row), moved, reducesFood: row.foodDelta > 0, sideEffect: sideEffectNoteFor(row) };
+  });
+}
+
+// The owner confirms a named player and a single ledger row. Recheck both inside
+// the write transaction, including the park lifetime and the exact movement.
 //
 // Reversal is SYMMETRIC and deliberately unguarded in that direction: reversing a credit takes
 // cash back, which is the only path by which a balance decreases outside normal play. Money is
@@ -446,6 +510,7 @@ export interface ReversalOutcome {
 // side-effect note exists to say out loud.
 export function adminReverse(
   ctx: Ctx, targetId: string, txId: number, note?: string,
+  preview?: { quote: ReversalQuote; expired: () => boolean },
 ): ReversalOutcome {
   // Interior whitespace is COLLAPSED, not merely trimmed at the ends. The ledger renders one
   // row per line, so a note carrying a newline would inject a line of the operator's own text
@@ -454,26 +519,12 @@ export function adminReverse(
   const trimmed = note?.replace(/\s+/g, ' ').trim().slice(0, NOTE_MAX) || undefined;
 
   const { row, applied } = ctx.db.transaction(() => {
-    const row = ctx.db.select().from(schema.txLog).where(eq(schema.txLog.id, txId)).get();
-    if (!row) throw new AdminError(`No transaction #${txId}.`);
-    if (row.userId !== targetId) throw new AdminError(`#${txId} belongs to a different player.`);
-    // A marker moved no money, so reversing it is economically inert — but it would mint a
-    // nonsense "reverses #<marker>" row into the very ledger this feature exists to make
-    // readable, and EconomyService.reverse would accept it: its guards know nothing about
-    // markers. The refusal lives HERE rather than in core because a reset marker is an admin
-    // concept, and core has no business knowing the reason string this module stamps.
-    if (row.reason === RESET_MARKER_REASON) {
-      throw new AdminError(`#${txId} marks an account reset, not a charge — there is nothing to reverse.`);
-    }
-    const resetBoundary = resetBoundaryOf(ctx.db.select().from(schema.txLog)
-      .where(and(eq(schema.txLog.userId, targetId), eq(schema.txLog.reason, RESET_MARKER_REASON))).all());
-    // adminReset clears every per-player table except this one and restores new-player defaults,
-    // so a charge from before that line names money this account has nothing left to show for.
-    // Crediting it back would pay a fresh start for a park that was already erased. Compared on
-    // the ledger ID, exactly as the ledger view compares it — see resetBoundaryOf for why the
-    // timestamp is the wrong key and for what this cannot see.
-    if (row.id < resetBoundary) {
-      throw new AdminError(`#${txId} predates this player’s reset and cannot be reversed.`);
+    const row = reversalTarget(ctx, targetId, txId);
+    if (preview) {
+      if (preview.expired()) throw new AdminError('Preview expired. Run /admin reverse again.');
+      if (preview.quote.key !== reversalKey(ctx, row)) {
+        throw new AdminError('This transaction changed. Run /admin reverse again.');
+      }
     }
     let reversalId: number;
     try {
@@ -492,6 +543,9 @@ export function adminReverse(
     // same transaction, so a miss here is an invariant failure.
     const applied = ctx.db.select().from(schema.txLog).where(eq(schema.txLog.id, reversalId)).get();
     if (!applied) throw new Error(`Reversal #${reversalId} committed but could not be read back.`);
+    if (preview && (preview.expired() || movementOf(applied) !== preview.quote.moved)) {
+      throw new AdminError('The preview expired or changed. No adjustment made. Run /admin reverse again.');
+    }
     return { row, applied };
   }, { behavior: 'immediate' });
 
@@ -503,7 +557,7 @@ export function adminReverse(
   if (trimmed) {
     notified = true;
     void ctx.notify(targetId, null, `🧾 A transaction was reversed by an operator: ${trimmed}`)
-      .catch((err: unknown) => logger.warn({ err, targetId, txId }, 'reversal note could not be delivered'));
+      .catch((err: unknown) => logger.warn({ operation: 'admin.reverse', ...deliveryErrorFields(err) }, 'reversal note could not be delivered'));
   }
   // Exactly what the ledger view prints for the same row — one helper, never a second
   // derivation. Empty only when the table has no entry AND the row took no money; the caller

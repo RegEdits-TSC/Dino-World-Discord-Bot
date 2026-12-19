@@ -66,7 +66,10 @@ export async function routeInteraction(
   const isClockTool = (isCommand && interaction.commandName === 'admin' && interaction.options.getSubcommand(false) === 'fast-forward')
     || (isButton && interaction.customId.startsWith('admin:time:'));
   const rescueAction = isCommand ? interaction.commandName === 'rescue' : interaction.customId.startsWith('rescuelist:');
-  const privateOperation = accountAction ? 'account.delete' : isClockTool ? 'admin.fast-forward' : undefined;
+  const isReversal = (isCommand && interaction.commandName === 'admin' && interaction.options.getSubcommand(false) === 'reverse')
+    || (isButton && /^admin:reverse(:|$)/.test(interaction.customId));
+  const privateOperation = accountAction ? 'account.delete' : isClockTool ? 'admin.fast-forward'
+    : isReversal ? 'admin.reverse' : undefined;
   const guestPurchase = isButton && interaction.customId.startsWith('guests:buy:');
   const bulkFeed = (isCommand && interaction.commandName === 'feed' && interaction.options.getSubcommand(false) === 'all')
     || (isButton && /^(care:bulk|(hub|park|alert):feedall)(:|$)/.test(interaction.customId));
@@ -273,6 +276,7 @@ export async function routeInteraction(
   } catch (err) {
     const i = interaction as ChatInputCommandInteraction | ButtonInteraction | StringSelectMenuInteraction;
     let content = accountAction ? 'Open `/account delete` to check your current account status.'
+      : isReversal ? 'Check the original transaction ID in the target player’s /admin ledger with show-all: true before trying another reversal.'
       : isClockTool ? 'Check the park before requesting another clock preview.'
       : guestPurchase ? 'Check /guests view and your balance before confirming another purchase.'
       : dailyClaim ? 'Reopen /daily to check your daily quest rewards.'
