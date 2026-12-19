@@ -1,24 +1,35 @@
+import { createHash } from 'node:crypto';
 import { ActionRowBuilder, ButtonBuilder, ButtonStyle, MessageFlags, type ButtonInteraction } from 'discord.js';
 import { allSpecies } from '../data/species/index.js';
 import { clickedIdIsOnMessage } from './components.js';
 import type { Ctx } from './context.js';
-import { hatchPage, latestHatchId } from './hatch-receipts.js';
+import { hatchPage, latestHatch } from './hatch-receipts.js';
 
 type Route = 'admin' | 'hatch';
 
-function control(route: Route, userId: string, id: number, label: 'Hatch receipts' | 'Older' | 'Newer') {
+type Receipt = NonNullable<ReturnType<typeof latestHatch>>;
+
+// Restore can reuse an ID within the same park. Bind the button to the
+// historical facts too. Authorization still comes from the caller and card.
+function receiptKey(r: Receipt) {
+  return createHash('sha256').update(JSON.stringify([
+    r.userId, r.id, r.eggId, r.dinoId, r.speciesId, r.hatchedAt, r.source, r.viaTrade,
+  ])).digest('base64url').slice(0, 22);
+}
+
+function control(route: Route, receipt: Receipt, label: 'Hatch receipts' | 'Older' | 'Newer') {
   const action = label === 'Hatch receipts' ? 'open' : 'page';
   return new ButtonBuilder().setLabel(label).setStyle(ButtonStyle.Secondary)
-    .setCustomId(`${route}:receipts:${userId}:${id}:${action}`);
+    .setCustomId(`${route}:receipts:${receipt.userId}:${receipt.id}:${action}:${receiptKey(receipt)}`);
 }
 
 export function hatchReceiptRows(ctx: Ctx, route: Route, userId: string) {
-  const id = latestHatchId(ctx, userId);
-  return id ? [new ActionRowBuilder<ButtonBuilder>().addComponents(control(route, userId, id, 'Hatch receipts'))] : [];
+  const latest = latestHatch(ctx, userId);
+  return latest ? [new ActionRowBuilder<ButtonBuilder>().addComponents(control(route, latest, 'Hatch receipts'))] : [];
 }
 
 export async function hatchReceiptButton(ctx: Ctx, i: ButtonInteraction) {
-  const match = /^(admin|hatch):receipts:([a-zA-Z0-9_-]{1,24}):([1-9]\d{0,15}):(open|page)$/.exec(i.customId);
+  const match = /^(admin|hatch):receipts:([a-zA-Z0-9_-]{1,24}):([1-9]\d{0,15}):(open|page):([a-zA-Z0-9_-]{22})$/.exec(i.customId);
   if (!match || !Number.isSafeInteger(Number(match[3])) || !i.message.flags.has(MessageFlags.Ephemeral)
     || !clickedIdIsOnMessage(i) || i.user.id !== (match[1] === 'admin' ? ctx.config.ownerId : match[2])) {
     await i.deferUpdate();
@@ -29,10 +40,10 @@ export async function hatchReceiptButton(ctx: Ctx, i: ButtonInteraction) {
   const page = hatchPage(ctx, userId, Number(match[3]));
   const row = new ActionRowBuilder<ButtonBuilder>();
   let content = 'That hatch receipt is no longer available.';
-  if (page) {
+  if (page && receiptKey(page.receipt) === match[5]) {
     const { receipt, newer, older } = page;
-    if (newer) row.addComponents(control(route, userId, newer, 'Newer'));
-    if (older) row.addComponents(control(route, userId, older, 'Older'));
+    if (newer) row.addComponents(control(route, newer, 'Newer'));
+    if (older) row.addComponents(control(route, older, 'Older'));
     const species = allSpecies().find(s => s.id === receipt.speciesId)?.name ?? 'Unknown species';
     const park = route === 'admin' ? ' · Park ' + userId : '';
     content = `**Hatch receipt${park}** · <t:${Math.floor(receipt.hatchedAt / 1000)}:F>\n`

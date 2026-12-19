@@ -3,7 +3,7 @@ import { MessageFlags } from 'discord.js';
 import { routeInteraction } from '../src/core/router.js';
 import { eq } from 'drizzle-orm';
 import { DAY_MS } from '../src/core/clock.js';
-import { latestHatchId, pruneHatchReceipts } from '../src/core/hatch-receipts.js';
+import { latestHatch, pruneHatchReceipts } from '../src/core/hatch-receipts.js';
 import { fakeButton, fakeCommand, makeCtx, testRegistry } from './harness.js';
 import { schema } from '../src/core/db/index.js';
 import { getOrCreateUser } from '../src/modules/park/service.js';
@@ -111,6 +111,25 @@ describe('private hatch receipt access', () => {
     expect(wrongPark.replies[0]).toMatchObject({ content: expect.stringContaining('no longer available') });
   });
 
+  it('rejects a different hatch at a reused receipt number after a snapshot rewind', async () => {
+    // Two continuations of the same park, time, egg number and receipt sequence.
+    const original = tradedPair();
+    const restored = tradedPair();
+    for (const [fixture, speciesId] of [[original, 'triceratops'], [restored, 'lesothosaurus']] as const) {
+      fixture.ctx.db.update(schema.eggs).set({ speciesId }).run();
+      hatchEgg(fixture.ctx, 'recipient', fixture.ids[0]);
+    }
+    const [before, after] = [receipts(original.ctx)[0], receipts(restored.ctx)[0]];
+    expect(after.id).toBe(before.id);
+    expect(after.hatchedAt).toBe(before.hatchedAt);
+    expect(after.speciesId).not.toBe(before.speciesId);
+    for (const admin of [false, true]) {
+      const old = control(await entry(original.ctx, admin), 'Hatch receipts')!;
+      const result = await read(restored.ctx, old, admin ? 'owner' : 'recipient');
+      expect(result.replies[0]).toMatchObject({ content: expect.stringContaining('no longer available') });
+    }
+  });
+
   it.each(['reset', 'delete', 'expiry'])('never retargets an old control after %s', async action => {
     const { ctx, ids } = tradedPair();
     hatchEgg(ctx, 'recipient', ids[0]);
@@ -183,13 +202,13 @@ describe('private hatch evidence', () => {
     ctx.setNow(at + 30 * DAY_MS - 1);
     pruneHatchReceipts(ctx);
     expect(receipts(ctx)).toHaveLength(2);
-    expect(latestHatchId(ctx, 'sender')).toBeUndefined();
+    expect(latestHatch(ctx, 'sender')).toBeUndefined();
     ctx.setNow(at + 30 * DAY_MS);
     pruneHatchReceipts(ctx);
     expect(receipts(ctx)).toMatchObject([{ eggId: ids[1] }]);
-    expect(latestHatchId(ctx, 'recipient')).toBe(receipts(ctx)[0].id);
+    expect(latestHatch(ctx, 'recipient')?.id).toBe(receipts(ctx)[0].id);
     ctx.setNow(ctx.now() + 1);
-    expect(latestHatchId(ctx, 'recipient')).toBeUndefined();
+    expect(latestHatch(ctx, 'recipient')).toBeUndefined();
     pruneHatchReceipts(ctx);
     expect(receipts(ctx)).toEqual([]);
     expect(ctx.db.select().from(schema.dinos).all()).toHaveLength(2);

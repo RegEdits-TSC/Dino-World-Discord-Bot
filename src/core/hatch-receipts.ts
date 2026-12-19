@@ -24,9 +24,9 @@ function visible(ctx: Ctx, userId: string) {
   return and(eq(records.userId, userId), gt(records.hatchedAt, ctx.now() - TTL));
 }
 
-export function latestHatchId(ctx: Ctx, userId: string) {
-  return ctx.db.select({ id: records.id }).from(records).where(visible(ctx, userId))
-    .orderBy(desc(records.id)).get()?.id;
+export function latestHatch(ctx: Ctx, userId: string) {
+  return ctx.db.select().from(records).where(visible(ctx, userId))
+    .orderBy(desc(records.id)).get();
 }
 
 // An old button must never fall through to the latest hatch. Keep all three
@@ -36,9 +36,9 @@ export function hatchPage(ctx: Ctx, userId: string, id: number) {
     const scope = visible(ctx, userId);
     const receipt = ctx.db.select().from(records).where(and(scope, eq(records.id, id))).get();
     if (!receipt) return;
-    const neighbor = (older: boolean) => ctx.db.select({ id: records.id }).from(records)
+    const neighbor = (older: boolean) => ctx.db.select().from(records)
       .where(and(scope, (older ? lt : gt)(records.id, id)))
-      .orderBy((older ? desc : asc)(records.id)).get()?.id;
+      .orderBy((older ? desc : asc)(records.id)).get();
     return { receipt, newer: neighbor(false), older: neighbor(true) };
   });
 }
