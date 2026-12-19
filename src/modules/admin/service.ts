@@ -1,5 +1,6 @@
 import { eq, ne, or, and, gt, isNull, isNotNull, sql } from 'drizzle-orm';
 import { schema } from '../../core/db/index.js';
+import { detachSharedHistory } from '../../core/shared-history.js';
 import type { Ctx } from '../../core/context.js';
 import type { Rarity } from '../../data/types.js';
 import { FOODS, STARTER_FOOD, type FoodId } from '../../data/foods.js';
@@ -204,7 +205,7 @@ export function adminGive(ctx: Ctx, targetId: string, args: GiveArgs): void {
 
 // Reset a player to a fresh start: delete their content, restore new-player defaults. One transaction.
 export function adminReset(ctx: Ctx, targetId: string, issuedAt = ctx.now()): void {
-  ctx.db.transaction(() => {
+  ctx.db.transaction((tx) => {
     // A zero-delta boundary marker, not a charge — this is what lets the ledger
     // (src/modules/admin/ledger.ts) tell a pre-reset charge from a post-reset one. It has
     // to be a tx_log row and not, say, users.createdAt (which this function never touches —
@@ -223,8 +224,7 @@ export function adminReset(ctx: Ctx, targetId: string, issuedAt = ctx.now()): vo
     ctx.db.delete(schema.lots).where(eq(schema.lots.userId, targetId)).run();
     ctx.db.delete(schema.expeditions).where(eq(schema.expeditions.userId, targetId)).run();
     ctx.db.delete(schema.timers).where(eq(schema.timers.userId, targetId)).run();
-    ctx.db.delete(schema.trades)
-      .where(or(eq(schema.trades.fromUser, targetId), eq(schema.trades.toUser, targetId))).run();
+    detachSharedHistory(tx, targetId, ctx.now(), 'reset');
     ctx.db.delete(schema.battleProgress).where(eq(schema.battleProgress.userId, targetId)).run();
     // Same reasoning as trades: a pending breeding IS a parent lock (src/core/locks.ts),
     // and the dinos it names were just deleted. Leaving the row behind holds a Gene Lab
@@ -258,15 +258,12 @@ export function adminReset(ctx: Ctx, targetId: string, issuedAt = ctx.now()): vo
     // surviving species_seen row would leave a "fresh" account with a partly complete
     // dex. Unlike alertsEnabled below, this is progress, not communication consent.
     ctx.db.delete(schema.speciesSeen).where(eq(schema.speciesSeen.userId, targetId)).run();
-    // Two-sided, like trades: a one-sided delete would leave the opponent's row naming
-    // a wiped account and holding a live pair cooldown against a park that no longer
-    // exists. The columns below matter as much as the rows: SQLite reuses row ids after
+    // Shared rows have already become personal results for the other player.
+    // Clear only this park’s own snapshots. SQLite can reuse row ids after
     // a delete, so a surviving duel_squad could silently field dinos this account
     // hatches next — the same argument the featuredDinoId comment makes.
     ctx.db.delete(schema.personalOfferUsage).where(eq(schema.personalOfferUsage.userId, targetId)).run();
     ctx.db.delete(schema.personalDuelResults).where(eq(schema.personalDuelResults.userId, targetId)).run();
-    ctx.db.delete(schema.duels)
-      .where(or(eq(schema.duels.challengerId, targetId), eq(schema.duels.defenderId, targetId))).run();
     // alertsEnabled is deliberately NOT reset. Every other column here is progress or a
     // cosmetic default; this one is communication consent. Restoring it would start
     // DMing a player who explicitly opted out.

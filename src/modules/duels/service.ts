@@ -347,11 +347,14 @@ export function duelCardKey(challenger: string | null, defender: string | null):
 const FLIP: Record<DuelResult, DuelResult> = { win: 'loss', loss: 'win', draw: 'draw' };
 
 /**
- * Everything but the rating is derived by counting log rows. Two reads total —
- * the log, then one batched lookup of the opponents' display names — never one
- * query per row (the batch-per-board rule from src/modules/leaderboards/service.ts).
+ * Read the shared matches and personal results in one snapshot. A reset or
+ * deletion can move a match from one table to the other between queries.
  */
 export function duelRecord(ctx: Ctx, userId: string, limit = 5): DuelRecord {
+  return ctx.db.transaction(() => readDuelRecord(ctx, userId, limit));
+}
+
+function readDuelRecord(ctx: Ctx, userId: string, limit: number): DuelRecord {
   const user = ctx.db.select().from(schema.users).where(eq(schema.users.discordId, userId)).get();
   if (!user) throw new DuelError('That player has no park yet.');
   const rows = ctx.db.select().from(schema.duels)
@@ -371,7 +374,10 @@ export function duelRecord(ctx: Ctx, userId: string, limit = 5): DuelRecord {
     .where(eq(schema.personalDuelResults.userId, userId)).all()) {
     mine.push({ opponentId: null, result: r.result, eloDelta: r.eloDelta, at: r.createdAt, mode: r.mode });
   }
-  mine.sort((a, b) => b.at - a.at);
+  // Break time ties only with facts preserved on the personal record.
+  // Identical results can still tie without retaining an opponent identifier.
+  mine.sort((a, b) => b.at - a.at || b.eloDelta - a.eloDelta
+    || a.result.localeCompare(b.result) || a.mode.localeCompare(b.mode));
   const recentRaw = mine.slice(0, Math.max(0, limit));
   const opponentIds = [...new Set(recentRaw.flatMap((r) => r.opponentId === null ? [] : [r.opponentId]))];
   const names = new Map(opponentIds.length
