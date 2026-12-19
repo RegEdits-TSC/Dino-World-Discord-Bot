@@ -3,7 +3,7 @@ import { privateSource } from '../../core/components.js';
 import type { ModuleManifest } from '../../core/modules.js';
 import { getOrCreateUser } from '../park/service.js';
 import { settleEscapes } from '../park/escapes.js';
-import { openDailyBoard, claimQuests, claimAchievements } from './service.js';
+import { openDailyBoard, questClockBehind, claimQuests, claimAchievements } from './service.js';
 import { hubPayload, claimPayload, achievementsPayload, claimAllPayload } from './embeds.js';
 import { currentRow, rollSeason, seasonView, claimSeason } from './season.js';
 import { hasNewerSeason, keeperAvailable, keeperDetails } from './keeper.js';
@@ -17,6 +17,10 @@ export const dailyModule: ModuleManifest = {
     {
       data: new SlashCommandBuilder().setName('daily').setDescription('Your daily quests, streak, and chest'),
       async execute(ctx, i) {
+        if (questClockBehind(i.createdTimestamp, ctx.now())) {
+          await i.reply({ content: 'The park clock is behind Discord. Reopen /daily when the clock catches up.', flags: MessageFlags.Ephemeral });
+          return;
+        }
         getOrCreateUser(ctx, i.user.id, i.user.displayName);
         settleEscapes(ctx, i.user.id);
         const board = openDailyBoard(ctx, i.user.id);

@@ -32,7 +32,7 @@ function park() {
   return ctx;
 }
 async function open(ctx: ReturnType<typeof park>) {
-  const i = fakeCommand({ name: 'daily', user: owner });
+  const i = fakeCommand({ name: 'daily', user: owner, createdTimestamp: ctx.now() });
   await daily.execute(ctx, i.asChatInput());
   return JSON.parse(JSON.stringify(i.replies[0]));
 }
@@ -357,6 +357,22 @@ describe('short daily boards', () => {
       expect(ctx.db.select().from(schema.txLog).all()).toHaveLength(0);
     } finally { ctx.db.$client.close(); }
   });
+
+  it.each([['hub', false, 1], ['hub', true, 2], ['daily', false, 1]] as const)(
+    'hides stale quest prompts on /%s (paused %s, Discord ahead %i days)', async (action, paused, offset) => {
+      const ctx = pausedPark();
+      try {
+        preparePausedClaims(ctx, false);
+        ctx.config.modules.daily = !paused;
+        ctx.setNow(2 * DAY_MS - 1);
+        const view = await routeVisit(ctx, action, owner, (1 + offset) * DAY_MS + 1);
+        expect(view.replies[0]).toMatchObject({ flags: MessageFlags.Ephemeral });
+        expect(JSON.stringify(view.replies)).not.toMatch(/hubdaily:|daily:claim:|ready to claim before UTC midnight/);
+        if (action === 'daily') expect(JSON.stringify(view.replies)).toContain('clock');
+        expect(ctx.db.select().from(schema.questChestDates).all()).toHaveLength(0);
+        expect(ctx.db.select().from(schema.txLog).all()).toHaveLength(0);
+      } finally { ctx.db.$client.close(); }
+    });
 
   it('acknowledges a reconciled Back to Hub click privately without editing its receipt', async () => {
     const ctx = pausedPark();

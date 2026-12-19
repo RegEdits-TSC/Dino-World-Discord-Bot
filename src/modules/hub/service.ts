@@ -17,7 +17,7 @@ import { wildHatchBonus } from '../world/embeds.js';
 import { eventMods, seasonIndexFor, SEASON_DAYS } from '../../core/world.js';
 import { TRADE_EXPIRY_MS } from '../../data/trade.js';
 import { previewStoredMeals } from '../care/service.js';
-import { questClaimId, questProgress, achievementsView } from '../daily/service.js';
+import { questClaimId, questClockBehind, questProgress, achievementsView } from '../daily/service.js';
 import { parkControlKey } from '../park/control-key.js';
 import { hasNewerSeason } from '../daily/keeper.js';
 import { seasonView } from '../daily/season.js';
@@ -49,7 +49,7 @@ import type { HubSignal } from './types.js';
  * printing the incubating countdown beside it. `hub:feedall` and `hub:refresh` are the hub's
  * own ids and need no gate.
  */
-export function hubView(ctx: Ctx, userId: string): HubSignal[] {
+export function hubView(ctx: Ctx, userId: string, issuedAt?: number): HubSignal[] {
   const park = parkControlKey(ctx, userId);
   const now = ctx.now();
   const locks = locksFor(ctx, userId);
@@ -322,7 +322,8 @@ export function hubView(ctx: Ctx, userId: string): HubSignal[] {
   // what the Refresh button is for. guests:claim is the odd one out: its handler calls
   // i.update with a fresh guestsPayload, so clicking it replaces the hub card with the
   // guests card instead of leaving it up.
-  const quests = questProgress({ ...ctx, now: () => now }, userId);
+  const quests = issuedAt !== undefined && questClockBehind(issuedAt, now)
+    ? [] : questProgress({ ...ctx, now: () => now }, userId);
   if (ctx.config.modules.daily && !ctx.config.modules.care && !ctx.config.modules.park
     && !atRisk.length && hasFood && quests.some(q => q.def.requirement === 'feeding' && !q.complete && q.row.claimedAt === null)
     && previewStoredMeals(ctx, userId, false).fed > 0) {

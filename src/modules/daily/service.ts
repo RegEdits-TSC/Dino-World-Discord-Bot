@@ -292,6 +292,12 @@ export interface ClaimResult {
   ticked: boolean;
 }
 
+// A Discord timestamp on a later day proves the host's board has expired.
+// A delayed interaction from yesterday can still show today's live board.
+export function questClockBehind(issuedAt: number, now: number): boolean {
+  return !Number.isSafeInteger(issuedAt) || Math.floor(issuedAt / DAY_MS) > Math.floor(now / DAY_MS);
+}
+
 // A corrected clock may point to a retained board after a newer board or paid day exists.
 function currentQuestDay(ctx: Ctx, userId: string, day: string): boolean {
   const q = schema.dailyQuests;

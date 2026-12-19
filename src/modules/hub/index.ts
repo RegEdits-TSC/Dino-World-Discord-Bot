@@ -25,7 +25,7 @@ function visitHub(ctx: Ctx, user: { id: string; displayName: string }, issuedAt:
   const content = visit.protectedDay ? `Daily is paused. Your quest streak is protected for ${visit.protectedDay} (UTC).` : '';
   if (!visit.valid) return { content };
   settleEscapes(ctx, user.id);
-  return { ...hubCardPayload(hubView(ctx, user.id), user.id), content };
+  return { ...hubCardPayload(hubView(ctx, user.id, issuedAt), user.id), content };
 }
 
 export const hubModule: ModuleManifest = {
@@ -76,7 +76,7 @@ export const hubModule: ModuleManifest = {
           // the feed happened.
           await i.editReply({
             content: report ? `${msg}\n\n${report}` : msg,
-            ...mealReceiptView(ctx, uid, i.customId.split(':')[3], () => hubCardPayload(hubView(ctx, uid), uid)),
+            ...mealReceiptView(ctx, uid, i.customId.split(':')[3], () => hubCardPayload(hubView(ctx, uid, i.createdTimestamp), uid)),
             attachments: [],
           });
           return;
