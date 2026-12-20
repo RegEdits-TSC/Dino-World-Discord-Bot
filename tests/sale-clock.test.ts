@@ -91,6 +91,18 @@ describe('sales behind a saved park date', () => {
     expect(questProgress(ctx, 'p').find(q => q.def.id === 'sell_2')?.complete).toBe(true);
   });
 
+  it.each(['sell', 'season'])('rejects the bare %s prefix before any player update', async customId => {
+    const { ctx, state } = setup();
+    const before = state();
+    const writes = () => ctx.db.$client.prepare('SELECT total_changes()').pluck().get();
+    const count = writes();
+    const button = fakeButton({ customId, user: 'p', guild: 'g', componentIds: [customId + ':other'] });
+    await routeInteraction(ctx, testRegistry, button.asInteraction(), dailyRouterHooks);
+    expect(button.deferOpts).toEqual([{ kind: 'update' }]);
+    expect(writes()).toBe(count);
+    expect(state()).toEqual(before);
+  });
+
   it('still initializes the first park on an ordinary missing-dinosaur error', async () => {
     const ctx = makeCtx({ nowMs: start });
     Object.assign(ctx.config.modules, { daily: true, shop: true });

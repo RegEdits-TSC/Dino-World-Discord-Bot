@@ -85,8 +85,11 @@ export async function routeInteraction(
   const splice = isButton && interaction.customId.startsWith('splice:');
   const spliceAction = splice || (isCommand && interaction.commandName === 'splice');
   const breeding = isCommand ? interaction.commandName === 'breed' : isButton && interaction.customId.startsWith('breed:');
-  const seasonAction = isCommand ? interaction.commandName === 'season' : isButton && interaction.customId.startsWith('season:');
-  const sale = isCommand ? interaction.commandName === 'sell' : isButton && interaction.customId.startsWith('sell:');
+  // Match ModuleRegistry.findComponent even for an ID missing its action.
+  // No player preparation until the message and the action are validated.
+  const buttonPrefix = isButton ? interaction.customId.split(':', 1)[0] : undefined;
+  const seasonAction = isCommand ? interaction.commandName === 'season' : buttonPrefix === 'season';
+  const sale = isCommand ? interaction.commandName === 'sell' : buttonPrefix === 'sell';
   const transactional = sale || seasonAction || breeding || spliceAction || dailyClaim || guestPurchase || bulkFeed || eggPurchase || expeditionAction || eggAction;
   const logOperation = breeding ? 'genelab.breed' : spliceAction ? 'genelab.splice' : isButton && interaction.customId.startsWith('hatch:') ? 'hatchery' : expeditionAction ? 'expedition' : eggPurchase ? 'egg.buy'
     : bulkFeed ? 'care.feed' : guestPurchase ? 'guests.buy' : rescueAction ? 'care.rescue'
