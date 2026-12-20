@@ -11,6 +11,7 @@ import { readStat } from '../src/core/stats.js';
 import { MYTHIC_UNLOCK_RATING } from '../src/data/progression.js';
 import { MYTHIC_SHARD_COST } from '../src/data/sell.js';
 import { getOrCreateUser } from '../src/modules/park/service.js';
+import { protectPausedHubVisit } from '../src/modules/daily/service.js';
 import { dailyRouterHooks } from '../src/modules/daily/hooks.js';
 import { parkControlKey } from '../src/modules/park/control-key.js';
 import { beginDeletion, resolveDeletion } from '../src/modules/account/service.js';
@@ -199,6 +200,83 @@ it.each(['shop', 'mythic'] as const)('rejects %s when a reset intervenes just be
     expect(hooks.postDispatch).not.toHaveBeenCalled();
     expect(ctx.db.select().from(schema.eggs).all()).toHaveLength(0);
   } finally { ctx.db.$client.close(); }
+});
+
+describe('egg orders behind a saved park date', () => {
+  // Both days offer a common egg for $400. Price changes cannot mask an early charge.
+  const boundary = 13 * 86_400_000;
+  function park() {
+    const ctx = makeCtx({ nowMs: boundary });
+    Object.assign(ctx.config.modules, { shop: true, hatchery: true, hub: true, daily: false });
+    getOrCreateUser(ctx, 'u1', 'Reg');
+    ctx.db.update(schema.users).set({ ratingHighWater: MYTHIC_UNLOCK_RATING, cash: 5000, shards: 2000 }).run();
+    return ctx;
+  }
+
+  const writes = (ctx: TestCtx) => ctx.db.$client.prepare('SELECT total_changes()').pluck().get();
+  const refusal = { flags: MessageFlags.Ephemeral, content: expect.stringContaining('No charge') };
+
+  it.each(['shop', 'storage', 'mythic'] as const)('waits during a pause, then pays once and keeps the %s receipt readable', async kind => {
+    const ctx = park();
+    try {
+      if (kind === 'storage') ctx.db.insert(schema.eggs).values({
+        userId: 'u1', rarity: 'common', source: 'admin', obtainedAt: 0, incubationStartedAt: 0, hatchesAt: boundary + 1,
+      }).run();
+      expect(eggPriceAt('common', boundary - 1)).toBe(eggPriceAt('common', boundary));
+      const customId = await card(ctx, kind === 'mythic' ? 'mythic' : 'shop');
+      if (kind === 'storage') expect(customId).toMatch(/^shop:waitbuy:/);
+      const click = async () => {
+        const btn = fakeButton({ customId, user: 'u1', guild: 'g', messageId: 'same-order', ephemeral: true });
+        await routeInteraction(ctx, testRegistry, btn.asInteraction());
+        return btn;
+      };
+      protectPausedHubVisit(ctx, 'u1', boundary);
+      ctx.setNow(boundary - 1);
+      const before = writes(ctx);
+      expect((await click()).replies[0]).toMatchObject(refusal);
+      expect(writes(ctx)).toBe(before);
+      ctx.setNow(boundary);
+      expect((await click()).replyKinds).toEqual(['update']);
+      const [egg] = ctx.db.select().from(schema.eggs).where(eq(schema.eggs.source, 'shop')).all();
+      expect(ctx.db.select().from(schema.users).get()).toMatchObject({
+        cash: kind === 'mythic' ? 5000 : 5000 - eggPriceAt('common', boundary),
+        shards: kind === 'mythic' ? 2000 - MYTHIC_SHARD_COST : 2000,
+        lastShopCreditDay: null,
+      });
+      expect(readStat(ctx, 'u1', 'shop_purchases')).toBe(1);
+      expect(readStat(ctx, 'u1', 'shop_season_credits')).toBe(0);
+      ctx.setNow(boundary - 1);
+      const paid = writes(ctx);
+      expect((await click()).replies[0]).toMatchObject({
+        flags: MessageFlags.Ephemeral, content: expect.stringContaining(`already used for egg #${egg.id}`),
+      });
+      expect(writes(ctx)).toBe(paid);
+    } finally { ctx.db.$client.close(); }
+  });
+
+  it.each([true, false])('checks a direct /shop egg order before any writes, Daily enabled = %s', async daily => {
+    const ctx = park();
+    try {
+      ctx.config.modules.daily = true;
+      dailyRouterHooks.preDispatch!(ctx, 'u1');
+      ctx.config.modules.daily = daily;
+      const order = async () => {
+        const cmd = fakeCommand({ name: 'shop', sub: 'egg', user: 'u1', guild: 'g', options: { rarity: 'common' } });
+        await routeInteraction(ctx, testRegistry, cmd.asInteraction(), daily ? dailyRouterHooks : undefined);
+        return cmd.replies[0];
+      };
+      ctx.setNow(boundary - 1);
+      const before = writes(ctx);
+      expect(await order()).toMatchObject(refusal);
+      expect(writes(ctx)).toBe(before);
+      expect(ctx.db.select().from(schema.eggs).all()).toHaveLength(0);
+      ctx.setNow(boundary);
+      expect(await order()).toHaveProperty('embeds');
+      expect(ctx.db.select().from(schema.eggs).all()).toHaveLength(1);
+      expect(readStat(ctx, 'u1', 'shop_purchases')).toBe(1);
+      expect(readStat(ctx, 'u1', 'shop_season_credits')).toBe(daily ? 1 : 0);
+    } finally { ctx.db.$client.close(); }
+  });
 });
 
 it.each(['shop', 'mythic'] as const)('never backdates a confirmed %s order after clock rollback', async kind => {

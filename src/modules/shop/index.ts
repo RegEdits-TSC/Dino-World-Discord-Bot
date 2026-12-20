@@ -89,7 +89,7 @@ export const shopModule: ModuleManifest = {
           .addIntegerOption((o) => o.setName('units').setDescription('How many').setRequired(true).setMinValue(1))),
       canUpdatePlayer(ctx, i) {
         const sub = i.options.getSubcommand();
-        if (sub === 'egg') return !fullIncubator(ctx, i.user.id);
+        if (sub === 'egg') return !newerQuestDay(ctx, i.user.id, ctx.now()) && !fullIncubator(ctx, i.user.id);
         return sub !== 'food' || !foodOrderRejection(ctx, i.user.id, i.createdTimestamp);
       },
       async execute(ctx, i) {
@@ -204,7 +204,7 @@ export const shopModule: ModuleManifest = {
           }
         } catch (e) {
           if (e instanceof FullIncubatorQuote) await i.reply(fullEggCard(i.user.id, e));
-          else if (e instanceof ShopError) await i.reply({ content: e.message, flags: MessageFlags.Ephemeral });
+          else if (e instanceof ShopError || e instanceof EggReceiptError) await i.reply({ content: e.message, flags: MessageFlags.Ephemeral });
           else if (e instanceof InsufficientFundsError) {
             // `sub` is 'egg' or 'food' here — 'view' performs no charge and cannot reach this
             // branch. getFood throws on an unknown id, which buyFood's own ShopError has
