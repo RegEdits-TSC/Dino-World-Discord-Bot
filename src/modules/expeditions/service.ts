@@ -184,7 +184,16 @@ export function claimFromCommand(ctx: Ctx, userId: string, issued: number, prepa
     const u = schema.users;
     const owner = ctx.db.select({ created: u.createdAt, retired: u.eggRetiredThrough, last: u.digClaimThrough,
       pending: u.digClaimPending }).from(u).where(eq(u.discordId, userId)).get();
-    if (!owner) return new ExpeditionError('You have no expedition to claim. Start one with /expedition start.');
+    if (!owner) {
+      // A refused request must not select a future park if the clock moves
+      // backward before opening. Keep only the shared anonymous issue time.
+      if (Number.isSafeInteger(issued) && issued > 0) {
+        const clock = schema.foodOrderClock;
+        ctx.db.update(clock).set({ latestEggAt: issued })
+          .where(and(eq(clock.id, 1), sql`coalesce(${clock.latestEggAt}, 0) < ${issued}`)).run();
+      }
+      return new ExpeditionError('You have no expedition to claim. Start one with /expedition start.');
+    }
     if (!Number.isSafeInteger(issued) || issued <= Math.max(owner.created, owner.retired ?? 0, owner.last ?? 0)) {
       return new ExpeditionError('That claim is out of date. Check /expedition status and reopen /expedition claim for a ready trip.');
     }

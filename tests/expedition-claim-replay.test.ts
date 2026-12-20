@@ -145,6 +145,24 @@ it.each(['reset', 'delete'])('keeps a button payout cutoff across a clock correc
   expect(state().slice(1, 3)).toEqual([undefined, 1]);
 });
 
+it('retires a claim made while deleted before a clock correction and reopening', async () => {
+  resolveDeletion(ctx, user, beginDeletion(ctx, user)!, true);
+  const absentAt = t + 2_000_000;
+  ctx.setNow(absentAt);
+  expect((await run(command(absentAt))).content).toContain('no expedition');
+  expect(state()).toEqual([undefined, undefined, 0, 0]);
+  ctx.setNow(t + 10);
+  getOrCreateUser(ctx, user, 'Digger');
+  const trip = start();
+  expect(trip.returnsAt).toBeLessThan(absentAt);
+  ctx.setNow(absentAt + 1);
+  const before = state();
+  await run(command(absentAt));
+  expect(state()).toEqual(before);
+  await run(command(ctx.now()));
+  expect(state().slice(1, 3)).toEqual([undefined, 1]);
+});
+
 it('recovers a pending owner clock change without consuming the newly ready trip', async () => {
   const trip = start();
   ctx.setNow(t + 10);
