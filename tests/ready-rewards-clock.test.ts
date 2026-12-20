@@ -1,7 +1,10 @@
-import { describe, expect, it } from 'vitest';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { join } from 'node:path';
+import { tmpdir } from 'node:os';
+import { describe, expect, it, vi } from 'vitest';
 import { eq } from 'drizzle-orm';
 import { makeCtx, fakeButton, fakeCommand, testRegistry } from './harness.js';
-import { schema } from '../src/core/db/index.js';
+import { createDb, schema } from '../src/core/db/index.js';
 import { DAY_MS, dayKeyUTC } from '../src/core/clock.js';
 import { locksFor } from '../src/core/locks.js';
 import { routeInteraction } from '../src/core/router.js';
@@ -9,7 +12,7 @@ import { readStat, track } from '../src/core/stats.js';
 import { QUESTS } from '../src/data/quests.js';
 import { getOrCreateUser } from '../src/modules/park/service.js';
 import { dailyRouterHooks } from '../src/modules/daily/hooks.js';
-import { questProgress } from '../src/modules/daily/service.js';
+import { protectPausedHubVisit, questProgress, rollDailyQuests } from '../src/modules/daily/service.js';
 import { seasonScores } from '../src/modules/leaderboards/service.js';
 import { claimSeason, currentRow, rollSeason, seasonPoints } from '../src/modules/daily/season.js';
 
@@ -142,6 +145,75 @@ describe('ready rewards while the game clock is behind an issued quest board', (
     expect(readStat(ctx, keeper, 'eggs_hatched')).toBe(1);
     expect(currentRow(ctx, keeper)?.headStart).toBe(4);
     expect(seasonPoints(ctx, keeper)).toBe(4);
+  });
+
+  it('does not open a season for a paused Hub visit alone', async () => {
+    const { ctx, ready, run, button } = setup(boundary);
+    ctx.db.delete(schema.seasonProgress).run();
+    ctx.db.delete(schema.dailyQuests).run();
+    ctx.db.update(schema.users).set({ ratingHighWater: 100 }).run();
+    Object.assign(ctx.config.modules, { daily: false, hub: true });
+    const { egg } = ready();
+    ctx.setNow(boundary - 1);
+    protectPausedHubVisit(ctx, keeper, boundary);
+    await run(button(`hatch:crack:${egg.id}`));
+    expect(readStat(ctx, keeper, 'eggs_hatched')).toBe(1);
+    expect(ctx.db.select().from(schema.seasonProgress).all()).toHaveLength(0);
+    ctx.config.modules.daily = true;
+    ctx.setNow(boundary + 30 * DAY_MS);
+    await run(fakeCommand({ name: 'season', user: keeper, guild: 'g' }));
+    expect(currentRow(ctx, keeper)?.headStart).toBe(5); // Rating plus one discovery before the first season.
+    expect(seasonPoints(ctx, keeper)).toBe(5);
+    expect(currentRow(ctx, keeper)?.keeperDays).toBe(0);
+  });
+
+  it('freezes the bonus if the same Hub date also has an empty draw', async () => {
+    const { ctx, ready, run, button } = setup(boundary);
+    ctx.db.delete(schema.seasonProgress).run();
+    ctx.db.delete(schema.dailyQuests).run();
+    ctx.db.update(schema.users).set({ ratingHighWater: 100 }).run();
+    ctx.config.modules = { hub: true };
+    protectPausedHubVisit(ctx, keeper, boundary);
+    ctx.config.modules.daily = true;
+    rollDailyQuests(ctx, keeper);
+    expect(ctx.db.select().from(schema.dailyQuests).all().map(q => q.slot).sort((a, b) => a - b)).toEqual([-2, -1]);
+    Object.assign(ctx.config.modules, { daily: false, hatchery: true });
+    const { egg } = ready();
+    ctx.setNow(boundary - 1);
+    await run(button(`hatch:crack:${egg.id}`));
+    ctx.setNow(boundary);
+    expect(readStat(ctx, keeper, 'eggs_hatched')).toBe(1);
+    expect(currentRow(ctx, keeper)?.headStart).toBe(4);
+    expect(seasonPoints(ctx, keeper)).toBe(4);
+  });
+
+  it('pays a single first bonus across overlapping openings of different seasons', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'dw-season-open-'));
+    const path = join(dir, 'park.db');
+    const first = makeCtx({ db: createDb(path), nowMs: boundary - 1 });
+    const second = makeCtx({ db: createDb(path), nowMs: boundary });
+    try {
+      second.db.$client.pragma('busy_timeout = 0');
+      getOrCreateUser(first, keeper, 'Keeper');
+      first.db.update(schema.users).set({ ratingHighWater: 100 }).run();
+      const insert = first.db.insert.bind(first.db);
+      let blocked = false;
+      const spy = vi.spyOn(first.db, 'insert').mockImplementationOnce(table => {
+        try { rollSeason(second, keeper); } catch (error) {
+          if (!(error instanceof Error) || !/database is locked/i.test(error.message)) throw error;
+          blocked = true;
+        }
+        return insert(table);
+      });
+      try { rollSeason(first, keeper); } finally { spy.mockRestore(); }
+      rollSeason(second, keeper);
+      expect([currentRow(first, keeper)?.headStart, currentRow(second, keeper)?.headStart]).toEqual([4, 0]);
+      expect(blocked).toBe(true);
+    } finally {
+      first.db.$client.close();
+      second.db.$client.close();
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 
   it('keeps both existing season scores fixed even if the clock rolls back again', async () => {

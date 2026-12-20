@@ -3,7 +3,7 @@ import { and, count, eq, gt, lt, ne, or } from 'drizzle-orm';
 import { schema } from '../../core/db/index.js';
 import type { Ctx } from '../../core/context.js';
 import { dayKeyUTC, DAY_MS, currentHunger, escapeAt } from '../../core/clock.js';
-import { readStat, readStats, type StatId } from '../../core/stats.js';
+import { HUB_VISIT_SLOT, readStat, readStats, type StatId } from '../../core/stats.js';
 import { CHURN_STATS, chestFor, type QuestDef, type QuestRequirement, type ChestDef } from '../../data/quests.js';
 import { ACHIEVEMENTS, TIER_REWARDS, type AchievementTrack } from '../../data/achievements.js';
 import { mulberry32, hashSeed, shuffle } from '../../core/rolls.js';
@@ -75,8 +75,6 @@ export function dailyEarningCapacity(ctx: Ctx, userId: string): number {
 
 const EMPTY_BOARD = '__empty_board';
 const PROTECTED_BOARD = '__protected_empty_board';
-// A Hub visit reserves streak continuity only. The normal board may still be drawn after reopening.
-const HUB_VISIT_SLOT = -2;
 const PENDING_HUB_VISIT = '__pending_hub_visit';
 
 function protectedYesterday(ctx: Ctx, userId: string, now: number): boolean {

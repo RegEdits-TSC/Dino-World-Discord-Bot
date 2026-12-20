@@ -56,12 +56,20 @@ export function headStartFor(ctx: Ctx, userId: string): number {
  * in a later season would otherwise find no baseline key, read it as 0, and credit that
  * player's entire lifetime counter in a single tick.
  */
-export function rollSeason(ctx: Ctx, userId: string): void {
+export function rollSeason(context: Ctx, userId: string): void {
+  const now = context.now();
+  const ctx = { ...context, now: () => now };
+  if (currentRow(ctx, userId)) return;
+  // Two connections can open different seasons, so the per-season unique
+  // key alone cannot protect the once-per-park bonus.
+  ctx.db.transaction(() => openSeason(ctx, userId, now), { behavior: 'immediate' });
+}
+
+function openSeason(ctx: Ctx, userId: string, now: number): void {
   const user = ctx.db.select().from(schema.users)
     .where(eq(schema.users.discordId, userId)).get();
   if (!user) return;
   if (currentRow(ctx, userId)) return;
-  const now = ctx.now();
   const seasonIndex = seasonIndexFor(now);
   const stats = readStats(ctx, userId);
   const baselines: Record<string, number> = {};
@@ -73,7 +81,7 @@ export function rollSeason(ctx: Ctx, userId: string): void {
   // not spend the park's one-time head start on a previous season.
   if (isFirstEver) {
     const latest = newerQuestDay(ctx, userId, now);
-    if (latest && seasonIndexFor(Date.parse(latest + 'T00:00:00Z')) > seasonIndex) return;
+    if (latest && seasonIndexFor(Date.parse(latest.day + 'T00:00:00Z')) > seasonIndex) return;
   }
   ctx.db.insert(schema.seasonProgress).values({
     userId, seasonIndex, baselines,
@@ -270,10 +278,10 @@ export function trackSeasonAction(context: Ctx, userId: string, stat: StatId, de
   // must not leak into quest progress, the points ladder or keeper days.
   const readyReward = stat === 'breedings_claimed' || stat === 'eggs_hatched' || stat === 'expeditions_claimed';
   const laterDay = readyReward ? newerQuestDay(ctx, userId, now) : undefined;
-  if (laterDay) {
+  if (laterDay?.drawn) {
     // If setup stopped after issuing quests, freeze that season's head start
     // before a hatch can add a discovery or raise the park's best rating.
-    const boardAt = Date.parse(laterDay + 'T00:00:00Z');
+    const boardAt = Date.parse(laterDay.day + 'T00:00:00Z');
     if (Number.isFinite(boardAt)) rollSeason({ ...ctx, now: () => boardAt }, userId);
   }
   const lifetimeOnly = !ctx.config.modules.daily || laterDay !== undefined;
