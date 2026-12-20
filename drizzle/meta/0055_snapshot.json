@@ -2753,6 +2753,14 @@
           "notNull": false,
           "autoincrement": false
         },
+        "dig_claim_pending": {
+          "name": "dig_claim_pending",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false,
+          "default": false
+        },
         "egg_orders_after_ms": {
           "name": "egg_orders_after_ms",
           "type": "integer",

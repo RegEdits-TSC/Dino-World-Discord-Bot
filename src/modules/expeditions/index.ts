@@ -134,9 +134,9 @@ export const expeditionsModule: ModuleManifest = {
           } else {
             const { loot, site, egg, rewardTerms, legacy } = claimFromCommand(ctx, i.user.id, i.createdTimestamp, prepareAction);
             const nextStep = ctx.config.modules.hatchery ? `Check /eggs for egg #${egg.id}.` : `Egg #${egg.id} is stored.`;
-            const receipt = `${site.name} claimed — ${loot.eggRarity} egg, ${loot.cash} cash and ${loot.food.qty}× ${FOODS[loot.food.foodId].name}. ${nextStep}`;
+            const header = `${legacy ? 'Collection' : 'Departure'} rewards · ${rewardSummary(rewardTerms)}`;
+            const receipt = `${site.name} claimed — ${loot.eggRarity} egg, ${loot.cash} cash and ${loot.food.qty}× ${FOODS[loot.food.foodId].name}. ${nextStep}\n${header}`;
             await deliverReceipt(i, receipt, async () => {
-              const header = `${legacy ? 'Collection' : 'Departure'} rewards · ${rewardSummary(rewardTerms)}`;
               const next = ctx.config.modules.hatchery ? `Incubate it with \`/incubate egg:${egg.id}\`.` : 'Stored until the hatchery opens.';
               const embed = new EmbedBuilder().setColor(0xe8590c).setTitle(`🧭 ${siteMarker(site.id)}${site.name} — returned!`)
                 .setDescription(`${header}\n\nFound a **${rarityEmoji(loot.eggRarity)}${loot.eggRarity}** egg (#${egg.id})!\n${next}`)

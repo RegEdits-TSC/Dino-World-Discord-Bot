@@ -337,7 +337,7 @@ export function adminReset(ctx: Ctx, targetId: string, issuedAt = ctx.now()): vo
     const applied = recordParkRemoval(ctx, issuedAt, targetId);
     ctx.db.update(u).set({
       eggRetiredThrough: sql`max(coalesce(${u.eggRetiredThrough}, 0), coalesce(${u.eggOrdersAfter}, 0), ${applied})`,
-      eggOrdersAfter: null, eggReviewThrough: null, digReviewThrough: null, digClaimThrough: null,
+      eggOrdersAfter: null, eggReviewThrough: null, digReviewThrough: null, digClaimThrough: null, digClaimPending: false,
     }).where(eq(u.discordId, targetId)).run();
   }, { behavior: 'immediate' });
 }
@@ -350,7 +350,7 @@ const HOUR_MS = 3_600_000;
 export function adminFastForward(ctx: Ctx, targetId: string, hours: number, practiceAt = ctx.now()): number {
   if (hours < 1 || hours > 720) throw new AdminError('hours must be between 1 and 720.');
   const shift = hours * HOUR_MS;
-  return ctx.db.transaction(() => {
+  const result = ctx.db.transaction(() => {
     requireExistingPark(ctx, targetId);
     // SQLite counts updated rows even for NULL - shift. Capture which
     // optional clocks actually exist before settlement stamps new escapes.
@@ -370,8 +370,8 @@ export function adminFastForward(ctx: Ctx, targetId: string, hours: number, prac
     ctx.db.update(schema.users).set({
       // Advancing shared results can move them outside an open card's replay window.
       duelInstance: randomUUID(),
-      // A claim issued before this time must not collect a newly accelerated trip.
-      digClaimThrough: sql`max(coalesce(${u.digClaimThrough}, 0), ${ctx.now()})`,
+      // Verify the shifted deadline only after the outer clock change commits.
+      digClaimPending: true,
       lastCollectAt: sql`${schema.users.lastCollectAt} - ${shift}`,
       incomeSettledAt: sql`${schema.users.incomeSettledAt} - ${shift}`,
       legacyIncomeUntil: sql`${schema.users.legacyIncomeUntil} - ${shift}`,
@@ -465,6 +465,24 @@ export function adminFastForward(ctx: Ctx, targetId: string, hours: number, prac
     });
     return escaped;
   }, { behavior: 'immediate' });
+  finishDigClockChange(ctx, targetId);
+  return result;
+}
+
+// The command wraps adminFastForward in a second transaction. A worker
+// racing the post-commit stamp can safely complete it inside a slash claim.
+export function finishDigClockChange(ctx: Ctx, targetId: string) {
+  if (ctx.db.$client.inTransaction) return;
+  try {
+    ctx.db.transaction(() => {
+      const u = schema.users;
+      ctx.db.update(u).set({ digClaimPending: false, digClaimThrough: sql`max(coalesce(${u.digClaimThrough}, 0), ${ctx.now()})` })
+        .where(and(eq(u.discordId, targetId), eq(u.digClaimPending, true))).run();
+    }, { behavior: 'immediate' });
+  } catch {
+    // The acceleration committed. The next slash claim can finish the check.
+    logger.warn('Expedition claim clock verification delayed');
+  }
 }
 
 // The operator's free-text reason, capped before it is stored. /admin ledger renders the note

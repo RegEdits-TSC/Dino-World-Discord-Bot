@@ -43,6 +43,7 @@ it('keeps a later trip ready after a failed receipt and repeated first slash cla
   expect(receipt.flags).toBe(MessageFlags.Ephemeral);
   expect(receipt.content).toContain('egg #1');
   expect(receipt.content).toContain('178 cash');
+  expect(receipt.content).toContain('Departure rewards · 1× cash · standard egg odds');
   ctx.setNow(ctx.now() + 1);
   const second = start();
   ctx.setNow(second.returnsAt);
@@ -77,14 +78,15 @@ it('refuses a late first delivery and a previously rejected early claim without 
   expect(state()[2]).toBe(1);
 });
 
-it('keeps ID-bound buttons available for ready loot while the Daily clock is behind', async () => {
+it.each(['slash', 'button'])('keeps ready loot available via %s behind a saved Daily date', async via => {
   const trip = start();
   ctx.setNow(trip.returnsAt);
   ctx.config.modules.daily = false;
   protectPausedHubVisit(ctx, user, t + 86_400_000);
   ctx.config.modules.daily = true;
   await run(command(t + 5));
-  await run(fakeButton({ customId: `exp:claim:${user}:${trip.id}`, user, ephemeral: true }));
+  expect(state().slice(1, 3)).toEqual([trip.id, 0]);
+  await run(via === 'slash' ? command(ctx.now()) : fakeButton({ customId: `exp:claim:${user}:${trip.id}`, user, ephemeral: true }));
   expect(state().slice(1, 3)).toEqual([undefined, 1]);
 });
 
@@ -93,11 +95,29 @@ it('rejects an old request after a reset and a time advance, then accepts a fres
   ctx.setNow(t + 2);
   adminReset(ctx, user);
   const second = start();
+  expect((await run(command(t + 1))).content).toContain('out of date');
   ctx.setNow(t + 10);
   adminFastForward(ctx, user, 1);
   for (const issued of [t + 1, t + 8]) expect((await run(command(issued))).content).toContain('out of date');
   expect(state().slice(1, 3)).toEqual([second.id, 0]);
   ctx.setNow(t + 11);
+  await run(command(ctx.now()));
+  expect(state().slice(1, 3)).toEqual([undefined, 1]);
+});
+
+it('recovers a pending owner clock change without consuming the newly ready trip', async () => {
+  const trip = start();
+  ctx.setNow(t + 10);
+  ctx.db.transaction(() => {
+    adminFastForward(ctx, user, 1);
+    ctx.setNow(t + 15);
+  });
+  // The process stopped after the outer commit and before verification.
+  ctx.setNow(t + 20);
+  expect((await run(command(t + 12))).content).toContain('clock changed');
+  expect((await run(command(t + 14))).content).toContain('out of date');
+  expect(state().slice(1, 3)).toEqual([trip.id, 0]);
+  ctx.setNow(t + 21);
   await run(command(ctx.now()));
   expect(state().slice(1, 3)).toEqual([undefined, 1]);
 });
