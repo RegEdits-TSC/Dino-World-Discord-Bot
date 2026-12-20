@@ -105,6 +105,23 @@ it('rejects an old request after a reset and a time advance, then accepts a fres
   expect(state().slice(1, 3)).toEqual([undefined, 1]);
 });
 
+it('retires delayed slash requests when a button collects the first of two ready legacy trips', async () => {
+  const first = start();
+  const other = ctx.db.insert(schema.expeditions).values({ userId: user, siteId: first.siteId,
+    departedAt: t, returnsAt: first.returnsAt }).returning().get();
+  const paidAt = first.returnsAt + 10;
+  ctx.setNow(paidAt);
+  await run(fakeButton({ customId: `exp:claim:${user}:${first.id}`, user, ephemeral: true }));
+  expect(state().slice(1, 3)).toEqual([other.id, 1]);
+  for (const stamp of [paidAt - 1, paidAt]) {
+    expect((await run(command(stamp))).content).toContain('out of date');
+    expect(state().slice(1, 3)).toEqual([other.id, 1]);
+  }
+  ctx.setNow(paidAt + 1);
+  await run(command(ctx.now()));
+  expect(state().slice(1, 3)).toEqual([undefined, 2]);
+});
+
 it('recovers a pending owner clock change without consuming the newly ready trip', async () => {
   const trip = start();
   ctx.setNow(t + 10);

@@ -1,7 +1,7 @@
 import { InsufficientFundsError } from '../../core/economy.js';
 import { newerQuestDay } from '../../core/stats.js';
 import { createHash } from 'node:crypto';
-import { and, eq, isNull } from 'drizzle-orm';
+import { and, eq, isNull, sql } from 'drizzle-orm';
 import { schema } from '../../core/db/index.js';
 import type { Ctx } from '../../core/context.js';
 import type { Rarity } from '../../data/types.js';
@@ -237,6 +237,12 @@ export function claimExpedition(ctx: Ctx, userId: string, expectedExpeditionId?:
     }).returning().get();
     ctx.db.update(schema.expeditions).set({ claimedAt: now, loot })
       .where(eq(schema.expeditions.id, exp.id)).run();
+    // A button can change which trip a pending slash request would select
+    // in a legacy park with multiple ready crews. Retire requests through
+    // the collection instant on both routes, within the payout transaction.
+    const u = schema.users;
+    ctx.db.update(u).set({ digClaimThrough: sql`max(coalesce(${u.digClaimThrough}, 0), ${now})` })
+      .where(eq(u.discordId, userId)).run();
     trackSeasonAction({ ...progress, now: () => now }, userId, 'expeditions_claimed', 1, 'explore');
     return { loot, site, egg, rewardTerms: mods, legacy: exp.rewardTerms === null };
   }, { behavior: 'immediate' });
