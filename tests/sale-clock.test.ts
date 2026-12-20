@@ -26,7 +26,7 @@ function setup() {
   }))).returning().all();
   const open = async (id: number) => {
     const cmd = fakeCommand({ name: 'sell', user: 'p', guild: 'g', options: { dino: id }, createdTimestamp: midnight });
-    await routeInteraction(ctx, testRegistry, cmd.asInteraction(), dailyRouterHooks);
+    await routeInteraction(ctx, testRegistry, cmd.asInteraction(), ctx.config.modules.daily ? dailyRouterHooks : undefined);
     expect(cmd.replies[0]).toMatchObject({ flags: MessageFlags.Ephemeral });
     return cmd.replies[0];
   };
@@ -37,7 +37,7 @@ function setup() {
   };
   const press = async (customId: string) => {
     const btn = fakeButton({ customId, user: 'p', guild: 'g', ephemeral: true, createdTimestamp: midnight });
-    await routeInteraction(ctx, testRegistry, btn.asInteraction(), dailyRouterHooks);
+    await routeInteraction(ctx, testRegistry, btn.asInteraction(), ctx.config.modules.daily ? dailyRouterHooks : undefined);
     return btn;
   };
   const state = () => ({
@@ -91,6 +91,31 @@ describe('sales behind a saved park date', () => {
     expect(questProgress(ctx, 'p').find(q => q.def.id === 'sell_2')?.complete).toBe(true);
   });
 
+  it('still initializes the first park on an ordinary missing-dinosaur error', async () => {
+    const ctx = makeCtx({ nowMs: start });
+    Object.assign(ctx.config.modules, { daily: true, shop: true });
+    const cmd = fakeCommand({ name: 'sell', user: 'new', guild: 'g', options: { dino: 999 }, createdTimestamp: start });
+    await routeInteraction(ctx, testRegistry, cmd.asInteraction(), dailyRouterHooks);
+    expect(replyText(cmd.replies[0])).toContain('do not own');
+    expect(ctx.db.select().from(schema.users).get()?.starterPaddock).toBe('awaiting_hatch');
+    expect(ctx.db.select().from(schema.foodInventory).all()).not.toHaveLength(0);
+    expect(ctx.db.select().from(schema.dailyQuests).all()).not.toHaveLength(0);
+    expect(ctx.db.select().from(schema.txLog).all()).toHaveLength(0);
+  });
+
+  it('sends the exact private receipt when Discord loses the update after payment', async () => {
+    const { ctx, copies, quote, press, state } = setup();
+    const customId = await quote(copies[0].id);
+    const btn = fakeButton({ customId, user: 'p', guild: 'g', ephemeral: true, createdTimestamp: start });
+    Object.assign(btn.asInteraction(), { update: async () => { throw new Error('lost edit'); } });
+    await routeInteraction(ctx, testRegistry, btn.asInteraction(), dailyRouterHooks);
+    expect(btn.replies[0]).toMatchObject({ flags: MessageFlags.Ephemeral });
+    expect(replyText(btn.replies[0])).toContain('Sold for **50** cash and **1** shard');
+    expect(replyText((await press(customId)).replies[0])).toContain('do not own');
+    expect(state().ledger.filter(row => row.reason === 'sell:triceratops')).toHaveLength(1);
+    expect(state().dinosaurs).toHaveLength(2);
+  });
+
   it('credits a valid confirmation on the new day before removing a spare', async () => {
     const { ctx, copies, quote, press } = setup();
     ctx.setNow(midnight - 1);
@@ -122,7 +147,7 @@ describe('sales behind a saved park date', () => {
   });
 
   it.each(['board', 'visit'])('protects a saved %s during a Daily pause, including the last shard', async source => {
-    const { ctx, copies, state, rng } = setup();
+    const { ctx, copies, state, rng, quote, press, open } = setup();
     ctx.db.update(schema.users).set({ shardsWindowStart: midnight - 3_600_000, shardsWindowEarned: 59 }).run();
     ctx.setNow(midnight);
     if (source === 'board') dailyRouterHooks.preDispatch!(ctx, 'p');
@@ -130,6 +155,7 @@ describe('sales behind a saved park date', () => {
     if (source === 'visit') protectPausedHubVisit(ctx, 'p', midnight);
     ctx.setNow(midnight - 1);
     const before = state();
+    expect(replyText(await open(copies[0].id))).toContain('clock');
     expect(() => previewSell(ctx, 'p', copies[0].id)).toThrow(/clock/);
     expect(() => sellDino(ctx, 'p', copies[0].id)).toThrow(/clock/);
     expect(state()).toEqual(before);
@@ -139,7 +165,15 @@ describe('sales behind a saved park date', () => {
       hatchedAt: start, lastFedAt: start }).returning().get();
     expect(sellDino(ctx, 'peer', peer.id).shards).toBe(1);
     ctx.setNow(midnight);
-    expect(sellDino(ctx, 'p', copies[0].id).shards).toBe(1);
+    const fresh = await quote(copies[0].id);
+    expect(replyText((await press(fresh)).replies[0])).toContain('**1** shard');
+    // The retained board offsets lifetime sales during a pause without drawing new quests.
+    expect(state().quests.map(row => row.id)).toEqual(before.quests.map(row => row.id));
+    expect(readStat(ctx, 'p', 'dinos_sold')).toBe(1);
+    if (source === 'board') {
+      ctx.config.modules.daily = true;
+      expect(questProgress(ctx, 'p').find(q => q.def.id === 'sell_2')?.progress).toBe(0);
+    }
     expect(state().player!.shardsWindowEarned).toBe(60);
     expect(seasonPoints(ctx, 'p')).toBe(0);
   });

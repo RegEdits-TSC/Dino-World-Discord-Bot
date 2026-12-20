@@ -95,7 +95,7 @@ A return reminder can name the dig site and mention you in the server's configur
 | `/shop egg` | Buy an egg | Autocomplete: rarity. Only rarities currently on offer. The reply carries an **🥚 Incubate** button for the egg you just bought and a **🥚 Buy another** button that quotes today's price and asks you to confirm before it charges |
 | `/shop food` | Buy food by item and quantity in one step | Open your park with `/hub` first. If the Hub is off, new and reset parks must wait for the bot operator to enable it. Each new command places an order |
 | `/shop receipt` | Privately check your latest food purchase | Shows item, quantity, original charge and purchase time |
-| `/sell` | Sell a dino for cash and shards | Autocomplete: dino |
+| `/sell` | Sell a dino for cash and shards | Choose a dinosaur and confirm the private quote. If the park clock is behind your saved date, nothing is sold. Reopen `/sell` once the clock catches up. |
 
 ## 🤝 Trading
 

@@ -256,10 +256,18 @@ export const shopModule: ModuleManifest = {
             const now = ctx.now();
             const at = { ...ctx, now: () => now };
             getOrCreateUser(at, i.user.id, i.user.displayName);
-            const preview = previewSell(at, i.user.id, dinoId);
+            // A normal ownership error still opens the player's first park.
+            // A clock refusal must skip progress setup entirely.
+            let preview: ReturnType<typeof previewSell> | ShardError;
+            try { preview = previewSell(at, i.user.id, dinoId); }
+            catch (e) {
+              if (!(e instanceof ShardError) || e instanceof SaleClockBehind) throw e;
+              preview = e;
+            }
             prepareAction?.(now);
             return preview;
           }, { behavior: 'immediate' });
+          if (p instanceof ShardError) throw p;
           if (!p.sellable) { await i.reply({ content: 'That dino cannot be sold (Mythic or locked).', flags: MessageFlags.Ephemeral }); return; }
           await i.reply({ ...saleCard(dinoId, i.user.id, p), flags: MessageFlags.Ephemeral });
         } catch (e) { if (e instanceof ShardError) await i.reply({ content: e.message, flags: MessageFlags.Ephemeral }); else throw e; }
@@ -311,8 +319,8 @@ export const shopModule: ModuleManifest = {
           const [cashValue, minShards, maxShards] = terms.slice(0, 3).map(Number);
           const res = sellDino(ctx, i.user.id, dinoId, { identity, cashValue, minShards, maxShards }, prepareAction);
           const cap = res.capped ? ' (shard cap reached)' : '';
-          await i.update({ content: `${emojiTag('dw_cash')} Sold for **${res.cash.toLocaleString('en-US')}** cash and **${res.shards}** ${res.shards === 1 ? 'shard' : 'shards'}${cap}.`,
-            embeds: [], components: [], attachments: [] });
+          const content = `${emojiTag('dw_cash')} Sold for **${res.cash.toLocaleString('en-US')}** cash and **${res.shards}** ${res.shards === 1 ? 'shard' : 'shards'}${cap}.`;
+          await deliverReceipt(i, content, () => i.update({ content, embeds: [], components: [], attachments: [] }));
         } catch (e) {
           if (e instanceof SaleClockBehind) {
             await i.update({ content: e.message, embeds: [], components: [], attachments: [] });
