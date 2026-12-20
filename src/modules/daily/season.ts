@@ -1,8 +1,9 @@
-import { and, desc, eq, gte, isNotNull, isNull, lt, lte, or, sql } from 'drizzle-orm';
+import { and, desc, eq, gt, gte, isNotNull, isNull, lt, lte, or, sql } from 'drizzle-orm';
 import { schema } from '../../core/db/index.js';
 import type { Ctx } from '../../core/context.js';
 import { dayIndex, seasonIndexFor, seasonFor, seasonDay, seasonNumberOf, SEASON_DAYS, type Season } from '../../core/world.js';
-import { newerQuestDay, readStats, STATS, track, type StatId } from '../../core/stats.js';
+import { dayKeyUTC } from '../../core/clock.js';
+import { HUB_VISIT_SLOT, newerQuestDay, readStats, STATS, track, type StatId } from '../../core/stats.js';
 import {
   HEAD_START_CAP, SEASON_SOURCES, SEASON_CAPSTONE, pointsFrom,
   type SeasonSource, type SeasonRung,
@@ -65,6 +66,18 @@ export function rollSeason(context: Ctx, userId: string): void {
   ctx.db.transaction(() => openSeason(ctx, userId, now), { behavior: 'immediate' });
 }
 
+// A later visit is a clock guard, but cannot replace an earlier issued
+// board. Include today's draw when opening the board's own season.
+function latestDrawAt(ctx: Ctx, userId: string, now: number): number | undefined {
+  const q = schema.dailyQuests;
+  const row = ctx.db.select({ day: q.dayKey }).from(q)
+    .where(and(eq(q.userId, userId), gte(q.dayKey, dayKeyUTC(now)), gt(q.slot, HUB_VISIT_SLOT)))
+    .orderBy(desc(q.dayKey)).limit(1).get();
+  if (!row) return;
+  const at = Date.parse(row.day + 'T00:00:00Z');
+  return Number.isFinite(at) ? at : undefined;
+}
+
 function openSeason(ctx: Ctx, userId: string, now: number): void {
   const user = ctx.db.select().from(schema.users)
     .where(eq(schema.users.discordId, userId)).get();
@@ -79,9 +92,9 @@ function openSeason(ctx: Ctx, userId: string, now: number): void {
     .where(eq(schema.seasonProgress.userId, userId)).get() === undefined;
   // A board can commit before its season opens. An older preview must
   // not spend the park's one-time head start on a previous season.
-  if (isFirstEver) {
-    const latest = newerQuestDay(ctx, userId, now);
-    if (latest && seasonIndexFor(Date.parse(latest.day + 'T00:00:00Z')) > seasonIndex) return;
+  if (isFirstEver && newerQuestDay(ctx, userId, now)) {
+    const boardAt = latestDrawAt(ctx, userId, now);
+    if (boardAt === undefined || seasonIndexFor(boardAt) > seasonIndex) return;
   }
   ctx.db.insert(schema.seasonProgress).values({
     userId, seasonIndex, baselines,
@@ -278,11 +291,11 @@ export function trackSeasonAction(context: Ctx, userId: string, stat: StatId, de
   // must not leak into quest progress, the points ladder or keeper days.
   const readyReward = stat === 'breedings_claimed' || stat === 'eggs_hatched' || stat === 'expeditions_claimed';
   const laterDay = readyReward ? newerQuestDay(ctx, userId, now) : undefined;
-  if (laterDay?.drawn) {
+  if (laterDay) {
     // If setup stopped after issuing quests, freeze that season's head start
     // before a hatch can add a discovery or raise the park's best rating.
-    const boardAt = Date.parse(laterDay.day + 'T00:00:00Z');
-    if (Number.isFinite(boardAt)) rollSeason({ ...ctx, now: () => boardAt }, userId);
+    const boardAt = latestDrawAt(ctx, userId, now);
+    if (boardAt !== undefined) rollSeason({ ...ctx, now: () => boardAt }, userId);
   }
   const lifetimeOnly = !ctx.config.modules.daily || laterDay !== undefined;
   if (lifetimeOnly || hasNewerSeason(ctx, userId, index)) {

@@ -167,22 +167,31 @@ describe('ready rewards while the game clock is behind an issued quest board', (
     expect(currentRow(ctx, keeper)?.keeperDays).toBe(0);
   });
 
-  it('freezes the bonus if the same Hub date also has an empty draw', async () => {
-    const { ctx, ready, run, button } = setup(boundary);
+  it.each([
+    [boundary, boundary],
+    [boundary + DAY_MS, boundary + 2 * DAY_MS],
+    [boundary - DAY_MS, boundary],
+  ])('keeps the bonus on empty draw %i despite paused visit %i', async (draw, visit) => {
+    const { ctx, ready, run, button } = setup(draw);
     ctx.db.delete(schema.seasonProgress).run();
     ctx.db.delete(schema.dailyQuests).run();
     ctx.db.update(schema.users).set({ ratingHighWater: 100 }).run();
     ctx.config.modules = { hub: true };
-    protectPausedHubVisit(ctx, keeper, boundary);
+    if (visit === draw) protectPausedHubVisit(ctx, keeper, visit);
     ctx.config.modules.daily = true;
     rollDailyQuests(ctx, keeper);
+    ctx.config.modules.daily = false;
+    ctx.setNow(visit);
+    if (visit !== draw) protectPausedHubVisit(ctx, keeper, visit);
     expect(ctx.db.select().from(schema.dailyQuests).all().map(q => q.slot).sort((a, b) => a - b)).toEqual([-2, -1]);
-    Object.assign(ctx.config.modules, { daily: false, hatchery: true });
+    ctx.config.modules.hatchery = true;
     const { egg } = ready();
-    ctx.setNow(boundary - 1);
+    ctx.setNow(draw - 1);
     await run(button(`hatch:crack:${egg.id}`));
-    ctx.setNow(boundary);
+    ctx.setNow(draw);
     expect(readStat(ctx, keeper, 'eggs_hatched')).toBe(1);
+    ctx.config.modules.daily = true;
+    rollSeason(ctx, keeper);
     expect(currentRow(ctx, keeper)?.headStart).toBe(4);
     expect(seasonPoints(ctx, keeper)).toBe(4);
   });

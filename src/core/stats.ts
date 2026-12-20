@@ -20,14 +20,11 @@ export type StatId = keyof typeof STATS;
 
 // A paused Hub visit protects a date without drawing a board or starting a season.
 export const HUB_VISIT_SLOT = -2;
-export function newerQuestDay(ctx: Ctx, userId: string, now: number) {
+export function newerQuestDay(ctx: Ctx, userId: string, now: number): string | undefined {
   const q = schema.dailyQuests;
-  // An issued board (including an empty draw in slot -1) takes precedence
-  // over a visit on the same date.
-  const row = ctx.db.select({ day: q.dayKey, slot: q.slot }).from(q)
+  return ctx.db.select({ day: q.dayKey }).from(q)
     .where(and(eq(q.userId, userId), gt(q.dayKey, dayKeyUTC(now))))
-    .orderBy(desc(q.dayKey), desc(q.slot)).limit(1).get();
-  if (row) return { day: row.day, drawn: row.slot !== HUB_VISIT_SLOT };
+    .orderBy(desc(q.dayKey)).limit(1).get()?.day;
 }
 
 export function track(
