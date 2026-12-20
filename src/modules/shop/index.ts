@@ -159,11 +159,15 @@ export const shopModule: ModuleManifest = {
             const egg = ctx.db.transaction(() => {
               const now = ctx.now();
               checkEggOrderDate(ctx, i.user.id, now);
-              // An occupied incubator only needs a private storage preview.
-              const progress = fullIncubator(ctx, i.user.id) ? ctx : prepareAction?.(now) ?? ctx;
-              const at = { ...progress, now: () => now };
+              const at = { ...ctx, now: () => now };
               getOrCreateUser(at, i.user.id, i.user.displayName);
-              try { return buyEgg(at, i.user.id, rarity); }
+              // Bind the post-reply refresh to the park just opened. A full
+              // incubator only needs a private storage preview, without hooks.
+              const progress = fullIncubator(at, i.user.id) ? undefined : prepareAction?.(now);
+              const buyer = progress ? { ...progress, now: at.now } : at;
+              // Initial setup is mandatory even if the best-effort hook failed.
+              progress?.preparePlayerProgress?.(buyer, i.user.id);
+              try { return buyEgg(buyer, i.user.id, rarity); }
               catch (e) {
                 // Keep normal first-park setup on a price, rotation or balance refusal.
                 // The nested purchase has already rolled back any debit.

@@ -263,8 +263,13 @@ describe('egg orders behind a saved park date', () => {
       }
       const rarity = scenario === 'shortfall' ? 'uncommon' : 'common';
       const cmd = fakeCommand({ name: 'shop', sub: 'egg', user: 'new', guild: 'g', options: { rarity } });
-      await routeInteraction(ctx, testRegistry, cmd.asInteraction(), dailyRouterHooks);
+      const postDispatch = vi.fn();
+      await routeInteraction(ctx, testRegistry, cmd.asInteraction(), { preDispatch: dailyRouterHooks.preDispatch, postDispatch });
       const created = scenario !== 'setup failure';
+      if (created) {
+        expect(postDispatch).toHaveBeenCalledExactlyOnceWith(expect.anything(), cmd.asInteraction(),
+          { command: 'shop', park: parkControlKey(ctx, 'new')! });
+      } else expect(postDispatch).not.toHaveBeenCalled();
       const bought = scenario === 'success';
       expect(ctx.db.select().from(schema.users).all()).toHaveLength(created ? 1 : 0);
       expect(ctx.db.select().from(schema.foodInventory).all().length > 0).toBe(created);
