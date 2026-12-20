@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { and, eq, inArray, lte, max, or } from 'drizzle-orm';
+import { and, eq, lte, max, or } from 'drizzle-orm';
 import { schema } from '../../core/db/index.js';
 import type { Ctx } from '../../core/context.js';
 import { getSpecies } from '../../data/species/index.js';
@@ -364,16 +364,13 @@ function readDuelRecord(ctx: Ctx, userId: string, limit: number): DuelRecord {
   mine.sort((a, b) => b.at - a.at || b.eloDelta - a.eloDelta
     || a.result.localeCompare(b.result) || a.mode.localeCompare(b.mode));
   const recentRaw = mine.slice(0, Math.max(0, limit));
-  const opponentIds = [...new Set(recentRaw.flatMap((r) => r.opponentId === null ? [] : [r.opponentId]))];
-  const names = new Map(opponentIds.length
-    ? ctx.db.select().from(schema.users).where(inArray(schema.users.discordId, opponentIds)).all()
-        .map((u) => [u.discordId, u.displayName || u.discordId])
-    : []);
+  // Let Discord render the opponent in the viewer's context. A stored
+  // display name may come from a different server. Records disable pings.
   return {
     rating: user.duelRating,
     wins: mine.filter((r) => r.result === 'win').length,
     losses: mine.filter((r) => r.result === 'loss').length,
     draws: mine.filter((r) => r.result === 'draw').length,
-    recent: recentRaw.map((r) => ({ ...r, opponentName: r.opponentId === null ? "Former player" : names.get(r.opponentId) ?? r.opponentId })),
+    recent: recentRaw.map((r) => ({ ...r, opponentName: r.opponentId === null ? "Former player" : `<@${r.opponentId}>` })),
   };
 }

@@ -1120,7 +1120,7 @@ describe('/duel record', () => {
     const rec = duelRecord(ctx, 'a');
     expect(rec.recent[0].eloDelta).toBe(-20);
     expect(rec.recent[0].result).toBe('loss');
-    expect(rec.recent[0].opponentName).toBe('B');
+    expect(rec.recent[0].opponentName).toBe('<@b>');
   });
 
   it('returns the newest duels first, capped at the limit', () => {
@@ -1151,13 +1151,16 @@ describe('/duel record', () => {
     const customId = card.components[0].toJSON().components[0].custom_id;
     await routeInteraction(ctx, testRegistry, fakeButton({ customId, user: 'b', guild: 'g1', posterId: 'a' }).asInteraction());
     expect(ctx.db.select().from(schema.duels).all()).toHaveLength(1);
+    ctx.db.update(schema.users).set({ displayName: 'Private alias from server one' })
+      .where(eq(schema.users.discordId, 'b')).run();
     const original = duelRecord(ctx, 'a');
     const read = async (user: string, player?: string, guild = 'g2') => {
       const i = fakeCommand({ name: 'duel', sub: 'record', user, guild,
         options: player ? { player } : {} });
       await routeInteraction(ctx, testRegistry, i.asInteraction(), dailyRouterHooks);
       expect(i.replies).toHaveLength(1);
-      expect(i.replies[0]).toMatchObject({ flags: MessageFlags.Ephemeral });
+      expect(i.replies[0]).toMatchObject({ flags: MessageFlags.Ephemeral, allowedMentions: { parse: [] } });
+      expect(JSON.stringify(i.replies[0])).not.toContain('Private alias from server one');
       return (i.replies[0] as { embeds: Array<{ toJSON(): { description?: string; fields?: Array<{ value: string }> } }> }).embeds[0].toJSON();
     };
     const before = ctx.db.$client.prepare('SELECT total_changes()').pluck().get();
@@ -1170,7 +1173,7 @@ describe('/duel record', () => {
     }
     for (const target of [undefined, 'a']) {
       const own = await read('a', target);
-      expect(own.fields?.[0].value).toContain(`vs ${original.recent[0].opponentName} —`);
+      expect(own.fields?.[0].value).toContain('vs <@b> —');
     }
     expect(ctx.db.$client.prepare('SELECT total_changes()').pluck().get()).toBe(before);
   });

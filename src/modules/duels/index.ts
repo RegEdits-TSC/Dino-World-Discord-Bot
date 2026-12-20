@@ -58,11 +58,11 @@ export const duelsModule: ModuleManifest = {
           const targetId = who?.id ?? i.user.id;
           try {
             const own = !who || who.id === i.user.id;
-            // Other players can check totals. Limit zero also skips the
-            // opponent-name lookup. Use the name available in this interaction.
+            // Return only totals for spectators, using the label from this interaction.
             const record = duelRecord(ctx, targetId, own ? undefined : 0);
             const name = own ? i.user.displayName : who.displayName;
-            await i.reply({ ...recordPayload(name, record, own ? 'owner' : 'summary'), flags: MessageFlags.Ephemeral });
+            await i.reply({ ...recordPayload(name, record, own ? 'owner' : 'summary'),
+              allowedMentions: { parse: [] }, flags: MessageFlags.Ephemeral });
           } catch (e) {
             if (e instanceof DuelError) {
               await i.reply({ content: e.message, flags: MessageFlags.Ephemeral });
