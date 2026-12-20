@@ -7,6 +7,7 @@ import type { RouterHooks } from '../../core/router.js';
 import { eq } from 'drizzle-orm';
 import { schema } from '../../core/db/index.js';
 import { rollDailyQuests, questClockBehind, questProgress } from './service.js';
+import { hasNewerSeason } from './keeper.js';
 import { rollSeason, stampSeasonBadge, seasonView, stampSeasonHint } from './season.js';
 
 const EXEMPT_COMMANDS = new Set(['daily', 'achievements', 'season', 'hub']);
@@ -85,7 +86,10 @@ export const dailyRouterHooks: RouterHooks = {
     const topReady = view
       ? view.rungs.reduce((top, r) => (r.unlocked && !r.claimed && r.idx > top ? r.idx : top), -1)
       : -1;
-    const rungReady = view !== null && topReady > view.hintedRung;
+    // Match claimSeason and /season. A retained older row can still show
+    // points after a rollback, but its rewards are no longer claimable.
+    const rungReady = view !== null && topReady > view.hintedRung
+      && !hasNewerSeason(current, i.user.id, view.index);
     if (!crossed.length && !rungReady) return;
     // One combined followUp for everything that crossed this action — a single action
     // (e.g. a battle win) can complete two quests, or a quest AND a season rung, at once.

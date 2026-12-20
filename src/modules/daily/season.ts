@@ -183,16 +183,15 @@ export function seasonView(ctx: Ctx, userId: string): SeasonView | null {
  * dailyRouterHooks.postDispatch: an errored followUp must leave the hint owed, so this
  * is called only once the send has actually succeeded, never before.
  *
- * `topReady` must be monotonically increasing per caller — hooks.ts derives it as the
- * highest unlocked-and-unclaimed rung idx, so a later call (a further rung unlocking)
- * always passes a larger value, and a claim never lowers it (claiming doesn't touch
- * this column at all, only seasonView's live `claimed` read does).
+ * Discord replies can finish out of order. An older success must not lower
+ * the highest delivered rung and cause the next action to repeat a hint.
  */
 export function stampSeasonHint(ctx: Ctx, userId: string, seasonIndex: number, topReady: number): void {
   ctx.db.update(schema.seasonProgress).set({ hintedRung: topReady })
     .where(and(
       eq(schema.seasonProgress.userId, userId),
       eq(schema.seasonProgress.seasonIndex, seasonIndex),
+      lt(schema.seasonProgress.hintedRung, topReady),
     )).run();
 }
 

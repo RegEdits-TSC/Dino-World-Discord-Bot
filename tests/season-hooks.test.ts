@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeEach } from 'vitest';
+import { describe, it, expect, beforeEach, vi } from 'vitest';
 import { makeCtx, fakeCommand, fakeButton, testRegistry } from './harness.js';
 import { getOrCreateUser } from '../src/modules/park/service.js';
 import { track } from '../src/core/stats.js';
@@ -93,6 +93,55 @@ describe('season rung hint', () => {
     const i2 = await dispatch('world');
     expect(i2.replies).toHaveLength(2);
     expect(JSON.stringify(i2.replies[1])).toContain('/season');
+  });
+
+  it('keeps the highest delivered hint if two replies finish in reverse order', async () => {
+    rollSeason(ctx, 'p');
+    track(ctx, 'p', 'expeditions_claimed', 10);
+    const first = fakeCommand({ name: 'world', user: 'p', createdTimestamp: ctx.now() });
+    const interaction = first.asChatInput();
+    await testRegistry.findCommand('world')!.execute(ctx, interaction);
+    let release!: () => void;
+    const delayed = new Promise<void>(resolve => { release = resolve; });
+    const send = interaction.followUp.bind(interaction);
+    vi.spyOn(interaction, 'followUp').mockImplementationOnce(async payload => {
+      await delayed;
+      return send(payload);
+    });
+    const earlier = dailyRouterHooks.postDispatch!(ctx, interaction, { command: 'world' });
+    try {
+      track(ctx, 'p', 'expeditions_claimed', 15);
+      expect((await dispatch('world')).replies).toHaveLength(2);
+      expect(seasonView(ctx, 'p')!.hintedRung).toBe(1);
+    } finally {
+      release();
+      await earlier;
+    }
+    expect(first.replies).toHaveLength(2);
+    expect(seasonView(ctx, 'p')!.hintedRung).toBe(1);
+    expect((await dispatch('world')).replies).toHaveLength(1);
+  });
+
+  it('keeps a quest hint but omits a blocked older season when the clock rolls back', async () => {
+    Object.assign(ctx.config.modules, { daily: true, expeditions: true, hatchery: true });
+    rollSeason(ctx, 'p');
+    rollDailyQuests(ctx, 'p');
+    const board = questProgress(ctx, 'p');
+    expect(board.length).toBeGreaterThan(0);
+    track(ctx, 'p', board[0].def.stat, board[0].row.target);
+    track(ctx, 'p', 'expeditions_claimed', 10);
+    ctx.setNow(S1 + SEASON_DAYS * DAY);
+    rollSeason(ctx, 'p');
+    track(ctx, 'p', 'expeditions_claimed', 10);
+    ctx.setNow(S1);
+    expect(claimSeason(ctx, 'p').claimed).toEqual([]);
+    const hint = JSON.stringify((await dispatch('world')).replies[1]);
+    expect(hint).toContain('/daily');
+    expect(hint).not.toContain('/season');
+    expect(seasonView(ctx, 'p')!.hintedRung).toBe(-1);
+    ctx.setNow(S1 + SEASON_DAYS * DAY);
+    expect(JSON.stringify((await dispatch('world')).replies[1])).toContain('/season');
+    expect((await dispatch('world')).replies).toHaveLength(1);
   });
 
   it('claiming an already-hinted rung does not re-hint', async () => {
