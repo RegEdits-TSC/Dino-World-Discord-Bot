@@ -37,11 +37,13 @@ export const dailyModule: ModuleManifest = {
     },
     {
       data: new SlashCommandBuilder().setName('season').setDescription('Your season track, rewards, and badge'),
-      async execute(ctx, i) {
+      async execute(ctx, i, prepareAction) {
         const card = ctx.db.transaction(() => {
           const now = ctx.now();
           const at = { ...ctx, now: () => now };
           getOrCreateUser(at, i.user.id, i.user.displayName);
+          // Bind the refresh to this park, even if the reply is a clock delay.
+          prepareAction?.(now);
           if (hasNewerSeason(at, i.user.id, seasonIndexFor(now))) return;
           rollSeason(at, i.user.id, 'access');
           const view = seasonView(at, i.user.id);

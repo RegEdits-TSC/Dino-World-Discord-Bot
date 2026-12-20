@@ -80,6 +80,22 @@ describe('season access before a saved Hub visit', () => {
     expect(ctx.db.select().from(schema.seasonProgress).where(eq(schema.seasonProgress.seasonIndex, 690)).get()?.createdAt).toBe(visit);
   });
 
+  it.each([false, true])('skips a replacement park after a delayed reply, clock behind = %s', async behind => {
+    if (behind) saveVisit();
+    const command = fakeCommand({ name: 'season', user: 'p', guild: 'g', createdTimestamp: ctx.now() });
+    let finish!: () => void;
+    const pending = new Promise<void>(resolve => { finish = resolve; });
+    const reply = vi.fn(() => pending);
+    Object.assign(command.asInteraction(), { reply });
+    const sent = routeInteraction(ctx, testRegistry, command.asInteraction(), dailyRouterHooks);
+    expect(reply).toHaveBeenCalledOnce();
+    adminReset(ctx, 'p');
+    finish();
+    await sent;
+    expect(seasons()).toEqual([]);
+    expect(ctx.db.select().from(schema.dailyQuests).all()).toHaveLength(0);
+  });
+
   it('lets an existing season pay an earned reward once while the visit date is ahead', async () => {
     rollSeason(ctx, 'p');
     track(ctx, 'p', 'expeditions_claimed', 10);
