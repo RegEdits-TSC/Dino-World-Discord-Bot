@@ -45,6 +45,25 @@ it('0054 preserves earlier charges and expires old slash departures through the 
   } finally { db.$client.close(); }
 });
 
+it('0054 verifies a legacy Hub at upgrade, never at the earlier interaction time', () => {
+  const db = createDb(':memory:');
+  const ctx = makeCtx({ nowMs: 13 * 86_400_000 });
+  try {
+    for (const file of sqlFiles.filter(f => f < '0054')) execFile(db.$client, file);
+    db.$client.exec('UPDATE food_order_clock SET egg_release_at_ms = 1');
+    db.$client.exec("INSERT INTO users (discord_id, created_at_ms, last_collect_at_ms, cash, hub_opened_at_ms) VALUES ('u', 10, 10, 800, 9)");
+    execFile(db.$client, '0054_dig_order_boundary.sql');
+    const cutoff = db.select().from(schema.foodOrderClock).get()!.digReleaseAt!;
+    expect(db.select().from(schema.users).get()?.hubVerifiedAt).toBe(cutoff);
+    const upgraded = { ...ctx, db, economy: new EconomyService(db) };
+    const buy = (issued: number) => directEgg(upgraded, { id: 'u', displayName: 'Reg' }, 'common', String(issued), issued);
+    expect(buy(11)).toHaveProperty('token');
+    expect(db.select().from(schema.users).get()?.cash).toBe(800);
+    expect(buy(cutoff + 1)).toHaveProperty('id');
+    expect(db.select().from(schema.users).get()?.cash).toBe(400);
+  } finally { db.$client.close(); ctx.db.$client.close(); }
+});
+
 it('rejects redelivery of an already paid one-step order from before 0053', () => {
   const db = createDb(':memory:');
   const ctx = makeCtx({ nowMs: 13 * 86_400_000 });

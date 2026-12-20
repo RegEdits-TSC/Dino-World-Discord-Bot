@@ -104,12 +104,16 @@ export function verifyHubOpening(ctx: Ctx, userId: string) {
   if (ctx.db.$client.inTransaction) return;
   const u = schema.users;
   try {
-    const pending = ctx.db.select({ stamp: u.hubOpenedAt }).from(u)
-      .where(and(eq(u.discordId, userId), isNull(u.hubVerifiedAt))).get();
-    if (pending?.stamp == null) return;
-    const now = ctx.now();
-    ctx.db.update(u).set({ hubVerifiedAt: now })
-      .where(and(eq(u.discordId, userId), eq(u.hubOpenedAt, pending.stamp), isNull(u.hubVerifiedAt))).run();
+    // A delayed reset can reuse the Hub interaction time. Prevent another
+    // writer from replacing this opening between the read and the stamp.
+    ctx.db.transaction(() => {
+      const pending = ctx.db.select({ stamp: u.hubOpenedAt }).from(u)
+        .where(and(eq(u.discordId, userId), isNull(u.hubVerifiedAt))).get();
+      if (pending?.stamp == null) return;
+      const now = ctx.now();
+      ctx.db.update(u).set({ hubVerifiedAt: now })
+        .where(and(eq(u.discordId, userId), eq(u.hubOpenedAt, pending.stamp), isNull(u.hubVerifiedAt))).run();
+    }, { behavior: 'immediate' });
   } catch {
     // The visit already committed. Keep confirmations until a later visit.
     logger.warn('Could not verify Hub opening for one-step purchases');

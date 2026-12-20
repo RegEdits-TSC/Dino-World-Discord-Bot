@@ -1,7 +1,7 @@
 import { describe, it, expect, beforeEach, vi } from 'vitest';
 import { MessageFlags } from 'discord.js';
 import { makeCtx, fakeCommand, replyText } from './harness.js';
-import { getOrCreateUser, openParkFromHub } from '../src/modules/park/service.js';
+import { getOrCreateUser, openParkFromHub, verifyHubOpening } from '../src/modules/park/service.js';
 import { startExpedition, activeExpedition, claimExpedition, listSites, ExpeditionError } from '../src/modules/expeditions/service.js';
 import { createDb, migrateDb, schema } from '../src/core/db/index.js';
 import { EconomyService } from '../src/core/economy.js';
@@ -37,6 +37,32 @@ describe('expeditions', () => {
     expect(ctx.db.select().from(schema.users).where(eq(schema.users.discordId, 'u1')).get()!.cash).toBe(500 + 50_000 - 200); // 500 starting + 50,000 seed - 200 cost
     expect(ctx.db.select().from(schema.timers).all()).toHaveLength(1);
     expect(() => startExpedition(ctx, 'u1', 'coastal_dig', 'g1')).toThrow(ExpeditionError);
+  });
+  it('prevents another writer from replacing the Hub opening while sampling its verification time', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'dino-hub-proof-'));
+    const path = join(dir, 'fixture.db');
+    const first = createDb(path);
+    const second = createDb(path);
+    try {
+      migrateDb(first);
+      second.$client.pragma('busy_timeout = 0');
+      const opening = { ...ctx, db: first };
+      first.$client.exec('UPDATE food_order_clock SET last_lifecycle_at_ms = 1');
+      expect(first.transaction(() => openParkFromHub(opening, 'p', 'Player', 10))).toBe(true);
+      const replace = () => second.$client.exec('UPDATE users SET hub_opened_at_ms = NULL');
+      const now = vi.fn(() => {
+        expect(replace).toThrow(/database is locked/i);
+        return 13;
+      });
+      verifyHubOpening({ ...opening, now }, 'p');
+      expect(now).toHaveBeenCalledOnce();
+      expect(first.select().from(schema.users).get()?.hubVerifiedAt).toBe(13);
+      expect(replace).not.toThrow();
+    } finally {
+      second.$client.close();
+      first.$client.close();
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
   it('reserves the active slot before a second connection can pay for a dig', () => {
     const dir = mkdtempSync(join(tmpdir(), 'dino-expedition-'));
