@@ -1,5 +1,8 @@
 import { createHash } from 'node:crypto';
 import { ComponentType, MessageFlags, type MessageComponentInteraction } from 'discord.js';
+import { FEED_BATCH_REASON } from '../../core/economy.js';
+import { schema } from '../../core/db/index.js';
+import { eq } from 'drizzle-orm';
 import type { Ctx } from '../../core/context.js';
 
 // Old public dashboards and their Lots confirmations can survive a deployment.
@@ -15,14 +18,39 @@ export function retiredDashboardControl(i: MessageComponentInteraction): boolean
 }
 
 // A single anonymous reset/deletion time invalidates older in-flight Hub openings.
-export function recordParkRemoval(ctx: Ctx, issuedAt: number): void {
+export function recordParkRemoval(ctx: Ctx, issuedAt: number, owner: string): void {
   if (!Number.isSafeInteger(issuedAt)) throw new Error('Missing lifecycle interaction timestamp');
-  ctx.db.$client.prepare(`INSERT INTO food_order_clock (id, latest_at_ms, last_lifecycle_at_ms) VALUES (1, 0, ?)
-    ON CONFLICT(id) DO UPDATE SET last_lifecycle_at_ms = excluded.last_lifecycle_at_ms
-    WHERE last_lifecycle_at_ms IS NULL OR last_lifecycle_at_ms < excluded.last_lifecycle_at_ms`).run(issuedAt);
+  ctx.db.$client.prepare(`INSERT INTO food_order_clock (id, latest_at_ms, last_lifecycle_at_ms, removal_count, latest_egg_at_ms)
+    VALUES (1, 0, ?, 1, max(?, coalesce((SELECT egg_orders_after_ms FROM users WHERE discord_id = ?), 0)))
+    ON CONFLICT(id) DO UPDATE SET removal_count = removal_count + 1,
+    latest_egg_at_ms = max(coalesce(latest_egg_at_ms, 0), excluded.latest_egg_at_ms),
+    last_lifecycle_at_ms = max(coalesce(last_lifecycle_at_ms, excluded.last_lifecycle_at_ms), excluded.last_lifecycle_at_ms)`).run(issuedAt, issuedAt, owner);
 }
 
 export const RESET_MARKER_REASON = 'admin:reset';
+
+// The creation/reset timestamp is sampled before commit. The first ledger
+// entry from a known writer sampling time under a subsequent lock proves the
+// park was already usable. Do not depend on arbitrary ledger timestamps.
+// With no such evidence, preview the purchase and require confirmation.
+export function parkRequestState(ctx: Ctx, owner: string, issuedAt: number, allowHub = false) {
+  if (!Number.isSafeInteger(issuedAt)) return 'expired';
+  const account = ctx.db.select({ created: schema.users.createdAt, opened: schema.users.hubOpenedAt })
+    .from(schema.users).where(eq(schema.users.discordId, owner)).get();
+  if (!account || account.created >= issuedAt || (account.opened !== null && account.opened >= issuedAt)) return 'expired';
+  const reset = ctx.db.$client.prepare<[string, string], { id: number; stamp: number }>(`
+    SELECT id, created_at_ms AS stamp FROM tx_log WHERE user_id = ? AND reason = ? ORDER BY id DESC LIMIT 1
+  `).get(owner, RESET_MARKER_REASON);
+  if (reset && reset.stamp >= issuedAt) return 'expired';
+  if (allowHub && account.opened !== null) return 'current';
+  const first = ctx.db.$client.prepare<[string, number, string], { stamp: number }>(`
+    SELECT created_at_ms AS stamp FROM tx_log WHERE user_id = ? AND id > ?
+      AND (reason = ? OR reason GLOB 'build:*' OR reason GLOB 'shop-egg:*' OR reason GLOB 'expedition:*')
+    ORDER BY id LIMIT 1
+  `).get(owner, reset?.id ?? 0, FEED_BATCH_REASON);
+  if (!first) return 'review';
+  return first.stamp < issuedAt ? 'current' : 'expired';
+}
 
 // A compact key for a player's current park and reset period fits alongside the quote in a Discord button.
 export function parkControlKey(ctx: Ctx, userId: string): string | undefined {

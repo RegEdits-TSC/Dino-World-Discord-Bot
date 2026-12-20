@@ -19,6 +19,19 @@ function execFile(db: InstanceType<typeof Database>, file: string): void {
   }
 }
 
+it('0053 preserves parks and the anonymous food and lifecycle timestamps', () => {
+  const db = new Database(':memory:');
+  try {
+    for (const file of sqlFiles.filter(f => f < '0053')) execFile(db, file);
+    db.exec("INSERT INTO users (discord_id, created_at_ms, last_collect_at_ms, cash, hub_opened_at_ms) VALUES ('u', 1, 1, 900, 3)");
+    db.exec('UPDATE food_order_clock SET latest_at_ms = 9, last_lifecycle_at_ms = 8');
+    execFile(db, '0053_egg_order_boundary.sql');
+    expect(db.prepare('SELECT cash, hub_opened_at_ms, egg_orders_after_ms FROM users').raw().get()).toEqual([900, 3, null]);
+    expect(db.prepare('SELECT latest_at_ms, last_lifecycle_at_ms, latest_egg_at_ms, removal_count FROM food_order_clock').raw().get())
+      .toEqual([9, 8, null, 0]);
+  } finally { db.close(); }
+});
+
 it('0052 preserves old payments, spent keys and the uniqueness guard without inventing results', () => {
   const db = new Database(':memory:');
   try {

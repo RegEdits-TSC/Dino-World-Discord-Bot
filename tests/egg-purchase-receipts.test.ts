@@ -10,7 +10,7 @@ import { routeInteraction } from '../src/core/router.js';
 import { readStat } from '../src/core/stats.js';
 import { MYTHIC_UNLOCK_RATING } from '../src/data/progression.js';
 import { MYTHIC_SHARD_COST } from '../src/data/sell.js';
-import { getOrCreateUser } from '../src/modules/park/service.js';
+import { getOrCreateUser, openParkFromHub } from '../src/modules/park/service.js';
 import { protectPausedHubVisit } from '../src/modules/daily/service.js';
 import { dailyRouterHooks } from '../src/modules/daily/hooks.js';
 import { parkControlKey } from '../src/modules/park/control-key.js';
@@ -30,11 +30,200 @@ async function card(ctx: TestCtx, kind: 'shop' | 'mythic') {
   return payload.components[0].toJSON().components[0].custom_id;
 }
 
+describe('direct Shop order identity', () => {
+  const t = 13 * 86_400_000;
+  const setup = (ctx: TestCtx) => {
+    openParkFromHub(ctx, 'u1', 'Reg', t);
+    ctx.db.update(schema.users).set({ cash: 5000 }).run();
+  };
+  function command(id: string, issued = t + 10) {
+    return fakeCommand({ name: 'shop', sub: 'egg', user: 'u1', interactionId: id,
+      createdTimestamp: issued, options: { rarity: 'common' } });
+  }
+  async function send(ctx: TestCtx, action: ReturnType<typeof command> | ReturnType<typeof fakeButton>) {
+    await routeInteraction(ctx, testRegistry, action.asInteraction(), dailyRouterHooks);
+    return action.replies[0] as { content?: string; flags?: number; components: Array<{ toJSON(): { components: Array<{ custom_id: string }> } }> };
+  }
+  function control(card: Awaited<ReturnType<typeof send>>) {
+    expect(card.flags).toBe(MessageFlags.Ephemeral);
+    const id = card.components[0].toJSON().components[0].custom_id;
+    expect(id.length).toBeLessThanOrEqual(100);
+    return id;
+  }
+  function totals(ctx: TestCtx) {
+    return [ctx.db.select().from(schema.users).get()?.cash, ctx.db.select().from(schema.eggs).all().length,
+      readStat(ctx, 'u1', 'shop_purchases')];
+  }
+
+  it('keeps one payment through a lost reply, concurrent delivery and restart, then permits a distinct order', async () => {
+    const scratch = mkdtempSync(join(tmpdir(), 'dw-direct-egg-'));
+    const file = join(scratch, 'synthetic.db');
+    let ctx = makeCtx({ nowMs: t, db: createDb(file) });
+    try {
+      setup(ctx);
+      const first = command('one');
+      vi.spyOn(first.asChatInput(), 'reply').mockRejectedValueOnce(new Error('lost'));
+      const [fallback, duplicate] = await Promise.all([send(ctx, first), send(ctx, command('one'))]);
+      for (const reply of [fallback, duplicate]) {
+        expect(reply.flags).toBe(MessageFlags.Ephemeral);
+        expect(reply.content).toContain('egg #1');
+      }
+      expect(totals(ctx)).toEqual([4600, 1, 1]);
+      ctx.db.$client.close();
+      ctx = makeCtx({ nowMs: t, db: createDb(file) });
+      const before = ctx.db.$client.prepare('SELECT total_changes()').pluck().get();
+      expect((await send(ctx, command('one'))).content).toContain('already used');
+      expect(ctx.db.$client.prepare('SELECT total_changes()').pluck().get()).toBe(before);
+      expect(totals(ctx)).toEqual([4600, 1, 1]);
+      await send(ctx, command('two', t + 11));
+      expect(totals(ctx)).toEqual([4200, 2, 2]);
+    } finally {
+      ctx.db.$client.close();
+      rmSync(scratch, { recursive: true, force: true });
+    }
+  });
+
+  it.each(['reset', 'delete'])('keeps a delayed paid or unprocessed command out of a replacement park after %s', async action => {
+    const ctx = makeCtx({ nowMs: t });
+    try {
+      setup(ctx);
+      await send(ctx, command('one'));
+      ctx.setNow(t + 20);
+      if (action === 'reset') adminReset(ctx, 'u1');
+      else resolveDeletion(ctx, 'u1', beginDeletion(ctx, 'u1')!, true);
+      for (const id of ['one', 'undelivered']) await send(ctx, command(id));
+      expect(totals(ctx)).toEqual([action === 'reset' ? 500 : undefined, 0, 0]);
+      const quote = control(await send(ctx, command('fresh', t + 30)));
+      expect(totals(ctx)).toEqual([action === 'reset' ? 500 : undefined, 0, 0]);
+      openParkFromHub(ctx, 'u1', 'Reg', t + 25);
+      await send(ctx, command('fresh', t + 30));
+      await send(ctx, command('one'));
+      expect(totals(ctx)).toEqual([500, 0, 0]);
+      if (action === 'delete') {
+        await send(ctx, fakeButton({ customId: quote, user: 'u1' }));
+        expect(totals(ctx)).toEqual([500, 0, 0]);
+      }
+      await send(ctx, command('new', t + 31));
+      expect(totals(ctx)).toEqual([100, 1, 1]);
+    } finally { ctx.db.$client.close(); }
+  });
+
+  it('invalidates an anonymous first quote through creation and deletion even with a tied removal clock', async () => {
+    const ctx = makeCtx({ nowMs: t });
+    try {
+      setup(ctx);
+      const remove = () => resolveDeletion(ctx, 'u1', beginDeletion(ctx, 'u1')!, true);
+      remove();
+      const id = control(await send(ctx, command('first')));
+      getOrCreateUser(ctx, 'u1', 'Reg');
+      remove();
+      const reply = await send(ctx, fakeButton({ customId: id, user: 'u1' }));
+      expect(reply.content).toContain('expired');
+      expect(totals(ctx)).toEqual([undefined, 0, 0]);
+    } finally { ctx.db.$client.close(); }
+  });
+
+  it('requires the private owner click and shares one payment across multiple copies of a first quote', async () => {
+    const ctx = makeCtx({ nowMs: t });
+    try {
+      const first = control(await send(ctx, command('private')));
+      const again = control(await send(ctx, command('private')));
+      for (const opts of [{ user: 'u2' }, { user: 'u1', ephemeral: false }, { user: 'u1', componentIds: [] }]) {
+        await send(ctx, fakeButton({ customId: first, ...opts }));
+      }
+      expect(totals(ctx)).toEqual([undefined, 0, 0]);
+      await send(ctx, fakeButton({ customId: first, messageId: 'a', user: 'u1' }));
+      expect((await send(ctx, fakeButton({ customId: again, messageId: 'b', user: 'u1' }))).content).toContain('already used');
+      await send(ctx, command('private'));
+      expect(totals(ctx)).toEqual([100, 1, 1]);
+    } finally { ctx.db.$client.close(); }
+  });
+
+  it('requires review before the first charge without a Hub visit, then recognizes the confirmed park', async () => {
+    const ctx = makeCtx({ nowMs: t });
+    try {
+      getOrCreateUser(ctx, 'u1', 'Reg');
+      ctx.db.update(schema.users).set({ cash: 5000 }).run();
+      const id = control(await send(ctx, command('no-hub')));
+      expect(totals(ctx)).toEqual([5000, 0, 0]);
+      await send(ctx, fakeButton({ customId: id, user: 'u1' }));
+      await send(ctx, command('established', t + 11));
+      expect(totals(ctx)).toEqual([4200, 2, 2]);
+    } finally { ctx.db.$client.close(); }
+  });
+
+  it('requires storage consent if the last slot fills and expires both copies across a reset', async () => {
+    const ctx = makeCtx({ nowMs: t });
+    try {
+      getOrCreateUser(ctx, 'u1', 'Reg');
+      const id = control(await send(ctx, command('pending')));
+      ctx.db.insert(schema.eggs).values({ userId: 'u1', rarity: 'common', source: 'admin', obtainedAt: t,
+        incubationStartedAt: t, hatchesAt: t + 1 }).run();
+      const converted = await send(ctx, fakeButton({ customId: id, user: 'u1' }));
+      const storage = converted.components[0].toJSON().components[0].custom_id;
+      expect(storage).toMatch(/^shop:waitbuy:/);
+      expect(storage.split(':').at(-1)).toBe(id.split(':').at(-1));
+      expect(totals(ctx)).toEqual([500, 1, 0]);
+      adminReset(ctx, 'u1');
+      for (const customId of [id, storage]) await send(ctx, fakeButton({ customId, user: 'u1' }));
+      expect(totals(ctx)).toEqual([500, 0, 0]);
+    } finally { ctx.db.$client.close(); }
+  });
+
+  it('rolls back the first park and payment if the new receipt cannot be linked', async () => {
+    const ctx = makeCtx({ nowMs: t });
+    try {
+      const id = control(await send(ctx, command('atomic')));
+      ctx.db.$client.exec("CREATE TRIGGER fail_link BEFORE UPDATE OF purchase_message_id ON tx_log BEGIN SELECT RAISE(ABORT, 'synthetic'); END");
+      await send(ctx, fakeButton({ customId: id, user: 'u1' }));
+      expect(totals(ctx)).toEqual([undefined, 0, 0]);
+      expect(ctx.db.select().from(schema.txLog).all()).toEqual([]);
+      ctx.db.$client.exec('DROP TRIGGER fail_link');
+      await send(ctx, fakeButton({ customId: id, user: 'u1' }));
+      expect(totals(ctx)).toEqual([100, 1, 1]);
+    } finally { ctx.db.$client.close(); }
+  });
+
+  it('never promotes an unspent storage quote to an automatic charge after a slot opens', async () => {
+    const ctx = makeCtx({ nowMs: t });
+    try {
+      setup(ctx);
+      ctx.db.insert(schema.eggs).values({ userId: 'u1', rarity: 'common', source: 'admin', obtainedAt: t,
+        incubationStartedAt: t, hatchesAt: t + 1 }).run();
+      const storage = control(await send(ctx, command('full')));
+      ctx.db.delete(schema.eggs).run();
+      const free = control(await send(ctx, command('full')));
+      expect(totals(ctx)).toEqual([5000, 0, 0]);
+      await send(ctx, fakeButton({ customId: storage, user: 'u1', messageId: 'old' }));
+      await send(ctx, fakeButton({ customId: free, user: 'u1', messageId: 'new' }));
+      expect(totals(ctx)).toEqual([4600, 1, 1]);
+    } finally { ctx.db.$client.close(); }
+  });
+
+  it('keeps a shortfall from turning into a later automatic charge and rechecks price before opening a park', async () => {
+    const ctx = makeCtx({ nowMs: t });
+    try {
+      const id = control(await send(ctx, command('first')));
+      ctx.setNow(nowMs);
+      const changed = await send(ctx, fakeButton({ customId: id, user: 'u1' }));
+      expect(changed.content).toContain('offer changed');
+      expect(totals(ctx)).toEqual([undefined, 0, 0]);
+      ctx.setNow(t);
+      setup(ctx);
+      ctx.db.update(schema.users).set({ cash: 100 }).run();
+      expect((await send(ctx, command('poor', t + 20))).content).toContain('Not enough');
+      ctx.db.update(schema.users).set({ cash: 500 }).run();
+      control(await send(ctx, command('poor', t + 20)));
+      expect(totals(ctx)).toEqual([500, 0, 0]);
+    } finally { ctx.db.$client.close(); }
+  });
+});
+
 describe('full-incubator shop warning', () => {
   function park() {
     const ctx = makeCtx({ nowMs });
     ctx.config.modules.hatchery = true;
-    for (const id of ['u1', 'u2']) getOrCreateUser(ctx, id, id);
+    for (const id of ['u1', 'u2']) openParkFromHub(ctx, id, id, nowMs);
     ctx.db.update(schema.users).set({ cash: 5000 }).run();
     const egg = { userId: 'u1', rarity: 'common', source: 'admin', obtainedAt: 0 } as const;
     ctx.db.insert(schema.eggs).values([
@@ -49,7 +238,7 @@ describe('full-incubator shop warning', () => {
     return cmd.replies[0] as { flags?: number; content: string; components: Array<{ toJSON(): { components: Array<{ custom_id: string }> } }> };
   }
 
-  it('leaves both full-incubator previews read-only with normal daily dispatch hooks', async () => {
+  it('records only the direct request time on a full incubator, without progress hooks', async () => {
     const ctx = park();
     try {
       ctx.config.modules.daily = true;
@@ -64,7 +253,10 @@ describe('full-incubator shop warning', () => {
         expect(open.replies[0]).toMatchObject({ flags: MessageFlags.Ephemeral,
           content: expect.stringContaining('Eggs already waiting: **2**') });
         expect((open.replies[0] as { content: string }).content).toContain('**500** cash');
-        expect(changes()).toBe(before);
+        expect(changes()).toBe(Number(before) + (open.asInteraction().isChatInputCommand() ? 1 : 0));
+        expect(ctx.db.select().from(schema.users).where(eq(schema.users.discordId, 'u1')).get())
+          .toMatchObject({ displayName: 'Original name', cash: 5000, eggOrdersAfter: expect.any(Number) });
+        expect(ctx.db.select().from(schema.seasonProgress).all()).toEqual([]);
       }
     } finally { ctx.db.$client.close(); }
   });
@@ -208,7 +400,7 @@ describe('egg orders behind a saved park date', () => {
   function park() {
     const ctx = makeCtx({ nowMs: boundary });
     Object.assign(ctx.config.modules, { shop: true, hatchery: true, hub: true, daily: false });
-    getOrCreateUser(ctx, 'u1', 'Reg');
+    openParkFromHub(ctx, 'u1', 'Reg', boundary);
     ctx.db.update(schema.users).set({ ratingHighWater: MYTHIC_UNLOCK_RATING, cash: 5000, shards: 2000 }).run();
     return ctx;
   }
@@ -265,10 +457,16 @@ describe('egg orders behind a saved park date', () => {
       const cmd = fakeCommand({ name: 'shop', sub: 'egg', user: 'new', guild: 'g', options: { rarity } });
       const postDispatch = vi.fn();
       await routeInteraction(ctx, testRegistry, cmd.asInteraction(), { preDispatch: dailyRouterHooks.preDispatch, postDispatch });
+      expect(postDispatch).not.toHaveBeenCalled();
+      expect(ctx.db.select().from(schema.users).all()).toEqual([]);
+      expect(cmd.replies[0]).toMatchObject({ flags: MessageFlags.Ephemeral, content: expect.stringContaining('Open your park') });
+      const card = cmd.replies[0] as { components: Array<{ toJSON(): { components: Array<{ custom_id: string }> } }> };
+      const confirm = fakeButton({ customId: card.components[0].toJSON().components[0].custom_id, user: 'new' });
+      await routeInteraction(ctx, testRegistry, confirm.asInteraction(), { preDispatch: dailyRouterHooks.preDispatch, postDispatch });
       const created = scenario !== 'setup failure';
       if (created) {
-        expect(postDispatch).toHaveBeenCalledExactlyOnceWith(expect.anything(), cmd.asInteraction(),
-          { command: 'shop', park: parkControlKey(ctx, 'new')! });
+        expect(postDispatch).toHaveBeenCalledExactlyOnceWith(expect.anything(), confirm.asInteraction(),
+          { prefix: 'shop', park: parkControlKey(ctx, 'new')! });
       } else expect(postDispatch).not.toHaveBeenCalled();
       const bought = scenario === 'success';
       expect(ctx.db.select().from(schema.users).all()).toHaveLength(created ? 1 : 0);
@@ -276,7 +474,7 @@ describe('egg orders behind a saved park date', () => {
       expect(ctx.db.select().from(schema.seasonProgress).all()).toHaveLength(created ? 1 : 0);
       expect(ctx.db.select().from(schema.eggs).all()).toHaveLength(bought ? 1 : 0);
       expect(readStat(ctx, 'new', 'shop_season_credits')).toBe(bought ? 1 : 0);
-      if (scenario === 'shortfall') expect(cmd.replies[0]).toMatchObject({ content: expect.stringContaining('Not enough cash') });
+      if (scenario === 'shortfall') expect(confirm.replies[0]).toMatchObject({ content: expect.stringContaining('Not enough cash') });
     } finally { ctx.db.$client.close(); }
   });
 

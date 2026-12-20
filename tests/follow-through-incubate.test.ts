@@ -4,7 +4,7 @@ import { eq } from 'drizzle-orm';
 import { makeCtx, fakeCommand, fakeButton, replyText, testRegistry } from './harness.js';
 import { routeInteraction } from '../src/core/router.js';
 import { schema } from '../src/core/db/index.js';
-import { getOrCreateUser } from '../src/modules/park/service.js';
+import { getOrCreateUser, openParkFromHub } from '../src/modules/park/service.js';
 import { startExpedition, claimExpedition } from '../src/modules/expeditions/service.js';
 import { incubateRow } from '../src/modules/hatchery/embeds.js';
 import { incubateEgg } from '../src/modules/hatchery/service.js';
@@ -437,7 +437,7 @@ describe('/shop egg offers Incubate', () => {
    *  Re-derive today's list with:
    *    npx tsx -e "import {dailyEggOffers} from './src/modules/shop/service.ts'; console.log(dailyEggOffers(0,0))" */
   function buyFirstOffered(ctx: ReturnType<typeof makeCtx>) {
-    getOrCreateUser(ctx, 'u1', 'One');
+    openParkFromHub(ctx, 'u1', 'One', ctx.now());
     ctx.economy.apply('u1', { cash: 200_000 }, 'seed', 0);
     return fakeCommand({
       name: 'shop', sub: 'egg', user: 'u1', guild: 'g1',

@@ -17,6 +17,9 @@ export const foodOrderClock = sqliteTable('food_order_clock', {
   id: integer('id').primaryKey(),
   latestAt: integer('latest_at_ms').notNull().default(0),
   lastLifecycleAt: integer('last_lifecycle_at_ms'),
+  // Anonymous protection for egg quotes issued before there is a park to bind.
+  latestEggAt: integer('latest_egg_at_ms'),
+  removalCount: integer('removal_count').notNull().default(0),
 });
 
 export const users = sqliteTable('users', {
@@ -26,6 +29,7 @@ export const users = sqliteTable('users', {
   // Until the first owner reset or clock change, preserve the park's existing duel controls.
   duelInstance: text('duel_instance'),
   foodOrdersAfter: integer('food_orders_after_ms'),
+  eggOrdersAfter: integer('egg_orders_after_ms'),
   hubOpenedAt: integer('hub_opened_at_ms'),
   lastShopCreditDay: integer('last_shop_credit_day'),
   lastCollectionCreditDay: integer('last_collection_credit_day'),

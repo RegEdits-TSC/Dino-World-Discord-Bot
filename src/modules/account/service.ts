@@ -33,7 +33,7 @@ export function resolveDeletion(ctx: Ctx, userId: string, token: string, confirm
       eq(requests.token, token), gt(requests.expiresAt, ctx.now()))).run();
     if (!consumed.changes) return 'expired';
     if (!confirm) return 'cancelled';
-    recordParkRemoval(ctx, issuedAt);
+    recordParkRemoval(ctx, issuedAt, userId);
 
     detachSharedHistory(tx, userId, ctx.now(), 'delete');
 

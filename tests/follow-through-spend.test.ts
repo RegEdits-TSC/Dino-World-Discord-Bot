@@ -8,7 +8,7 @@ import { eq } from 'drizzle-orm';
 import { makeCtx, fakeButton, fakeCommand, replyText, testRegistry } from './harness.js';
 import { routeInteraction } from '../src/core/router.js';
 import { schema } from '../src/core/db/index.js';
-import { getOrCreateUser } from '../src/modules/park/service.js';
+import { getOrCreateUser, openParkFromHub } from '../src/modules/park/service.js';
 import { repeatDigKey, startExpedition, activeExpedition, expeditionFeeFor } from '../src/modules/expeditions/service.js';
 import { EXPEDITION_SITES } from '../src/data/sites.js';
 import { dailyEggOffers, eggPriceAt, todaysDeal } from '../src/modules/shop/service.js';
@@ -478,7 +478,7 @@ describe('Dig again — the confirm click', () => {
 describe('Buy another — the button', () => {
   it('/shop egg mints the Buy another button carrying the owner and the rarity', async () => {
     const ctx = makeCtx();
-    getOrCreateUser(ctx, 'u1', 'Reg');
+    openParkFromHub(ctx, 'u1', 'Reg', ctx.now());
     ctx.economy.apply('u1', { cash: 50_000 }, 'seed', ctx.now());
     // Day 0 really does offer it. `common` is structurally always in the rotation at the
     // uncommon ceiling — the pool there is exactly ['common','uncommon'] and slice(0,3)
@@ -526,7 +526,7 @@ describe('Buy another — the confirm card', () => {
 
   it('opens an ephemeral card whose confirm button carries the price it was minted for', async () => {
     const ctx = makeCtx({ nowMs: 17 * DAY });
-    getOrCreateUser(ctx, 'u1', 'Reg');
+    openParkFromHub(ctx, 'u1', 'Reg', ctx.now());
     ctx.economy.apply('u1', { cash: 50_000 }, 'seed', ctx.now());
     const buy = fakeCommand({ name: 'shop', sub: 'egg', user: 'u1', options: { rarity: 'common' } });
     await routeInteraction(ctx, testRegistry, buy.asInteraction());

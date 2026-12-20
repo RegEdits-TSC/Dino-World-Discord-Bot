@@ -823,7 +823,11 @@ four-egg day. While your ceiling is still Uncommon, there are only 2
 rarities to draw from, so the shop shows 2. Trying to buy a rarity that
 isn't in today's rotation is refused.
 
-If every incubator is occupied, `/shop egg` privately shows the price and how many eggs you already own that have not started incubation. Confirm to buy it for storage, or dismiss the message to cancel. A ready egg occupies its slot until you hatch it. With a slot free, `/shop egg` buys the egg immediately. If the last slot fills while a Buy another price card is open, that same card asks whether to buy for storage before charging.
+With a free slot, a fresh `/shop egg` order normally buys the egg immediately. If the bot needs to verify your park, it shows a private price first. Choose **Buy** to confirm or dismiss to cancel. If you have no park, only confirming opens one. Opening a park doesn't guarantee you can afford the egg.
+
+If every incubator is occupied, the private quote shows how many eggs are already waiting. Confirm to buy for storage. A ready egg occupies its slot until you hatch it. If the last slot fills while a price card is open, the card asks about storage before charging.
+
+One command and its confirmations can charge only once. Running the command again places a separate order. If a quote expires or the price changes, open a fresh `/shop egg`. A reset or deletion can expire a first quote while the bot still has no park to match it to.
 
 **Looking for a Legendary egg?** At 7.0★, all eligible parks share the same
 Legendary shop days. Several weeks can pass between offers. At 8.0★,

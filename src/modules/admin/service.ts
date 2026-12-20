@@ -242,7 +242,7 @@ export function adminReset(ctx: Ctx, targetId: string, issuedAt = ctx.now()): vo
       before['Shop credit lock'] = Number(resetState.shop !== null && resetState.shop >= today);
       before['Collection credit lock'] = Number(resetState.collection !== null && resetState.collection >= today);
     }
-    recordParkRemoval(ctx, issuedAt);
+    recordParkRemoval(ctx, issuedAt, targetId);
     // Deleting the trade rows below IS the unlock, including for the counterparty: escrow is
     // derived from pending trades (src/core/locks.ts), never stored on the dino/egg. When
     // targetId is the recipient (toUser) the offer belongs to a different player, and their
@@ -307,6 +307,7 @@ export function adminReset(ctx: Ctx, targetId: string, issuedAt = ctx.now()): vo
     // re-hit by the account's next hatch and silently feature a dino nobody chose.
     ctx.db.update(schema.users).set({
       foodOrdersAfter: null, hubOpenedAt: null,
+      eggOrdersAfter: sql`max(coalesce(${schema.users.eggOrdersAfter}, 0), ${issuedAt})`,
       cash: 500, shards: 0, parkRating: 0, ratingHighWater: 0, parkName: 'New Park',
       shardsWindowStart: 0, shardsWindowEarned: 0, lastCollectAt: ctx.now(), lastShopCreditDay: null, lastCollectionCreditDay: null,
       pendingParkCash: 0, incomeSettledAt: null, incomeWindowStart: null, legacyIncomeUntil: null,
