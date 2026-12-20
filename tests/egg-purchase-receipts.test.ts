@@ -108,6 +108,33 @@ describe('direct Shop order identity', () => {
     } finally { ctx.db.$client.close(); }
   });
 
+  it('expires a previously paid command when deletion was issued earlier but committed later', async () => {
+    const ctx = makeCtx({ nowMs: t });
+    try {
+      setup(ctx);
+      const token = beginDeletion(ctx, 'u1')!;
+      await send(ctx, command('late'));
+      expect(totals(ctx)).toEqual([4600, 1, 1]);
+      resolveDeletion(ctx, 'u1', token, true, t + 5);
+      expect((await send(ctx, command('late'))).content).toContain('expired');
+      expect(totals(ctx)).toEqual([undefined, 0, 0]);
+    } finally { ctx.db.$client.close(); }
+  });
+
+  it('does not reissue anonymous quotes when an earlier removal commits later', async () => {
+    const ctx = makeCtx({ nowMs: t });
+    try {
+      getOrCreateUser(ctx, 'other', 'Other');
+      const id = control(await send(ctx, command('pending')));
+      adminReset(ctx, 'other', t + 5);
+      const copy = await send(ctx, command('pending'));
+      expect(copy.content).toContain('expired');
+      expect((await send(ctx, fakeButton({ customId: id, user: 'u1' }))).content).toContain('expired');
+      expect(ctx.db.select().from(schema.users).all()).toHaveLength(1);
+      control(await send(ctx, command('fresh', t + 11)));
+    } finally { ctx.db.$client.close(); }
+  });
+
   it('invalidates an anonymous first quote through creation and deletion even with a tied removal clock', async () => {
     const ctx = makeCtx({ nowMs: t });
     try {

@@ -1,3 +1,5 @@
+import { directEgg } from '../src/modules/shop/direct-egg.js';
+import { EconomyService } from '../src/core/economy.js';
 import { makeCtx } from './harness.js';
 import { collectIncome } from '../src/modules/park/income.js';
 import { describe, it, expect } from 'vitest';
@@ -7,7 +9,7 @@ import { migrate } from 'drizzle-orm/better-sqlite3/migrator';
 import { cpSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { tmpdir } from 'node:os';
-import { migrateDb, schema } from '../src/core/db/index.js';
+import { createDb, migrateDb, schema } from '../src/core/db/index.js';
 
 const DRIZZLE = resolve(process.cwd(), 'drizzle');
 const sqlFiles = readdirSync(DRIZZLE).filter((f) => f.endsWith('.sql')).sort();
@@ -19,6 +21,28 @@ function execFile(db: InstanceType<typeof Database>, file: string): void {
   }
 }
 
+it('rejects redelivery of an already paid one-step order from before 0053', () => {
+  const db = createDb(':memory:');
+  const ctx = makeCtx({ nowMs: 13 * 86_400_000 });
+  const t = ctx.now();
+  try {
+    for (const file of sqlFiles.filter(f => f < '0053')) execFile(db.$client, file);
+    db.$client.exec("INSERT INTO users (discord_id, created_at_ms, last_collect_at_ms, cash, hub_opened_at_ms) VALUES ('u', 1, 1, 4600, 3)");
+    db.$client.prepare("INSERT INTO tx_log (user_id, reason, cash_delta, created_at_ms) VALUES ('u','shop-egg:common',-400,?)").run(t);
+    db.$client.prepare("INSERT INTO eggs (user_id, rarity, source, obtained_at_ms) VALUES ('u','common','shop',?)").run(t);
+    execFile(db.$client, '0053_egg_order_boundary.sql');
+    const upgraded = { ...ctx, db, economy: new EconomyService(db) };
+    const buy = (id: string, issued: number) => directEgg(upgraded, { id: 'u', displayName: 'Reg' }, 'common', id, issued);
+    expect(() => buy('old', t)).toThrow(/expired/);
+    expect(db.$client.prepare('SELECT cash FROM users').pluck().get()).toBe(4600);
+    expect(db.$client.prepare('SELECT COUNT(*) FROM eggs').pluck().get()).toBe(1);
+    const cutoff = Number(db.$client.prepare('SELECT egg_release_at_ms FROM food_order_clock').pluck().get());
+    expect(() => buy('tie', cutoff)).toThrow(/expired/);
+    buy('fresh', cutoff + 1);
+    expect(db.$client.prepare('SELECT cash FROM users').pluck().get()).toBe(4200);
+  } finally { db.$client.close(); ctx.db.$client.close(); }
+});
+
 it('0053 preserves parks and the anonymous food and lifecycle timestamps', () => {
   const db = new Database(':memory:');
   try {
@@ -27,8 +51,8 @@ it('0053 preserves parks and the anonymous food and lifecycle timestamps', () =>
     db.exec('UPDATE food_order_clock SET latest_at_ms = 9, last_lifecycle_at_ms = 8');
     execFile(db, '0053_egg_order_boundary.sql');
     expect(db.prepare('SELECT cash, hub_opened_at_ms, egg_orders_after_ms FROM users').raw().get()).toEqual([900, 3, null]);
-    expect(db.prepare('SELECT latest_at_ms, last_lifecycle_at_ms, latest_egg_at_ms, removal_count FROM food_order_clock').raw().get())
-      .toEqual([9, 8, null, 0]);
+    expect(db.prepare('SELECT latest_at_ms, last_lifecycle_at_ms, latest_egg_at_ms, expired_egg_at_ms FROM food_order_clock').raw().get())
+      .toEqual([9, 8, null, null]);
   } finally { db.close(); }
 });
 

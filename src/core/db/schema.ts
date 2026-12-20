@@ -19,7 +19,8 @@ export const foodOrderClock = sqliteTable('food_order_clock', {
   lastLifecycleAt: integer('last_lifecycle_at_ms'),
   // Anonymous protection for egg quotes issued before there is a park to bind.
   latestEggAt: integer('latest_egg_at_ms'),
-  removalCount: integer('removal_count').notNull().default(0),
+  expiredEggAt: integer('expired_egg_at_ms'),
+  eggReleaseAt: integer('egg_release_at_ms'),
 });
 
 export const users = sqliteTable('users', {

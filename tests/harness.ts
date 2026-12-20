@@ -18,7 +18,7 @@ export function makeCtx(overrides: Partial<Ctx> & { nowMs?: number } = {}): Ctx 
   // Fresh test installations predate the synthetic game epoch. A reopened DB retains its actual cutoff.
   const fresh = !db.$client.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'users'").get();
   migrateDb(db);
-  if (fresh) db.$client.exec('UPDATE food_order_clock SET latest_at_ms = -1, last_lifecycle_at_ms = -1 WHERE id = 1');
+  if (fresh) db.$client.exec('UPDATE food_order_clock SET latest_at_ms = -1, last_lifecycle_at_ms = -1, egg_release_at_ms = -1 WHERE id = 1');
   let nowMs = overrides.nowMs ?? 0;
   const notifications: Array<{ userId: string; originGuildId: string | null; message: string }> = [];
   return {

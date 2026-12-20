@@ -19,9 +19,14 @@ interface Quote {
   token: string;
 }
 
-// Never put the global removal count itself in a Discord component.
-function unopenedKey(token: string, count: number) {
-  return 'n.' + createHash('sha256').update(token + ':' + count).digest('base64url').slice(0, 22);
+// An unopened quote binds only the command's own Discord time. A removal
+// closes every outstanding anonymous quote, even if the removal was delayed.
+function checkUnopened(ctx: Ctx, issued: number) {
+  const clock = ctx.db.select().from(schema.foodOrderClock).get();
+  if (!Number.isSafeInteger(issued) || clock?.eggReleaseAt == null || issued > (clock.latestEggAt ?? 0)
+    || issued <= Math.max(clock.expiredEggAt ?? 0, clock.lastLifecycleAt ?? 0, clock.eggReleaseAt)) {
+    throw new EggReceiptError(expired);
+  }
 }
 
 const expired = 'That order has expired. Open /shop egg again. No charge.';
@@ -51,19 +56,20 @@ export function directEgg(ctx: Ctx, buyer: Buyer, rarity: Rarity, id: string, is
     const now = ctx.now();
     checkEggOrderDate(ctx, buyer.id, now);
     const at = { ...ctx, now: () => now };
+    const clock = schema.foodOrderClock;
+    const boundary = ctx.db.select().from(clock).get();
+    if (boundary?.eggReleaseAt == null || issued <= boundary.eggReleaseAt) throw new EggReceiptError(expired);
     const users = schema.users;
     const park = ctx.db.select({ after: users.eggOrdersAfter }).from(users).where(eq(users.discordId, buyer.id)).get();
     if (!park) {
-      const clock = schema.foodOrderClock;
-      const state = ctx.db.select().from(clock).get();
-      if (issued <= (state?.lastLifecycleAt ?? 0)) throw new EggReceiptError(expired);
+      if (issued <= Math.max(boundary.expiredEggAt ?? 0, boundary.lastLifecycleAt ?? 0)) throw new EggReceiptError(expired);
       // A bare command must never recreate a deleted account. Keep only an
       // anonymous timestamp so a delayed park opening cannot promote this quote.
       ctx.db.insert(clock).values({ id: 1, latestEggAt: issued })
         .onConflictDoUpdate({ target: clock.id, set: { latestEggAt: issued },
           setWhere: sql`coalesce(${clock.latestEggAt}, 0) < ${issued}` }).run();
       if (!dailyEggOffers(0, now).includes(rarity)) return new ShopError(notInRotation(rarity));
-      return { token, price: eggPriceAt(rarity, now), park: unopenedKey(token, state?.removalCount ?? 0), full: null };
+      return { token, price: eggPriceAt(rarity, now), park: `n.${issued}`, full: null };
     }
     const state = parkRequestState(ctx, buyer.id, issued, true);
     if (state === 'expired') throw new EggReceiptError(expired);
@@ -94,8 +100,8 @@ export function confirmDirectEgg(ctx: Ctx, buyer: Buyer, rarity: Rarity, quote: 
     if (!current) {
       // No account existed at preview. Any intervening removal invalidates
       // that anonymous card, even for tied or out-of-order timestamps.
-      const count = ctx.db.select().from(schema.foodOrderClock).get()?.removalCount ?? 0;
-      if (quote.park !== unopenedKey(quote.token, count) || quote.storage) throw new EggReceiptError(expired);
+      if (!/^n\.\d+$/.test(quote.park) || quote.storage) throw new EggReceiptError(expired);
+      checkUnopened(ctx, Number(quote.park.slice(2)));
       if (!dailyEggOffers(0, now).includes(rarity) || eggPriceAt(rarity, now) !== quote.price) {
         throw new ShopError('The offer changed. Open /shop egg for a fresh price. No charge.');
       }

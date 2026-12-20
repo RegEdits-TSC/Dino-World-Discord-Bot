@@ -20,9 +20,9 @@ export function retiredDashboardControl(i: MessageComponentInteraction): boolean
 // A single anonymous reset/deletion time invalidates older in-flight Hub openings.
 export function recordParkRemoval(ctx: Ctx, issuedAt: number, owner: string): void {
   if (!Number.isSafeInteger(issuedAt)) throw new Error('Missing lifecycle interaction timestamp');
-  ctx.db.$client.prepare(`INSERT INTO food_order_clock (id, latest_at_ms, last_lifecycle_at_ms, removal_count, latest_egg_at_ms)
-    VALUES (1, 0, ?, 1, max(?, coalesce((SELECT egg_orders_after_ms FROM users WHERE discord_id = ?), 0)))
-    ON CONFLICT(id) DO UPDATE SET removal_count = removal_count + 1,
+  ctx.db.$client.prepare(`INSERT INTO food_order_clock (id, latest_at_ms, last_lifecycle_at_ms, latest_egg_at_ms)
+    VALUES (1, 0, ?, max(?, coalesce((SELECT egg_orders_after_ms FROM users WHERE discord_id = ?), 0)))
+    ON CONFLICT(id) DO UPDATE SET expired_egg_at_ms = max(coalesce(expired_egg_at_ms, 0), coalesce(latest_egg_at_ms, 0), excluded.latest_egg_at_ms),
     latest_egg_at_ms = max(coalesce(latest_egg_at_ms, 0), excluded.latest_egg_at_ms),
     last_lifecycle_at_ms = max(coalesce(last_lifecycle_at_ms, excluded.last_lifecycle_at_ms), excluded.last_lifecycle_at_ms)`).run(issuedAt, issuedAt, owner);
 }

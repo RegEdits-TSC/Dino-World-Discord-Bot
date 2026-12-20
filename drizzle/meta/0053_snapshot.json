@@ -1157,13 +1157,19 @@
           "notNull": false,
           "autoincrement": false
         },
-        "removal_count": {
-          "name": "removal_count",
+        "expired_egg_at_ms": {
+          "name": "expired_egg_at_ms",
           "type": "integer",
           "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false,
-          "default": 0
+          "notNull": false,
+          "autoincrement": false
+        },
+        "egg_release_at_ms": {
+          "name": "egg_release_at_ms",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
         }
       },
       "indexes": {},
