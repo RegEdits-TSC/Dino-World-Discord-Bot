@@ -187,6 +187,34 @@ describe('feeding and collection before a retained quest date', () => {
     expect(seasonPoints(ctx, owner)).toBe(0);
   });
 
+  it('uses one refresh time even if the clock moves back between board and season reads', async () => {
+    const { ctx } = setup();
+    ctx.db.delete(schema.seasonProgress).run();
+    ctx.db.delete(schema.dailyQuests).run();
+    ctx.setNow(boundary - 31 * DAY_MS);
+    rollSeason(ctx, owner);
+    let reads = 0;
+    const changing = { ...ctx, now: () => reads++ === 0 ? boundary : boundary - 1 };
+    const i = fakeCommand({ name: 'hub', user: owner, createdTimestamp: boundary });
+    await dailyRouterHooks.postDispatch!(changing, i.asChatInput(), { command: 'hub' });
+    expect(ctx.db.select().from(schema.seasonProgress).all().map(row => row.seasonIndex).sort()).toEqual([698, 700]);
+  });
+
+  it('keeps the one-time hint for a reward already available in an existing season', async () => {
+    const { ctx } = setup();
+    ctx.setNow(midnight - 1);
+    track(ctx, owner, 'battles_fought', 200);
+    expect(seasonPoints(ctx, owner)).toBe(50);
+    const open = async () => {
+      const i = fakeCommand({ name: 'world', user: owner, createdTimestamp: ctx.now() });
+      await testRegistry.findCommand('world')!.execute(ctx, i.asChatInput());
+      await dailyRouterHooks.postDispatch!(ctx, i.asChatInput(), { command: 'world' });
+      return i.replies;
+    };
+    expect(JSON.stringify((await open())[1])).toContain('/season');
+    expect(await open()).toHaveLength(1);
+  });
+
   it('ignores another park’s later board', () => {
     const { ctx, dino, park } = setup();
     getOrCreateUser(ctx, 'neighbor', 'Neighbor');

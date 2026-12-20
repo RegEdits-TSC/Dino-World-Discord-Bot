@@ -52,13 +52,13 @@ export const dailyRouterHooks: RouterHooks = {
     // between checking that identity and committing the progress writes.
     const refresh = () => {
       if (source.park && parkControlKey(ctx, i.user.id) !== source.park) return false;
-      // Match preDispatch. A later protected date can prevent this draw
-      // even for a returning player with a previous season on record.
-      if (!rollDailyQuests(ctx, i.user.id)) return false;
-      rollSeason(ctx, i.user.id);
-      // Hint-exempt commands can still cross the badge threshold.
-      stampSeasonBadge(ctx, i.user.id);
-      return true;
+      const now = ctx.now();
+      const atRefresh = { ...ctx, now: () => now };
+      // A refused draw cannot open a season. An existing season still
+      // needs its badge check and any outstanding reward hint.
+      if (rollDailyQuests(atRefresh, i.user.id)) rollSeason(atRefresh, i.user.id);
+      stampSeasonBadge(atRefresh, i.user.id);
+      return atRefresh;
     };
     const current = source.park ? ctx.db.transaction(refresh, { behavior: 'immediate' }) : refresh();
     if (!current) return;
@@ -68,8 +68,7 @@ export const dailyRouterHooks: RouterHooks = {
     // The errored path already sent its own message; followUp on an unreplied
     // interaction throws.
     if (!i.deferred && !i.replied) return;
-    const now = ctx.now();
-    const crossed = questClockBehind(i.createdTimestamp, now) ? [] : questProgress({ ...ctx, now: () => now }, i.user.id)
+    const crossed = questClockBehind(i.createdTimestamp, current.now()) ? [] : questProgress(current, i.user.id)
       .filter((v) => v.complete && v.row.claimedAt === null && v.row.notifiedAt === null);
     // The season rung hint is one-shot via a stored high-water mark (seasonProgress.
     // hintedRung), the same stamp-after-send discipline as the quest side's notifiedAt —
@@ -82,7 +81,7 @@ export const dailyRouterHooks: RouterHooks = {
     // without re-arming it; only a further rung unlocking climbs topReady again. A new
     // season's row starts fresh at -1 (the schema default), so the hint re-arms itself
     // once a season rolls over.
-    const view = seasonView(ctx, i.user.id);
+    const view = seasonView(current, i.user.id);
     const topReady = view
       ? view.rungs.reduce((top, r) => (r.unlocked && !r.claimed && r.idx > top ? r.idx : top), -1)
       : -1;
