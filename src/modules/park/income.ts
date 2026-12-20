@@ -2,7 +2,7 @@ import { eq } from 'drizzle-orm';
 import type { Ctx } from '../../core/context.js';
 import * as schema from '../../core/db/schema.js';
 import { incomeBetween } from '../../core/clock.js';
-import { track } from '../../core/stats.js';
+import { newerQuestDay, track } from '../../core/stats.js';
 import { recordDailyAction } from '../daily/action-credit.js';
 import { capHours, facilityBonusPct, toClockDinos, type User, type Lot } from './clock-state.js';
 
@@ -114,8 +114,15 @@ export function collectIncome(ctx: Ctx, userId: string): { amount: number } {
         pendingParkCash: Math.max(0, pending - amount),
       }).where(eq(schema.users.discordId, userId)).run();
       const award = { ...ctx, now: () => now };
-      track(award, userId, 'income_collected', amount);
-      recordDailyAction(ctx, userId, 'income_collections', now);
+      // Keep both lifetime counters, but leave the daily point and keeper
+      // activity available for a paying collection after the clock recovers.
+      if (newerQuestDay(award, userId, now)) {
+        track(award, userId, 'income_collected', amount, 'lifetime-only');
+        track(award, userId, 'income_collections', 1, 'lifetime-only');
+      } else {
+        track(award, userId, 'income_collected', amount);
+        recordDailyAction(award, userId, 'income_collections', now);
+      }
     }
     return { amount };
   }, { behavior: 'immediate' });

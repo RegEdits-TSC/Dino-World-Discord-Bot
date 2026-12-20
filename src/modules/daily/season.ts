@@ -287,10 +287,11 @@ export function trackSeasonAction(context: Ctx, userId: string, stat: StatId, de
   const ctx = { ...context, now: () => now };
   const index = seasonIndexFor(now);
   if (delta <= 0) return;
-  // Ready items stay claimable after a clock rollback. Their lifetime counts
-  // must not leak into quest progress, the points ladder or keeper days.
-  const readyReward = stat === 'breedings_claimed' || stat === 'eggs_hatched' || stat === 'expeditions_claimed';
-  const laterDay = readyReward ? newerQuestDay(ctx, userId, now) : undefined;
+  // Meals and ready items remain available during a clock rollback. Only
+  // lifetime counts advance. Collection checks before reserving its daily point.
+  const checkBoard = stat === 'dinos_fed' || stat === 'breedings_claimed'
+    || stat === 'eggs_hatched' || stat === 'expeditions_claimed';
+  const laterDay = checkBoard ? newerQuestDay(ctx, userId, now) : undefined;
   if (laterDay) {
     // If setup stopped after issuing quests, freeze that season's head start
     // before a hatch can add a discovery or raise the park's best rating.
@@ -301,8 +302,8 @@ export function trackSeasonAction(context: Ctx, userId: string, stat: StatId, de
   if (lifetimeOnly || hasNewerSeason(ctx, userId, index)) {
     // Offset all affected season baselines in the same transaction as the reward.
     const p = schema.seasonProgress;
-    // A second clock rollback can display an older leaderboard. A ready
-    // reward behind its board must leave every retained score unchanged.
+    // A second clock rollback can display an older leaderboard. Activity
+    // behind its board must leave every retained score unchanged.
     let affectedSeasons;
     if (!laterDay) {
       // A pause can span rollover without opening a row. In that case the
