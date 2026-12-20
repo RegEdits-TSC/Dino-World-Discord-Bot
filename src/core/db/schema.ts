@@ -36,7 +36,9 @@ export const users = sqliteTable('users', {
   eggRetiredThrough: integer('egg_retired_through_ms'),
   eggReviewThrough: integer('egg_review_through_ms'),
   digReviewThrough: integer('dig_review_through_ms'),
-  // Latest observed egg or dig order, retired together on reset or deletion.
+  // One UTC timestamp retires previous slash claim attempts, including early requests.
+  digClaimThrough: integer('dig_claim_through_ms'),
+  // Latest observed egg order, departure or slash claim, retired together on reset or deletion.
   eggOrdersAfter: integer('egg_orders_after_ms'),
   hubOpenedAt: integer('hub_opened_at_ms'),
   hubVerifiedAt: integer('hub_verified_at_ms'),

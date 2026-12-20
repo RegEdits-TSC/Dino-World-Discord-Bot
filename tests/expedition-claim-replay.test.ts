@@ -1,0 +1,115 @@
+import { MessageFlags } from 'discord.js';
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { fakeButton, fakeCommand, makeCtx, testRegistry } from './harness.js';
+import { schema } from '../src/core/db/index.js';
+import { routeInteraction } from '../src/core/router.js';
+import { beginDeletion, resolveDeletion } from '../src/modules/account/service.js';
+import { adminFastForward, adminReset } from '../src/modules/admin/service.js';
+import { dailyRouterHooks } from '../src/modules/daily/hooks.js';
+import { protectPausedHubVisit } from '../src/modules/daily/service.js';
+import { activeExpedition, startExpedition } from '../src/modules/expeditions/service.js';
+import { getOrCreateUser } from '../src/modules/park/service.js';
+
+const t = 13 * 86_400_000;
+const user = 'p';
+let ctx: ReturnType<typeof makeCtx>;
+beforeEach(() => {
+  ctx = makeCtx({ nowMs: t });
+  Object.assign(ctx.config.modules, { daily: true, park: true, hub: true, expeditions: true, hatchery: true });
+  getOrCreateUser(ctx, user, 'Digger');
+});
+afterEach(() => { ctx.db.$client.close(); });
+
+function command(issued: number, sub = 'claim') {
+  return fakeCommand({ name: 'expedition', sub, user, guild: 'g',
+    interactionId: sub + issued, createdTimestamp: issued });
+}
+async function run(i: ReturnType<typeof command> | ReturnType<typeof fakeButton>) {
+  await routeInteraction(ctx, testRegistry, i.asInteraction(), dailyRouterHooks);
+  return i.replies[0] as { content?: string; flags?: number };
+}
+function start() { return startExpedition(ctx, user, 'coastal_dig', 'g'); }
+function state() {
+  return [ctx.db.select().from(schema.users).get()?.cash, activeExpedition(ctx, user)?.id,
+    ctx.db.select().from(schema.eggs).all().length, ctx.db.select().from(schema.dailyQuests).all().length];
+}
+
+it('keeps a later trip ready after a failed receipt and repeated first slash claim', async () => {
+  const first = start();
+  ctx.setNow(first.returnsAt);
+  const claim = command(ctx.now());
+  vi.spyOn(claim.asChatInput(), 'reply').mockRejectedValueOnce(new Error('receipt lost'));
+  const receipt = await run(claim);
+  expect(receipt.flags).toBe(MessageFlags.Ephemeral);
+  expect(receipt.content).toContain('egg #1');
+  expect(receipt.content).toContain('178 cash');
+  ctx.setNow(ctx.now() + 1);
+  const second = start();
+  ctx.setNow(second.returnsAt);
+  const prior = state();
+  expect(prior.slice(0, 3)).toEqual([278, second.id, 1]);
+  expect((await run(command(first.returnsAt))).content).toContain('out of date');
+  expect(state()).toEqual(prior);
+  await run(command(second.returnsAt));
+  expect(state().slice(1, 3)).toEqual([undefined, 2]);
+});
+
+it.each(['status', 'claim'])('keeps deleted parks absent on a delayed %s', async sub => {
+  const trip = start();
+  ctx.setNow(trip.returnsAt);
+  await run(command(ctx.now(), sub));
+  resolveDeletion(ctx, user, beginDeletion(ctx, user)!, true);
+  const before = ctx.db.$client.prepare('SELECT total_changes()').pluck().get();
+  expect((await run(command(ctx.now(), sub))).flags).toBe(MessageFlags.Ephemeral);
+  expect(state()).toEqual([undefined, undefined, 0, 0]);
+  expect(ctx.db.$client.prepare('SELECT total_changes()').pluck().get()).toBe(before);
+});
+
+it('refuses a late first delivery and a previously rejected early claim without drawing a board', async () => {
+  const trip = start();
+  ctx.setNow(t + 1);
+  expect((await run(command(t + 1))).content).toContain('not returned');
+  ctx.setNow(trip.returnsAt);
+  expect((await run(command(t + 1))).content).toContain('out of date');
+  expect((await run(command(t + 2))).content).toContain('before the crew returned');
+  expect(state()).toEqual([300, trip.id, 0, 0]);
+  await run(command(ctx.now()));
+  expect(state()[2]).toBe(1);
+});
+
+it('keeps ID-bound buttons available for ready loot while the Daily clock is behind', async () => {
+  const trip = start();
+  ctx.setNow(trip.returnsAt);
+  ctx.config.modules.daily = false;
+  protectPausedHubVisit(ctx, user, t + 86_400_000);
+  ctx.config.modules.daily = true;
+  await run(command(t + 5));
+  await run(fakeButton({ customId: `exp:claim:${user}:${trip.id}`, user, ephemeral: true }));
+  expect(state().slice(1, 3)).toEqual([undefined, 1]);
+});
+
+it('rejects an old request after a reset and a time advance, then accepts a fresh claim', async () => {
+  start();
+  ctx.setNow(t + 2);
+  adminReset(ctx, user);
+  const second = start();
+  ctx.setNow(t + 10);
+  adminFastForward(ctx, user, 1);
+  for (const issued of [t + 1, t + 8]) expect((await run(command(issued))).content).toContain('out of date');
+  expect(state().slice(1, 3)).toEqual([second.id, 0]);
+  ctx.setNow(t + 11);
+  await run(command(ctx.now()));
+  expect(state().slice(1, 3)).toEqual([undefined, 1]);
+});
+
+it('allows a retry if a final stat failure rolled the payout back', async () => {
+  const trip = start();
+  ctx.setNow(trip.returnsAt);
+  ctx.db.$client.exec("CREATE TRIGGER fail_claim BEFORE INSERT ON user_stats BEGIN SELECT RAISE(ABORT,'stat unavailable'); END");
+  await run(command(ctx.now()));
+  expect(state()).toEqual([300, trip.id, 0, 0]);
+  expect(ctx.db.select().from(schema.users).get()?.digClaimThrough).toBeNull();
+  ctx.db.$client.exec('DROP TRIGGER fail_claim');
+  await run(command(ctx.now()));
+  expect(state().slice(1, 3)).toEqual([undefined, 1]);
+});

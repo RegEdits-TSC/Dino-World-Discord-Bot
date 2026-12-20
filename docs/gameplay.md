@@ -601,6 +601,11 @@ missing, check `/expedition status` before placing another order.
 If your park has progress saved for a later UTC date, new departures wait
 until that date. You can still collect a returned expedition.
 
+Use `/expedition status` to check the crew without opening a park. Run
+`/expedition claim` once the crew returns. If an earlier command arrives late
+or twice, the bot can ask you to run it again. A private text receipt means
+your loot was saved even if the usual card failed to load.
+
 | Site | Unlocks at | Cost | Duration | Cash bonus | Food bonus |
 | --- | --- | --- | --- | --- | --- |
 | Coastal Dig | 0.0★ | 200 | 15 min | 50–200 | 2–6 |

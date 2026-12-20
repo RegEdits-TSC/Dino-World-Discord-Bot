@@ -176,6 +176,32 @@ export function startExpedition(ctx: Ctx, userId: string, siteId: string, guildI
     return exp;
   }, { behavior: 'immediate' });
 }
+// A slash claim has no expedition ID. Retire its Discord issue time even on
+// an ordinary refusal, so a redelivery cannot select a later ready trip.
+// Tied and older commands can be reopened. Existing ID-bound buttons remain usable.
+export function claimFromCommand(ctx: Ctx, userId: string, issued: number, prepareAction?: (at?: number) => Ctx) {
+  const result = ctx.db.transaction(() => {
+    const u = schema.users;
+    const owner = ctx.db.select({ created: u.createdAt, retired: u.eggRetiredThrough, last: u.digClaimThrough,
+      observed: u.eggOrdersAfter }).from(u).where(eq(u.discordId, userId)).get();
+    if (!owner) return new ExpeditionError('You have no expedition to claim. Start one with /expedition start.');
+    if (!Number.isSafeInteger(issued) || issued <= Math.max(owner.created, owner.retired ?? 0, owner.last ?? 0)) {
+      return new ExpeditionError('That claim is out of date. Check /expedition status and reopen /expedition claim for a ready trip.');
+    }
+    // Include this observation when a reset or deletion retires pending commands.
+    ctx.db.update(u).set({ digClaimThrough: issued, eggOrdersAfter: Math.max(issued, owner.observed ?? 0) })
+      .where(eq(u.discordId, userId)).run();
+    const trip = activeExpedition(ctx, userId);
+    if (!trip) return new ExpeditionError('You have no expedition to claim.');
+    const now = ctx.now();
+    if (trip.returnsAt > now) return new ExpeditionError('Your expedition has not returned yet.');
+    if (trip.returnsAt > issued) return new ExpeditionError('That command was sent before the crew returned. Reopen /expedition claim.');
+    return claimExpedition({ ...ctx, now: () => now }, userId, trip.id, prepareAction);
+  }, { behavior: 'immediate' });
+  if (result instanceof ExpeditionError) throw result;
+  return result;
+}
+
 export function claimExpedition(ctx: Ctx, userId: string, expectedExpeditionId?: number,
   prepareAction?: (at?: number) => Ctx): { loot: Loot; site: SiteDef; egg: Egg; rewardTerms: ExpeditionRewardTerms; legacy: boolean } {
   return ctx.db.transaction(() => {

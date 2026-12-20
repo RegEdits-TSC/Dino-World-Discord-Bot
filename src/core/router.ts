@@ -82,7 +82,7 @@ export async function routeInteraction(
     ? interaction.commandName === 'shop' && interaction.options.getSubcommand(false) === 'egg'
     : isButton && /^(mythic:|shop:(buy|waitbuy)(:|$))/.test(interaction.customId);
   const expeditionAction = isCommand
-    ? interaction.commandName === 'expedition' && interaction.options.getSubcommand(false) === 'start'
+    ? interaction.commandName === 'expedition'
     : isButton && interaction.customId.startsWith('exp:');
   const eggAction = isButton && /^hatch:(inc|crack)(:|$)/.test(interaction.customId);
   const dailyClaim = isButton && /^daily:claim(:|$)/.test(interaction.customId);

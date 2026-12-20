@@ -337,7 +337,7 @@ export function adminReset(ctx: Ctx, targetId: string, issuedAt = ctx.now()): vo
     const applied = recordParkRemoval(ctx, issuedAt, targetId);
     ctx.db.update(u).set({
       eggRetiredThrough: sql`max(coalesce(${u.eggRetiredThrough}, 0), coalesce(${u.eggOrdersAfter}, 0), ${applied})`,
-      eggOrdersAfter: null, eggReviewThrough: null, digReviewThrough: null,
+      eggOrdersAfter: null, eggReviewThrough: null, digReviewThrough: null, digClaimThrough: null,
     }).where(eq(u.discordId, targetId)).run();
   }, { behavior: 'immediate' });
 }
@@ -370,6 +370,8 @@ export function adminFastForward(ctx: Ctx, targetId: string, hours: number, prac
     ctx.db.update(schema.users).set({
       // Advancing shared results can move them outside an open card's replay window.
       duelInstance: randomUUID(),
+      // A claim issued before this time must not collect a newly accelerated trip.
+      digClaimThrough: sql`max(coalesce(${u.digClaimThrough}, 0), ${ctx.now()})`,
       lastCollectAt: sql`${schema.users.lastCollectAt} - ${shift}`,
       incomeSettledAt: sql`${schema.users.incomeSettledAt} - ${shift}`,
       legacyIncomeUntil: sql`${schema.users.legacyIncomeUntil} - ${shift}`,
