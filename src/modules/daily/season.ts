@@ -280,6 +280,16 @@ export function stampSeasonBadge(context: Ctx, userId: string): boolean {
   }, { behavior: 'immediate' });
 }
 
+// Called under the gameplay writer lock, before a discovery or better care
+// can raise the head start of a drawn board whose season setup was interrupted.
+// A protected Hub date alone never opens a season.
+export function preserveIssuedSeason(ctx: Ctx, userId: string, now: number): boolean {
+  if (!newerQuestDay(ctx, userId, now)) return false;
+  const boardAt = latestDrawAt(ctx, userId, now);
+  if (boardAt !== undefined) rollSeason({ ...ctx, now: () => boardAt }, userId);
+  return true;
+}
+
 // All callers already hold their gameplay writer transaction. Freeze the baseline before
 // the counter changes and settle the badge at the action time even if Discord replies later.
 export function trackSeasonAction(context: Ctx, userId: string, stat: StatId, delta: number, activity?: KeeperActivity): void {
@@ -291,21 +301,15 @@ export function trackSeasonAction(context: Ctx, userId: string, stat: StatId, de
   // lifetime counts advance. Collection checks before reserving its daily point.
   const checkBoard = stat === 'dinos_fed' || stat === 'breedings_claimed'
     || stat === 'eggs_hatched' || stat === 'expeditions_claimed';
-  const laterDay = checkBoard ? newerQuestDay(ctx, userId, now) : undefined;
-  if (laterDay) {
-    // If setup stopped after issuing quests, freeze that season's head start
-    // before a hatch can add a discovery or raise the park's best rating.
-    const boardAt = latestDrawAt(ctx, userId, now);
-    if (boardAt !== undefined) rollSeason({ ...ctx, now: () => boardAt }, userId);
-  }
-  const lifetimeOnly = !ctx.config.modules.daily || laterDay !== undefined;
+  const behind = checkBoard && preserveIssuedSeason(ctx, userId, now);
+  const lifetimeOnly = !ctx.config.modules.daily || behind;
   if (lifetimeOnly || hasNewerSeason(ctx, userId, index)) {
     // Offset all affected season baselines in the same transaction as the reward.
     const p = schema.seasonProgress;
     // A second clock rollback can display an older leaderboard. Activity
     // behind its board must leave every retained score unchanged.
     let affectedSeasons;
-    if (!laterDay) {
+    if (!behind) {
       // A pause can span rollover without opening a row. In that case the
       // newest stored season must still exclude paused activity.
       const latest = lifetimeOnly ? ctx.db.select({ index: p.seasonIndex }).from(p)

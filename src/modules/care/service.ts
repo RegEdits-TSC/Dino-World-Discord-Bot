@@ -17,7 +17,7 @@ import { PADDOCKS } from '../../data/paddocks.js';
 import { RECAPTURE_FEE_HOURS, REGULAR_MEAL_MAX } from '../../data/care.js';
 import { modProduct } from '../../data/traits.js';
 import { track } from '../../core/stats.js';
-import { trackSeasonAction } from '../daily/season.js';
+import { preserveIssuedSeason, trackSeasonAction } from '../daily/season.js';
 import { eventMods } from '../../core/world.js';
 import { FEED_BATCH_REASON, InsufficientFundsError } from '../../core/economy.js';
 import { parkControlKey, RESET_MARKER_REASON } from '../park/control-key.js';
@@ -121,7 +121,9 @@ export function feedDino(context: Ctx, userId: string, dinoId: number, foodId?: 
     ctx.economy.apply(userId, { foods: { [food.id]: -cost } }, `feed:${species.id}`, ctx.now());
     ctx.db.update(schema.dinos).set({ hunger: food.fillTo, lastFedAt: now, storedHungerAgeMs: 0, hungerHistory: [], habitatClock: null })
       .where(eq(schema.dinos.id, dinoId)).run();
-    if (!topUp) trackSeasonAction(ctx, userId, 'dinos_fed', 1, dino.lotId !== null ? 'feed' : undefined);
+    // A premium top-up can improve the rating even though it earns no meal credit.
+    if (topUp) preserveIssuedSeason(ctx, userId, now);
+    else trackSeasonAction(ctx, userId, 'dinos_fed', 1, dino.lotId !== null ? 'feed' : undefined);
     recomputeRating(ctx, userId);
     return { species, food, cost, topUp, name: individualName(dino.nickname, species.name) };
   });

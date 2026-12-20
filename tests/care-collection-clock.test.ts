@@ -9,7 +9,8 @@ import { dayIndex } from '../src/core/world.js';
 import { feedAll, feedCostFor, feedDino } from '../src/modules/care/service.js';
 import { dailyRouterHooks } from '../src/modules/daily/hooks.js';
 import { currentRow, rollSeason, seasonPoints } from '../src/modules/daily/season.js';
-import { questProgress, rollDailyQuests } from '../src/modules/daily/service.js';
+import { protectPausedHubVisit, questProgress, rollDailyQuests } from '../src/modules/daily/service.js';
+import { recomputeRating } from '../src/modules/park/rating.js';
 import { buildLot, collectIncome, getOrCreateUser } from '../src/modules/park/service.js';
 
 const owner = 'p';
@@ -125,6 +126,39 @@ describe('feeding and collection before a retained quest date', () => {
     expect(ctx.economy.getFoodInventory(owner)).toEqual(stock);
     expect(ctx.db.select().from(schema.dinos).get()?.lastFedAt).toBe(midnight - 6 * hour);
     expect(stats()).toEqual([0, 0, 0, 0]);
+  });
+
+  it('keeps the pre-meal head start when a premium top-up raises the park rating', () => {
+    const { ctx, dino, park } = setup();
+    // The draw committed, but season initialization was interrupted.
+    ctx.db.delete(schema.seasonProgress).run();
+    ctx.setNow(midnight - 1);
+    ctx.db.update(schema.dinos).set({ speciesId: 'stegosaurus', hunger: 96, lastFedAt: ctx.now() }).run();
+    ctx.economy.apply(owner, { foods: { royal_greens: 10 } }, 'seed', ctx.now());
+    expect(recomputeRating(ctx, owner).highWater).toBe(193);
+    expect(feedDino(ctx, owner, dino, 'royal_greens').topUp).toBe(true);
+    expect(park().ratingHighWater).toBe(200);
+    expect(readStat(ctx, owner, 'dinos_fed')).toBe(0);
+    ctx.setNow(midnight);
+    rollSeason(ctx, owner);
+    expect(currentRow(ctx, owner)?.headStart).toBe(7);
+    expect(seasonPoints(ctx, owner)).toBe(7);
+  });
+
+  it.each([true, false])('does not open a season for a later Hub visit alone with Daily enabled = %s', enabled => {
+    const { ctx, park, dino, stats } = setup();
+    ctx.db.delete(schema.seasonProgress).run();
+    ctx.db.delete(schema.dailyQuests).run();
+    Object.assign(ctx.config.modules, { daily: false, hub: true });
+    protectPausedHubVisit(ctx, owner, midnight);
+    expect(ctx.db.select().from(schema.dailyQuests).all()).toMatchObject([{ slot: -2 }]);
+    ctx.config.modules.daily = enabled;
+    ctx.setNow(midnight - 1);
+    expect(collectIncome(ctx, owner).amount).toBe(500);
+    feedDino(ctx, owner, dino, 'ferns');
+    expect(stats()).toEqual([500, 1, 1, 0]);
+    expect(park().lastCollectionCreditDay).toBeNull();
+    expect(ctx.db.select().from(schema.seasonProgress).all()).toHaveLength(0);
   });
 
   it('ignores another park’s later board', () => {
