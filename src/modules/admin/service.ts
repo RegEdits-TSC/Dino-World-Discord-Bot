@@ -1,3 +1,4 @@
+import { finishDigClockChange } from '../expeditions/claim-clock.js';
 import { randomUUID } from 'node:crypto';
 import { count, eq, ne, or, and, gt, isNull, isNotNull, sql } from 'drizzle-orm';
 import { schema } from '../../core/db/index.js';
@@ -467,22 +468,6 @@ export function adminFastForward(ctx: Ctx, targetId: string, hours: number, prac
   }, { behavior: 'immediate' });
   finishDigClockChange(ctx, targetId);
   return result;
-}
-
-// The command wraps adminFastForward in a second transaction. A worker
-// racing the post-commit stamp can safely complete it inside a slash claim.
-export function finishDigClockChange(ctx: Ctx, targetId: string) {
-  if (ctx.db.$client.inTransaction) return;
-  try {
-    ctx.db.transaction(() => {
-      const u = schema.users;
-      ctx.db.update(u).set({ digClaimPending: false, digClaimThrough: sql`max(coalesce(${u.digClaimThrough}, 0), ${ctx.now()})` })
-        .where(and(eq(u.discordId, targetId), eq(u.digClaimPending, true))).run();
-    }, { behavior: 'immediate' });
-  } catch {
-    // The acceleration committed. The next slash claim can finish the check.
-    logger.warn('Expedition claim clock verification delayed');
-  }
 }
 
 // The operator's free-text reason, capped before it is stored. /admin ledger renders the note

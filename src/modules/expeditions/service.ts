@@ -1,3 +1,4 @@
+import { finishDigClockChange } from './claim-clock.js';
 import { InsufficientFundsError } from '../../core/economy.js';
 import { newerQuestDay } from '../../core/stats.js';
 import { createHash } from 'node:crypto';
@@ -200,7 +201,7 @@ export function claimFromCommand(ctx: Ctx, userId: string, issued: number, prepa
     const now = ctx.now();
     ctx.db.update(u).set({ digClaimThrough: owner.pending ? Math.max(issued, now) : issued, digClaimPending: false })
       .where(eq(u.discordId, userId)).run();
-    if (owner.pending) return new ExpeditionError('The park clock changed. Reopen /expedition claim to collect a ready trip.');
+    if (owner.pending) return new ExpeditionError('The park clock changed or another crew was collected. Reopen /expedition claim to collect a ready trip.');
     const trip = activeExpedition(ctx, userId);
     if (!trip) return new ExpeditionError('You have no expedition to claim.');
     if (trip.returnsAt > now) return new ExpeditionError('Your expedition has not returned yet.');
@@ -208,12 +209,13 @@ export function claimFromCommand(ctx: Ctx, userId: string, issued: number, prepa
     return claimExpedition({ ...ctx, now: () => now }, userId, trip.id, prepareAction);
   }, { behavior: 'immediate' });
   if (result instanceof ExpeditionError) throw result;
+  finishDigClockChange(ctx, userId);
   return result;
 }
 
 export function claimExpedition(ctx: Ctx, userId: string, expectedExpeditionId?: number,
   prepareAction?: (at?: number) => Ctx): { loot: Loot; site: SiteDef; egg: Egg; rewardTerms: ExpeditionRewardTerms; legacy: boolean } {
-  return ctx.db.transaction(() => {
+  const result = ctx.db.transaction(() => {
     const exp = activeExpedition(ctx, userId, expectedExpeditionId);
     if (!exp && expectedExpeditionId !== undefined) {
       throw new ExpeditionError('This card is out of date. Use `/expedition status` to check your current dig.');
@@ -249,9 +251,13 @@ export function claimExpedition(ctx: Ctx, userId: string, expectedExpeditionId?:
     // in a legacy park with multiple ready crews. Retire requests through
     // the collection instant on both routes, within the payout transaction.
     const u = schema.users;
-    ctx.db.update(u).set({ digClaimThrough: sql`max(coalesce(${u.digClaimThrough}, 0), ${now})` })
+    const remaining = activeExpedition(ctx, userId);
+    ctx.db.update(u).set({ digClaimThrough: sql`max(coalesce(${u.digClaimThrough}, 0), ${now})`,
+      ...(remaining ? { digClaimPending: true } : {}) })
       .where(eq(u.discordId, userId)).run();
     trackSeasonAction({ ...progress, now: () => now }, userId, 'expeditions_claimed', 1, 'explore');
     return { loot, site, egg, rewardTerms: mods, legacy: exp.rewardTerms === null };
   }, { behavior: 'immediate' });
+  finishDigClockChange(ctx, userId);
+  return result;
 }

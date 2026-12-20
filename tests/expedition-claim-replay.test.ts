@@ -7,7 +7,7 @@ import { beginDeletion, resolveDeletion } from '../src/modules/account/service.j
 import { adminFastForward, adminReset } from '../src/modules/admin/service.js';
 import { dailyRouterHooks } from '../src/modules/daily/hooks.js';
 import { protectPausedHubVisit } from '../src/modules/daily/service.js';
-import { activeExpedition, startExpedition } from '../src/modules/expeditions/service.js';
+import { activeExpedition, claimExpedition, startExpedition } from '../src/modules/expeditions/service.js';
 import { getOrCreateUser } from '../src/modules/park/service.js';
 
 const t = 13 * 86_400_000;
@@ -161,6 +161,26 @@ it('retires a claim made while deleted before a clock correction and reopening',
   expect(state()).toEqual(before);
   await run(command(ctx.now()));
   expect(state().slice(1, 3)).toEqual([undefined, 1]);
+});
+
+it.each([false, true])('retires requests issued while paying a legacy trip, interrupted=%s', async interrupted => {
+  const first = start();
+  const second = ctx.db.insert(schema.expeditions).values({ userId: user, siteId: first.siteId,
+    departedAt: t, returnsAt: first.returnsAt }).returning().get();
+  const at = first.returnsAt;
+  ctx.setNow(at);
+  const collect = () => claimExpedition(ctx, user, first.id, () => {
+    ctx.setNow(at + 10);
+    return ctx;
+  });
+  if (interrupted) ctx.db.transaction(collect);
+  else collect();
+  ctx.setNow(at + 11);
+  await run(command(at + 5));
+  expect(state().slice(1, 3)).toEqual([second.id, 1]);
+  ctx.setNow(at + 12);
+  await run(command(ctx.now()));
+  expect(state().slice(1, 3)).toEqual([undefined, 2]);
 });
 
 it('recovers a pending owner clock change without consuming the newly ready trip', async () => {

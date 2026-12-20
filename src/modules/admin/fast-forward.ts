@@ -4,7 +4,8 @@ import { parkControlKey } from '../park/control-key.js';
 import type { Ctx } from '../../core/context.js';
 import { logger } from '../../core/logger.js';
 import { TRADE_EXPIRY_MS } from '../../data/trade.js';
-import { AdminError, adminFastForward, finishDigClockChange } from './service.js';
+import { AdminError, adminFastForward } from './service.js';
+import { finishDigClockChange } from '../expeditions/claim-clock.js';
 
 const PAGE_SIZE = 6;
 const PREVIEW_MS = 5 * 60_000;
