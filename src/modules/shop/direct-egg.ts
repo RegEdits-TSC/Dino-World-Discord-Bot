@@ -74,6 +74,9 @@ export function directEgg(ctx: Ctx, buyer: Buyer, rarity: Rarity, id: string, is
     const state = parkRequestState(ctx, buyer.id, issued, true);
     if (state === 'expired') throw new EggReceiptError(expired);
     const fresh = issued > (park.after ?? 0);
+    // A replacement park inherits the retired order boundary, even if its
+    // host clock runs behind the Discord timestamps of the deleted park.
+    if (!fresh && issued <= (boundary.expiredEggAt ?? 0)) throw new EggReceiptError(expired);
     // Remember even an unspent preview. A free slot or later Hub opening
     // must never turn its redelivery into a one-step charge.
     if (fresh) ctx.db.update(users).set({ eggOrdersAfter: issued }).where(eq(users.discordId, buyer.id)).run();

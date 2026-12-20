@@ -827,7 +827,7 @@ With a free slot, a fresh `/shop egg` order normally buys the egg immediately. I
 
 If every incubator is occupied, the private quote shows how many eggs are already waiting. Confirm to buy for storage. A ready egg occupies its slot until you hatch it. If the last slot fills while a price card is open, the card asks about storage before charging.
 
-One command and its confirmations can charge only once. Running the command again places a separate order. If a quote expires or the price changes, open a fresh `/shop egg`. A reset or deletion can expire a first quote while the bot still has no park to match it to.
+One command and its confirmations can charge only once. Running the command again places a separate order. If a quote expires or the price changes, open a fresh `/shop egg`. A reset or deletion can expire a first quote while the bot still has no park to match it to. Storage quotes from before the order protection update can only show an existing receipt. Open a fresh order to buy.
 
 **Looking for a Legendary egg?** At 7.0★, all eligible parks share the same
 Legendary shop days. Several weeks can pass between offers. At 8.0★,

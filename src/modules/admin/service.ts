@@ -242,7 +242,6 @@ export function adminReset(ctx: Ctx, targetId: string, issuedAt = ctx.now()): vo
       before['Shop credit lock'] = Number(resetState.shop !== null && resetState.shop >= today);
       before['Collection credit lock'] = Number(resetState.collection !== null && resetState.collection >= today);
     }
-    recordParkRemoval(ctx, issuedAt, targetId);
     // Deleting the trade rows below IS the unlock, including for the counterparty: escrow is
     // derived from pending trades (src/core/locks.ts), never stored on the dino/egg. When
     // targetId is the recipient (toUser) the offer belongs to a different player, and their
@@ -336,6 +335,7 @@ export function adminReset(ctx: Ctx, targetId: string, issuedAt = ctx.now()): vo
       userId: targetId, cashDelta: 0, shardsDelta: 0, reason: RESET_MARKER_REASON, createdAt: ctx.now(),
     }).run();
     recordOwnerAction(ctx, targetId, 'reset', {}, before);
+    recordParkRemoval(ctx, issuedAt, targetId);
   }, { behavior: 'immediate' });
 }
 

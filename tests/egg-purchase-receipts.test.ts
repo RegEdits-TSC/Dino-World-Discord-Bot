@@ -121,6 +121,53 @@ describe('direct Shop order identity', () => {
     } finally { ctx.db.$client.close(); }
   });
 
+  it('never renews a deleted purchase after a new park opens behind the Discord clock', async () => {
+    const ctx = makeCtx({ nowMs: t });
+    try {
+      setup(ctx);
+      await send(ctx, command('deleted'));
+      resolveDeletion(ctx, 'u1', beginDeletion(ctx, 'u1')!, true, t + 5);
+      getOrCreateUser(ctx, 'u1', 'Again');
+      const copy = await send(ctx, command('deleted'));
+      expect(copy.components).toBeUndefined();
+      expect(copy.content).toContain('expired');
+      expect(totals(ctx)).toEqual([500, 0, 0]);
+    } finally { ctx.db.$client.close(); }
+  });
+
+  it('expires first delivery between a deletion request and its later application', async () => {
+    const ctx = makeCtx({ nowMs: t });
+    try {
+      setup(ctx);
+      const token = beginDeletion(ctx, 'u1')!;
+      ctx.setNow(t + 20);
+      resolveDeletion(ctx, 'u1', token, true, t + 5);
+      const delayed = await send(ctx, command('unseen'));
+      expect(delayed.components).toBeUndefined();
+      expect(delayed.content).toContain('expired');
+      expect(totals(ctx)).toEqual([undefined, 0, 0]);
+      control(await send(ctx, command('fresh', t + 21)));
+    } finally { ctx.db.$client.close(); }
+  });
+
+  it('expires copies of pre-upgrade storage cards while still recovering an actual receipt', async () => {
+    const ctx = makeCtx({ nowMs: t });
+    try {
+      setup(ctx);
+      const park = parkControlKey(ctx, 'u1')!;
+      const customId = `shop:waitbuy:u1:common:400:${park}`;
+      const paid = buyEgg(ctx, 'u1', 'common', { messageId: 'paid', price: 400, park, storage: true });
+      ctx.db.update(schema.foodOrderClock).set({ eggReleaseAt: t }).run();
+      for (const messageId of ['old-a', 'old-b', 'paid']) {
+        const button = fakeButton({ customId, user: 'u1', messageId });
+        Object.defineProperty((button.asInteraction() as ButtonInteraction).message, 'createdTimestamp', { value: t });
+        const result = await send(ctx, button);
+        expect(result.content).toContain(messageId === 'paid' ? 'already used for egg #' + paid.id : 'expired');
+      }
+      expect(totals(ctx)).toEqual([4600, 1, 1]);
+    } finally { ctx.db.$client.close(); }
+  });
+
   it('does not reissue anonymous quotes when an earlier removal commits later', async () => {
     const ctx = makeCtx({ nowMs: t });
     try {

@@ -74,7 +74,7 @@ function orderCard(user: string, rarity: Rarity, price: number, park: string, to
 function fullEggCard(userId: string, quote: FullIncubatorQuote, token?: string) {
   const price = quote.price.toLocaleString('en-US');
   const row = new ActionRowBuilder<ButtonBuilder>().addComponents(
-    new ButtonBuilder().setCustomId(`shop:waitbuy:${userId}:${quote.rarity}:${quote.price}:${quote.park}${token ? `:${token}` : ''}`)
+    new ButtonBuilder().setCustomId(`shop:waitbuy:${userId}:${quote.rarity}:${quote.price}:${quote.park}:${token ?? 'card'}`)
       .setLabel(`Buy — ${price} cash`).setStyle(ButtonStyle.Primary));
   return {
     content: `All incubator slots are occupied. Eggs already waiting: **${quote.waiting}**.\nBuy a **${quote.rarity}** egg for **${price}** cash to keep in storage? Dismiss this message to cancel.`,
@@ -398,8 +398,11 @@ export const shopModule: ModuleManifest = {
         const storage = action === 'waitbuy';
         const legacy = action === 'buy' && parts.length === 5;
         const park = parts[5] ?? '';
-        const token = parts[6];
-        if ((token !== undefined && (parts.length !== 7 || !/^[A-Za-z0-9_-]{22}$/.test(token))) ||
+        // Old storage cards did not identify the slash order. Only newer
+        // Buy another previews can use their own message as the payment key.
+        const oldStorage = storage && parts.length === 6;
+        const token = storage && parts[6] === 'card' ? undefined : parts[6];
+        if (parts.length > 7 || (token !== undefined && !/^[A-Za-z0-9_-]{22}$/.test(token)) ||
             (!legacy && (parts.length < 6 || !park)) || !/^\d+$/.test(parts[4]!) || !Number.isSafeInteger(quoted)) {
           await i.deferUpdate(); return;
         }
@@ -411,7 +414,7 @@ export const shopModule: ModuleManifest = {
         try {
           const egg = token
             ? confirmDirectEgg(ctx, i.user, rarity, { token, price: quoted, park, storage }, prepareAction)
-            : buyEgg(ctx, i.user.id, rarity, { messageId: i.message.id, price: quoted, park, storage }, prepareAction);
+            : buyEgg(ctx, i.user.id, rarity, { messageId: i.message.id, price: quoted, park: oldStorage ? '' : park, storage }, prepareAction);
           if ('token' in egg) {
             const { content, components } = fullEggCard(uid, new FullIncubatorQuote(rarity, quoted, egg.full.waiting, park), egg.token);
             await i.update({ content, components });
