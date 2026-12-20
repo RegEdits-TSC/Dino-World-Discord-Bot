@@ -184,7 +184,7 @@ export function startBreeding(
 
     if (order && order.quote !== pairingTerms(ctx, a, b, readyAt - now).quote) throw new BreedError(stalePairing);
     if (order && newerQuestDay(ctx, userId, now)) {
-      throw new BreedError('The clock is behind your quest board. No charge. Try again later.');
+      throw new BreedError('The clock is behind your latest park activity. No charge. Try again later.');
     }
     const action = order?.prepareAction?.(now) ?? ctx;
     if (order) action.preparePlayerProgress?.({ ...action, now: () => now }, userId);

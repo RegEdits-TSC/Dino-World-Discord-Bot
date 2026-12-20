@@ -69,6 +69,12 @@ export function rollSeason(ctx: Ctx, userId: string): void {
   // First season EVER for this player, not season 1 of the calendar.
   const isFirstEver = ctx.db.select().from(schema.seasonProgress)
     .where(eq(schema.seasonProgress.userId, userId)).get() === undefined;
+  // A board can commit before its season opens. An older preview must
+  // not spend the park's one-time head start on a previous season.
+  if (isFirstEver) {
+    const latest = newerQuestDay(ctx, userId, now);
+    if (latest && seasonIndexFor(Date.parse(latest + 'T00:00:00Z')) > seasonIndex) return;
+  }
   ctx.db.insert(schema.seasonProgress).values({
     userId, seasonIndex, baselines,
     tradeCredits: singleTradeCredit(ctx, seasonIndex) ? 0 : null,

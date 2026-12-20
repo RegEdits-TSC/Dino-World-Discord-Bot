@@ -1432,7 +1432,8 @@ still claim a breeding egg, hatch a ready egg or collect a finished dig.
 You keep the rewards and lifetime credit. Early claims give no quest,
 season or keeper credit. New actions count again once the clock catches up
 and Daily is active. Until the clock catches up, a paid pairing or Splice
-waits without charging you, even if Daily is paused.
+waits without charging you, even if Daily is paused. A later dated Hub
+visit during a pause also protects that date, even without a quest draw.
 
 | Quest | Target | Reward | Needs |
 | --- | --- | --- | --- |

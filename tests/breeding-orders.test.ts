@@ -6,7 +6,7 @@ import { schema } from '../src/core/db/index.js';
 import { routeInteraction } from '../src/core/router.js';
 import { dayKeyUTC } from '../src/core/clock.js';
 import { QUESTS } from '../src/data/quests.js';
-import { questProgress } from '../src/modules/daily/service.js';
+import { protectPausedHubVisit, questProgress } from '../src/modules/daily/service.js';
 import { SEASON_DAYS } from '../src/core/world.js';
 import { rollSeason, seasonPoints } from '../src/modules/daily/season.js';
 import { readStat, track } from '../src/core/stats.js';
@@ -74,6 +74,26 @@ describe('private pairing orders', () => {
     await run(click(customId));
     expect(balance()).toBe(cash - 200);
     expect(questProgress(ctx, 'keeper')[0].progress).toBe(1);
+  });
+
+  it('waits for a later Hub visit even when no quests were drawn there', async () => {
+    const { ctx, preview, click, balance } = setup();
+    const tomorrow = 86_400_000;
+    ctx.db.update(schema.dinos).set({ lastFedAt: tomorrow - 1000 }).run();
+    ctx.setNow(tomorrow - 1);
+    const { customId } = await preview();
+    const cash = balance();
+    Object.assign(ctx.config.modules, { daily: false, hub: true });
+    protectPausedHubVisit(ctx, 'keeper', tomorrow);
+    expect(ctx.db.select().from(schema.dailyQuests).all().filter(q => q.dayKey === dayKeyUTC(tomorrow)))
+      .toMatchObject([{ slot: -2 }]);
+    const early = click(customId);
+    await routeInteraction(ctx, testRegistry, early.asInteraction());
+    expect(replyText(early.replies[0])).toContain('latest park activity');
+    expect(balance()).toBe(cash);
+    ctx.setNow(tomorrow);
+    await routeInteraction(ctx, testRegistry, click(customId).asInteraction());
+    expect(balance()).toBe(cash - 200);
   });
 
   it('keeps the parents, timer and egg private on each command', async () => {

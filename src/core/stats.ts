@@ -18,6 +18,7 @@ export const STATS = {
 } as const satisfies Record<string, 'count' | 'sum'>;
 export type StatId = keyof typeof STATS;
 
+// As in rollDailyQuests, a later paused Hub visit also prevents reopening an older day.
 export function newerQuestDay(ctx: Ctx, userId: string, now: number): string | undefined {
   const q = schema.dailyQuests;
   return ctx.db.select({ day: q.dayKey }).from(q)

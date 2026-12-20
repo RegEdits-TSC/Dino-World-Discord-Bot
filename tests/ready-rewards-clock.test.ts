@@ -121,6 +121,29 @@ describe('ready rewards while the game clock is behind an issued quest board', (
       expect(seasonPoints(ctx, keeper)).toBe(4);
     });
 
+  it.each(['hatch', 'season'] as const)('keeps the first head start after opening /%s before Crack', async first => {
+    const { ctx, ready, run, button } = setup(boundary);
+    ctx.db.delete(schema.seasonProgress).run();
+    ctx.db.update(schema.users).set({ ratingHighWater: 100 }).run();
+    const { egg } = ready();
+    ctx.setNow(boundary - 1);
+    if (first === 'season') {
+      const season = fakeCommand({ name: 'season', user: keeper, guild: 'g' });
+      await run(season);
+      expect(JSON.stringify(season.replies)).toContain('clock');
+    }
+    const hatch = fakeCommand({ name: 'hatch', options: { egg: egg.id }, user: keeper, guild: 'g' });
+    await run(hatch);
+    const card = hatch.replies[0] as { components: { toJSON(): { components: { custom_id: string }[] } }[] };
+    const crack = card.components[0].toJSON().components[0].custom_id;
+    expect(crack).toContain('hatch:crack:');
+    await run(button(crack));
+    ctx.setNow(boundary);
+    expect(readStat(ctx, keeper, 'eggs_hatched')).toBe(1);
+    expect(currentRow(ctx, keeper)?.headStart).toBe(4);
+    expect(seasonPoints(ctx, keeper)).toBe(4);
+  });
+
   it('keeps both existing season scores fixed even if the clock rolls back again', async () => {
     const { ctx, boardTime, ready, run, button } = setup();
     ctx.setNow(boundary - 1);

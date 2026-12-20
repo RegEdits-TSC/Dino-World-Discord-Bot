@@ -39,12 +39,13 @@ export const dailyModule: ModuleManifest = {
       data: new SlashCommandBuilder().setName('season').setDescription('Your season track, rewards, and badge'),
       async execute(ctx, i) {
         getOrCreateUser(ctx, i.user.id, i.user.displayName);
-        if (hasNewerSeason(ctx, i.user.id, seasonIndexFor(ctx.now()))) {
+        const behind = hasNewerSeason(ctx, i.user.id, seasonIndexFor(ctx.now()));
+        if (!behind) rollSeason(ctx, i.user.id);
+        const view = behind ? null : seasonView(ctx, i.user.id);
+        if (!view) {
           await i.reply({ content: 'The park clock is behind your latest season. Your rewards are saved. Check again when the clock catches up.', flags: MessageFlags.Ephemeral });
           return;
         }
-        rollSeason(ctx, i.user.id);
-        const view = seasonView(ctx, i.user.id)!;
         await i.reply({ ...seasonPayload(view, i.user.id, parkControlKey(ctx, i.user.id)!, keeperAvailable(ctx, view.index)), flags: MessageFlags.Ephemeral });
       },
     },

@@ -87,7 +87,7 @@ export function confirmSplice(ctx: Ctx, userId: string, order: {
     if (quote !== spliceQuote(ctx, d, slot)) throw new BreedError(expired);
     const now = ctx.now();
     if (newerQuestDay(ctx, userId, now)) {
-      throw new BreedError('The clock is behind your quest board. No charge. Try again later.');
+      throw new BreedError('The clock is behind your latest park activity. No charge. Try again later.');
     }
     const { before, after, chargeId } = spliceDino({ ...ctx, now: () => now }, userId, dinoId, slot, prepareAction);
     const result: Result = { slot, quote, speciesId: d.speciesId, before, after };
