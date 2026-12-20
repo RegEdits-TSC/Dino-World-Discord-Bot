@@ -10,7 +10,8 @@ import { QUESTS } from '../src/data/quests.js';
 import { getOrCreateUser } from '../src/modules/park/service.js';
 import { dailyRouterHooks } from '../src/modules/daily/hooks.js';
 import { questProgress } from '../src/modules/daily/service.js';
-import { currentRow, rollSeason, seasonPoints } from '../src/modules/daily/season.js';
+import { seasonScores } from '../src/modules/leaderboards/service.js';
+import { claimSeason, currentRow, rollSeason, seasonPoints } from '../src/modules/daily/season.js';
 
 const boundary = 700 * 30 * DAY_MS;
 const keeper = 'p';
@@ -119,6 +120,25 @@ describe('ready rewards while the game clock is behind an issued quest board', (
       expect(currentRow(ctx, keeper)?.headStart).toBe(4);
       expect(seasonPoints(ctx, keeper)).toBe(4);
     });
+
+  it('keeps both existing season scores fixed even if the clock rolls back again', async () => {
+    const { ctx, boardTime, ready, run, button } = setup();
+    ctx.setNow(boundary - 1);
+    rollSeason(ctx, keeper);
+    track(ctx, keeper, 'battles_fought', 200);
+    const before = seasonPoints(ctx, keeper);
+    expect(before).toBe(50);
+    ctx.setNow(boardTime - 1);
+    expect(seasonPoints(ctx, keeper)).toBe(before);
+    await run(button(`breed:claim:${ready().pairing.id}`));
+    expect(readStat(ctx, keeper, 'breedings_claimed')).toBe(1);
+    for (const at of [boardTime, boundary - 1]) {
+      ctx.setNow(at);
+      expect(seasonScores(ctx, [keeper]).get(keeper)).toBe(before);
+      expect(seasonPoints(ctx, keeper)).toBe(before);
+    }
+    expect(claimSeason(ctx, keeper).claimed).toEqual([]);
+  });
 
   it('keeps progress independent when only a different player has a later board', async () => {
     const { ctx, boardTime, ready, collect, board } = setup();

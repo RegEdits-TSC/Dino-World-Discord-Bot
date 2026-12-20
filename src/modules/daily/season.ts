@@ -274,15 +274,21 @@ export function trackSeasonAction(context: Ctx, userId: string, stat: StatId, de
   if (lifetimeOnly || hasNewerSeason(ctx, userId, index)) {
     // Offset all affected season baselines in the same transaction as the reward.
     const p = schema.seasonProgress;
-    // A pause can span rollover without opening a row. If the clock moves
-    // back, the newest stored season must still exclude that activity.
-    const latest = lifetimeOnly ? ctx.db.select({ index: p.seasonIndex }).from(p)
-      .where(eq(p.userId, userId)).orderBy(desc(p.seasonIndex)).limit(1).get() : undefined;
-    const firstAffected = lifetimeOnly ? Math.min(index, latest?.index ?? index) : index + 1;
+    // A second clock rollback can display an older leaderboard. A ready
+    // reward behind its board must leave every retained score unchanged.
+    let affectedSeasons;
+    if (!laterDay) {
+      // A pause can span rollover without opening a row. In that case the
+      // newest stored season must still exclude paused activity.
+      const latest = lifetimeOnly ? ctx.db.select({ index: p.seasonIndex }).from(p)
+        .where(eq(p.userId, userId)).orderBy(desc(p.seasonIndex)).limit(1).get() : undefined;
+      const first = lifetimeOnly ? Math.min(index, latest?.index ?? index) : index + 1;
+      affectedSeasons = gte(p.seasonIndex, first);
+    }
     const path = '$.' + stat;
     ctx.db.update(p).set({
       baselines: sql`json_set(${p.baselines}, ${path}, coalesce(json_extract(${p.baselines}, ${path}), 0) + ${delta})`,
-    }).where(and(eq(p.userId, userId), gte(p.seasonIndex, firstAffected))).run();
+    }).where(and(eq(p.userId, userId), affectedSeasons)).run();
     track(ctx, userId, stat, delta, lifetimeOnly ? 'lifetime-only' : 'normal');
     return;
   }
