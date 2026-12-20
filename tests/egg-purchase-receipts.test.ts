@@ -286,6 +286,41 @@ describe('direct Shop order identity', () => {
     } finally { ctx.db.$client.close(); }
   });
 
+  it('cannot promote a pre-Hub command through a saved-date refusal', async () => {
+    const ctx = makeCtx({ nowMs: t });
+    try {
+      openParkFromHub(ctx, 'u1', 'Reg', t + 20);
+      Object.assign(ctx.config.modules, { daily: false, hub: true });
+      protectPausedHubVisit(ctx, 'u1', t + 86_400_000);
+      expect(ctx.db.select().from(schema.dailyQuests).get()?.dayKey).toBe('1970-01-15');
+      const blocked = await send(ctx, command('late-hub'));
+      expect(blocked.components).toBeUndefined();
+      ctx.setNow(t + 86_400_000);
+      const replay = await send(ctx, command('late-hub'));
+      expect(replay.components).toBeUndefined();
+      expect(replay.content).toContain('expired');
+      expect(totals(ctx)).toEqual([500, 0, 0]);
+    } finally { ctx.db.$client.close(); }
+  });
+
+  it('keeps progress setup on a fresh verified rotation refusal only', async () => {
+    const ctx = makeCtx({ nowMs: t });
+    try {
+      setup(ctx);
+      ctx.config.modules.daily = true;
+      const postDispatch = vi.fn();
+      for (let attempt = 0; attempt < 2; attempt++) {
+        const cmd = fakeCommand({ name: 'shop', sub: 'egg', user: 'u1', interactionId: 'unavailable',
+          createdTimestamp: t + 10, options: { rarity: 'legendary' } });
+        await routeInteraction(ctx, testRegistry, cmd.asInteraction(), { preDispatch: dailyRouterHooks.preDispatch, postDispatch });
+        expect(cmd.replies[0]).toMatchObject({ content: expect.stringContaining('rotation') });
+        expect(postDispatch).toHaveBeenCalledTimes(1);
+        expect(ctx.db.select().from(schema.seasonProgress).all()).toHaveLength(1);
+        expect(totals(ctx)).toEqual([5000, 0, 0]);
+      }
+    } finally { ctx.db.$client.close(); }
+  });
+
   it('does not reissue anonymous quotes when an earlier removal commits later', async () => {
     const ctx = makeCtx({ nowMs: t });
     try {

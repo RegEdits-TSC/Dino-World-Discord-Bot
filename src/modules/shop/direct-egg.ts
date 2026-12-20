@@ -5,6 +5,7 @@ import { schema } from '../../core/db/index.js';
 import { InsufficientFundsError } from '../../core/economy.js';
 import type { Rarity } from '../../data/types.js';
 import { parkControlKey, parkRequestState } from '../park/control-key.js';
+import { fullIncubator } from '../hatchery/service.js';
 import { getOrCreateUser } from '../park/service.js';
 import { checkEggOrderDate, checkEggReceipt, EggReceiptError } from './purchase.js';
 import { buyEgg, dailyEggOffers, eggPriceAt, notInRotation, previewShopEgg, ShopError } from './service.js';
@@ -31,13 +32,18 @@ function checkUnopened(ctx: Ctx, issued: number) {
 
 const expired = 'That order has expired. Open /shop egg again. No charge.';
 
-// The command, every copy of its private quote and any later storage warning
-// share one ledger key, independent of the IDs of the reply messages.
-function pay(ctx: Ctx, buyer: Buyer, rarity: Rarity, quote: Quote, prepare?: Prepare) {
+function prepareBuyer(ctx: Ctx, buyer: Buyer, prepare?: Prepare) {
   const now = ctx.now();
   const progress = prepare?.(now);
   const at = { ...(progress ?? ctx), now: () => now };
   progress?.preparePlayerProgress?.(at, buyer.id);
+  return at;
+}
+
+// The command, every copy of its private quote and any later storage warning
+// share one ledger key, independent of the IDs of the reply messages.
+function pay(ctx: Ctx, buyer: Buyer, rarity: Rarity, quote: Quote, prepare?: Prepare) {
+  const at = prepareBuyer(ctx, buyer, prepare);
   try {
     return buyEgg(at, buyer.id, rarity, { ...quote, messageId: 'egg:' + quote.token });
   } catch (error) {
@@ -82,6 +88,12 @@ export function directEgg(ctx: Ctx, buyer: Buyer, rarity: Rarity, id: string, is
           .where(eq(users.discordId, buyer.id)).run();
       }
     };
+    const state = parkRequestState(ctx, buyer.id, issued, true, review);
+    if (state === 'expired') {
+      // Remember the observation for deletion without making it a quote.
+      remember(false);
+      return new EggReceiptError(expired);
+    }
     try { checkEggOrderDate(ctx, buyer.id, now); }
     catch (error) {
       if (!(error instanceof EggReceiptError)) throw error;
@@ -90,16 +102,13 @@ export function directEgg(ctx: Ctx, buyer: Buyer, rarity: Rarity, id: string, is
       remember(true);
       return error;
     }
-    const state = parkRequestState(ctx, buyer.id, issued, true, review);
-    if (state === 'expired') {
-      // Remember the observation for deletion without making it a quote.
-      remember(false);
-      return new EggReceiptError(expired);
-    }
     let terms: ReturnType<typeof previewShopEgg>;
     try { terms = previewShopEgg(at, buyer.id, rarity); }
     catch (error) {
       if (!(error instanceof ShopError)) throw error;
+      // As before, a normal verified one-step attempt opens today's board
+      // even when the requested rarity has rotated out. Never do so on retry.
+      if (!review && state === 'current' && !fullIncubator(at, buyer.id)) prepareBuyer(at, buyer, prepare);
       remember(true);
       return error;
     }
