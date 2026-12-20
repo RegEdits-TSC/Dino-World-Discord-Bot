@@ -1427,6 +1427,12 @@ Only you see the boards opened by `/daily`, `/achievements` and `/season`. Openi
 
 The first daily draw gives your park up to three quests from its available activities. The board stays fixed until UTC midnight, even if you gain a dinosaur or another activity opens later that day. Progress starts at the draw. If you get an empty board, open `/daily` that UTC day to protect a current quest streak. The empty day gives no payout, adds no streak day and cannot earn a chest. Your next paid quest continues the streak if every intervening empty day was protected. An ordinary missed day still breaks the streak. If the bot owner pauses a feature, unfinished quests that require it show their saved progress and can resume before UTC midnight. Completed quests can still be claimed. When only the Hub can serve meals for an issued feeding quest, its private Feed all button appears as soon as it can feed hungry housed dinosaurs. Opening `/daily` while every quest is paused protects an active streak under the same rule as opening an empty board. If Daily itself is paused, open or refresh your private `/hub` on each UTC day you want to protect. The Hub confirms the protected date. When the bot receives two first-time Hub visits out of order at midnight, it can credit both dates. A park reset or account deletion anywhere in between can expire the older request under the shared reset safeguard. The visit gives no payout or chest credit. If Daily reopens later that day, you can still draw and complete your normal quests. During the pause, unfinished daily quests keep their progress. If you already completed a quest, choose **Claim dailies** in your private Hub before UTC midnight to receive its usual payout and paid-day credit.
 
+If the game clock falls behind a quest board you already received, you can
+still claim a breeding egg, hatch a ready egg or collect a finished dig.
+You keep the rewards and lifetime credit. These actions won’t count toward
+quests, season points or keeper days until the clock catches up. A new
+paid pairing or Splice waits without charging you.
+
 | Quest | Target | Reward | Needs |
 | --- | --- | --- | --- |
 | Feed 3 dinos | 3 | 400 cash + 4 shards | a feeding control and enough food on hand or affordable for the required meals before reset |

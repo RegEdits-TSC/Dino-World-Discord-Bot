@@ -1,4 +1,5 @@
-import { eq, and, gt, inArray, isNull, sql } from 'drizzle-orm';
+import { eq, and, desc, gt, inArray, isNull, sql } from 'drizzle-orm';
+import { dayKeyUTC } from './clock.js';
 import { schema } from './db/index.js';
 import { legacyQuestTerms } from '../data/legacy-quest-terms.js';
 import type { Ctx } from './context.js';
@@ -17,7 +18,16 @@ export const STATS = {
 } as const satisfies Record<string, 'count' | 'sum'>;
 export type StatId = keyof typeof STATS;
 
-export function track(ctx: Ctx, userId: string, stat: StatId, delta: number): void {
+export function newerQuestDay(ctx: Ctx, userId: string, now: number): string | undefined {
+  const q = schema.dailyQuests;
+  return ctx.db.select({ day: q.dayKey }).from(q)
+    .where(and(eq(q.userId, userId), gt(q.dayKey, dayKeyUTC(now))))
+    .orderBy(desc(q.dayKey)).limit(1).get()?.day;
+}
+
+export function track(
+  ctx: Ctx, userId: string, stat: StatId, delta: number, scope: 'normal' | 'lifetime-only' = 'normal',
+): void {
   if (delta <= 0) return;
   ctx.preparePlayerProgress?.(ctx, userId);
   function increment() {
@@ -27,7 +37,7 @@ export function track(ctx: Ctx, userId: string, stat: StatId, delta: number): vo
         set: { value: sql`${schema.userStats.value} + ${delta}` },
       }).run();
   }
-  if (ctx.config.modules.daily) {
+  if (scope === 'normal' && ctx.config.modules.daily) {
     increment();
     return;
   }

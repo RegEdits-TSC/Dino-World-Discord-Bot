@@ -1,0 +1,142 @@
+import { describe, expect, it } from 'vitest';
+import { eq } from 'drizzle-orm';
+import { makeCtx, fakeButton, fakeCommand, testRegistry } from './harness.js';
+import { schema } from '../src/core/db/index.js';
+import { DAY_MS, dayKeyUTC } from '../src/core/clock.js';
+import { locksFor } from '../src/core/locks.js';
+import { routeInteraction } from '../src/core/router.js';
+import { readStat, track } from '../src/core/stats.js';
+import { QUESTS } from '../src/data/quests.js';
+import { getOrCreateUser } from '../src/modules/park/service.js';
+import { dailyRouterHooks } from '../src/modules/daily/hooks.js';
+import { questProgress } from '../src/modules/daily/service.js';
+import { currentRow, rollSeason, seasonPoints } from '../src/modules/daily/season.js';
+
+const boundary = 700 * 30 * DAY_MS;
+const keeper = 'p';
+
+function setup(boardTime = boundary + DAY_MS) {
+  const ctx = makeCtx({ nowMs: boardTime });
+  Object.assign(ctx.config.modules, { daily: true, genelab: true, hatchery: true, expeditions: true });
+  ctx.db.update(schema.keeperRelease).set({ firstSeason: 699 }).run();
+  getOrCreateUser(ctx, keeper, 'Keeper');
+  rollSeason(ctx, keeper);
+  for (const [slot, questId] of ['breed_claim', 'hatch_1', 'expedition_1'].entries()) {
+    ctx.db.insert(schema.dailyQuests).values({ userId: keeper, slot, dayKey: dayKeyUTC(boardTime),
+      questId, baseline: 0, target: 1,
+      // Include a retained quest with only its legacy ID.
+      issuedDefinition: slot === 1 ? null : QUESTS.find(q => q.id === questId)! }).run();
+  }
+  const ready = () => {
+    const at = boardTime - 1000;
+    const parents = ['gallimimus', 'triceratops'].map(speciesId =>
+      ctx.db.insert(schema.dinos).values({ userId: keeper, speciesId, hatchedAt: at, lastFedAt: at }).returning().get().id);
+    const pairing = ctx.db.insert(schema.breedings).values({ userId: keeper, parentA: parents[0], parentB: parents[1],
+      rarity: 'common', startedAt: at, readyAt: at }).returning().get();
+    const egg = ctx.db.insert(schema.eggs).values({ userId: keeper, rarity: 'common', source: 'shop',
+      obtainedAt: at, incubationStartedAt: at, hatchesAt: at }).returning().get();
+    const trip = ctx.db.insert(schema.expeditions).values({ userId: keeper, siteId: 'coastal_dig',
+      departedAt: at, returnsAt: at }).returning().get();
+    return { pairing, egg, trip, parents };
+  };
+  const button = (customId: string) => fakeButton({ customId, user: keeper, guild: 'g', ephemeral: true });
+  const run = (i: ReturnType<typeof fakeButton>) => routeInteraction(ctx, testRegistry, i.asInteraction(), dailyRouterHooks);
+  const collect = async (batch: ReturnType<typeof ready>, slash = false) => {
+    await run(slash ? fakeCommand({ name: 'breed', sub: 'claim', user: keeper, guild: 'g' })
+      : button(`breed:claim:${batch.pairing.id}`));
+    await run(button(`hatch:crack:${batch.egg.id}`));
+    await run(button(`exp:claim:${keeper}:${batch.trip.id}`));
+  };
+  const lifetime = () => (['breedings_claimed', 'eggs_hatched', 'expeditions_claimed'] as const)
+    .map(stat => readStat(ctx, keeper, stat));
+  const board = () => questProgress(ctx, keeper).map(q => q.progress);
+  return { ctx, ready, collect, lifetime, board, boardTime, button, run };
+}
+
+describe('ready rewards while the game clock is behind an issued quest board', () => {
+  it.each([boundary, boundary + DAY_MS])('keeps the rewards and resumes normal credit at %i', async day => {
+    const { ctx, ready, collect, lifetime, board } = setup(day);
+    const batch = ready();
+    ctx.setNow(day - 1);
+    expect(locksFor(ctx, keeper).dinos.has(batch.parents[0])).toBe(true);
+    const cash = () => ctx.db.select().from(schema.users).get()!.cash;
+    const before = cash();
+    await collect(batch);
+    expect(lifetime()).toEqual([1, 1, 1]);
+    expect(locksFor(ctx, keeper).dinos.size).toBe(0);
+    expect(ctx.db.select().from(schema.dinos).all()).toHaveLength(3);
+    expect(ctx.db.select().from(schema.eggs).all().map(e => e.source).sort()).toEqual(['breeding', 'expedition']);
+    const trip = ctx.db.select().from(schema.expeditions).get()!;
+    expect(trip.claimedAt).toBe(day - 1);
+    expect(cash()).toBe(before + trip.loot!.cash);
+    await collect(batch);
+    expect(lifetime()).toEqual([1, 1, 1]);
+    expect(cash()).toBe(before + trip.loot!.cash);
+    ctx.setNow(day);
+    expect(board()).toEqual([0, 0, 0]);
+    expect(seasonPoints(ctx, keeper)).toBe(0);
+    expect(currentRow(ctx, keeper)).toMatchObject({ keeperDays: 0, keeperActions: 0, badgeAt: null });
+    await collect(ready(), true);
+    expect(board()).toEqual([1, 1, 1]);
+    expect(lifetime()).toEqual([2, 2, 2]);
+    expect(seasonPoints(ctx, keeper)).toBe(13);
+    expect(currentRow(ctx, keeper)?.keeperDays).toBe(1);
+  });
+
+  it('does not unlock the badge or erase previously earned points on a slash claim', async () => {
+    const { ctx, ready, boardTime, run, board } = setup();
+    ready();
+    track(ctx, keeper, 'expeditions_claimed', 50);
+    track(ctx, keeper, 'battles_fought', 1000);
+    track(ctx, keeper, 'eggs_hatched', 75);
+    track(ctx, keeper, 'dinos_fed', 210);
+    expect(seasonPoints(ctx, keeper)).toBe(795);
+    ctx.setNow(boardTime - 1);
+    await run(fakeCommand({ name: 'breed', sub: 'claim', user: keeper, guild: 'g' }));
+    expect(readStat(ctx, keeper, 'breedings_claimed')).toBe(1);
+    ctx.setNow(boardTime);
+    expect(board()).toEqual([0, 1, 1]);
+    expect(seasonPoints(ctx, keeper)).toBe(795);
+    expect(currentRow(ctx, keeper)?.badgeAt).toBeNull();
+  });
+
+  it.each([boundary, boundary + DAY_MS])('freezes a missing first season before a backdated discovery at %i', async day => {
+    const { ctx, ready, boardTime, run, button } = setup(day);
+    // A board can commit before the first season opens, for example if preparation is interrupted.
+    ctx.db.delete(schema.seasonProgress).run();
+    ctx.db.update(schema.users).set({ ratingHighWater: 100 }).run();
+    const { egg } = ready();
+    ctx.setNow(boardTime - 1);
+    await run(button(`hatch:crack:${egg.id}`));
+    ctx.setNow(boardTime);
+    expect(readStat(ctx, keeper, 'eggs_hatched')).toBe(1);
+    expect(currentRow(ctx, keeper)?.headStart).toBe(4);
+    expect(seasonPoints(ctx, keeper)).toBe(4);
+  });
+
+  it('keeps progress independent when only a different player has a later board', async () => {
+    const { ctx, boardTime, ready, collect, board } = setup();
+    getOrCreateUser(ctx, 'neighbor', 'Neighbor');
+    ctx.db.insert(schema.dailyQuests).values({ userId: 'neighbor', dayKey: dayKeyUTC(boardTime + DAY_MS),
+      questId: 'hatch_1', slot: 0, baseline: 0, target: 1 }).run();
+    await collect(ready());
+    expect(seasonPoints(ctx, keeper)).toBe(13);
+    expect(board()).toEqual([1, 1, 1]);
+    expect(ctx.db.select().from(schema.dailyQuests).where(eq(schema.dailyQuests.userId, 'neighbor')).get()?.baseline).toBe(0);
+  });
+
+  it('rolls back the egg and credit together if correcting the quest baseline fails', async () => {
+    const { ctx, ready, boardTime, run, button, lifetime, board } = setup();
+    const { pairing, parents } = ready();
+    ctx.setNow(boardTime - 1);
+    ctx.db.$client.exec(`CREATE TRIGGER reject_offset BEFORE UPDATE OF baseline ON daily_quests
+      BEGIN SELECT RAISE(ABORT, 'synthetic failure'); END`);
+    await run(button(`breed:claim:${pairing.id}`));
+    expect(lifetime()).toEqual([0, 0, 0]);
+    expect(locksFor(ctx, keeper).dinos.has(parents[0])).toBe(true);
+    expect(ctx.db.select().from(schema.eggs).where(eq(schema.eggs.source, 'breeding')).all()).toHaveLength(0);
+    ctx.setNow(boardTime);
+    expect(board()).toEqual([0, 0, 0]);
+    expect(currentRow(ctx, keeper)?.baselines.breedings_claimed).toBe(0);
+  });
+});

@@ -6,7 +6,8 @@ import { SPLICE_SHARD_COST } from '../../data/breeding.js';
 import { parkControlKey } from '../park/control-key.js';
 import { locksFor } from '../../core/locks.js';
 import { getOrCreateUser } from '../park/service.js';
-import { BreedError, escapedForSplice, newerLabBoard, spliceDino } from './service.js';
+import { newerQuestDay } from '../../core/stats.js';
+import { BreedError, escapedForSplice, spliceDino } from './service.js';
 
 type Subject = Pick<typeof schema.dinos.$inferSelect, 'userId' | 'speciesId' | 'id' | 'traits'>;
 const expired = 'This splice preview is out of date. Open /splice again.';
@@ -85,7 +86,7 @@ export function confirmSplice(ctx: Ctx, userId: string, order: {
     if (!d) throw new BreedError('You do not own that dino.');
     if (quote !== spliceQuote(ctx, d, slot)) throw new BreedError(expired);
     const now = ctx.now();
-    if (ctx.config.modules.daily && newerLabBoard(ctx, userId, now)) {
+    if (ctx.config.modules.daily && newerQuestDay(ctx, userId, now)) {
       throw new BreedError('The clock is behind your quest board. No charge. Try again later.');
     }
     const { before, after, chargeId } = spliceDino({ ...ctx, now: () => now }, userId, dinoId, slot, prepareAction);

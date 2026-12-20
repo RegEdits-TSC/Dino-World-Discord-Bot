@@ -2,7 +2,7 @@ import { and, desc, eq, gte, isNotNull, isNull, lt, lte, or, sql } from 'drizzle
 import { schema } from '../../core/db/index.js';
 import type { Ctx } from '../../core/context.js';
 import { dayIndex, seasonIndexFor, seasonFor, seasonDay, seasonNumberOf, SEASON_DAYS, type Season } from '../../core/world.js';
-import { readStats, STATS, track, type StatId } from '../../core/stats.js';
+import { newerQuestDay, readStats, STATS, track, type StatId } from '../../core/stats.js';
 import {
   HEAD_START_CAP, SEASON_SOURCES, SEASON_CAPSTONE, pointsFrom,
   type SeasonSource, type SeasonRung,
@@ -260,21 +260,30 @@ export function trackSeasonAction(context: Ctx, userId: string, stat: StatId, de
   const ctx = { ...context, now: () => now };
   const index = seasonIndexFor(now);
   if (delta <= 0) return;
-  const paused = !ctx.config.modules.daily;
-  if (paused || hasNewerSeason(ctx, userId, index)) {
-    // Points are lifetime counters minus a baseline. Exclude paused activity from
-    // the open season and exclude backdated activity from later seasons.
+  // Ready items stay claimable after a clock rollback. Their lifetime counts
+  // must not leak into quest progress, the points ladder or keeper days.
+  const readyReward = stat === 'breedings_claimed' || stat === 'eggs_hatched' || stat === 'expeditions_claimed';
+  const laterDay = readyReward && ctx.config.modules.daily ? newerQuestDay(ctx, userId, now) : undefined;
+  if (laterDay) {
+    // If setup stopped after issuing quests, freeze that season's head start
+    // before a hatch can add a discovery or raise the park's best rating.
+    const boardAt = Date.parse(laterDay + 'T00:00:00Z');
+    if (Number.isFinite(boardAt)) rollSeason({ ...ctx, now: () => boardAt }, userId);
+  }
+  const lifetimeOnly = !ctx.config.modules.daily || laterDay !== undefined;
+  if (lifetimeOnly || hasNewerSeason(ctx, userId, index)) {
+    // Offset all affected season baselines in the same transaction as the reward.
     const p = schema.seasonProgress;
     // A pause can span rollover without opening a row. If the clock moves
     // back, the newest stored season must still exclude that activity.
-    const latest = paused ? ctx.db.select({ index: p.seasonIndex }).from(p)
+    const latest = lifetimeOnly ? ctx.db.select({ index: p.seasonIndex }).from(p)
       .where(eq(p.userId, userId)).orderBy(desc(p.seasonIndex)).limit(1).get() : undefined;
-    const firstAffected = paused ? Math.min(index, latest?.index ?? index) : index + 1;
+    const firstAffected = lifetimeOnly ? Math.min(index, latest?.index ?? index) : index + 1;
     const path = '$.' + stat;
     ctx.db.update(p).set({
       baselines: sql`json_set(${p.baselines}, ${path}, coalesce(json_extract(${p.baselines}, ${path}), 0) + ${delta})`,
     }).where(and(eq(p.userId, userId), gte(p.seasonIndex, firstAffected))).run();
-    track(ctx, userId, stat, delta);
+    track(ctx, userId, stat, delta, lifetimeOnly ? 'lifetime-only' : 'normal');
     return;
   }
   const keeper = keeperAvailable(ctx, index);
