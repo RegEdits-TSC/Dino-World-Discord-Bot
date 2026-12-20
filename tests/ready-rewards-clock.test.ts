@@ -17,7 +17,7 @@ const keeper = 'p';
 
 function setup(boardTime = boundary + DAY_MS) {
   const ctx = makeCtx({ nowMs: boardTime });
-  Object.assign(ctx.config.modules, { daily: true, genelab: true, hatchery: true, expeditions: true });
+  Object.assign(ctx.config.modules, { daily: true, park: true, genelab: true, hatchery: true, expeditions: true });
   ctx.db.update(schema.keeperRelease).set({ firstSeason: 699 }).run();
   getOrCreateUser(ctx, keeper, 'Keeper');
   rollSeason(ctx, keeper);
@@ -40,7 +40,7 @@ function setup(boardTime = boundary + DAY_MS) {
     return { pairing, egg, trip, parents };
   };
   const button = (customId: string) => fakeButton({ customId, user: keeper, guild: 'g', ephemeral: true });
-  const run = (i: ReturnType<typeof fakeButton>) => routeInteraction(ctx, testRegistry, i.asInteraction(), dailyRouterHooks);
+  const run = (i: ReturnType<typeof fakeButton>) => routeInteraction(ctx, testRegistry, i.asInteraction(), ctx.config.modules.daily ? dailyRouterHooks : undefined);
   const collect = async (batch: ReturnType<typeof ready>, slash = false) => {
     await run(slash ? fakeCommand({ name: 'breed', sub: 'claim', user: keeper, guild: 'g' })
       : button(`breed:claim:${batch.pairing.id}`));
@@ -64,6 +64,8 @@ describe('ready rewards while the game clock is behind an issued quest board', (
     await collect(batch);
     expect(lifetime()).toEqual([1, 1, 1]);
     expect(locksFor(ctx, keeper).dinos.size).toBe(0);
+    expect(ctx.db.select().from(schema.lots).all()).toHaveLength(1);
+    expect(readStat(ctx, keeper, 'lots_built')).toBe(0);
     expect(ctx.db.select().from(schema.dinos).all()).toHaveLength(3);
     expect(ctx.db.select().from(schema.eggs).all().map(e => e.source).sort()).toEqual(['breeding', 'expedition']);
     const trip = ctx.db.select().from(schema.expeditions).get()!;
@@ -100,19 +102,23 @@ describe('ready rewards while the game clock is behind an issued quest board', (
     expect(currentRow(ctx, keeper)?.badgeAt).toBeNull();
   });
 
-  it.each([boundary, boundary + DAY_MS])('freezes a missing first season before a backdated discovery at %i', async day => {
-    const { ctx, ready, boardTime, run, button } = setup(day);
-    // A board can commit before the first season opens, for example if preparation is interrupted.
-    ctx.db.delete(schema.seasonProgress).run();
-    ctx.db.update(schema.users).set({ ratingHighWater: 100 }).run();
-    const { egg } = ready();
-    ctx.setNow(boardTime - 1);
-    await run(button(`hatch:crack:${egg.id}`));
-    ctx.setNow(boardTime);
-    expect(readStat(ctx, keeper, 'eggs_hatched')).toBe(1);
-    expect(currentRow(ctx, keeper)?.headStart).toBe(4);
-    expect(seasonPoints(ctx, keeper)).toBe(4);
-  });
+  it.each([[boundary, true], [boundary + DAY_MS, true], [boundary + DAY_MS, false]] as const)(
+    'protects the first season head start at %i with Daily enabled = %s', async (day, enabled) => {
+      const { ctx, ready, boardTime, run, button } = setup(day);
+      // A board can commit before the first season opens, for example if preparation is interrupted.
+      ctx.db.delete(schema.seasonProgress).run();
+      ctx.db.update(schema.users).set({ ratingHighWater: 100 }).run();
+      const { egg } = ready();
+      ctx.config.modules.daily = enabled;
+      ctx.setNow(boardTime - 1);
+      await run(button(`hatch:crack:${egg.id}`));
+      ctx.setNow(boardTime);
+      ctx.config.modules.daily = true;
+      rollSeason(ctx, keeper);
+      expect(readStat(ctx, keeper, 'eggs_hatched')).toBe(1);
+      expect(currentRow(ctx, keeper)?.headStart).toBe(4);
+      expect(seasonPoints(ctx, keeper)).toBe(4);
+    });
 
   it('keeps progress independent when only a different player has a later board', async () => {
     const { ctx, boardTime, ready, collect, board } = setup();

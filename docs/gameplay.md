@@ -1429,9 +1429,10 @@ The first daily draw gives your park up to three quests from its available activ
 
 If the game clock falls behind a quest board you already received, you can
 still claim a breeding egg, hatch a ready egg or collect a finished dig.
-You keep the rewards and lifetime credit. These actions won’t count toward
-quests, season points or keeper days until the clock catches up. A new
-paid pairing or Splice waits without charging you.
+You keep the rewards and lifetime credit. Early claims give no quest,
+season or keeper credit. New actions count again once the clock catches up
+and Daily is active. Until the clock catches up, a paid pairing or Splice
+waits without charging you, even if Daily is paused.
 
 | Quest | Target | Reward | Needs |
 | --- | --- | --- | --- |

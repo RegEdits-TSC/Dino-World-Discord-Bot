@@ -205,16 +205,18 @@ describe('private splice orders', () => {
     expect(readStat(ctx, 'owner', 'splices_done')).toBe(0);
   });
 
-  it('refuses to backdate a new roll and leaves its preview usable after clock recovery', async () => {
+  it.each([true, false])('waits for the issued quest day to splice with Daily enabled = %s', async enabled => {
     const { ctx, preview, click, run, balance } = setup();
     ctx.setNow(86_400_000);
     const { customId } = await preview();
     ctx.setNow(86_399_999);
+    ctx.config.modules.daily = enabled;
     const early = click(customId);
-    await run(early);
+    await routeInteraction(ctx, testRegistry, early.asInteraction(), enabled ? dailyRouterHooks : undefined);
     expect(replyText(early.replies[0])).toContain('clock');
     expect(balance()).toBe(100);
     ctx.setNow(86_400_000);
+    ctx.config.modules.daily = true;
     await run(click(customId));
     expect(balance()).toBe(85);
   });

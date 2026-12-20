@@ -183,7 +183,7 @@ export function startBreeding(
     }
 
     if (order && order.quote !== pairingTerms(ctx, a, b, readyAt - now).quote) throw new BreedError(stalePairing);
-    if (order && ctx.config.modules.daily && newerQuestDay(ctx, userId, now)) {
+    if (order && newerQuestDay(ctx, userId, now)) {
       throw new BreedError('The clock is behind your quest board. No charge. Try again later.');
     }
     const action = order?.prepareAction?.(now) ?? ctx;

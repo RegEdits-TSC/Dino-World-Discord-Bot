@@ -263,7 +263,7 @@ export function trackSeasonAction(context: Ctx, userId: string, stat: StatId, de
   // Ready items stay claimable after a clock rollback. Their lifetime counts
   // must not leak into quest progress, the points ladder or keeper days.
   const readyReward = stat === 'breedings_claimed' || stat === 'eggs_hatched' || stat === 'expeditions_claimed';
-  const laterDay = readyReward && ctx.config.modules.daily ? newerQuestDay(ctx, userId, now) : undefined;
+  const laterDay = readyReward ? newerQuestDay(ctx, userId, now) : undefined;
   if (laterDay) {
     // If setup stopped after issuing quests, freeze that season's head start
     // before a hatch can add a discovery or raise the park's best rating.

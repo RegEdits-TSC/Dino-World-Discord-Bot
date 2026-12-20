@@ -54,7 +54,7 @@ describe('private pairing orders', () => {
       .toMatchObject([{ foodId: 'ferns', qty: 10 }, { foodId: 'fish', qty: 10 }]);
   });
 
-  it('refuses payment behind an issued quest day and accepts the preview after recovery', async () => {
+  it.each([true, false])('waits for the issued quest day to charge with Daily enabled = %s', async enabled => {
     const { ctx, preview, run, click, balance } = setup();
     const tomorrow = 86_400_000;
     ctx.db.update(schema.dinos).set({ lastFedAt: tomorrow - 1000 }).run();
@@ -63,11 +63,13 @@ describe('private pairing orders', () => {
     const cash = balance();
     ctx.db.insert(schema.dailyQuests).values({ userId: 'keeper', slot: 0, dayKey: dayKeyUTC(tomorrow),
       questId: 'breed_start', issuedDefinition: QUESTS.find(q => q.id === 'breed_start')!, baseline: 0, target: 1 }).run();
+    ctx.config.modules.daily = enabled;
     const early = click(customId);
-    await run(early);
+    await routeInteraction(ctx, testRegistry, early.asInteraction(), enabled ? dailyRouterHooks : undefined);
     expect(balance()).toBe(cash);
     expect(replyText(early.replies[0])).toContain('clock');
     ctx.setNow(tomorrow);
+    ctx.config.modules.daily = true;
     expect(questProgress(ctx, 'keeper')[0].progress).toBe(0);
     await run(click(customId));
     expect(balance()).toBe(cash - 200);
