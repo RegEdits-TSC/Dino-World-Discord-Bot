@@ -141,7 +141,7 @@ A return reminder can name the dig site and mention you in the server's configur
 | `/duel ghost` | Practice against a snapshot of another squad | Public result, no defender alert, rewards, rating or record changes. Wait 6 hours after a practice match or after that opponent accepts your live challenge before practicing against them again. |
 | `/duel challenge` | Post a ranked live challenge with Accept / Decline | Expires after 15 minutes or when the bot owner resets or fast-forwards either park. Acceptance resolves the current squads and updates both records and ratings. |
 | `/duel squad` | Pick the dinos you field in duels | Up to 3. Run with no options to go back to your top three by level |
-| `/duel record` | Duel rating, win-loss-draw record and recent opponents | Add `player:` to read someone else's |
+| `/duel record` | Privately check your rating, win-loss-draw totals and recent opponents | Add `player:` to privately check another player’s rating and totals. Only you see your recent opponents here |
 
 ## 🎡 Park guests
 

@@ -32,7 +32,7 @@ export const duelsModule: ModuleManifest = {
       async execute(ctx, i) {
         const sub = i.options.getSubcommand();
         const who = sub === 'record' ? i.options.getUser('player') : null;
-        const currentPark = !who || who.id === i.user.id ? getOrCreateUser(ctx, i.user.id, i.user.displayName) : null;
+        const currentPark = sub === 'record' ? null : getOrCreateUser(ctx, i.user.id, i.user.displayName);
         if (sub === 'squad') {
           const ids = ['dino1', 'dino2', 'dino3']
             .map((n) => i.options.getInteger(n))
@@ -57,17 +57,12 @@ export const duelsModule: ModuleManifest = {
         if (sub === 'record') {
           const targetId = who?.id ?? i.user.id;
           try {
-            const record = duelRecord(ctx, targetId);
-            // The DB row's displayName, not the Discord option's — the same "resolve the
-            // shown name from our own stored copy" rule visitPayload follows for /park
-            // view user:. The fake-command harness only echoes the raw id as a User
-            // option's displayName, so trusting who.displayName would also show the
-            // caller's own snowflake instead of the name getOrCreateUser recorded.
-            const name = who
-              ? ctx.db.select().from(schema.users).where(eq(schema.users.discordId, targetId)).get()!.displayName
-                || targetId
-              : i.user.displayName;
-            await i.reply(recordPayload(name, record));
+            const own = !who || who.id === i.user.id;
+            // Other players can check totals. Limit zero also skips the
+            // opponent-name lookup. Use the name available in this interaction.
+            const record = duelRecord(ctx, targetId, own ? undefined : 0);
+            const name = own ? i.user.displayName : who.displayName;
+            await i.reply({ ...recordPayload(name, record, own ? 'owner' : 'summary'), flags: MessageFlags.Ephemeral });
           } catch (e) {
             if (e instanceof DuelError) {
               await i.reply({ content: e.message, flags: MessageFlags.Ephemeral });

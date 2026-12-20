@@ -91,25 +91,19 @@ export function challengePayload(
   return payload;
 }
 
-/**
- * The derived record: rating plus a win/loss/draw count and the most recent
- * duels, each already flipped to this reader's own perspective by duelRecord.
- * A showcase surface — public, like /top — so a DuelError reject stays
- * ephemeral at the command layer instead of reaching this payload at all.
- */
-export function recordPayload(name: string, record: DuelRecord): DuelPayload {
-  const history = record.recent.length
-    ? record.recent.map((r) => {
-        const mark = r.result === 'win' ? '✅' : r.result === 'loss' ? '❌' : '➖';
-        const sign = r.eloDelta > 0 ? `+${r.eloDelta}` : String(r.eloDelta);
-        return `${mark} vs ${r.opponentName} — ${sign} (${r.mode})`;
-      }).join('\n')
-    : 'No duels yet.';
+/** The private record includes named opponents only for the player who fought. */
+export function recordPayload(name: string, record: DuelRecord, view: 'owner' | 'summary' = 'summary'): DuelPayload {
   const embed = new EmbedBuilder().setColor(CHALLENGE)
     .setTitle(`⚔️ ${name} — duel record`)
-    // Elo is a plain integer. Never divide it: only parkRating is stored ×100.
-    .setDescription(`**${record.rating}** rating\n${record.wins}W / ${record.losses}L / ${record.draws}D`)
-    .addFields({ name: 'Recent duels', value: history });
+    .setDescription(`**${record.rating}** rating\n${record.wins}W / ${record.losses}L / ${record.draws}D`);
+  if (view === 'owner') {
+    const history = record.recent.map((r) => {
+      const mark = r.result === 'win' ? '✅' : r.result === 'loss' ? '❌' : '➖';
+      const sign = r.eloDelta > 0 ? `+${r.eloDelta}` : String(r.eloDelta);
+      return `${mark} vs ${r.opponentName} — ${sign} (${r.mode})`;
+    }).join('\n');
+    embed.addFields({ name: 'Recent duels', value: history || 'No duels yet.' });
+  }
   const payload: DuelPayload = { embeds: [embed], components: [] };
   attach(embed, payload, 'image', assetImage('banners', 'duel'));
   return payload;

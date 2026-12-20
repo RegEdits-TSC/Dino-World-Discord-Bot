@@ -73,7 +73,8 @@ export async function routeInteraction(
   const isReceipt = isButton && /^(admin|hatch):receipts(:|$)/.test(interaction.customId);
   const isLedger = (isCommand && interaction.commandName === 'admin' && interaction.options.getSubcommand(false) === 'ledger')
     || (isButton && /^admin:ledger(:|$)/.test(interaction.customId));
-  const privateOperation = isLedger ? 'admin.ledger' : isReceipt ? 'hatch.receipts' : accountAction ? 'account.delete' : isClockTool ? 'admin.fast-forward'
+  const duelRecord = isCommand && interaction.commandName === 'duel' && interaction.options.getSubcommand(false) === 'record';
+  const privateOperation = duelRecord ? 'duel.record' : isLedger ? 'admin.ledger' : isReceipt ? 'hatch.receipts' : accountAction ? 'account.delete' : isClockTool ? 'admin.fast-forward'
     : isReversal ? 'admin.reverse' : isHistory ? 'admin.history' : undefined;
   const guestPurchase = isButton && interaction.customId.startsWith('guests:buy:');
   const bulkFeed = (isCommand && interaction.commandName === 'feed' && interaction.options.getSubcommand(false) === 'all')
@@ -289,6 +290,7 @@ export async function routeInteraction(
   } catch (err) {
     const i = interaction as ChatInputCommandInteraction | ButtonInteraction | StringSelectMenuInteraction;
     let content = accountAction ? 'Open `/account delete` to check your current account status.'
+      : duelRecord ? 'Reopen /duel record to check your results.'
       : isReceipt ? 'Reopen the private list to check hatch receipts.'
       : isReversal ? 'Check the original transaction ID in the target player’s /admin ledger with show-all: true before trying another reversal.'
       : isClockTool ? 'Check the park before requesting another clock preview.'

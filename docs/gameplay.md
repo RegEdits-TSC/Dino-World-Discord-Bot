@@ -1778,10 +1778,12 @@ loser loses, and a draw moves both toward each other. Beating someone rated
 far below you is worth very little; losing to them costs a lot. There is no
 floor and no reset.
 
-`/duel record` shows your rating, your win-loss-draw record and your recent
-opponents. `/top metric:duels` ranks everyone. Ratings cluster tightly at
-1000 until people actually duel, and there is no tiebreak rule for equal
-values.
+`/duel record` privately shows your rating, win-loss-draw totals and recent
+opponents. When you check another player, only their rating and totals appear.
+Ranked challenges and their results remain public. In a server, `/top metric:duels`
+shows the server board by default. Choose the global scope for worldwide
+rankings. Ratings cluster tightly at 1000 until people actually duel, and
+there is no tiebreak rule for equal values.
 
 ### Pacing
 

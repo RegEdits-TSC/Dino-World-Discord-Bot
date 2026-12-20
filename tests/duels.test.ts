@@ -2,6 +2,7 @@ import { describe, it, expect, beforeEach, vi } from 'vitest';
 import { eq } from 'drizzle-orm';
 import { MessageFlags } from 'discord.js';
 import type { ButtonInteraction } from 'discord.js';
+import { dailyRouterHooks } from '../src/modules/daily/hooks.js';
 import { routeInteraction } from '../src/core/router.js';
 import { makeCtx, fakeCommand, fakeButton, fakeAutocomplete, replyText, testRegistry } from './harness.js';
 import { schema } from '../src/core/db/index.js';
@@ -1137,13 +1138,69 @@ describe('/duel record', () => {
     expect(rec.recent).toEqual([]);
   });
 
+  it('keeps live duel opponents private to their own record across servers', async () => {
+    Object.assign(ctx.config.modules, { duels: true, daily: true });
+    getOrCreateUser(ctx, 'a', 'Stored player name');
+    getOrCreateUser(ctx, 'b', 'Rival from the first server');
+    addDino('a', 'triceratops', 3200);
+    addDino('b', 'triceratops');
+    const challenge = fakeCommand({ name: 'duel', sub: 'challenge', user: 'a', guild: 'g1', options: { opponent: 'b' } });
+    await routeInteraction(ctx, testRegistry, challenge.asInteraction());
+    const card = challenge.replies[0] as { flags?: number; components: Array<{ toJSON(): { components: Array<{ custom_id: string }> } }> };
+    expect(card.flags).toBeUndefined();
+    const customId = card.components[0].toJSON().components[0].custom_id;
+    await routeInteraction(ctx, testRegistry, fakeButton({ customId, user: 'b', guild: 'g1', posterId: 'a' }).asInteraction());
+    expect(ctx.db.select().from(schema.duels).all()).toHaveLength(1);
+    const original = duelRecord(ctx, 'a');
+    const read = async (user: string, player?: string, guild = 'g2') => {
+      const i = fakeCommand({ name: 'duel', sub: 'record', user, guild,
+        options: player ? { player } : {} });
+      await routeInteraction(ctx, testRegistry, i.asInteraction(), dailyRouterHooks);
+      expect(i.replies).toHaveLength(1);
+      expect(i.replies[0]).toMatchObject({ flags: MessageFlags.Ephemeral });
+      return (i.replies[0] as { embeds: Array<{ toJSON(): { description?: string; fields?: Array<{ value: string }> } }> }).embeds[0].toJSON();
+    };
+    const before = ctx.db.$client.prepare('SELECT total_changes()').pluck().get();
+    for (const guild of ['g1', 'g2']) {
+      const summary = await read('spectator', 'a', guild);
+      expect(summary.description).toBe(`**${original.rating}** rating\n${original.wins}W / ${original.losses}L / ${original.draws}D`);
+      expect(summary.fields).toBeUndefined();
+      expect(JSON.stringify(summary)).not.toContain(original.recent[0].opponentName + ' —');
+      expect(JSON.stringify(summary)).not.toContain('(live)');
+    }
+    for (const target of [undefined, 'a']) {
+      const own = await read('a', target);
+      expect(own.fields?.[0].value).toContain(`vs ${original.recent[0].opponentName} —`);
+    }
+    expect(ctx.db.$client.prepare('SELECT total_changes()').pluck().get()).toBe(before);
+  });
+
+  it('keeps the private history out of the fallback if a record reply fails', async () => {
+    getOrCreateUser(ctx, 'a', 'A');
+    getOrCreateUser(ctx, 'b', 'Private opponent');
+    logRow('a', 'b', 'win', 16, 1);
+    const i = fakeCommand({ name: 'duel', sub: 'record', user: 'a', guild: 'g1' });
+    vi.spyOn(i.asChatInput(), 'reply').mockRejectedValueOnce(new Error('unavailable'));
+    await routeInteraction(ctx, testRegistry, i.asInteraction(), dailyRouterHooks);
+    expect(i.replies).toEqual([{ content: 'Reopen /duel record to check your results.', flags: MessageFlags.Ephemeral }]);
+  });
+
+  it('does not reopen an absent park to read a private record', async () => {
+    const i = fakeCommand({ name: 'duel', sub: 'record', user: 'absent', guild: 'g1' });
+    await routeInteraction(ctx, testRegistry, i.asInteraction(), dailyRouterHooks);
+    expect(i.replies[0]).toMatchObject({ flags: MessageFlags.Ephemeral, content: expect.stringContaining('no park') });
+    expect(ctx.db.select().from(schema.users).all()).toHaveLength(0);
+    expect(ctx.db.select().from(schema.dailyQuests).all()).toHaveLength(0);
+  });
+
   it('renders another player\'s record when asked', async () => {
     getOrCreateUser(ctx, 'a', 'A'); getOrCreateUser(ctx, 'b', 'B');
     addDino('b', weak.id, 0);
-    const i = fakeCommand({ name: 'duel', sub: 'record', user: 'a', options: { player: 'b' } });
+    const player = { id: 'b', displayName: 'B here' };
+    const i = fakeCommand({ name: 'duel', sub: 'record', user: 'a', options: { player } });
     await duelsModule.commands[0].execute(ctx, i.asChatInput());
     const embed = (i.replies[0] as { embeds: Array<{ toJSON(): { title?: string } }> }).embeds[0].toJSON();
-    expect(embed.title).toContain('B');
+    expect(embed.title).toContain('B here');
   });
 
   it('refuses a player with no park row', async () => {
