@@ -853,6 +853,11 @@ Your rarity ceiling is set by your **best-ever** park rating:
 
 ### Selling dinos
 
+If the park clock falls behind a saved quest board or a Hub visit recorded
+while Daily was paused, sales wait until that UTC date. Your dinosaur and
+remaining shard allowance stay intact. Reopen `/sell` when the clock catches
+up to review the current payout.
+
 `/sell` shows a confirm preview with the cash value and shard range before
 anything happens — nothing is sold until you press Confirm, and the dino is
 then permanently removed from your park. Cash is a flat amount by rarity;

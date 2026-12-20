@@ -86,7 +86,8 @@ export async function routeInteraction(
   const spliceAction = splice || (isCommand && interaction.commandName === 'splice');
   const breeding = isCommand ? interaction.commandName === 'breed' : isButton && interaction.customId.startsWith('breed:');
   const seasonAction = isCommand ? interaction.commandName === 'season' : isButton && interaction.customId.startsWith('season:');
-  const transactional = seasonAction || breeding || spliceAction || dailyClaim || guestPurchase || bulkFeed || eggPurchase || expeditionAction || eggAction;
+  const sale = isCommand ? interaction.commandName === 'sell' : isButton && interaction.customId.startsWith('sell:');
+  const transactional = sale || seasonAction || breeding || spliceAction || dailyClaim || guestPurchase || bulkFeed || eggPurchase || expeditionAction || eggAction;
   const logOperation = breeding ? 'genelab.breed' : spliceAction ? 'genelab.splice' : isButton && interaction.customId.startsWith('hatch:') ? 'hatchery' : expeditionAction ? 'expedition' : eggPurchase ? 'egg.buy'
     : bulkFeed ? 'care.feed' : guestPurchase ? 'guests.buy' : rescueAction ? 'care.rescue'
     : isButton && interaction.customId.startsWith('care:') ? 'care.feed'

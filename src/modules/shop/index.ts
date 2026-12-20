@@ -1,3 +1,4 @@
+import { newerQuestDay } from '../../core/stats.js';
 import { individualName } from '../../core/text.js';
 import { escapeMarkdown, SlashCommandBuilder, MessageFlags, EmbedBuilder, ActionRowBuilder, ButtonBuilder, ButtonStyle } from 'discord.js';
 import { eq } from 'drizzle-orm';
@@ -9,7 +10,7 @@ import { deliverEggReceipt, deliverReceipt } from './receipt.js';
 import { EggReceiptError, UsedEggConfirmation } from './purchase.js';
 import { eventMods } from '../../core/world.js';
 import { eventHeaderLine } from '../world/embeds.js';
-import { sellDino, previewSell, sellCashAt, SaleQuoteChanged, ShardError } from './shards.js';
+import { sellDino, previewSell, sellCashAt, SaleClockBehind, SaleQuoteChanged, ShardError } from './shards.js';
 import { locksFor } from '../../core/locks.js';
 import { schema } from '../../core/db/index.js';
 import { getSpecies } from '../../data/species/index.js';
@@ -248,21 +249,31 @@ export const shopModule: ModuleManifest = {
       } },
     { data: new SlashCommandBuilder().setName('sell').setDescription('Sell a dino for cash + shards')
         .addIntegerOption((o) => o.setName('dino').setDescription('Dino id from /dino list').setRequired(true).setAutocomplete(true)),
-      async execute(ctx, i) {
-        getOrCreateUser(ctx, i.user.id, i.user.displayName);
+      async execute(ctx, i, prepareAction) {
         const dinoId = i.options.getInteger('dino', true);
         try {
-          const p = previewSell(ctx, i.user.id, dinoId);
+          const p = ctx.db.transaction(() => {
+            const now = ctx.now();
+            const at = { ...ctx, now: () => now };
+            getOrCreateUser(at, i.user.id, i.user.displayName);
+            const preview = previewSell(at, i.user.id, dinoId);
+            prepareAction?.(now);
+            return preview;
+          }, { behavior: 'immediate' });
           if (!p.sellable) { await i.reply({ content: 'That dino cannot be sold (Mythic or locked).', flags: MessageFlags.Ephemeral }); return; }
           await i.reply({ ...saleCard(dinoId, i.user.id, p), flags: MessageFlags.Ephemeral });
         } catch (e) { if (e instanceof ShardError) await i.reply({ content: e.message, flags: MessageFlags.Ephemeral }); else throw e; }
       },
       async autocomplete(ctx, i) {
+        const now = ctx.now();
+        if (newerQuestDay(ctx, i.user.id, now)) {
+          await respondRanked(i, [emptyRow('Sales paused until the park clock catches up', 0)]);
+          return;
+        }
         const dinos = ctx.db.select().from(schema.dinos).where(eq(schema.dinos.userId, i.user.id)).all();
         if (!dinos.length) { await respondRanked(i, [emptyRow('No dinos — hatch an egg first', 0)]); return; }
-        const locks = locksFor(ctx, i.user.id);   // one batched read, not one per row
+        const locks = locksFor({ ...ctx, now: () => now }, i.user.id);
         const q = String(i.options.getFocused());
-        const now = ctx.now();
         await respondRanked(i, dinos
           .map((d) => ({ d, species: getSpecies(d.speciesId) }))
           .filter(({ d, species }) => matches(q, d.id, d.nickname, species.name, species.rarity))
@@ -277,8 +288,8 @@ export const shopModule: ModuleManifest = {
       } },
   ],
   components: [
-    { prefix: 'sell', canUpdatePlayer: (_ctx, i) => i.message.flags?.has(MessageFlags.Ephemeral) === true,
-      async execute(ctx, i) {
+    { prefix: 'sell',
+      async execute(ctx, i, prepareAction) {
         const [, action, idStr, ...terms] = i.customId.split(':');
         const dinoId = Number(idStr);
         if (action !== 'quoted' && action !== 'confirm') { await i.deferUpdate(); return; }
@@ -298,12 +309,14 @@ export const shopModule: ModuleManifest = {
           if (terms.length !== 4 || !/^[A-Za-z0-9_-]{22}$/.test(identity)
               || !terms.slice(0, 3).every(term => /^\d+$/.test(term))) { await i.deferUpdate(); return; }
           const [cashValue, minShards, maxShards] = terms.slice(0, 3).map(Number);
-          const res = sellDino(ctx, i.user.id, dinoId, { identity, cashValue, minShards, maxShards });
+          const res = sellDino(ctx, i.user.id, dinoId, { identity, cashValue, minShards, maxShards }, prepareAction);
           const cap = res.capped ? ' (shard cap reached)' : '';
           await i.update({ content: `${emojiTag('dw_cash')} Sold for **${res.cash.toLocaleString('en-US')}** cash and **${res.shards}** ${res.shards === 1 ? 'shard' : 'shards'}${cap}.`,
             embeds: [], components: [], attachments: [] });
         } catch (e) {
-          if (e instanceof SaleQuoteChanged) {
+          if (e instanceof SaleClockBehind) {
+            await i.update({ content: e.message, embeds: [], components: [], attachments: [] });
+          } else if (e instanceof SaleQuoteChanged) {
             await i.update({ ...saleCard(dinoId, i.user.id, e.quote), content: e.message, attachments: [] });
           } else if (e instanceof ShardError) await i.reply({ content: e.message, flags: MessageFlags.Ephemeral });
           else throw e;
