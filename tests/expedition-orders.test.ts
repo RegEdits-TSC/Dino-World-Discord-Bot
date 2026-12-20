@@ -7,7 +7,7 @@ import { beginDeletion, resolveDeletion } from '../src/modules/account/service.j
 import { adminReset } from '../src/modules/admin/service.js';
 import { dailyRouterHooks } from '../src/modules/daily/hooks.js';
 import { protectPausedHubVisit } from '../src/modules/daily/service.js';
-import { claimExpedition, startExpedition } from '../src/modules/expeditions/service.js';
+import { activeExpedition, claimExpedition, startExpedition } from '../src/modules/expeditions/service.js';
 import { getOrCreateUser, openParkFromHub } from '../src/modules/park/service.js';
 
 const day = 86_400_000;
@@ -42,7 +42,7 @@ function totals() {
     ctx.db.select().from(schema.timers).all().filter(timer => timer.kind === 'expedition_return').length];
 }
 function finish() {
-  ctx.setNow(ctx.db.select().from(schema.expeditions).get()!.returnsAt);
+  ctx.setNow(activeExpedition(ctx, uid)!.returnsAt);
   claimExpedition(ctx, uid);
 }
 
@@ -69,6 +69,25 @@ it('quotes a first dig privately, then opens once even with duplicate cards and 
   const prior = totals();
   for (const i of [click(id), send()]) expect((await run(i)).content).toContain('already paid');
   expect(totals()).toEqual(prior);
+});
+
+it.each(['egg', 'dig'])('never uses the opening %s payment as proof for a delayed slash command', async kind => {
+  const first = kind === 'egg' ? fakeCommand({ name: 'shop', sub: 'egg', user: uid, interactionId: 'opening',
+    createdTimestamp: t - 1, options: { rarity: 'common' } }) : send('opening', t - 1);
+  await run(click(button(await run(first))));
+  if (kind === 'dig') finish();
+  else expect(ctx.db.select().from(schema.eggs).all()).toHaveLength(1);
+  ctx.db.update(schema.users).set({ cash: 1000 }).run();
+  // Issued after the opening writer sampled t, but before it committed.
+  const order = button(await run(send('delayed', t + 1)));
+  expect(totals()[0]).toBe(1000);
+  ctx.setNow(ctx.now() + 2);
+  await run(click(order));
+  expect(totals()[0]).toBe(800);
+  finish();
+  const before = totals()[0]!;
+  await run(send('fresh', ctx.now() + 1));
+  expect(totals()[0]).toBe(before - 200);
 });
 
 it('keeps a verified departure one-step and prevents a second payment after claim or restart', async () => {

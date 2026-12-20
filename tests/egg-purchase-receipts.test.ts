@@ -378,6 +378,7 @@ describe('direct Shop order identity', () => {
     try {
       getOrCreateUser(ctx, 'u1', 'Reg');
       ctx.db.update(schema.users).set({ cash: 5000 }).run();
+      ctx.setNow(t + 1); // a distinct writer time after park creation
       const id = control(await send(ctx, command('no-hub')));
       expect(totals(ctx)).toEqual([5000, 0, 0]);
       await send(ctx, fakeButton({ customId: id, user: 'u1' }));

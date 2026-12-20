@@ -48,11 +48,16 @@ export function parkRequestState(ctx: Ctx, owner: string, issuedAt: number, allo
   `).get(owner, RESET_MARKER_REASON);
   if (reset && reset.stamp >= issuedAt) return 'expired';
   if (allowHub && account.opened !== null) return 'current';
-  const first = ctx.db.$client.prepare<[string, number, string], { stamp: number }>(`
+  // A private first dig or egg purchase creates the park and debits it
+  // under the same lock and timestamp. A tied receipt cannot prove that
+  // the park was committed before another command was issued.
+  const first = ctx.db.$client.prepare<[string, number, string, number], { stamp: number }>(`
     SELECT created_at_ms AS stamp FROM tx_log WHERE user_id = ? AND id > ?
       AND (reason = ? OR reason GLOB 'build:*' OR reason GLOB 'shop-egg:*' OR reason GLOB 'expedition:*')
+      AND (created_at_ms <> ? OR purchase_message_id IS NULL
+        OR (purchase_message_id NOT GLOB 'dig:*' AND purchase_message_id NOT GLOB 'egg:*'))
     ORDER BY id LIMIT 1
-  `).get(owner, reset?.id ?? 0, FEED_BATCH_REASON);
+  `).get(owner, reset?.id ?? 0, FEED_BATCH_REASON, account.created);
   if (!first) return 'review';
   if (first.stamp < issuedAt) return 'current';
   // An egg order already in flight can request private review in this
