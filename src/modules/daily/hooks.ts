@@ -52,7 +52,9 @@ export const dailyRouterHooks: RouterHooks = {
     // between checking that identity and committing the progress writes.
     const refresh = () => {
       if (source.park && parkControlKey(ctx, i.user.id) !== source.park) return false;
-      rollDailyQuests(ctx, i.user.id);
+      // Match preDispatch. A later protected date can prevent this draw
+      // even for a returning player with a previous season on record.
+      if (!rollDailyQuests(ctx, i.user.id)) return false;
       rollSeason(ctx, i.user.id);
       // Hint-exempt commands can still cross the badge threshold.
       stampSeasonBadge(ctx, i.user.id);

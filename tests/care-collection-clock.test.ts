@@ -161,6 +161,32 @@ describe('feeding and collection before a retained quest date', () => {
     expect(ctx.db.select().from(schema.seasonProgress).all()).toHaveLength(0);
   });
 
+  it('keeps a returning park’s prior season alone when the router sees only a later Hub date', async () => {
+    const { ctx, park, dino, stats } = setup();
+    ctx.db.delete(schema.seasonProgress).run();
+    ctx.db.delete(schema.dailyQuests).run();
+    ctx.setNow(boundary - 1);
+    rollSeason(ctx, owner);
+    Object.assign(ctx.config.modules, { daily: false, hub: true });
+    ctx.setNow(midnight);
+    protectPausedHubVisit(ctx, owner, midnight);
+    ctx.config.modules.daily = true;
+    ctx.setNow(midnight - 1);
+    const who = { user: owner, guild: 'g', createdTimestamp: ctx.now() };
+    const collect = fakeButton({ ...who, customId: 'park:collect', ephemeral: true });
+    const feed = fakeCommand({ ...who, name: 'feed', sub: 'one', options: { dino, food: 'ferns' } });
+    for (const i of [collect, feed]) {
+      await routeInteraction(ctx, testRegistry, i.asInteraction(), dailyRouterHooks);
+      expect(ctx.db.select().from(schema.seasonProgress).all().map(row => row.seasonIndex)).toEqual([699]);
+    }
+    expect(stats()).toEqual([500, 1, 1, 0]);
+    expect(park().lastCollectionCreditDay).toBeNull();
+    ctx.setNow(midnight);
+    await routeInteraction(ctx, testRegistry, fakeCommand({ name: 'season', user: owner, guild: 'g' }).asInteraction(), dailyRouterHooks);
+    expect(currentRow(ctx, owner)?.seasonIndex).toBe(700);
+    expect(seasonPoints(ctx, owner)).toBe(0);
+  });
+
   it('ignores another park’s later board', () => {
     const { ctx, dino, park } = setup();
     getOrCreateUser(ctx, 'neighbor', 'Neighbor');
