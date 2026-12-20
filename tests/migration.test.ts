@@ -1,3 +1,5 @@
+import { Scheduler } from '../src/core/scheduler.js';
+import { orderDig } from '../src/modules/expeditions/orders.js';
 import { directEgg } from '../src/modules/shop/direct-egg.js';
 import { EconomyService } from '../src/core/economy.js';
 import { makeCtx } from './harness.js';
@@ -21,6 +23,28 @@ function execFile(db: InstanceType<typeof Database>, file: string): void {
   }
 }
 
+it('0054 preserves earlier charges and expires old slash departures through the migration millisecond', () => {
+  const db = createDb(':memory:');
+  try {
+    for (const file of sqlFiles.filter(f => f < '0054')) execFile(db.$client, file);
+    db.$client.exec("INSERT INTO users (discord_id, created_at_ms, last_collect_at_ms, cash, hub_opened_at_ms) VALUES ('u', 1, 1, 800, 3)");
+    db.$client.exec("INSERT INTO tx_log (user_id, reason, cash_delta, created_at_ms) VALUES ('u','expedition:coastal_dig',-200,4)");
+    execFile(db.$client, '0054_dig_order_boundary.sql');
+    const cutoff = Number(db.$client.prepare('SELECT dig_release_at_ms FROM food_order_clock').pluck().get());
+    expect(cutoff).toBeGreaterThan(4);
+    const ctx = makeCtx({ nowMs: 13 * 86_400_000 });
+    try {
+      const upgraded = { ...ctx, db, economy: new EconomyService(db), scheduler: new Scheduler(db) };
+      const send = (issued: number) => orderDig(upgraded, 'u', null, 'coastal_dig', undefined, String(issued), issued);
+      for (const issued of [4, cutoff]) expect(() => send(issued)).toThrow(/expired/);
+      expect(db.select().from(schema.users).get()?.cash).toBe(800);
+      expect(db.select().from(schema.txLog).all()).toHaveLength(1);
+      expect(send(cutoff + 1)).toMatchObject({ siteId: 'coastal_dig' });
+      expect(db.select().from(schema.users).get()?.cash).toBe(600);
+    } finally { ctx.db.$client.close(); }
+  } finally { db.$client.close(); }
+});
+
 it('rejects redelivery of an already paid one-step order from before 0053', () => {
   const db = createDb(':memory:');
   const ctx = makeCtx({ nowMs: 13 * 86_400_000 });
@@ -30,7 +54,7 @@ it('rejects redelivery of an already paid one-step order from before 0053', () =
     db.$client.exec("INSERT INTO users (discord_id, created_at_ms, last_collect_at_ms, cash, hub_opened_at_ms) VALUES ('u', 1, 1, 4600, 3)");
     db.$client.prepare("INSERT INTO tx_log (user_id, reason, cash_delta, created_at_ms) VALUES ('u','shop-egg:common',-400,?)").run(t);
     db.$client.prepare("INSERT INTO eggs (user_id, rarity, source, obtained_at_ms) VALUES ('u','common','shop',?)").run(t);
-    execFile(db.$client, '0053_egg_order_boundary.sql');
+    for (const file of sqlFiles.filter(f => f >= '0053')) execFile(db.$client, file);
     const upgraded = { ...ctx, db, economy: new EconomyService(db) };
     const buy = (id: string, issued: number) => directEgg(upgraded, { id: 'u', displayName: 'Reg' }, 'common', id, issued);
     expect(() => buy('old', t)).toThrow(/expired/);

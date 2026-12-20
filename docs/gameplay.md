@@ -592,6 +592,15 @@ Expeditions don't use any dinos — you send a dig crew to one of seven sites,
 pay a cash fee up front, wait out the duration, and claim the results. Only
 one expedition can be out at a time.
 
+Pick a site in `/expedition start` to send your crew. If the bot needs to
+verify your park, it shows a private confirmation with the price, trip time
+and departure rewards. For your first park, confirming also opens the park.
+If the terms or park change, start again for a fresh quote. If a reply goes
+missing, check `/expedition status` before placing another order.
+
+If your park has progress saved for a later UTC date, new departures wait
+until that date. You can still collect a returned expedition.
+
 | Site | Unlocks at | Cost | Duration | Cash bonus | Food bonus |
 | --- | --- | --- | --- | --- | --- |
 | Coastal Dig | 0.0★ | 200 | 15 min | 50–200 | 2–6 |

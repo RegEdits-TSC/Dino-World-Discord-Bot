@@ -45,6 +45,7 @@ describe('Hub discovery cards', () => {
       expect(buttons(home).find(b => b.custom_id === refresh)?.label).toContain('Refresh');
       return buttons(home);
     };
+    await hub();
     await routeInteraction(ctx, testRegistry, fakeCommand({
       name: 'expedition', sub: 'start', user: uid, options: { site: 'coastal_dig' },
     }).asInteraction());

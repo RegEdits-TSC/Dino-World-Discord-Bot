@@ -1,7 +1,7 @@
 import { describe, it, expect, beforeEach, vi } from 'vitest';
 import { MessageFlags } from 'discord.js';
 import { makeCtx, fakeCommand, replyText } from './harness.js';
-import { getOrCreateUser } from '../src/modules/park/service.js';
+import { getOrCreateUser, openParkFromHub } from '../src/modules/park/service.js';
 import { startExpedition, activeExpedition, claimExpedition, listSites, ExpeditionError } from '../src/modules/expeditions/service.js';
 import { createDb, migrateDb, schema } from '../src/core/db/index.js';
 import { EconomyService } from '../src/core/economy.js';
@@ -135,6 +135,7 @@ import { expeditionsModule } from '../src/modules/expeditions/index.js';
 
 describe('expeditions module', () => {
   it('/expedition start dispatches and enqueues a return timer', async () => {
+    openParkFromHub(ctx, 'u1', 'Reg', ctx.now());
     const i = fakeCommand({ name: 'expedition', sub: 'start', user: 'u1', guild: 'g1', options: { site: 'coastal_dig' } });
     await expeditionsModule.commands[0].execute(ctx, i.asChatInput());
     expect(i.replies).toHaveLength(1);
@@ -149,6 +150,7 @@ describe('expeditions module', () => {
 
 describe('expedition visuals', () => {
   it('/expedition start replies with a site embed', async () => {
+    openParkFromHub(ctx, 'u1', 'Reg', ctx.now());
     ctx.economy.apply('u1', { cash: 1_000 }, 'seed', 0);
     const i = fakeCommand({ name: 'expedition', sub: 'start', user: 'u1', guild: 'g1', options: { site: 'coastal_dig' } });
     await expeditionsModule.commands[0].execute(ctx, i.asChatInput());
@@ -261,6 +263,7 @@ describe('expedition visuals', () => {
 
 describe('/expedition start insufficiency', () => {
   it('names the site and quotes the shortfall', async () => {
+    openParkFromHub(ctx, 'u1', 'Reg', ctx.now());
     ctx.db.update(schema.users).set({ cash: 45 }).where(eq(schema.users.discordId, 'u1')).run();
     const cmd = expeditionsModule.commands[0];
     const i = fakeCommand({ name: 'expedition', sub: 'start', user: 'u1', options: { site: 'coastal_dig' } });

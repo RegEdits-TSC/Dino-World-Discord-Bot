@@ -17,10 +17,11 @@ export const foodOrderClock = sqliteTable('food_order_clock', {
   id: integer('id').primaryKey(),
   latestAt: integer('latest_at_ms').notNull().default(0),
   lastLifecycleAt: integer('last_lifecycle_at_ms'),
-  // Anonymous protection for egg quotes issued before there is a park to bind.
+  // Egg and dig quotes share anonymous lifecycle times. Each has its own release cutoff.
   latestEggAt: integer('latest_egg_at_ms'),
   expiredEggAt: integer('expired_egg_at_ms'),
   eggReleaseAt: integer('egg_release_at_ms'),
+  digReleaseAt: integer('dig_release_at_ms'),
 });
 
 export const users = sqliteTable('users', {
@@ -34,6 +35,8 @@ export const users = sqliteTable('users', {
   // be recovered in the same park, but can never become an automatic debit.
   eggRetiredThrough: integer('egg_retired_through_ms'),
   eggReviewThrough: integer('egg_review_through_ms'),
+  digReviewThrough: integer('dig_review_through_ms'),
+  // Latest observed egg or dig order, retired together on reset or deletion.
   eggOrdersAfter: integer('egg_orders_after_ms'),
   hubOpenedAt: integer('hub_opened_at_ms'),
   lastShopCreditDay: integer('last_shop_credit_day'),

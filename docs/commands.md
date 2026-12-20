@@ -76,7 +76,7 @@ A return reminder can name the dig site and mention you in the server's configur
 
 | Command | What it does | Notes |
 | --- | --- | --- |
-| `/expedition start` | Privately send a dig crew out to a site | Autocomplete: site. Also offered as a **🧭 Dig again** button on the `/expedition claim` reply, which privately quotes the fee and departure rewards before charging. Starting a trip or resetting the park expires other pending confirmations |
+| `/expedition start` | Privately send a dig crew out to a site | Autocomplete: site. One charge per order. Confirm privately if your park needs verification. A later saved UTC date delays new trips only. Also offered as a **🧭 Dig again** button on the `/expedition claim` reply, which privately quotes the fee and departure rewards before charging. Starting a trip or resetting the park expires other pending confirmations |
 | `/expedition status` | Privately check how long your active expedition has left | |
 | `/expedition claim` | Collect the rewards from a returned expedition | Your receipt is private even when you claim from a channel reminder. It shows the cash multiplier and egg rarity shift used for that trip, and normally offers **🧭 Dig again** and, if the hatchery is enabled, **🥚 Incubate**. If a button claim returns a plain-text receipt, the loot is yours. You can start another dig, or check `/eggs` if the hatchery is enabled. Dig again quotes today's fee and asks you to confirm before it charges |
 

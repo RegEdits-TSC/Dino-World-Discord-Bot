@@ -1,3 +1,4 @@
+import { confirmDig, orderDig } from './orders.js';
 import { deliverReceipt } from '../shop/receipt.js';
 import { privateSource } from '../../core/components.js';
 import { SlashCommandBuilder, MessageFlags, EmbedBuilder, ActionRowBuilder, ButtonBuilder, ButtonStyle } from 'discord.js';
@@ -28,6 +29,8 @@ function siteMarker(siteId: string): string {
 }
 
 export const EXPEDITION_START_HEADER_KEYS = ['expeditionMs', 'expeditionFee', 'expeditionCash', 'expeditionOddsShift'] as const;
+
+const sentNotice = 'Crew dispatched. Check /expedition status for the return time. This order can only be charged once.';
 
 function rewardSummary(terms: ExpeditionRewardTerms): string {
   const rarity = terms.expeditionOddsShift === 0 ? 'standard egg odds'
@@ -97,18 +100,31 @@ export const expeditionsModule: ModuleManifest = {
             };
           }));
       },
-      async execute(ctx, i) {
-        getOrCreateUser(ctx, i.user.id, i.user.displayName);
+      async execute(ctx, i, prepareAction) {
         const sub = i.options.getSubcommand();
+        if (sub !== 'start') getOrCreateUser(ctx, i.user.id, i.user.displayName);
         const [siteId, ...terms] = sub === 'start' ? i.options.getString('site', true).split(':') : [];
         try {
           if (sub === 'start') {
             if (terms[0] === 'locked') throw new ExpeditionError('That site was locked when selected. Choose an unlocked site to see its terms.');
             if (terms.length && terms.length !== 3) throw new ExpeditionError('Choose a dig site again to see the current terms.');
             const quote = terms.length ? { fee: Number(terms[0]), duration: Number(terms[1]), rewards: terms[2] } : undefined;
-            const exp = startExpedition(ctx, i.user.id, siteId, i.guildId, quote ?? 'typed-site');
-            const header = eventHeaderLine(exp.departedAt, EXPEDITION_START_HEADER_KEYS);
-            await i.reply({ ...sitePayload(exp.siteId, `${header}\n\nCrew dispatched — back <t:${Math.floor(exp.returnsAt / 1000)}:R>.`), flags: MessageFlags.Ephemeral });
+            const result = orderDig(ctx, i.user.id, i.guildId, siteId, quote, i.id, i.createdTimestamp, prepareAction);
+            if ('customId' in result) {
+              const price = result.fee.toLocaleString('en-US');
+              const header = eventHeaderLine(result.now, EXPEDITION_START_HEADER_KEYS);
+              const action = result.opening ? 'Open your park and send a crew' : 'Send a crew';
+              const terms = `${price} cash · ${fmtDuration(result.duration)} · ${rewardSummary(result.rewardTerms)}`;
+              const button = new ButtonBuilder().setCustomId(result.customId).setStyle(ButtonStyle.Success)
+                .setLabel(`${result.opening ? 'Open park and dig' : 'Dig'} — ${price} cash`);
+              await i.reply({ ...sitePayload(siteId, `${header}\n\n${terms}\n\n${action}? No charge until you confirm.`),
+                components: [new ActionRowBuilder<ButtonBuilder>().addComponents(button)], flags: MessageFlags.Ephemeral });
+              return;
+            }
+            await deliverReceipt(i, sentNotice, async () => {
+              const header = eventHeaderLine(result.departedAt, EXPEDITION_START_HEADER_KEYS);
+              await i.reply({ ...sitePayload(result.siteId, `${header}\n\nCrew dispatched — back <t:${Math.floor(result.returnsAt / 1000)}:R>.`), flags: MessageFlags.Ephemeral });
+            });
           } else if (sub === 'status') {
             const exp = activeExpedition(ctx, i.user.id);
             if (!exp) { await i.reply({ content: 'No active expedition. Start one with /expedition start.', flags: MessageFlags.Ephemeral }); return; }
@@ -175,7 +191,7 @@ export const expeditionsModule: ModuleManifest = {
           await i.reply({ content: 'This preview expired. Open a new expedition preview to see the departure rewards.', flags: MessageFlags.Ephemeral });
           return;
         }
-        if (action !== 'claim' && action !== 'again' && action !== 'send' && action !== 'firstsend') {
+        if (action !== 'claim' && action !== 'again' && action !== 'go' && action !== 'send' && action !== 'firstsend') {
           await i.deferUpdate();
           return;
         }
@@ -251,18 +267,21 @@ export const expeditionsModule: ModuleManifest = {
           return;
         }
         const quoted = Number(parts[4]);
-        if (!Number.isInteger(quoted)) { await i.deferUpdate(); return; }
+        if (action !== 'go' && !Number.isInteger(quoted)) { await i.deferUpdate(); return; }
         try {
-          if (!i.message.flags?.has(MessageFlags.Ephemeral) || parts.length !== (action === 'firstsend' ? 8 : 7)) {
+          const size = action === 'firstsend' ? 8 : 7;
+          if (!i.message.flags?.has(MessageFlags.Ephemeral) || parts.length !== size) {
             throw new ExpeditionError('Open a new expedition preview to check the terms.');
           }
           const quote = { fee: quoted, rewards: parts[5], ...(action === 'firstsend'
             ? { duration: Number(parts[6]), firstParkKey: parts[7] } : { repeatKey: parts[6] }) };
-          const exp = startExpedition(ctx, i.user.id, siteId, i.guildId, quote, prepareAction);
-          await i.update({
+          const exp = action === 'go'
+            ? confirmDig(ctx, i.user, i.guildId, i.customId, prepareAction)
+            : startExpedition(ctx, i.user.id, siteId, i.guildId, quote, prepareAction);
+          await deliverReceipt(i, sentNotice, () => i.update({
             content: `🧭 Crew dispatched to **${site.name}** — back <t:${Math.floor(exp.returnsAt / 1000)}:R>.`,
             embeds: [], components: [], attachments: [],
-          });
+          }));
         } catch (e) {
           if (e instanceof ExpeditionError) await i.reply({ content: e.message, flags: MessageFlags.Ephemeral });
           else if (e instanceof InsufficientFundsError) {

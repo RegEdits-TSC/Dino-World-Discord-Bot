@@ -1,4 +1,5 @@
 import { InsufficientFundsError } from '../../core/economy.js';
+import { newerQuestDay } from '../../core/stats.js';
 import { createHash } from 'node:crypto';
 import { and, eq, isNull } from 'drizzle-orm';
 import { schema } from '../../core/db/index.js';
@@ -102,7 +103,7 @@ export function repeatDigKey(ctx: Ctx, userId: string): string | undefined {
   return createHash('sha256').update(JSON.stringify([park, last])).digest('base64url').slice(0, 22);
 }
 
-interface ExpeditionQuote {
+export interface ExpeditionQuote {
   repeatKey?: string;
   fee: number;
   rewards: string;
@@ -110,53 +111,64 @@ interface ExpeditionQuote {
   firstParkKey?: string;
 }
 
-export function startExpedition(ctx: Ctx, userId: string, siteId: string, guildId: string | null, selection?: ExpeditionQuote | 'typed-site',
-  prepareAction?: (at?: number) => Ctx): Expedition {
+// The preview and the debit use the same eligibility and event checks.
+export function departureTerms(ctx: Ctx, userId: string, siteId: string, selection?: ExpeditionQuote | 'typed-site', opening = false) {
   const site = EXPEDITION_SITES[siteId];
   if (!Object.hasOwn(EXPEDITION_SITES, siteId)) throw new ExpeditionError('Unknown site.');
   const quote = selection === 'typed-site' ? undefined : selection;
+  if (activeExpedition(ctx, userId)) throw new ExpeditionError('You already have an expedition out — claim it first.');
+  if (quote?.firstParkKey !== undefined && parkControlKey(ctx, userId) !== quote.firstParkKey) {
+    throw new ExpeditionError('Your park changed. Open a new expedition preview.');
+  }
+  if (quote?.repeatKey !== undefined && repeatDigKey(ctx, userId) !== quote.repeatKey) {
+    throw new ExpeditionError('This dig preview expired. Open a new preview or use `/expedition status`.');
+  }
+  const owner = ctx.db.select({ cash: schema.users.cash, rating: schema.users.ratingHighWater })
+    .from(schema.users).where(eq(schema.users.discordId, userId)).get();
+  if (!owner && !opening) throw new ExpeditionError('Open your park before starting a dig.');
+  if (!siteUnlocked(site.unlockRating, owner?.rating ?? 0)) throw new ExpeditionError('That site is not unlocked yet.');
+  const now = ctx.now();
+  const savedDay = newerQuestDay(ctx, userId, now);
+  if (savedDay) throw new ExpeditionError(`Your park has activity saved for ${savedDay} UTC. Wait until then to send a crew. No charge.`);
+  // Duration and fee are captured HERE, at start — not re-derived at claim.
+  // returnsAt is written to the row and drives the scheduler timer; an event
+  // ending (or starting) mid-flight must never retroactively move it.
+  const mods = eventMods(now);
+  const returnsAt = now + Math.round(site.durationMs * mods.expeditionMs);
+  const fee = expeditionFeeFor(site.cost, mods.expeditionFee);
+  if (quote && fee !== quote.fee) {
+    throw new ExpeditionError(`${site.name} costs ${fee.toLocaleString('en-US')} cash now, not ${quote.fee.toLocaleString('en-US')} — reopen the expedition preview for the current price.`);
+  }
+  const rewardTerms = { expeditionCash: mods.expeditionCash, expeditionOddsShift: mods.expeditionOddsShift };
+  if (selection === 'typed-site' && (fee !== site.cost || returnsAt - now !== site.durationMs
+    || rewardTerms.expeditionCash !== 1 || rewardTerms.expeditionOddsShift !== 0)) {
+    throw new ExpeditionQuoteRequired(now, fee, returnsAt - now, rewardTerms);
+  }
+  if (quote && quote.rewards !== rewardQuote(rewardTerms)) {
+    throw new ExpeditionError('The cash bonus or egg odds changed. Reopen the expedition preview before sending your crew.');
+  }
+  if (quote?.duration !== undefined && returnsAt - now !== quote.duration) throw new ExpeditionError('The trip time changed. Reopen the expedition preview.');
+  if (quote?.firstParkKey !== undefined) {
+    const previous = ctx.db.select({ id: schema.expeditions.id }).from(schema.expeditions)
+      .where(eq(schema.expeditions.userId, userId)).limit(1).get();
+    if (previous) throw new ExpeditionError('Your first dig already started. Use `/expedition status` or open a new dig.');
+  }
+  return { now, returnsAt, fee, rewardTerms, cash: owner?.cash };
+}
+
+export function startExpedition(ctx: Ctx, userId: string, siteId: string, guildId: string | null, selection?: ExpeditionQuote | 'typed-site',
+  prepareAction?: (at?: number) => Ctx, orderKey?: string): Expedition {
   return ctx.db.transaction(() => {
-    if (activeExpedition(ctx, userId)) throw new ExpeditionError('You already have an expedition out — claim it first.');
-    if (quote?.firstParkKey !== undefined && parkControlKey(ctx, userId) !== quote.firstParkKey) {
-      throw new ExpeditionError('Your park changed. Open a new expedition preview.');
-    }
-    if (quote?.repeatKey !== undefined && repeatDigKey(ctx, userId) !== quote.repeatKey) {
-      throw new ExpeditionError('This dig preview expired. Open a new preview or use `/expedition status`.');
-    }
-    const owner = ctx.db.select({ cash: schema.users.cash, rating: schema.users.ratingHighWater })
-      .from(schema.users).where(eq(schema.users.discordId, userId)).get();
-    if (!owner) throw new ExpeditionError('Open your park before starting a dig.');
-    if (!siteUnlocked(site.unlockRating, owner.rating)) throw new ExpeditionError('That site is not unlocked yet.');
-    const now = ctx.now();
-    // Duration and fee are captured HERE, at start — not re-derived at claim.
-    // returnsAt is written to the row and drives the scheduler timer; an event
-    // ending (or starting) mid-flight must never retroactively move it.
-    const mods = eventMods(now);
-    const returnsAt = now + Math.round(site.durationMs * mods.expeditionMs);
-    const fee = expeditionFeeFor(site.cost, mods.expeditionFee);
-    if (quote && fee !== quote.fee) {
-      throw new ExpeditionError(`${site.name} costs ${fee.toLocaleString('en-US')} cash now, not ${quote.fee.toLocaleString('en-US')} — reopen the expedition preview for the current price.`);
-    }
-    const rewardTerms = { expeditionCash: mods.expeditionCash, expeditionOddsShift: mods.expeditionOddsShift };
-    if (selection === 'typed-site' && (fee !== site.cost || returnsAt - now !== site.durationMs
-      || rewardTerms.expeditionCash !== 1 || rewardTerms.expeditionOddsShift !== 0)) {
-      throw new ExpeditionQuoteRequired(now, fee, returnsAt - now, rewardTerms);
-    }
-    if (quote && quote.rewards !== rewardQuote(rewardTerms)) {
-      throw new ExpeditionError('The cash bonus or egg odds changed. Reopen the expedition preview before sending your crew.');
-    }
-    if (quote?.duration !== undefined && returnsAt - now !== quote.duration) throw new ExpeditionError('The trip time changed. Reopen the expedition preview.');
-    if (quote?.firstParkKey !== undefined) {
-      const previous = ctx.db.select({ id: schema.expeditions.id }).from(schema.expeditions)
-        .where(eq(schema.expeditions.userId, userId)).limit(1).get();
-      if (previous) throw new ExpeditionError('Your first dig already started. Use `/expedition status` or open a new dig.');
-    }
-    // Draw from the same pre-departure budget as /expedition start. Validate
-    // affordability here under the writer lock so a refusal never runs hooks.
-    if (owner.cash < fee) throw new InsufficientFundsError('cash', fee, owner.cash);
+    const { now, returnsAt, fee, rewardTerms, cash } = departureTerms(ctx, userId, siteId, selection);
+    if (cash === undefined) throw new ExpeditionError('Open your park before starting a dig.');
+    if (cash < fee) throw new InsufficientFundsError('cash', fee, cash);
     const progress = prepareAction?.(now);
     progress?.preparePlayerProgress?.({ ...progress, now: () => now }, userId);
-    ctx.economy.apply(userId, { cash: -fee }, `expedition:${siteId}`, now);
+    const receipt = ctx.economy.apply(userId, { cash: -fee }, `expedition:${siteId}`, now);
+    if (orderKey) {
+      const saved = ctx.db.update(schema.txLog).set({ purchaseMessageId: orderKey }).where(eq(schema.txLog.id, receipt)).run();
+      if (saved.changes !== 1) throw new Error('Missing expedition order receipt');
+    }
     const exp = ctx.db.insert(schema.expeditions).values({
       userId, siteId, departedAt: now, returnsAt, rewardTerms, loot: null, claimedAt: null,
     }).returning().get();
