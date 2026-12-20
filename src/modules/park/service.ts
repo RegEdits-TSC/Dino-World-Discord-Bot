@@ -87,7 +87,7 @@ export function openParkFromHub(ctx: Ctx, userId: string, displayName: string, i
     }).where(and(eq(schema.users.discordId, userId), isNull(schema.users.foodOrdersAfter))).run();
     if (ctx.config.modules.daily) {
       rollDailyQuests(ctx, userId);
-      rollSeason(ctx, userId);
+      rollSeason(ctx, userId, 'access');
     }
     return true;
   }, { behavior: 'immediate' });

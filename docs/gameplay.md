@@ -1439,7 +1439,10 @@ point available for your first eligible food or egg purchase after recovery.
 
 Until the clock catches up, a paid pairing or Splice waits without charging
 you, even if Daily is paused. A later Hub visit during a pause also protects
-its date, even without a quest draw.
+its date, even without a quest draw. If the park clock is still before that
+UTC date, `/season` explains the delay privately instead of opening a new
+season. You can still claim rewards earned in an already open current season.
+Reopen `/season` once the clock catches up.
 
 | Quest | Target | Reward | Needs |
 | --- | --- | --- | --- |

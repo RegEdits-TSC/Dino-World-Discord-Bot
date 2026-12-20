@@ -3,7 +3,7 @@ import { schema } from '../../core/db/index.js';
 import type { Ctx } from '../../core/context.js';
 import { dayIndex, seasonIndexFor, seasonFor, seasonDay, seasonNumberOf, SEASON_DAYS, type Season } from '../../core/world.js';
 import { dayKeyUTC } from '../../core/clock.js';
-import { HUB_VISIT_SLOT, newerQuestDay, readStats, STATS, track, type StatId } from '../../core/stats.js';
+import { hasLaterHubVisit, HUB_VISIT_SLOT, newerQuestDay, readStats, STATS, track, type StatId } from '../../core/stats.js';
 import {
   HEAD_START_CAP, SEASON_SOURCES, SEASON_CAPSTONE, pointsFrom,
   type SeasonSource, type SeasonRung,
@@ -57,13 +57,18 @@ export function headStartFor(ctx: Ctx, userId: string): number {
  * in a later season would otherwise find no baseline key, read it as 0, and credit that
  * player's entire lifetime counter in a single tick.
  */
-export function rollSeason(context: Ctx, userId: string): void {
+export function rollSeason(context: Ctx, userId: string, source: 'activity' | 'access' = 'activity'): void {
   const now = context.now();
   const ctx = { ...context, now: () => now };
   if (currentRow(ctx, userId)) return;
   // Two connections can open different seasons, so the per-season unique
   // key alone cannot protect the once-per-park bonus.
-  ctx.db.transaction(() => openSeason(ctx, userId, now), { behavior: 'immediate' });
+  ctx.db.transaction(() => {
+    // Opening a card or refreshing progress must wait for a saved Hub date.
+    // Settling gameplay can still need the baseline of an already issued board.
+    if (source === 'access' && hasLaterHubVisit(ctx, userId, dayKeyUTC(now))) return;
+    openSeason(ctx, userId, now);
+  }, { behavior: 'immediate' });
 }
 
 // A later visit is a clock guard, but cannot replace an earlier issued
@@ -222,8 +227,9 @@ export function claimSeason(context: Ctx, userId: string, offered?: number, park
     if (offered !== undefined && offered !== index) return null;
     if (park !== undefined && parkControlKey(ctx, userId) !== park) return null;
     if (hasNewerSeason(ctx, userId, index)) return offered === undefined ? { claimed: [], rewards: { cash: 0, shards: 0, foods: {} }, eggs: [] } : null;
-    if (offered !== undefined && !options?.existingOnly) rollSeason(ctx, userId);
+    if (offered !== undefined && !options?.existingOnly) rollSeason(ctx, userId, 'access');
     const view = seasonView(ctx, userId);
+    if (!view && offered !== undefined && !options?.existingOnly) return null;
     const claimable = view?.rungs.filter(r => r.unlocked && !r.claimed) ?? [];
     if (!view || !claimable.length) return { claimed: [], rewards: { cash: 0, shards: 0, foods: {} }, eggs: [] };
 

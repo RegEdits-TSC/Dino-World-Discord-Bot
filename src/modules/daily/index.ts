@@ -38,15 +38,20 @@ export const dailyModule: ModuleManifest = {
     {
       data: new SlashCommandBuilder().setName('season').setDescription('Your season track, rewards, and badge'),
       async execute(ctx, i) {
-        getOrCreateUser(ctx, i.user.id, i.user.displayName);
-        const behind = hasNewerSeason(ctx, i.user.id, seasonIndexFor(ctx.now()));
-        if (!behind) rollSeason(ctx, i.user.id);
-        const view = behind ? null : seasonView(ctx, i.user.id);
-        if (!view) {
-          await i.reply({ content: 'The park clock is behind your latest season. Your rewards are saved. Check again when the clock catches up.', flags: MessageFlags.Ephemeral });
+        const card = ctx.db.transaction(() => {
+          const now = ctx.now();
+          const at = { ...ctx, now: () => now };
+          getOrCreateUser(at, i.user.id, i.user.displayName);
+          if (hasNewerSeason(at, i.user.id, seasonIndexFor(now))) return;
+          rollSeason(at, i.user.id, 'access');
+          const view = seasonView(at, i.user.id);
+          if (view) return { view, park: parkControlKey(at, i.user.id)!, keeper: keeperAvailable(at, view.index) };
+        }, { behavior: 'immediate' });
+        if (!card) {
+          await i.reply({ content: 'The park clock is behind your saved progress. Your rewards are saved. Reopen /season when the clock catches up.', flags: MessageFlags.Ephemeral });
           return;
         }
-        await i.reply({ ...seasonPayload(view, i.user.id, parkControlKey(ctx, i.user.id)!, keeperAvailable(ctx, view.index)), flags: MessageFlags.Ephemeral });
+        await i.reply({ ...seasonPayload(card.view, i.user.id, card.park, card.keeper), flags: MessageFlags.Ephemeral });
       },
     },
   ],
