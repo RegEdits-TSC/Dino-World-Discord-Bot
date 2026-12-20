@@ -2718,6 +2718,13 @@
           "notNull": false,
           "autoincrement": false
         },
+        "egg_retired_through_ms": {
+          "name": "egg_retired_through_ms",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
         "egg_orders_after_ms": {
           "name": "egg_orders_after_ms",
           "type": "integer",

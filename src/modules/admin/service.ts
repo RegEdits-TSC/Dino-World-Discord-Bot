@@ -306,7 +306,6 @@ export function adminReset(ctx: Ctx, targetId: string, issuedAt = ctx.now()): vo
     // re-hit by the account's next hatch and silently feature a dino nobody chose.
     ctx.db.update(schema.users).set({
       foodOrdersAfter: null, hubOpenedAt: null,
-      eggOrdersAfter: sql`max(coalesce(${schema.users.eggOrdersAfter}, 0), ${issuedAt})`,
       cash: 500, shards: 0, parkRating: 0, ratingHighWater: 0, parkName: 'New Park',
       shardsWindowStart: 0, shardsWindowEarned: 0, lastCollectAt: ctx.now(), lastShopCreditDay: null, lastCollectionCreditDay: null,
       pendingParkCash: 0, incomeSettledAt: null, incomeWindowStart: null, legacyIncomeUntil: null,
@@ -335,7 +334,11 @@ export function adminReset(ctx: Ctx, targetId: string, issuedAt = ctx.now()): vo
       userId: targetId, cashDelta: 0, shardsDelta: 0, reason: RESET_MARKER_REASON, createdAt: ctx.now(),
     }).run();
     recordOwnerAction(ctx, targetId, 'reset', {}, before);
-    recordParkRemoval(ctx, issuedAt, targetId);
+    const applied = recordParkRemoval(ctx, issuedAt, targetId);
+    ctx.db.update(u).set({
+      eggRetiredThrough: sql`max(coalesce(${u.eggRetiredThrough}, 0), coalesce(${u.eggOrdersAfter}, 0), ${applied})`,
+      eggOrdersAfter: null,
+    }).where(eq(u.discordId, targetId)).run();
   }, { behavior: 'immediate' });
 }
 

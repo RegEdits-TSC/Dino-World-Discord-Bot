@@ -168,6 +168,59 @@ describe('direct Shop order identity', () => {
     } finally { ctx.db.$client.close(); }
   });
 
+  it('rejects a command issued after the reset marker but before reset completion', async () => {
+    const ctx = makeCtx({ nowMs: t });
+    try {
+      setup(ctx);
+      const during = { ...ctx, now: () => ctx.db.$client.prepare("SELECT id FROM tx_log WHERE reason='admin:reset'").get()
+        ? t + 20 : t };
+      adminReset(during, 'u1', t + 5);
+      const result = await send(ctx, command('during'));
+      expect(result.content).toContain('expired');
+      expect(result.components).toBeUndefined();
+      expect(totals(ctx)).toEqual([500, 0, 0]);
+      control(await send(ctx, command('later', t + 21)));
+    } finally { ctx.db.$client.close(); }
+  });
+
+  it('recovers the same private storage order after another park resets', async () => {
+    const ctx = makeCtx({ nowMs: t });
+    try {
+      setup(ctx);
+      getOrCreateUser(ctx, 'other', 'Other');
+      ctx.db.insert(schema.eggs).values({ userId: 'u1', rarity: 'common', source: 'admin', obtainedAt: t,
+        incubationStartedAt: t, hatchesAt: t + 1 }).run();
+      const first = control(await send(ctx, command('recover')));
+      ctx.setNow(t + 12);
+      adminReset(ctx, 'other');
+      const recovered = control(await send(ctx, command('recover')));
+      expect(recovered).toBe(first);
+      for (const messageId of ['first', 'copy']) await send(ctx, fakeButton({ customId: recovered, user: 'u1', messageId }));
+      expect(totals(ctx)).toEqual([4600, 2, 1]);
+    } finally { ctx.db.$client.close(); }
+  });
+
+  it('skips progress hooks on a storage shortfall in an existing park', async () => {
+    const ctx = makeCtx({ nowMs: t });
+    try {
+      setup(ctx);
+      ctx.db.update(schema.users).set({ cash: 100, displayName: 'Keeper' }).run();
+      ctx.db.insert(schema.eggs).values({ userId: 'u1', rarity: 'common', source: 'admin', obtainedAt: t,
+        incubationStartedAt: t, hatchesAt: t + 1 }).run();
+      const customId = control(await send(ctx, command('poor')));
+      ctx.config.modules.daily = true;
+      const click = fakeButton({ customId, user: 'u1' });
+      const postDispatch = vi.fn();
+      const writes = () => ctx.db.$client.prepare('SELECT total_changes()').pluck().get();
+      const before = writes();
+      await routeInteraction(ctx, testRegistry, click.asInteraction(), { preDispatch: dailyRouterHooks.preDispatch, postDispatch });
+      expect(click.replies[0]).toMatchObject({ content: expect.stringContaining('Not enough') });
+      expect(postDispatch).not.toHaveBeenCalled();
+      expect(writes()).toBe(before);
+      expect(ctx.db.select().from(schema.users).get()?.displayName).toBe('Keeper');
+    } finally { ctx.db.$client.close(); }
+  });
+
   it('does not reissue anonymous quotes when an earlier removal commits later', async () => {
     const ctx = makeCtx({ nowMs: t });
     try {

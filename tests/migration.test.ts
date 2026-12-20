@@ -50,7 +50,7 @@ it('0053 preserves parks and the anonymous food and lifecycle timestamps', () =>
     db.exec("INSERT INTO users (discord_id, created_at_ms, last_collect_at_ms, cash, hub_opened_at_ms) VALUES ('u', 1, 1, 900, 3)");
     db.exec('UPDATE food_order_clock SET latest_at_ms = 9, last_lifecycle_at_ms = 8');
     execFile(db, '0053_egg_order_boundary.sql');
-    expect(db.prepare('SELECT cash, hub_opened_at_ms, egg_orders_after_ms FROM users').raw().get()).toEqual([900, 3, null]);
+    expect(db.prepare('SELECT cash, hub_opened_at_ms, egg_orders_after_ms, egg_retired_through_ms FROM users').raw().get()).toEqual([900, 3, null, null]);
     expect(db.prepare('SELECT latest_at_ms, last_lifecycle_at_ms, latest_egg_at_ms, expired_egg_at_ms FROM food_order_clock').raw().get())
       .toEqual([9, 8, null, null]);
   } finally { db.close(); }

@@ -18,7 +18,7 @@ export function retiredDashboardControl(i: MessageComponentInteraction): boolean
 }
 
 // A single anonymous reset/deletion time invalidates older in-flight Hub openings.
-export function recordParkRemoval(ctx: Ctx, issuedAt: number, owner: string): void {
+export function recordParkRemoval(ctx: Ctx, issuedAt: number, owner: string): number {
   if (!Number.isSafeInteger(issuedAt)) throw new Error('Missing lifecycle interaction timestamp');
   // Discord may have issued additional orders while the removal waited for
   // the writer. Include the application time, without changing the Hub clock.
@@ -28,6 +28,7 @@ export function recordParkRemoval(ctx: Ctx, issuedAt: number, owner: string): vo
     ON CONFLICT(id) DO UPDATE SET expired_egg_at_ms = max(coalesce(expired_egg_at_ms, 0), coalesce(latest_egg_at_ms, 0), excluded.latest_egg_at_ms),
     latest_egg_at_ms = max(coalesce(latest_egg_at_ms, 0), excluded.latest_egg_at_ms),
     last_lifecycle_at_ms = max(coalesce(last_lifecycle_at_ms, excluded.last_lifecycle_at_ms), excluded.last_lifecycle_at_ms)`).run(issuedAt, applied, owner);
+  return applied;
 }
 
 export const RESET_MARKER_REASON = 'admin:reset';

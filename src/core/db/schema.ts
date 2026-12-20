@@ -30,6 +30,9 @@ export const users = sqliteTable('users', {
   // Until the first owner reset or clock change, preserve the park's existing duel controls.
   duelInstance: text('duel_instance'),
   foodOrdersAfter: integer('food_orders_after_ms'),
+  // Commands retired by a lifecycle change must expire. A mere quote can
+  // be recovered in the same park, but can never become an automatic debit.
+  eggRetiredThrough: integer('egg_retired_through_ms'),
   eggOrdersAfter: integer('egg_orders_after_ms'),
   hubOpenedAt: integer('hub_opened_at_ms'),
   lastShopCreditDay: integer('last_shop_credit_day'),

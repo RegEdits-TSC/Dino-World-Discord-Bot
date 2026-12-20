@@ -60,7 +60,7 @@ export function directEgg(ctx: Ctx, buyer: Buyer, rarity: Rarity, id: string, is
     const boundary = ctx.db.select().from(clock).get();
     if (boundary?.eggReleaseAt == null || issued <= boundary.eggReleaseAt) throw new EggReceiptError(expired);
     const users = schema.users;
-    const park = ctx.db.select({ after: users.eggOrdersAfter }).from(users).where(eq(users.discordId, buyer.id)).get();
+    const park = ctx.db.select({ after: users.eggOrdersAfter, retired: users.eggRetiredThrough }).from(users).where(eq(users.discordId, buyer.id)).get();
     if (!park) {
       if (issued <= Math.max(boundary.expiredEggAt ?? 0, boundary.lastLifecycleAt ?? 0)) throw new EggReceiptError(expired);
       // A bare command must never recreate a deleted account. Keep only an
@@ -76,7 +76,7 @@ export function directEgg(ctx: Ctx, buyer: Buyer, rarity: Rarity, id: string, is
     const fresh = issued > (park.after ?? 0);
     // A replacement park inherits the retired order boundary, even if its
     // host clock runs behind the Discord timestamps of the deleted park.
-    if (!fresh && issued <= (boundary.expiredEggAt ?? 0)) throw new EggReceiptError(expired);
+    if (issued <= (park.retired ?? 0)) throw new EggReceiptError(expired);
     // Remember even an unspent preview. A free slot or later Hub opening
     // must never turn its redelivery into a one-step charge.
     if (fresh) ctx.db.update(users).set({ eggOrdersAfter: issued }).where(eq(users.discordId, buyer.id)).run();
@@ -115,6 +115,9 @@ export function confirmDirectEgg(ctx: Ctx, buyer: Buyer, rarity: Rarity, quote: 
     const terms = previewShopEgg(at, buyer.id, rarity);
     if (terms.price !== quote.price) throw new ShopError(`A ${rarity} egg costs ${terms.price.toLocaleString('en-US')} cash now. Open /shop egg for a fresh price. No charge.`);
     if (terms.full && !quote.storage) return { ...terms, token: quote.token, full: terms.full };
+    // Existing private confirmations prepare progress only after payment.
+    // The explicitly opened first park still keeps setup on a normal shortfall.
+    if (current) return buyEgg(at, buyer.id, rarity, { ...quote, messageId: 'egg:' + quote.token }, prepare);
     return pay(at, buyer, rarity, { ...quote, park: terms.park }, prepare);
   }, { behavior: 'immediate' });
   if (result instanceof Error) throw result;
