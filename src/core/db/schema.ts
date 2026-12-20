@@ -39,7 +39,7 @@ export const users = sqliteTable('users', {
   // One UTC timestamp retires previous slash claim attempts, including early requests.
   digClaimThrough: integer('dig_claim_through_ms'),
   digClaimPending: integer('dig_claim_pending', { mode: 'boolean' }).notNull().default(false),
-  // Latest observed egg order, departure or slash claim, retired together on reset or deletion.
+  // Latest observed egg or dig order, retired together on reset or deletion.
   eggOrdersAfter: integer('egg_orders_after_ms'),
   hubOpenedAt: integer('hub_opened_at_ms'),
   hubVerifiedAt: integer('hub_verified_at_ms'),

@@ -183,15 +183,14 @@ export function claimFromCommand(ctx: Ctx, userId: string, issued: number, prepa
   const result = ctx.db.transaction(() => {
     const u = schema.users;
     const owner = ctx.db.select({ created: u.createdAt, retired: u.eggRetiredThrough, last: u.digClaimThrough,
-      pending: u.digClaimPending, observed: u.eggOrdersAfter }).from(u).where(eq(u.discordId, userId)).get();
+      pending: u.digClaimPending }).from(u).where(eq(u.discordId, userId)).get();
     if (!owner) return new ExpeditionError('You have no expedition to claim. Start one with /expedition start.');
     if (!Number.isSafeInteger(issued) || issued <= Math.max(owner.created, owner.retired ?? 0, owner.last ?? 0)) {
       return new ExpeditionError('That claim is out of date. Check /expedition status and reopen /expedition claim for a ready trip.');
     }
-    // Include this observation when a reset or deletion retires pending commands.
     const now = ctx.now();
-    ctx.db.update(u).set({ digClaimThrough: owner.pending ? Math.max(issued, now) : issued, digClaimPending: false,
-      eggOrdersAfter: Math.max(issued, owner.observed ?? 0) }).where(eq(u.discordId, userId)).run();
+    ctx.db.update(u).set({ digClaimThrough: owner.pending ? Math.max(issued, now) : issued, digClaimPending: false })
+      .where(eq(u.discordId, userId)).run();
     if (owner.pending) return new ExpeditionError('The park clock changed. Reopen /expedition claim to collect a ready trip.');
     const trip = activeExpedition(ctx, userId);
     if (!trip) return new ExpeditionError('You have no expedition to claim.');

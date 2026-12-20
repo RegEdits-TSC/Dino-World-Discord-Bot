@@ -122,6 +122,29 @@ it('retires delayed slash requests when a button collects the first of two ready
   expect(state().slice(1, 3)).toEqual([undefined, 2]);
 });
 
+it.each(['reset', 'delete'])('keeps a button payout cutoff across a clock correction and %s', async kind => {
+  const first = start();
+  const paidAt = first.returnsAt + 100;
+  ctx.setNow(paidAt);
+  await run(fakeButton({ customId: `exp:claim:${user}:${first.id}`, user, ephemeral: true }));
+  expect((await run(command(paidAt))).content).toContain('out of date');
+  ctx.setNow(t + 1);
+  if (kind === 'reset') adminReset(ctx, user);
+  else {
+    resolveDeletion(ctx, user, beginDeletion(ctx, user)!, true);
+    getOrCreateUser(ctx, user, 'Digger');
+  }
+  const second = start();
+  expect(second.returnsAt).toBeLessThan(paidAt);
+  ctx.setNow(paidAt + 1);
+  const before = state();
+  expect(before.slice(0, 3)).toEqual([300, second.id, 0]);
+  await run(command(paidAt));
+  expect(state()).toEqual(before);
+  await run(command(ctx.now()));
+  expect(state().slice(1, 3)).toEqual([undefined, 1]);
+});
+
 it('recovers a pending owner clock change without consuming the newly ready trip', async () => {
   const trip = start();
   ctx.setNow(t + 10);
