@@ -221,6 +221,48 @@ describe('direct Shop order identity', () => {
     } finally { ctx.db.$client.close(); }
   });
 
+  it('retires even a clock-refused order when deletion runs behind Discord time', async () => {
+    const ctx = makeCtx({ nowMs: t });
+    try {
+      setup(ctx);
+      Object.assign(ctx.config.modules, { daily: false, hub: true });
+      protectPausedHubVisit(ctx, 'u1', t + 86_400_000);
+      expect(ctx.db.select().from(schema.dailyQuests).get()?.dayKey).toBe('1970-01-15');
+      expect((await send(ctx, command('clock'))).content).toContain('No charge');
+      resolveDeletion(ctx, 'u1', beginDeletion(ctx, 'u1')!, true, t + 5);
+      expect((await send(ctx, command('clock'))).content).toContain('expired');
+      expect(totals(ctx)).toEqual([undefined, 0, 0]);
+    } finally { ctx.db.$client.close(); }
+  });
+
+  it('can recover an unverified storage quote after a later qualifying park action', async () => {
+    const ctx = makeCtx({ nowMs: t });
+    try {
+      getOrCreateUser(ctx, 'u1', 'Reg');
+      ctx.db.insert(schema.eggs).values({ userId: 'u1', rarity: 'common', source: 'admin', obtainedAt: t,
+        incubationStartedAt: t, hatchesAt: t + 1 }).run();
+      const original = control(await send(ctx, command('held')));
+      ctx.economy.apply('u1', { cash: -10 }, 'build:test', t + 12);
+      expect(control(await send(ctx, command('held')))).toBe(original);
+      openParkFromHub(ctx, 'u1', 'Reg', t + 20);
+      expect(control(await send(ctx, command('held')))).toBe(original);
+      expect(totals(ctx)).toEqual([490, 1, 0]);
+    } finally { ctx.db.$client.close(); }
+  });
+
+  it('keeps distinct verified purchases one step for tied and reversed Discord times', async () => {
+    const ctx = makeCtx({ nowMs: t });
+    try {
+      setup(ctx);
+      for (const [id, issued] of [['a', t + 20], ['b', t + 20], ['c', t + 10]] as const) {
+        expect(await send(ctx, command(id, issued))).toHaveProperty('embeds');
+      }
+      expect(totals(ctx)).toEqual([3800, 3, 3]);
+      for (const id of ['a', 'b', 'c']) await send(ctx, command(id, id === 'c' ? t + 10 : t + 20));
+      expect(totals(ctx)).toEqual([3800, 3, 3]);
+    } finally { ctx.db.$client.close(); }
+  });
+
   it('does not reissue anonymous quotes when an earlier removal commits later', async () => {
     const ctx = makeCtx({ nowMs: t });
     try {
@@ -616,7 +658,11 @@ describe('egg orders behind a saved park date', () => {
       const cmd = fakeCommand({ name: 'shop', sub: 'egg', user: 'u1', guild: 'g', options: { rarity: 'common' } });
       await routeInteraction(request, testRegistry, cmd.asInteraction(), dailyRouterHooks);
       expect(cmd.replies[0]).toMatchObject(refusal);
-      expect(writes(ctx)).toBe(before);
+      expect(writes(ctx)).toBe(Number(before) + 1);
+      expect(ctx.db.select().from(schema.users).get()).toMatchObject({
+        eggReviewThrough: cmd.asInteraction().createdTimestamp, displayName: 'Reg', cash: 5000,
+      });
+      expect(ctx.db.select().from(schema.seasonProgress).all()).toEqual([]);
     } finally { ctx.db.$client.close(); }
   });
 
@@ -640,7 +686,7 @@ describe('egg orders behind a saved park date', () => {
     } finally { ctx.db.$client.close(); }
   });
 
-  it.each([true, false])('checks a direct /shop egg order before any writes, Daily enabled = %s', async daily => {
+  it.each([true, false])('checks a direct /shop egg order before gameplay writes, Daily enabled = %s', async daily => {
     const ctx = park();
     try {
       ctx.config.modules.daily = true;
@@ -653,8 +699,12 @@ describe('egg orders behind a saved park date', () => {
       };
       ctx.setNow(boundary - 1);
       const before = writes(ctx);
+      const user = ctx.db.select().from(schema.users).get()!;
       expect(await order()).toMatchObject(refusal);
-      expect(writes(ctx)).toBe(before);
+      expect(writes(ctx)).toBe(Number(before) + 1);
+      expect(ctx.db.select().from(schema.users).get()).toEqual({
+        ...user, eggOrdersAfter: expect.any(Number), eggReviewThrough: expect.any(Number),
+      });
       expect(ctx.db.select().from(schema.eggs).all()).toHaveLength(0);
       ctx.setNow(boundary);
       expect(await order()).toHaveProperty('embeds');

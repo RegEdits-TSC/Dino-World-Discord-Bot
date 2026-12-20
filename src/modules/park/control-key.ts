@@ -37,15 +37,16 @@ export const RESET_MARKER_REASON = 'admin:reset';
 // entry from a known writer sampling time under a subsequent lock proves the
 // park was already usable. Do not depend on arbitrary ledger timestamps.
 // With no such evidence, preview the purchase and require confirmation.
-export function parkRequestState(ctx: Ctx, owner: string, issuedAt: number, allowHub = false) {
+export function parkRequestState(ctx: Ctx, owner: string, issuedAt: number, allowHub = false, recoveringQuote = false) {
   if (!Number.isSafeInteger(issuedAt)) return 'expired';
   const account = ctx.db.select({ created: schema.users.createdAt, opened: schema.users.hubOpenedAt })
     .from(schema.users).where(eq(schema.users.discordId, owner)).get();
-  if (!account || account.created >= issuedAt || (account.opened !== null && account.opened >= issuedAt)) return 'expired';
+  if (!account || account.created >= issuedAt || (!recoveringQuote && account.opened !== null && account.opened >= issuedAt)) return 'expired';
   const reset = ctx.db.$client.prepare<[string, string], { id: number; stamp: number }>(`
     SELECT id, created_at_ms AS stamp FROM tx_log WHERE user_id = ? AND reason = ? ORDER BY id DESC LIMIT 1
   `).get(owner, RESET_MARKER_REASON);
   if (reset && reset.stamp >= issuedAt) return 'expired';
+  if (recoveringQuote) return 'review';
   if (allowHub && account.opened !== null) return 'current';
   const first = ctx.db.$client.prepare<[string, number, string], { stamp: number }>(`
     SELECT created_at_ms AS stamp FROM tx_log WHERE user_id = ? AND id > ?

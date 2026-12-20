@@ -54,13 +54,12 @@ export function directEgg(ctx: Ctx, buyer: Buyer, rarity: Rarity, id: string, is
   const result = ctx.db.transaction(() => {
     checkEggReceipt(ctx, buyer.id, 'egg:' + token);
     const now = ctx.now();
-    checkEggOrderDate(ctx, buyer.id, now);
     const at = { ...ctx, now: () => now };
     const clock = schema.foodOrderClock;
     const boundary = ctx.db.select().from(clock).get();
     if (boundary?.eggReleaseAt == null || issued <= boundary.eggReleaseAt) throw new EggReceiptError(expired);
     const users = schema.users;
-    const park = ctx.db.select({ after: users.eggOrdersAfter, retired: users.eggRetiredThrough }).from(users).where(eq(users.discordId, buyer.id)).get();
+    const park = ctx.db.select({ after: users.eggOrdersAfter, retired: users.eggRetiredThrough, review: users.eggReviewThrough }).from(users).where(eq(users.discordId, buyer.id)).get();
     if (!park) {
       if (issued <= Math.max(boundary.expiredEggAt ?? 0, boundary.lastLifecycleAt ?? 0)) throw new EggReceiptError(expired);
       // A bare command must never recreate a deleted account. Keep only an
@@ -71,23 +70,42 @@ export function directEgg(ctx: Ctx, buyer: Buyer, rarity: Rarity, id: string, is
       if (!dailyEggOffers(0, now).includes(rarity)) return new ShopError(notInRotation(rarity));
       return { token, price: eggPriceAt(rarity, now), park: `n.${issued}`, full: null };
     }
-    const state = parkRequestState(ctx, buyer.id, issued, true);
-    if (state === 'expired') throw new EggReceiptError(expired);
-    const fresh = issued > (park.after ?? 0);
-    // A replacement park inherits the retired order boundary, even if its
-    // host clock runs behind the Discord timestamps of the deleted park.
     if (issued <= (park.retired ?? 0)) throw new EggReceiptError(expired);
-    // Remember even an unspent preview. A free slot or later Hub opening
-    // must never turn its redelivery into a one-step charge.
-    if (fresh) ctx.db.update(users).set({ eggOrdersAfter: issued }).where(eq(users.discordId, buyer.id)).run();
+    // Paid orders have exact receipt keys. Only unspent requests need a
+    // conservative confirmation on a later delivery, even if a slot opens.
+    const review = issued <= (park.review ?? 0);
+    const remember = (unspent: boolean) => {
+      const after = Math.max(issued, park.after ?? 0);
+      const through = unspent && !review ? issued : park.review;
+      if (after !== park.after || through !== park.review) {
+        ctx.db.update(users).set({ eggOrdersAfter: after, eggReviewThrough: through })
+          .where(eq(users.discordId, buyer.id)).run();
+      }
+    };
+    try { checkEggOrderDate(ctx, buyer.id, now); }
+    catch (error) {
+      if (!(error instanceof EggReceiptError)) throw error;
+      // A blocked order must also be retired if the player deletes the park.
+      // No gameplay preparation, debit or credit while behind the saved date.
+      remember(true);
+      return error;
+    }
+    const state = parkRequestState(ctx, buyer.id, issued, true, review);
+    if (state === 'expired') throw new EggReceiptError(expired);
     let terms: ReturnType<typeof previewShopEgg>;
     try { terms = previewShopEgg(at, buyer.id, rarity); }
     catch (error) {
-      if (error instanceof ShopError) return error;
-      throw error;
+      if (!(error instanceof ShopError)) throw error;
+      remember(true);
+      return error;
     }
-    if (!fresh || state === 'review' || terms.full) return { ...terms, token };
-    return pay(at, buyer, rarity, { ...terms, token, storage: false }, prepare);
+    if (review || state === 'review' || terms.full) {
+      remember(true);
+      return { ...terms, token };
+    }
+    const paid = pay(at, buyer, rarity, { ...terms, token, storage: false }, prepare);
+    remember(paid instanceof Error);
+    return paid;
   }, { behavior: 'immediate' });
   if (result instanceof Error) throw result;
   return result;

@@ -2725,6 +2725,13 @@
           "notNull": false,
           "autoincrement": false
         },
+        "egg_review_through_ms": {
+          "name": "egg_review_through_ms",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
         "egg_orders_after_ms": {
           "name": "egg_orders_after_ms",
           "type": "integer",

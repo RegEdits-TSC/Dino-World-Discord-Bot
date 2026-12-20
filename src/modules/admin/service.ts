@@ -337,7 +337,7 @@ export function adminReset(ctx: Ctx, targetId: string, issuedAt = ctx.now()): vo
     const applied = recordParkRemoval(ctx, issuedAt, targetId);
     ctx.db.update(u).set({
       eggRetiredThrough: sql`max(coalesce(${u.eggRetiredThrough}, 0), coalesce(${u.eggOrdersAfter}, 0), ${applied})`,
-      eggOrdersAfter: null,
+      eggOrdersAfter: null, eggReviewThrough: null,
     }).where(eq(u.discordId, targetId)).run();
   }, { behavior: 'immediate' });
 }

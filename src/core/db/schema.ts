@@ -33,6 +33,7 @@ export const users = sqliteTable('users', {
   // Commands retired by a lifecycle change must expire. A mere quote can
   // be recovered in the same park, but can never become an automatic debit.
   eggRetiredThrough: integer('egg_retired_through_ms'),
+  eggReviewThrough: integer('egg_review_through_ms'),
   eggOrdersAfter: integer('egg_orders_after_ms'),
   hubOpenedAt: integer('hub_opened_at_ms'),
   lastShopCreditDay: integer('last_shop_credit_day'),
