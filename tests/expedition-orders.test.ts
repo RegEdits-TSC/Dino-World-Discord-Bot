@@ -8,7 +8,7 @@ import { adminReset } from '../src/modules/admin/service.js';
 import { dailyRouterHooks } from '../src/modules/daily/hooks.js';
 import { protectPausedHubVisit } from '../src/modules/daily/service.js';
 import { activeExpedition, claimExpedition, startExpedition } from '../src/modules/expeditions/service.js';
-import { getOrCreateUser, openParkFromHub } from '../src/modules/park/service.js';
+import { getOrCreateUser, openParkFromHub, verifyHubOpening } from '../src/modules/park/service.js';
 
 const day = 86_400_000;
 const t = 13 * day;
@@ -88,6 +88,24 @@ it.each(['egg', 'dig'])('never uses the opening %s payment as proof for a delaye
   const before = totals()[0]!;
   await run(send('fresh', ctx.now() + 1));
   expect(totals()[0]).toBe(before - 200);
+});
+
+it.each(['egg', 'dig'])('requires review for an %s command issued inside the opening Hub transaction', async kind => {
+  ctx.db.transaction(() => {
+    openParkFromHub(ctx, uid, 'Digger', t);
+    ctx.setNow(t + 2);
+    expect(ctx.db.select().from(schema.users).get()?.hubVerifiedAt).toBeNull();
+  });
+  verifyHubOpening(ctx, uid);
+  expect(ctx.db.select().from(schema.users).get()?.hubVerifiedAt).toBe(t + 2);
+  const order = (issued: number) => kind === 'egg' ? fakeCommand({ name: 'shop', sub: 'egg', user: uid,
+    createdTimestamp: issued, options: { rarity: 'common' } }) : send(String(issued), issued);
+  for (const issued of [t + 1, t + 2]) {
+    button(await run(order(issued)));
+    expect(totals()).toEqual([500, 0, 0]);
+  }
+  await run(order(t + 3));
+  expect(totals()[0]).toBe(kind === 'egg' ? 100 : 300);
 });
 
 it('keeps a verified departure one-step and prevents a second payment after claim or restart', async () => {

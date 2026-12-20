@@ -39,6 +39,7 @@ export const users = sqliteTable('users', {
   // Latest observed egg or dig order, retired together on reset or deletion.
   eggOrdersAfter: integer('egg_orders_after_ms'),
   hubOpenedAt: integer('hub_opened_at_ms'),
+  hubVerifiedAt: integer('hub_verified_at_ms'),
   lastShopCreditDay: integer('last_shop_credit_day'),
   lastCollectionCreditDay: integer('last_collection_credit_day'),
   // NULL covers both pre-pilot parks and grants already delivered. Only a new park opts in.

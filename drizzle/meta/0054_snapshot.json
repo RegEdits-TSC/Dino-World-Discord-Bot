@@ -2760,6 +2760,13 @@
           "notNull": false,
           "autoincrement": false
         },
+        "hub_verified_at_ms": {
+          "name": "hub_verified_at_ms",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
         "last_shop_credit_day": {
           "name": "last_shop_credit_day",
           "type": "integer",

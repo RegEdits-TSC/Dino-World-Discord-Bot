@@ -40,14 +40,14 @@ export const RESET_MARKER_REASON = 'admin:reset';
 // With no such evidence, preview the purchase and require confirmation.
 export function parkRequestState(ctx: Ctx, owner: string, issuedAt: number, allowHub = false) {
   if (!Number.isSafeInteger(issuedAt)) return 'expired';
-  const account = ctx.db.select({ created: schema.users.createdAt, opened: schema.users.hubOpenedAt })
+  const account = ctx.db.select({ created: schema.users.createdAt, opened: schema.users.hubOpenedAt, verified: schema.users.hubVerifiedAt })
     .from(schema.users).where(eq(schema.users.discordId, owner)).get();
   if (!account || account.created >= issuedAt || (account.opened !== null && account.opened >= issuedAt)) return 'expired';
   const reset = ctx.db.$client.prepare<[string, string], { id: number; stamp: number }>(`
     SELECT id, created_at_ms AS stamp FROM tx_log WHERE user_id = ? AND reason = ? ORDER BY id DESC LIMIT 1
   `).get(owner, RESET_MARKER_REASON);
   if (reset && reset.stamp >= issuedAt) return 'expired';
-  if (allowHub && account.opened !== null) return 'current';
+  if (allowHub && account.opened !== null && account.verified !== null && account.verified < issuedAt) return 'current';
   // A private first dig or egg purchase creates the park and debits it
   // under the same lock and timestamp. A tied receipt cannot prove that
   // the park was committed before another command was issued.
