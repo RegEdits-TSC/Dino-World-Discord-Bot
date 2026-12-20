@@ -88,7 +88,9 @@ export function directEgg(ctx: Ctx, buyer: Buyer, rarity: Rarity, id: string, is
           .where(eq(users.discordId, buyer.id)).run();
       }
     };
-    const state = parkRequestState(ctx, buyer.id, issued, true, review);
+    // Only a park-bound button proves a particular quote predates the Hub.
+    // A later review timestamp must never revive an expired slash command.
+    const state = parkRequestState(ctx, buyer.id, issued, true);
     if (state === 'expired') {
       // Remember the observation for deletion without making it a quote.
       remember(false);

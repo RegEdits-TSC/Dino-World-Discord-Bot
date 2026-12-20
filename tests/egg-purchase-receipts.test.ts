@@ -245,8 +245,12 @@ describe('direct Shop order identity', () => {
       ctx.economy.apply('u1', { cash: -10 }, 'build:test', t + 12);
       expect(control(await send(ctx, command('held')))).toBe(original);
       openParkFromHub(ctx, 'u1', 'Reg', t + 20);
-      expect(control(await send(ctx, command('held')))).toBe(original);
+      // The Hub is a hard cutoff for old commands. The actual private
+      // button still identifies this specific order and the current park.
+      expect((await send(ctx, command('held'))).content).toContain('expired');
       expect(totals(ctx)).toEqual([490, 1, 0]);
+      await send(ctx, fakeButton({ customId: original, user: 'u1' }));
+      expect(totals(ctx)).toEqual([90, 2, 1]);
     } finally { ctx.db.$client.close(); }
   });
 
@@ -296,6 +300,9 @@ describe('direct Shop order identity', () => {
       const blocked = await send(ctx, command('late-hub'));
       expect(blocked.components).toBeUndefined();
       ctx.setNow(t + 86_400_000);
+      const later = fakeCommand({ name: 'shop', sub: 'egg', user: 'u1', interactionId: 'later',
+        createdTimestamp: t + 86_400_010, options: { rarity: 'legendary' } });
+      expect((await send(ctx, later)).content).toContain('rotation');
       const replay = await send(ctx, command('late-hub'));
       expect(replay.components).toBeUndefined();
       expect(replay.content).toContain('expired');
