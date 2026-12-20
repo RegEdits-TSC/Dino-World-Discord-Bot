@@ -103,6 +103,18 @@ describe('sales behind a saved park date', () => {
     expect(ctx.db.select().from(schema.txLog).all()).toHaveLength(0);
   });
 
+  it.each(['daily_quests', 'season_progress'])('rolls back a first park when %s setup fails', async table => {
+    const ctx = makeCtx({ nowMs: start });
+    Object.assign(ctx.config.modules, { daily: true, shop: true });
+    ctx.db.$client.exec(`CREATE TRIGGER fail_setup BEFORE INSERT ON ${table} BEGIN SELECT RAISE(ABORT, 'fixture'); END`);
+    const cmd = fakeCommand({ name: 'sell', user: 'new', guild: 'g', options: { dino: 999 }, createdTimestamp: start });
+    await routeInteraction(ctx, testRegistry, cmd.asInteraction(), dailyRouterHooks);
+    expect(ctx.db.select().from(schema.users).all()).toHaveLength(0);
+    expect(ctx.db.select().from(schema.foodInventory).all()).toHaveLength(0);
+    expect(ctx.db.select().from(schema.dailyQuests).all()).toHaveLength(0);
+    expect(ctx.db.select().from(schema.seasonProgress).all()).toHaveLength(0);
+  });
+
   it('sends the exact private receipt when Discord loses the update after payment', async () => {
     const { ctx, copies, quote, press, state } = setup();
     const customId = await quote(copies[0].id);

@@ -255,16 +255,17 @@ export const shopModule: ModuleManifest = {
           const p = ctx.db.transaction(() => {
             const now = ctx.now();
             const at = { ...ctx, now: () => now };
-            getOrCreateUser(at, i.user.id, i.user.displayName);
-            // A normal ownership error still opens the player's first park.
-            // A clock refusal must skip progress setup entirely.
+            // A clock refusal skips progress setup entirely.
             let preview: ReturnType<typeof previewSell> | ShardError;
             try { preview = previewSell(at, i.user.id, dinoId); }
             catch (e) {
               if (!(e instanceof ShardError) || e instanceof SaleClockBehind) throw e;
               preview = e;
             }
-            prepareAction?.(now);
+            // A missing ID still opens a first park. Pass the router's progress
+            // hook into creation so a failed board or season rolls back starter food too.
+            const progress = prepareAction?.(now) ?? at;
+            getOrCreateUser({ ...progress, now: at.now }, i.user.id, i.user.displayName);
             return preview;
           }, { behavior: 'immediate' });
           if (p instanceof ShardError) throw p;
