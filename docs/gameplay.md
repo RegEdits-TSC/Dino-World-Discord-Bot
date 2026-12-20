@@ -1433,6 +1433,10 @@ egg or collect a finished dig. Meals use food as usual. You keep the cash,
 rewards and lifetime credit. These actions give no early quest, season or
 keeper credit. Once the clock catches up and Daily is active, new actions
 count again. Your first paying collection can still earn that day's point.
+You can still buy food with `/shop food`. You pay the usual price and get
+the food immediately. Early orders and repeat receipts leave the shopping
+point available for your first eligible food or egg purchase after recovery.
+
 Until the clock catches up, a paid pairing or Splice waits without charging
 you, even if Daily is paused. A later Hub visit during a pause also protects
 its date, even without a quest draw.

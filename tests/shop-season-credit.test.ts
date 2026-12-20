@@ -1,9 +1,13 @@
 import { afterEach, beforeEach, expect, it } from 'vitest';
-import { makeCtx, newFoodOrder } from './harness.js';
+import { eq } from 'drizzle-orm';
+import { routeInteraction } from '../src/core/router.js';
+import { dailyRouterHooks } from '../src/modules/daily/hooks.js';
+import { protectPausedHubVisit, rollDailyQuests } from '../src/modules/daily/service.js';
+import { fakeCommand, makeCtx, newFoodOrder, testRegistry } from './harness.js';
 import { schema } from '../src/core/db/index.js';
 import { parkControlKey } from '../src/modules/park/control-key.js';
 import { buildLot, collectIncome, openParkFromHub } from '../src/modules/park/service.js';
-import { buyEgg, buyFood, eggPriceAt } from '../src/modules/shop/service.js';
+import { buyEgg, buyFood, eggPriceAt, lastFoodReceipt } from '../src/modules/shop/service.js';
 import { seasonPoints } from '../src/modules/daily/season.js';
 import { readStat } from '../src/core/stats.js';
 
@@ -59,6 +63,86 @@ it('keeps a repeated food interaction from spending the following day’s point'
   expect(balances()).toEqual(before);
   buyFood(ctx, 'bulk', 'ferns', 1, { id: 'new-order', createdAt: DAY });
   expect(seasonPoints(ctx, 'bulk')).toBe(2);
+});
+
+it('delivers food once behind the board and saves the point for a new order after recovery', async () => {
+  Object.assign(ctx.config.modules, { shop: true, hub: true, park: true });
+  ctx.setNow(DAY);
+  rollDailyQuests(ctx, 'bulk');
+  const park = () => ctx.db.select().from(schema.users).where(eq(schema.users.discordId, 'bulk')).get()!;
+  const buy = async (interactionId: string, createdTimestamp: number) => {
+    const cmd = fakeCommand({ name: 'shop', sub: 'food', user: 'bulk', guild: 'g', interactionId,
+      createdTimestamp, options: { item: 'ferns', units: 2 } });
+    await routeInteraction(ctx, testRegistry, cmd.asInteraction(), dailyRouterHooks);
+    return cmd.replies[0];
+  };
+  const before = park().cash;
+  ctx.setNow(DAY - 1);
+  await buy('100', DAY - 1);
+  const receipt = lastFoodReceipt(ctx, 'bulk')!;
+  expect(receipt).toMatchObject({ name: 'Ferns', units: 2, at: DAY - 1 });
+  expect(park().cash).toBe(before - receipt.total);
+  expect(ctx.economy.getFoodInventory('bulk').ferns).toBe(12);
+  expect(readStat(ctx, 'bulk', 'shop_purchases')).toBe(1);
+  expect(park().lastShopCreditDay).toBeNull();
+  expect(seasonPoints(ctx, 'bulk')).toBe(0);
+  // Another player's valid board and shared point are independent.
+  buyFood(ctx, 'split', 'ferns', 1, newFoodOrder(ctx));
+  expect(seasonPoints(ctx, 'split')).toBe(1);
+  ctx.setNow(DAY);
+  expect(await buy('100', DAY - 1)).toMatchObject({ content: expect.stringContaining('already processed') });
+  expect(park().cash).toBe(before - receipt.total);
+  expect(lastFoodReceipt(ctx, 'bulk')).toEqual(receipt);
+  expect(park().lastShopCreditDay).toBeNull();
+  await buy('101', DAY);
+  expect(ctx.economy.getFoodInventory('bulk').ferns).toBe(14);
+  expect(park().lastShopCreditDay).toBe(1);
+  expect(seasonPoints(ctx, 'bulk')).toBe(1);
+  buyEgg(ctx, 'bulk', 'common');
+  expect(readStat(ctx, 'bulk', 'shop_purchases')).toBe(3);
+  expect(readStat(ctx, 'bulk', 'shop_season_credits')).toBe(1);
+});
+
+it('honors a later paused Hub visit without moving the previous shopping date', () => {
+  buyFood(ctx, 'bulk', 'ferns', 1, newFoodOrder(ctx));
+  ctx.setNow(2 * DAY);
+  Object.assign(ctx.config.modules, { daily: false, hub: true });
+  protectPausedHubVisit(ctx, 'bulk', ctx.now());
+  ctx.setNow(2 * DAY - 1);
+  ctx.config.modules.daily = true;
+  buyFood(ctx, 'bulk', 'ferns', 1, newFoodOrder(ctx));
+  const marker = () => ctx.db.select().from(schema.users).where(eq(schema.users.discordId, 'bulk')).get()!.lastShopCreditDay;
+  expect(marker()).toBe(0);
+  expect(readStat(ctx, 'bulk', 'shop_purchases')).toBe(2);
+  expect(seasonPoints(ctx, 'bulk')).toBe(1);
+  ctx.setNow(2 * DAY);
+  buyEgg(ctx, 'bulk', 'common');
+  expect(marker()).toBe(2);
+  expect(seasonPoints(ctx, 'bulk')).toBe(2);
+});
+
+it('unwinds an early order if the lifetime write fails and accepts the same order on retry', () => {
+  ctx.setNow(DAY);
+  rollDailyQuests(ctx, 'bulk');
+  ctx.setNow(DAY - 1);
+  const order = { id: 'retry', createdAt: ctx.now() };
+  const buy = () => buyFood(ctx, 'bulk', 'ferns', 2, order);
+  const park = () => ctx.db.select().from(schema.users).where(eq(schema.users.discordId, 'bulk')).get()!;
+  const before = park();
+  ctx.db.$client.exec(`CREATE TRIGGER fail_count BEFORE INSERT ON user_stats WHEN NEW.stat='shop_purchases'
+    BEGIN SELECT RAISE(ABORT,'synthetic count failure'); END`);
+  expect(buy).toThrow('synthetic count failure');
+  expect(park()).toEqual(before);
+  expect(ctx.economy.getFoodInventory('bulk').ferns).toBe(10);
+  expect(lastFoodReceipt(ctx, 'bulk')).toBeNull();
+  ctx.db.$client.exec('DROP TRIGGER fail_count');
+  const paid = buy();
+  expect(paid.replay).toBe(false);
+  expect(buy()).toMatchObject({ replay: true, receiptId: paid.receiptId });
+  expect(park().cash).toBe(before.cash - paid.total);
+  expect(ctx.economy.getFoodInventory('bulk').ferns).toBe(12);
+  expect(readStat(ctx, 'bulk', 'shop_purchases')).toBe(1);
+  expect(park().lastShopCreditDay).toBeNull();
 });
 
 it('credits the first successful order once daily progression is enabled', () => {
