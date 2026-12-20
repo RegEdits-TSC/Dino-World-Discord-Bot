@@ -206,6 +206,8 @@ export interface SeasonClaimResult {
   eggs: Array<'rare' | 'epic'>;
 }
 
+type ClaimOptions = { existingOnly: true } | { existingOnly?: false; prepareAction?: (at?: number) => Ctx };
+
 /**
  * Pays every unlocked-unclaimed rung of the CURRENT season in one transaction with a
  * single summed apply — the claimAchievements shape, so 'season:rungs' produces exactly
@@ -218,8 +220,8 @@ export interface SeasonClaimResult {
  * precisely so it survives this forfeiture.
  */
 export function claimSeason(ctx: Ctx, userId: string): SeasonClaimResult;
-export function claimSeason(ctx: Ctx, userId: string, offered: number, park?: string, options?: { existingOnly: true }): SeasonClaimResult | null;
-export function claimSeason(context: Ctx, userId: string, offered?: number, park?: string, options?: { existingOnly: true }): SeasonClaimResult | null {
+export function claimSeason(ctx: Ctx, userId: string, offered: number, park?: string, options?: ClaimOptions): SeasonClaimResult | null;
+export function claimSeason(context: Ctx, userId: string, offered?: number, park?: string, options?: ClaimOptions): SeasonClaimResult | null {
   return context.db.transaction(() => {
     const now = context.now();
     const ctx = { ...context, now: () => now };
@@ -227,9 +229,14 @@ export function claimSeason(context: Ctx, userId: string, offered?: number, park
     if (offered !== undefined && offered !== index) return null;
     if (park !== undefined && parkControlKey(ctx, userId) !== park) return null;
     if (hasNewerSeason(ctx, userId, index)) return offered === undefined ? { claimed: [], rewards: { cash: 0, shards: 0, foods: {} }, eggs: [] } : null;
-    if (offered !== undefined && !options?.existingOnly) rollSeason(ctx, userId, 'access');
+    const activeCard = offered !== undefined && !options?.existingOnly;
+    if (activeCard) {
+      // Prepare and bind only after rechecking the offered park under the payout lock.
+      options?.prepareAction?.(now);
+      rollSeason(ctx, userId, 'access');
+    }
     const view = seasonView(ctx, userId);
-    if (!view && offered !== undefined && !options?.existingOnly) return null;
+    if (!view && activeCard) return null;
     const claimable = view?.rungs.filter(r => r.unlocked && !r.claimed) ?? [];
     if (!view || !claimable.length) return { claimed: [], rewards: { cash: 0, shards: 0, foods: {} }, eggs: [] };
 

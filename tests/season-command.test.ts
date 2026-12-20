@@ -5,7 +5,12 @@ import { ALL_MODULES } from '../src/core/module-list.js';
 import { ModuleRegistry } from '../src/core/modules.js';
 import { eq } from 'drizzle-orm';
 import { makeCtx, fakeCommand, fakeButton, replyText, testRegistry } from './harness.js';
-import { schema } from '../src/core/db/index.js';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { createDb, migrateDb, schema } from '../src/core/db/index.js';
+import { EconomyService } from '../src/core/economy.js';
+import * as parkControls from '../src/modules/park/control-key.js';
 import { getOrCreateUser } from '../src/modules/park/service.js';
 import { parkControlKey } from '../src/modules/park/control-key.js';
 import { track } from '../src/core/stats.js';
@@ -94,6 +99,44 @@ describe('season access before a saved Hub visit', () => {
     await sent;
     expect(seasons()).toEqual([]);
     expect(ctx.db.select().from(schema.dailyQuests).all()).toHaveLength(0);
+  });
+
+  it.each(['validation', 'reply'])('cannot prepare a replacement park when Claim races a reset at %s', async stage => {
+    const dir = mkdtempSync(join(tmpdir(), 'dw-season-reset-'));
+    const db = createDb(join(dir, 'fixture.db'));
+    const second = createDb(join(dir, 'fixture.db'));
+    try {
+      migrateDb(db);
+      second.$client.pragma('busy_timeout = 0');
+      const game = { ...ctx, db, economy: new EconomyService(db) };
+      const other = { ...ctx, db: second, economy: new EconomyService(second) };
+      getOrCreateUser(game, 'p', 'P');
+      rollSeason(game, 'p');
+      track(game, 'p', 'expeditions_claimed', 10);
+      const key = parkControlKey(game, 'p');
+      const press = fakeButton({ customId: `season:claim:p:690:${key}`, user: 'p', guild: 'g',
+        ephemeral: true, createdTimestamp: game.now() });
+      const reset = vi.fn(() => adminReset(other, 'p'));
+      if (stage === 'validation') {
+        vi.spyOn(parkControls, 'parkControlKey').mockImplementationOnce(() => {
+          reset();
+          return key;
+        });
+      } else {
+        Object.assign(press.asInteraction(), { reply: async () => { reset(); } });
+      }
+      await routeInteraction(game, testRegistry, press.asInteraction(), dailyRouterHooks);
+      expect(reset).toHaveBeenCalledOnce();
+      expect(parkControlKey(game, 'p')).not.toBe(key);
+      expect(db.select().from(schema.seasonProgress).all()).toEqual([]);
+      expect(db.select().from(schema.dailyQuests).all()).toEqual([]);
+      expect(db.select().from(schema.seasonClaims).all()).toEqual([]);
+    } finally {
+      vi.restoreAllMocks();
+      second.$client.close();
+      db.$client.close();
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 
   it('lets an existing season pay an earned reward once while the visit date is ahead', async () => {
