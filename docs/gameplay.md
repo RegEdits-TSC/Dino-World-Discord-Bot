@@ -1443,11 +1443,11 @@ the food immediately. Early orders and repeat receipts leave the shopping
 point available for your first eligible food or egg purchase after recovery.
 
 Until the clock catches up, Shop and Mythic egg purchases, paid pairings
-and Splice wait without charging you, even if Daily is paused. You can still
-check an already paid egg confirmation without buying again. A later Hub
-visit during a pause protects its date, even without a quest draw.
-If the park clock is still before that
-UTC date, `/season` explains the delay privately instead of opening a new
+and Splice wait without charging you, even if Daily is paused. If a paid
+egg confirmation still shows its Buy button after a failed update, clicking
+it again in the same park returns the receipt without another charge.
+A Hub visit during a pause protects its date even without a quest draw.
+Before that UTC date, `/season` explains the delay privately instead of opening a new
 season. You can still claim rewards earned in an already open current season.
 Reopen `/season` once the clock catches up.
 

@@ -7,7 +7,7 @@ import type { Rarity } from '../../data/types.js';
 import { getOrCreateUser } from '../park/service.js';
 import { dailyEggOffers, buyEgg, buyFood, foodOrderRejection, lastFoodReceipt, eggPriceAt, foodPriceAt, previewShopEgg, FullIncubatorQuote, todaysDeal, roundCharge, ShopError } from './service.js';
 import { deliverEggReceipt, deliverReceipt } from './receipt.js';
-import { EggReceiptError, UsedEggConfirmation } from './purchase.js';
+import { checkEggOrderDate, EggReceiptError, UsedEggConfirmation } from './purchase.js';
 import { eventMods } from '../../core/world.js';
 import { eventHeaderLine } from '../world/embeds.js';
 import { sellDino, previewSell, sellCashAt, SaleClockBehind, SaleQuoteChanged, ShardError } from './shards.js';
@@ -89,10 +89,9 @@ export const shopModule: ModuleManifest = {
           .addIntegerOption((o) => o.setName('units').setDescription('How many').setRequired(true).setMinValue(1))),
       canUpdatePlayer(ctx, i) {
         const sub = i.options.getSubcommand();
-        if (sub === 'egg') return !newerQuestDay(ctx, i.user.id, ctx.now()) && !fullIncubator(ctx, i.user.id);
         return sub !== 'food' || !foodOrderRejection(ctx, i.user.id, i.createdTimestamp);
       },
-      async execute(ctx, i) {
+      async execute(ctx, i, prepareAction) {
         const sub = i.options.getSubcommand();
         if (sub === 'receipt') {
           await deliverReceipt(i, 'Could not display your receipt. Try `/shop receipt` again.', async () => {
@@ -156,9 +155,23 @@ export const shopModule: ModuleManifest = {
             attach(embed, payload, 'image', assetImage('banners', 'shop_food_market', i.user.id));
             await i.reply(payload);
           } else if (sub === 'egg') {
-            getOrCreateUser(ctx, i.user.id, i.user.displayName);
             const rarity = i.options.getString('rarity', true) as Rarity;
-            const egg = buyEgg(ctx, i.user.id, rarity);
+            const egg = ctx.db.transaction(() => {
+              const now = ctx.now();
+              checkEggOrderDate(ctx, i.user.id, now);
+              // An occupied incubator only needs a private storage preview.
+              const progress = fullIncubator(ctx, i.user.id) ? ctx : prepareAction?.(now) ?? ctx;
+              const at = { ...progress, now: () => now };
+              getOrCreateUser(at, i.user.id, i.user.displayName);
+              try { return buyEgg(at, i.user.id, rarity); }
+              catch (e) {
+                // Keep normal first-park setup on a price, rotation or balance refusal.
+                // The nested purchase has already rolled back any debit.
+                if (e instanceof ShopError || e instanceof InsufficientFundsError) return e;
+                throw e;
+              }
+            }, { behavior: 'immediate' });
+            if (egg instanceof Error) throw egg;
             const eggEmbed = new EmbedBuilder().setColor(RARITY_COLOR[egg.rarity] ?? 0x95a5a6)
               .setTitle(`🥚 Bought a ${rarityEmoji(egg.rarity)}${egg.rarity} egg (#${egg.id})`)
               // `/incubate egg:<id>`, never `/incubate <id>`: the option is NAMED

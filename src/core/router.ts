@@ -78,7 +78,9 @@ export async function routeInteraction(
   const guestPurchase = isButton && interaction.customId.startsWith('guests:buy:');
   const bulkFeed = (isCommand && interaction.commandName === 'feed' && interaction.options.getSubcommand(false) === 'all')
     || (isButton && /^(care:bulk|(hub|park|alert):feedall)(:|$)/.test(interaction.customId));
-  const eggPurchase = isButton && /^(mythic:|shop:(buy|waitbuy)(:|$))/.test(interaction.customId);
+  const eggPurchase = isCommand
+    ? interaction.commandName === 'shop' && interaction.options.getSubcommand(false) === 'egg'
+    : isButton && /^(mythic:|shop:(buy|waitbuy)(:|$))/.test(interaction.customId);
   const expeditionAction = isButton && interaction.customId.startsWith('exp:');
   const eggAction = isButton && /^hatch:(inc|crack)(:|$)/.test(interaction.customId);
   const dailyClaim = isButton && /^daily:claim(:|$)/.test(interaction.customId);

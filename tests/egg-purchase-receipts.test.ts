@@ -254,6 +254,62 @@ describe('egg orders behind a saved park date', () => {
     } finally { ctx.db.$client.close(); }
   });
 
+  it.each(['success', 'shortfall', 'setup failure'])('keeps first-park setup atomic for a direct order, %s', async scenario => {
+    const ctx = makeCtx({ nowMs: boundary });
+    try {
+      Object.assign(ctx.config.modules, { daily: true, shop: true });
+      if (scenario === 'setup failure') {
+        ctx.db.$client.exec("CREATE TRIGGER fail_setup BEFORE INSERT ON season_progress BEGIN SELECT RAISE(ABORT, 'fixture'); END");
+      }
+      const rarity = scenario === 'shortfall' ? 'uncommon' : 'common';
+      const cmd = fakeCommand({ name: 'shop', sub: 'egg', user: 'new', guild: 'g', options: { rarity } });
+      await routeInteraction(ctx, testRegistry, cmd.asInteraction(), dailyRouterHooks);
+      const created = scenario !== 'setup failure';
+      const bought = scenario === 'success';
+      expect(ctx.db.select().from(schema.users).all()).toHaveLength(created ? 1 : 0);
+      expect(ctx.db.select().from(schema.foodInventory).all().length > 0).toBe(created);
+      expect(ctx.db.select().from(schema.seasonProgress).all()).toHaveLength(created ? 1 : 0);
+      expect(ctx.db.select().from(schema.eggs).all()).toHaveLength(bought ? 1 : 0);
+      expect(readStat(ctx, 'new', 'shop_season_credits')).toBe(bought ? 1 : 0);
+      if (scenario === 'shortfall') expect(cmd.replies[0]).toMatchObject({ content: expect.stringContaining('Not enough cash') });
+    } finally { ctx.db.$client.close(); }
+  });
+
+  it('uses the date under the writer lock before preparing the direct buyer', async () => {
+    const ctx = park();
+    try {
+      protectPausedHubVisit(ctx, 'u1', boundary);
+      ctx.config.modules.daily = true;
+      const before = writes(ctx);
+      // The clock moves back across midnight by the time the payment writer is acquired.
+      const request = { ...ctx, now: () => ctx.db.$client.inTransaction ? boundary - 1 : boundary };
+      const cmd = fakeCommand({ name: 'shop', sub: 'egg', user: 'u1', guild: 'g', options: { rarity: 'common' } });
+      await routeInteraction(request, testRegistry, cmd.asInteraction(), dailyRouterHooks);
+      expect(cmd.replies[0]).toMatchObject(refusal);
+      expect(writes(ctx)).toBe(before);
+    } finally { ctx.db.$client.close(); }
+  });
+
+  it('keeps an older paid Shop card readable only until the park resets', async () => {
+    const ctx = park();
+    try {
+      const customId = await card(ctx, 'shop');
+      const messageId = 'old-shop-receipt';
+      const paid = fakeButton({ customId, messageId, user: 'u1' });
+      await routeInteraction(ctx, testRegistry, paid.asInteraction());
+      const old = async () => {
+        const button = fakeButton({ customId: customId.split(':').slice(0, 5).join(':'), messageId, user: 'u1' });
+        await routeInteraction(ctx, testRegistry, button.asInteraction());
+        return button.replies[0];
+      };
+      expect(await old()).toMatchObject({ content: expect.stringContaining('already used for egg #') });
+      adminReset(ctx, 'u1');
+      const before = writes(ctx);
+      expect(await old()).toMatchObject({ flags: MessageFlags.Ephemeral, content: expect.stringContaining('earlier park') });
+      expect(writes(ctx)).toBe(before);
+    } finally { ctx.db.$client.close(); }
+  });
+
   it.each([true, false])('checks a direct /shop egg order before any writes, Daily enabled = %s', async daily => {
     const ctx = park();
     try {

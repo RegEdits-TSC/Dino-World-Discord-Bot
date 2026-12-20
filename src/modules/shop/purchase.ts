@@ -1,8 +1,8 @@
-import { eq } from 'drizzle-orm';
+import { and, eq, gt } from 'drizzle-orm';
 import { newerQuestDay } from '../../core/stats.js';
 import type { Ctx } from '../../core/context.js';
 import { schema } from '../../core/db/index.js';
-import { parkControlKey } from '../park/control-key.js';
+import { parkControlKey, RESET_MARKER_REASON } from '../park/control-key.js';
 import { recordDailyAction } from '../daily/action-credit.js';
 import type { Rarity } from '../../data/types.js';
 
@@ -11,6 +11,12 @@ export class EggReceiptError extends Error {}
 export class UsedEggConfirmation extends EggReceiptError {
   constructor(readonly eggId: number) {
     super(`This confirmation was already used for egg #${eggId}. No additional charge.`);
+  }
+}
+
+export function checkEggOrderDate(ctx: Ctx, userId: string, now: number): void {
+  if (newerQuestDay(ctx, userId, now)) {
+    throw new EggReceiptError('The park clock is behind your saved activity. No charge. Try again when the clock catches up.');
   }
 }
 
@@ -35,6 +41,12 @@ export function purchaseEgg(ctx: Ctx, userId: string, confirmation: EggConfirmat
         .where(eq(schema.txLog.purchaseMessageId, confirmation.messageId)).get();
       if (receipt) {
         if (receipt.userId !== userId) throw new EggReceiptError('That is not your purchase.');
+        // Older Shop cards lack a park key. The ledger survives a reset, so
+        // use its ordering even when payment and reset share a timestamp.
+        const log = schema.txLog;
+        if (!confirmation.park && (!parkControlKey(ctx, userId) || tx.select({ id: log.id }).from(log).where(and(
+          eq(log.userId, userId), eq(log.reason, RESET_MARKER_REASON), gt(log.id, receipt.id),
+        )).get())) throw new EggReceiptError('That quote belongs to an earlier park. Open /shop egg for a fresh quote.');
         if (receipt.purchasedEggId === null) throw new EggReceiptError('This purchase has already been recorded.');
         throw new UsedEggConfirmation(receipt.purchasedEggId);
       }
@@ -44,9 +56,7 @@ export function purchaseEgg(ctx: Ctx, userId: string, confirmation: EggConfirmat
     const now = ctx.now();
     // Paid receipts remain readable. Every new debit waits for the saved UTC
     // date, including one-step orders and Hub visits while Daily is paused.
-    if (newerQuestDay(ctx, userId, now)) {
-      throw new EggReceiptError('The park clock is behind your saved activity. No charge. Try again when the clock catches up.');
-    }
+    checkEggOrderDate(ctx, userId, now);
     const order = chargeForOrder(now);
     // No hooks on refusals or replays. Establish the board after payment but
     // before adding the egg or awarding credit, using the debit's UTC day.
