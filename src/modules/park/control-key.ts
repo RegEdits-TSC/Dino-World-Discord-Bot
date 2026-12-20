@@ -24,7 +24,8 @@ export function recordParkRemoval(ctx: Ctx, issuedAt: number, owner: string): nu
   // the writer. Include the application time, without changing the Hub clock.
   const applied = Math.max(issuedAt, ctx.now());
   ctx.db.$client.prepare(`INSERT INTO food_order_clock (id, latest_at_ms, last_lifecycle_at_ms, latest_egg_at_ms)
-    VALUES (1, 0, ?, max(?, coalesce((SELECT egg_orders_after_ms FROM users WHERE discord_id = ?), 0)))
+    VALUES (1, 0, ?, max(?, coalesce((SELECT max(coalesce(egg_orders_after_ms, 0), coalesce(egg_retired_through_ms, 0))
+      FROM users WHERE discord_id = ?), 0)))
     ON CONFLICT(id) DO UPDATE SET expired_egg_at_ms = max(coalesce(expired_egg_at_ms, 0), coalesce(latest_egg_at_ms, 0), excluded.latest_egg_at_ms),
     latest_egg_at_ms = max(coalesce(latest_egg_at_ms, 0), excluded.latest_egg_at_ms),
     last_lifecycle_at_ms = max(coalesce(last_lifecycle_at_ms, excluded.last_lifecycle_at_ms), excluded.last_lifecycle_at_ms)`).run(issuedAt, applied, owner);
@@ -54,7 +55,10 @@ export function parkRequestState(ctx: Ctx, owner: string, issuedAt: number, allo
     ORDER BY id LIMIT 1
   `).get(owner, reset?.id ?? 0, FEED_BATCH_REASON);
   if (!first) return 'review';
-  return first.stamp < issuedAt ? 'current' : 'expired';
+  if (first.stamp < issuedAt) return 'current';
+  // An egg order already in flight can request private review in this
+  // same park. Keep the existing expiry rule for Feed All.
+  return allowHub ? 'review' : 'expired';
 }
 
 // A compact key for a player's current park and reset period fits alongside the quote in a Discord button.

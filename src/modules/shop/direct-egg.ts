@@ -91,7 +91,11 @@ export function directEgg(ctx: Ctx, buyer: Buyer, rarity: Rarity, id: string, is
       return error;
     }
     const state = parkRequestState(ctx, buyer.id, issued, true, review);
-    if (state === 'expired') throw new EggReceiptError(expired);
+    if (state === 'expired') {
+      // Remember the observation for deletion without making it a quote.
+      remember(false);
+      return new EggReceiptError(expired);
+    }
     let terms: ReturnType<typeof previewShopEgg>;
     try { terms = previewShopEgg(at, buyer.id, rarity); }
     catch (error) {

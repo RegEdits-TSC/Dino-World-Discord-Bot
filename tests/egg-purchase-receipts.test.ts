@@ -263,6 +263,29 @@ describe('direct Shop order identity', () => {
     } finally { ctx.db.$client.close(); }
   });
 
+  it('retires a command rejected by the Hub opening time before a delayed deletion', async () => {
+    const ctx = makeCtx({ nowMs: t });
+    try {
+      openParkFromHub(ctx, 'u1', 'Reg', t + 20);
+      expect((await send(ctx, command('old-hub'))).content).toContain('expired');
+      expect((await send(ctx, command('old-hub'))).content).toContain('expired');
+      resolveDeletion(ctx, 'u1', beginDeletion(ctx, 'u1')!, true, t + 5);
+      expect((await send(ctx, command('old-hub'))).content).toContain('expired');
+      expect(totals(ctx)).toEqual([undefined, 0, 0]);
+    } finally { ctx.db.$client.close(); }
+  });
+
+  it('quotes a command issued before the first qualifying build even on its first delivery', async () => {
+    const ctx = makeCtx({ nowMs: t });
+    try {
+      getOrCreateUser(ctx, 'u1', 'Reg');
+      ctx.economy.apply('u1', { cash: -10 }, 'build:test', t + 12);
+      ctx.setNow(t + 13);
+      expect(control(await send(ctx, command('building')))).toMatch(/^shop:buy:/);
+      expect(totals(ctx)).toEqual([490, 0, 0]);
+    } finally { ctx.db.$client.close(); }
+  });
+
   it('does not reissue anonymous quotes when an earlier removal commits later', async () => {
     const ctx = makeCtx({ nowMs: t });
     try {
