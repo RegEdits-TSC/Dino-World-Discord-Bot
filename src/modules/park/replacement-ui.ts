@@ -60,12 +60,12 @@ export const replacementSelect: SelectDef = {
 
 export const replacementButton: ComponentDef = {
   prefix: 'replace',
-  async execute(ctx, i) {
+  async execute(ctx, i, prepareAction) {
     const [, owner, kind, lot, key] = i.customId.split(':');
     if (owner !== i.user.id) { await i.reply({ content: 'Open your own park to replace a paddock.', flags: MessageFlags.Ephemeral }); return; }
     if (!clickedIdIsOnMessage(i) || !key || !Object.hasOwn(FACILITIES, kind)) { await i.deferUpdate(); return; }
     try {
-      const facility = buildLot(ctx, owner, kind, { replacement: { lotId: Number(lot), key } });
+      const facility = buildLot(ctx, owner, kind, { prepareAction, replacement: { lotId: Number(lot), key } });
       const content = `Replaced paddock #${lot} with **${facility.name}** (lot #${facility.id}) for **${FACILITIES[kind].buildCost.toLocaleString('en-US')} cash**.`;
       await deliverReceipt(i, content, () => i.update({ content, components: [] }));
     } catch (err) {

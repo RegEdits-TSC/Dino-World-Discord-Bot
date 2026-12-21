@@ -100,7 +100,9 @@ export async function routeInteraction(
   const campaignFight = isCommand
     ? interaction.commandName === 'battle' && interaction.options.getSubcommand(false) === 'fight'
     : isButton && interaction.customId.startsWith('battle:again:');
-  const transactional = campaignFight || rankedResponse || sale || seasonAction || breeding || spliceAction || dailyClaim || guestPurchase || bulkFeed || eggPurchase || expeditionAction || eggAction;
+  // Purchase controls validate the original park and terms before preparing progress.
+  const parkPurchase = buttonPrefix === 'replace' || (isButton && /^park:(landmark|construct|upgyes)(:|$)/.test(interaction.customId));
+  const transactional = parkPurchase || campaignFight || rankedResponse || sale || seasonAction || breeding || spliceAction || dailyClaim || guestPurchase || bulkFeed || eggPurchase || expeditionAction || eggAction;
   const logOperation = rankedResponse ? 'duel.answer' : breeding ? 'genelab.breed' : spliceAction ? 'genelab.splice' : isButton && interaction.customId.startsWith('hatch:') ? 'hatchery' : expeditionAction ? 'expedition' : eggPurchase ? 'egg.buy'
     : bulkFeed ? 'care.feed' : guestPurchase ? 'guests.buy' : rescueAction ? 'care.rescue'
     : isButton && interaction.customId.startsWith('care:') ? 'care.feed'
@@ -164,12 +166,13 @@ export async function routeInteraction(
       }
     };
     if (updatePlayer) preparePlayer();
-    // These previews and purchases read or change the park before awaiting Discord.
+    // These previews read the park before awaiting Discord.
     // Like Hub and shop, their replies must never refresh a replacement park.
-    const parkOrder = isCommand
+    const parkPreview = isCommand
       ? parkSub === 'landmark' || interaction.commandName === 'build' || interaction.commandName === 'upgrade'
-      : /^park:(goto:landmark|landmark|build|upgrade|construct|upgyes):/.test(interaction.customId);
-    const bindPost = updatePlayer && hooks?.postDispatch && (parkOrder || cmd?.canUpdatePlayer || comp?.canUpdatePlayer);
+      : isSelect ? /^(replace|park:(build|upgrade)):/.test(interaction.customId)
+        : interaction.customId.startsWith('park:goto:landmark:');
+    const bindPost = updatePlayer && hooks?.postDispatch && (parkPreview || cmd?.canUpdatePlayer || comp?.canUpdatePlayer);
     let postPark: string | undefined;
     const prepareAction = (at?: number) => {
       const liveClock = ctx.now;

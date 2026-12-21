@@ -29,7 +29,7 @@ export class LandmarkQuoteError extends Error {
 type LandmarkQuote = { tier: number; price: number; parkKey: string };
 
 /** Only the next tier is for sale. Validate the displayed terms under the same lock as the debit. */
-export function buyLandmark(ctx: Ctx, userId: string, quote: LandmarkQuote): LandmarkDef {
+export function buyLandmark(ctx: Ctx, userId: string, quote: LandmarkQuote, prepareAction?: (at: number) => Ctx): LandmarkDef {
   return ctx.db.transaction(() => {
     const tier = landmarkTierOf(ctx, userId) + 1;
     const def = landmarkFor(tier);
@@ -37,7 +37,9 @@ export function buyLandmark(ctx: Ctx, userId: string, quote: LandmarkQuote): Lan
     if (quote.tier !== tier || quote.price !== def.cost || parkControlKey(ctx, userId) !== quote.parkKey) {
       throw new LandmarkQuoteError();
     }
-    ctx.economy.apply(userId, { cash: -def.cost }, `landmark:${tier}`, ctx.now());
+    const now = ctx.now();
+    prepareAction?.(now);
+    ctx.economy.apply(userId, { cash: -def.cost }, `landmark:${tier}`, now);
     ctx.db.update(schema.users).set({ landmarkTier: tier })
       .where(eq(schema.users.discordId, userId)).run();
     return def;

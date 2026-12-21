@@ -890,7 +890,7 @@ export const parkModule: ModuleManifest = {
               return;
             }
             try {
-              const def = buyLandmark(ctx, i.user.id, { tier: offered, price, parkKey: key });
+              const def = buyLandmark(ctx, i.user.id, { tier: offered, price, parkKey: key }, prepareAction);
               const content = `🏛️ Built the **${def.name}**.`;
               await deliverReceipt(i, content, async () => {
                 const snapshot = lotSnapshot(ctx, i.user.id);
@@ -1098,7 +1098,7 @@ export const parkModule: ModuleManifest = {
               return;
             }
             try {
-              const lot = buildLot(ctx, i.user.id, kind, { quote: { count, price, parkKey: parts[6], warnedDiet: parts[7] } });
+              const lot = buildLot(ctx, i.user.id, kind, { prepareAction, quote: { count, price, parkKey: parts[6], warnedDiet: parts[7] } });
               const result = `🏗️ Built **${lot.name}** (lot #${lot.id}).`;
               const assign = lot.type === 'paddock' ? [buildDinoRow(i.user.id, lot.id)] : undefined;
               await deliverReceipt(i, result, async () => {
@@ -1160,7 +1160,7 @@ export const parkModule: ModuleManifest = {
               return;
             }
             try {
-              const upgraded = upgradeLot(ctx, i.user.id, lotId, expected, { price, parkKey: parts[6] });
+              const upgraded = upgradeLot(ctx, i.user.id, lotId, expected, { price, parkKey: parts[6] }, prepareAction);
               const result = `⬆️ **${upgraded.name}** is now level ${upgraded.level}.`;
               await deliverReceipt(i, result, () => renderTab(ctx, i, i.user.id, 'lots', result));
             } catch (e) {

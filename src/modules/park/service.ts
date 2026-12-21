@@ -136,6 +136,7 @@ export function finalSlotAlternative(user: User, count: number, kind: string) {
 }
 
 interface BuildOptions {
+  prepareAction?: (at: number) => Ctx;
   requireFree?: boolean;
   quote?: { count: number; price: number; parkKey: string; warnedDiet?: string };
   replacement?: { lotId: number; key: string };
@@ -180,6 +181,7 @@ export function buildLot(ctx: Ctx, userId: string, kind: string, options: BuildO
         throw new BuildQuoteError('Your free paddock options changed. Open the Lots tab for a fresh quote.');
       }
     }
+    options.prepareAction?.(now);
     // Charge + insert must be atomic: EconomyService.apply commits its own transaction,
     // so without this outer transaction a failed insert after a successful charge would
     // leave the user debited with no lot to show for it.
@@ -230,8 +232,8 @@ export function upgradeCostFor(kind: string, level: number): number {
  * would name the wrong problem.
  */
 export function upgradeLot(ctx: Ctx, userId: string, lotId: number, expectedLevel: number,
-  quote?: { price: number; parkKey: string }): Lot {
-  return withIncomeChange(ctx, [userId], () => {
+  quote?: { price: number; parkKey: string }, prepareAction?: (at: number) => Ctx): Lot {
+  return withIncomeChange(ctx, [userId], now => {
     const lot = ctx.db.select().from(schema.lots)
       .where(and(eq(schema.lots.id, lotId), eq(schema.lots.userId, userId))).get();
     if (!lot) throw new UnknownKindError(String(lotId));
@@ -243,8 +245,9 @@ export function upgradeLot(ctx: Ctx, userId: string, lotId: number, expectedLeve
     if (quote && (quote.price !== cost || quote.parkKey !== parkControlKey(ctx, userId))) {
       throw new BuildQuoteError('The price or park changed. Open the Lots tab for a fresh quote.');
     }
+    prepareAction?.(now);
     // See buildLot: charge + level bump must be atomic against a failed update.
-    ctx.economy.apply(userId, { cash: -cost }, `upgrade:${lot.kind}:${lot.level + 1}`, ctx.now());
+    ctx.economy.apply(userId, { cash: -cost }, `upgrade:${lot.kind}:${lot.level + 1}`, now);
     const bumped = ctx.db.update(schema.lots).set({ level: lot.level + 1 })
       .where(eq(schema.lots.id, lotId)).returning().get();
     track(ctx, userId, 'lots_upgraded', 1);

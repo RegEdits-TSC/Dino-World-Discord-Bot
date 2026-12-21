@@ -19,6 +19,18 @@ beforeEach(() => {
 afterEach(() => ctx.db.$client.close());
 
 async function order(action: string) {
+  if (action.includes('replacement')) {
+    ctx.db.update(schema.users).set({ ratingHighWater: 950 }).run();
+    for (let i = 0; i < 10; i++) buildLot(ctx, user, kind);
+    const slash = fakeCommand({ user, name: 'build', options: { kind: 'gene_lab' } });
+    await routeInteraction(ctx, testRegistry, slash.asInteraction());
+    const menu = JSON.parse(JSON.stringify(slash.replies[0])).components[0].components[0];
+    const pick = fakeSelect({ user, ephemeral: true, customId: menu.custom_id, values: [menu.options[0].value] });
+    if (action === 'replacement preview') return pick;
+    await routeInteraction(ctx, testRegistry, pick.asInteraction());
+    const id = JSON.parse(JSON.stringify(pick.replies[0])).components[0].components[0].custom_id;
+    return fakeButton({ user, customId: id, ephemeral: true });
+  }
   if (action === 'Prestige') return fakeButton({ user, customId: 'park:goto:landmark:u1', ephemeral: true });
   const lot = action.includes('upgrade') ? buildLot(ctx, user, kind) : undefined;
   if (action.startsWith('menu')) {
@@ -34,7 +46,20 @@ async function order(action: string) {
   return fakeButton({ user, customId: id, ephemeral: true });
 }
 
-const actions = ['landmark', 'Prestige', 'buy landmark', 'build', 'upgrade', 'menu build', 'menu upgrade', 'buy build', 'buy upgrade'];
+const actions = ['landmark', 'Prestige', 'buy landmark', 'build', 'upgrade', 'menu build', 'menu upgrade', 'buy build', 'buy upgrade',
+  'replacement preview', 'buy replacement'];
+
+it.each(actions.filter(a => a.startsWith('buy')))('does not start progress on a reset park from an old %s quote', async action => {
+  const card = await order(action);
+  ctx.setNow(ctx.now() + 10);
+  adminReset(ctx, user);
+  const before = ctx.db.select().from(schema.users).get();
+  await routeInteraction(ctx, testRegistry, card.asInteraction(), dailyRouterHooks);
+  expect(card.replies[0]).toBeDefined();
+  expect(ctx.db.select().from(schema.users).get()).toEqual(before);
+  expect(ctx.db.select().from(schema.dailyQuests).all()).toHaveLength(0);
+  expect(ctx.db.select().from(schema.seasonProgress).all()).toHaveLength(0);
+});
 
 it.each(actions)('ignores the delayed %s reply after a reset', async action => {
   const card = await order(action);
