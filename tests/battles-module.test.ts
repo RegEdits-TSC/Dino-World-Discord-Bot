@@ -2,7 +2,9 @@ import { beginDeletion, resolveDeletion } from '../src/modules/account/service.j
 import { describe, it, expect, vi } from 'vitest';
 import { MessageFlags, type ButtonInteraction } from 'discord.js';
 import { eq, and } from 'drizzle-orm';
-import { makeCtx, fakeCommand, fakeButton, replyText } from './harness.js';
+import { makeCtx, fakeCommand, fakeButton, replyText, testRegistry } from './harness.js';
+import { routeInteraction } from '../src/core/router.js';
+import { dailyRouterHooks } from '../src/modules/daily/hooks.js';
 import { schema } from '../src/core/db/index.js';
 import { getOrCreateUser } from '../src/modules/park/service.js';
 import { fightFrames } from '../src/modules/battles/embeds.js';
@@ -97,6 +99,97 @@ function firstButtonId(frame: unknown): string {
 }
 
 describe('battle buttons', () => {
+  it('keeps the latest squad when a previous fight acknowledgement arrives later', async () => {
+    const ctx = makeCtx();
+    const fight = () => fakeCommand({ name: 'battle', sub: 'fight', user: 'u1', guild: 'g',
+      options: { stage: 'coastal_dig_1', dino1: seedFighter(ctx) } });
+    const earlier = fight(), latest = fight();
+    const input = earlier.asChatInput();
+    const defer = input.deferReply.bind(input);
+    let release!: () => void;
+    const gate = new Promise<void>(resolve => { release = resolve; });
+    vi.spyOn(input, 'deferReply').mockImplementationOnce(async () => {
+      await gate;
+      return defer({ flags: MessageFlags.Ephemeral });
+    });
+    const pending = routeInteraction(ctx, testRegistry, earlier.asInteraction());
+    try { await routeInteraction(ctx, testRegistry, latest.asInteraction()); }
+    finally { release(); await pending; }
+    const attempt = async (frame: unknown) => {
+      const i = fakeButton({ customId: firstButtonId(frame), user: 'u1', guild: 'g', ephemeral: true });
+      await routeInteraction(ctx, testRegistry, i.asInteraction());
+      return i;
+    };
+    expect((await attempt(earlier.replies[3])).replyKinds).toEqual(['reply']);
+    expect((await attempt(latest.replies[3])).replies).toHaveLength(4);
+    expect(ctx.db.select().from(schema.battleProgress).get()!.attempts).toBe(3);
+  });
+
+  it('keeps chapter navigation and battle controls off old public messages without writes', async () => {
+    const ctx = makeCtx();
+    const dino = seedFighter(ctx);
+    const start = fakeCommand({ name: 'battle', sub: 'fight', user: 'u1', guild: 'g',
+      options: { stage: 'coastal_dig_1', dino1: dino } });
+    await routeInteraction(ctx, testRegistry, start.asInteraction());
+    expect(start.deferOpts).toEqual([{ flags: MessageFlags.Ephemeral }]);
+    const before = ctx.db.$client.prepare('SELECT total_changes()').pluck().get();
+    for (const customId of [firstButtonId(start.replies[0]), firstButtonId(start.replies[3]), 'battle:chapter:u1:1']) {
+      const old = fakeButton({ customId, user: 'u1', guild: 'g', ephemeral: false });
+      await routeInteraction(ctx, testRegistry, old.asInteraction(), dailyRouterHooks);
+      expect(old.replyKinds).toEqual(['reply']);
+      expect(old.replies[0]).toMatchObject({ flags: MessageFlags.Ephemeral, content: expect.stringContaining('/battle') });
+      expect(old.replies[0]).not.toHaveProperty('embeds');
+    }
+    expect(ctx.db.$client.prepare('SELECT total_changes()').pluck().get()).toBe(before);
+  });
+
+  it('spends energy once per latest private result and never substitutes another squad', async () => {
+    const ctx = makeCtx();
+    const first = seedFighter(ctx), second = seedFighter(ctx);
+    const fight = async (dino1: number) => {
+      const f = fakeCommand({ name: 'battle', sub: 'fight', user: 'u1', guild: 'g',
+        options: { stage: 'coastal_dig_1', dino1 } });
+      await routeInteraction(ctx, testRegistry, f.asInteraction());
+      return firstButtonId(f.replies[3]);
+    };
+    const again = (customId: string) => fakeButton({ customId, user: 'u1', guild: 'g', ephemeral: true });
+    const firstCard = await fight(first);
+    const latest = await fight(second);
+    expect(firstCard).not.toBe(latest);
+    const before = ctx.db.select().from(schema.dinos).all();
+    const stale = again(firstCard);
+    await routeInteraction(ctx, testRegistry, stale.asInteraction(), dailyRouterHooks);
+    expect(replyText(stale.replies[0])).toContain('/battle fight');
+    expect(ctx.db.select().from(schema.dinos).all()).toEqual(before);
+    const a = again(latest), b = again(latest);
+    await Promise.all([a, b].map(i => routeInteraction(ctx, testRegistry, i.asInteraction())));
+    expect(a.replies).toHaveLength(4);
+    expect(b.replies[0]).toMatchObject({ flags: MessageFlags.Ephemeral, content: expect.stringContaining('/battle fight') });
+    expect(ctx.db.select().from(schema.users).get()!.energy).toBe(7);
+    expect(ctx.db.select().from(schema.battleProgress).get()!.attempts).toBe(3);
+    const next = firstButtonId(a.replies[3]);
+    expect(next).not.toBe(latest);
+    await routeInteraction(ctx, testRegistry, again(next).asInteraction());
+    expect(ctx.db.select().from(schema.battleProgress).get()!.attempts).toBe(4);
+    expect(ctx.db.select().from(schema.dinos).where(eq(schema.dinos.id, first)).get()!.battleXp)
+      .toBe(before.find(d => d.id === first)!.battleXp);
+  });
+
+  it('consumes a rematch before a failed defer and privately explains the saved fight', async () => {
+    const ctx = makeCtx();
+    const dino = seedFighter(ctx);
+    const start = fakeCommand({ name: 'battle', sub: 'fight', user: 'u1', guild: 'g',
+      options: { stage: 'coastal_dig_1', dino1: dino } });
+    await routeInteraction(ctx, testRegistry, start.asInteraction());
+    const again = () => fakeButton({ customId: firstButtonId(start.replies[3]), user: 'u1', guild: 'g', ephemeral: true });
+    const lost = again();
+    vi.spyOn(lost.asInteraction() as ButtonInteraction, 'deferUpdate').mockRejectedValueOnce(new Error('offline'));
+    await routeInteraction(ctx, testRegistry, lost.asInteraction());
+    expect(lost.replies[0]).toMatchObject({ flags: MessageFlags.Ephemeral, content: expect.stringContaining('Rematch saved') });
+    await routeInteraction(ctx, testRegistry, again().asInteraction());
+    expect(ctx.db.select().from(schema.battleProgress).get()!.attempts).toBe(2);
+  });
+
   it('skip: wrong user is rejected ephemerally; owner jumps to F4 and the loop short-circuits', async () => {
     const { ctx, release } = gatedCtx();
     const dino = seedFighter(ctx);
@@ -342,6 +435,7 @@ describe('/battle chapters', () => {
     const fake = fakeCommand({ name: 'battle', sub: 'chapters', user: 'u1' });
     await battleCmd.execute(ctx, fake.asChatInput());
     expect(fake.replies).toHaveLength(1);
+    expect(fake.replies[0]).toMatchObject({ flags: MessageFlags.Ephemeral });
     const embed = (fake.replies[0] as { embeds: Array<{ toJSON(): { title?: string; fields?: Array<{ name: string; value: string }> } }> })
       .embeds[0].toJSON();
     expect(embed.title).toContain('Chapter 1');

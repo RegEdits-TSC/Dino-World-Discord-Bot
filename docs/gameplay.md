@@ -695,6 +695,10 @@ the chapter — the two are separate checks that happen to share a name.
 
 ### Energy
 
+Campaign chapters and solo fights are private. **Fight again** uses the squad
+shown on the latest result for that stage. Each button starts one rematch.
+After a restart or an expired button, open `/battle fight` again.
+
 Fighting costs battle energy, the resource shown on `/battle chapters` and
 on the fight-result screen — never on the park dashboard. The pool caps at
 10 and regenerates one point every 10 minutes, so a full refill from empty
