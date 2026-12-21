@@ -1,5 +1,6 @@
 import { MessageFlags } from 'discord.js';
 import type { Interaction, ChatInputCommandInteraction, ButtonInteraction, StringSelectMenuInteraction, InteractionReplyOptions } from 'discord.js';
+import { retirePausedFight } from '../modules/battles/orders.js';
 import { parkControlKey, retiredDashboardControl } from '../modules/park/control-key.js';
 import { eq } from 'drizzle-orm';
 import type { Ctx } from './context.js';
@@ -122,6 +123,7 @@ export async function routeInteraction(
           await interaction.deferUpdate();
           return;
         }
+        if (campaignFight && (isCommand || isButton)) retirePausedFight(ctx, interaction);
         await interaction.reply({ flags: MessageFlags.Ephemeral,
           content: ctx.config.modules.hub && ((isCommand && interaction.commandName === 'daily')
             || (dailyClaim && interaction.customId.split(':')[2] === interaction.user.id))
@@ -295,6 +297,7 @@ export async function routeInteraction(
     const i = interaction as ChatInputCommandInteraction | ButtonInteraction | StringSelectMenuInteraction;
     let content = accountAction ? 'Open `/account delete` to check your current account status.'
       : duelRecord ? 'Reopen /duel record to check your results.'
+      : campaignFight ? 'Check /battle chapters before starting another fight.'
       : rankedResponse ? 'Check /duel record before trying this invitation again.'
       : isReceipt ? 'Reopen the private list to check hatch receipts.'
       : isReversal ? 'Check the original transaction ID in the target player’s /admin ledger with show-all: true before trying another reversal.'

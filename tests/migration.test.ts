@@ -4,10 +4,13 @@ import { Scheduler } from '../src/core/scheduler.js';
 import { claimFromCommand } from '../src/modules/expeditions/service.js';
 import { orderDig } from '../src/modules/expeditions/orders.js';
 import { directEgg } from '../src/modules/shop/direct-egg.js';
-import { EconomyService } from '../src/core/economy.js';
-import { makeCtx } from './harness.js';
+import { EconomyService, FEED_BATCH_REASON } from '../src/core/economy.js';
+import { fakeCommand, makeCtx, replyText } from './harness.js';
+import { battlesModule } from '../src/modules/battles/index.js';
+import { getOrCreateUser } from '../src/modules/park/service.js';
 import { collectIncome } from '../src/modules/park/income.js';
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, vi } from 'vitest';
+import { parkControlKey, parkRequestState } from '../src/modules/park/control-key.js';
 import Database from 'better-sqlite3';
 import { drizzle } from 'drizzle-orm/better-sqlite3';
 import { migrate } from 'drizzle-orm/better-sqlite3/migrator';
@@ -26,6 +29,119 @@ function execFile(db: InstanceType<typeof Database>, file: string): void {
   }
 }
 
+it('0058 narrows park checks to resets and eligible receipts without changing the latest boundary', () => {
+  const db = createDb(':memory:');
+  const sql = db.$client;
+  try {
+    for (const file of sqlFiles.filter(f => f < '0058')) execFile(sql, file);
+    sql.exec(`INSERT INTO users(discord_id, created_at_ms, last_collect_at_ms) VALUES ('a', 1, 1), ('b', 1, 1);
+      INSERT INTO tx_log (user_id, reason, cash_delta, created_at_ms) VALUES
+        ('a', 'admin:reset', 0, 500), ('a', 'battle:coastal_dig_1', 25, 501),
+        ('a', 'admin:reset', 0, 300), ('b', 'admin:reset', 0, 700),
+        ('a', 'admin:reset-extra', 10, 801), ('a', 'build:example', -12, 803);
+      WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM n WHERE i<5000)
+        INSERT INTO tx_log (user_id, reason, cash_delta, created_at_ms)
+        SELECT 'a', 'battle:coastal_dig_1', 1, i+900 FROM n`);
+    const clock = makeCtx({ nowMs: 10000 });
+    try {
+      const game = { ...clock, db, economy: new EconomyService(db), scheduler: new Scheduler(db) };
+      const before = parkControlKey(game, 'a');
+      const other = parkControlKey(game, 'b');
+      const rows = sql.prepare('SELECT * FROM tx_log ORDER BY id').all();
+      execFile(sql, '0058_ledger_park_lookups.sql');
+      expect(sql.prepare('SELECT * FROM tx_log ORDER BY id').all()).toEqual(rows);
+      expect(sql.prepare("SELECT id FROM tx_log INDEXED BY tx_log_reset WHERE reason='admin:reset' ORDER BY id")
+        .pluck().all()).toEqual([1, 3, 4]);
+      const inspect = vi.spyOn(sql, 'prepare');
+      try {
+        expect(parkControlKey(game, 'a')).toBe(before);
+        expect(parkRequestState(game, 'a', 300)).toBe('expired');
+        // The later ledger ID reset at 300 supersedes the earlier timestamp of 500.
+        expect(parkRequestState(game, 'a', 400, true)).toBe('review');
+        expect(parkRequestState(game, 'a', 900)).toBe('current');
+        const queries = inspect.mock.calls.map(call => String(call[0]));
+        const key = queries.find(q => q.includes('SELECT MAX(id) FROM tx_log'))!;
+        const request = queries.find(q => q.includes('SELECT id, created_at_ms AS stamp FROM tx_log'))!;
+        const proof = queries.find(q => q.includes('SELECT created_at_ms AS stamp FROM tx_log'))!;
+        for (const [query, args, index] of [
+          [key, ['admin:reset', 'a'], 'tx_log_reset'],
+          [request, ['a', 'admin:reset'], 'tx_log_reset'],
+          [proof, ['a', 3, FEED_BATCH_REASON, 1], 'tx_log_park_proof'],
+        ] as const) {
+          const plan = sql.prepare('EXPLAIN QUERY PLAN ' + query).all(...args) as { detail: string }[];
+          const bounds = index === 'tx_log_park_proof' ? '(user_id=? AND rowid>?)' : '(user_id=?)';
+          const step = plan.find(r => r.detail.startsWith('SEARCH tx_log '));
+          expect(step?.detail).toContain('INDEX ' + index + ' ' + bounds);
+        }
+      } finally { inspect.mockRestore(); }
+      sql.exec("INSERT INTO tx_log(user_id, reason, cash_delta, created_at_ms) VALUES ('a','admin:reset',0,10001)");
+      expect(parkControlKey(game, 'a')).not.toEqual(before);
+      expect(parkControlKey(game, 'b')).toEqual(other);
+      expect(parkRequestState(game, 'a', 10000)).toBe('expired');
+      expect(parkRequestState(game, 'a', 10002)).toBe('review');
+      for (const reason of [FEED_BATCH_REASON, 'build:lot', 'shop-egg:rare', 'expedition:coastal_dig']) {
+        sql.prepare("INSERT INTO tx_log(user_id, reason, cash_delta, created_at_ms) VALUES ('a',?,0,10002)").run(reason);
+        expect(parkRequestState(game, 'a', 10003)).toBe('current');
+        sql.exec("INSERT INTO tx_log(user_id, reason, cash_delta, created_at_ms) VALUES ('a','admin:reset',0,10001)");
+      }
+      expect(sql.pragma('integrity_check', { simple: true })).toBe('ok');
+    } finally { clock.db.$client.close(); }
+  } finally { sql.close(); }
+});
+
+it('0057 protects a park opened after an empty upgrade and clock rewind', async () => {
+  const db = createDb(':memory:');
+  const clock = makeCtx({ nowMs: 1 });
+  try {
+    for (const file of sqlFiles) execFile(db.$client, file);
+    const through = db.select().from(schema.foodOrderClock).get()!.retiredFightAt!;
+    expect(through).toBeGreaterThan(1);
+    const upgraded = { ...clock, db, economy: new EconomyService(db), scheduler: new Scheduler(db) };
+    const park = getOrCreateUser(upgraded, 'keeper', 'Keeper');
+    expect(park.fightThrough).toBe(through);
+    const dino = db.insert(schema.dinos).values({ userId: 'keeper', speciesId: 'tyrannosaurus',
+      hatchedAt: 1, lastFedAt: 1 }).returning().get();
+    const old = fakeCommand({ name: 'battle', sub: 'fight', user: 'keeper', createdTimestamp: through,
+      options: { stage: 'coastal_dig_1', dino1: dino.id } });
+    await battlesModule.commands[0].execute(upgraded, old.asChatInput());
+    expect(replyText(old.replies[0])).toContain('out of date');
+    expect(db.select().from(schema.users).get()!.energy).toBe(park.energy);
+    expect(db.select().from(schema.battleProgress).all()).toEqual([]);
+  } finally { db.$client.close(); clock.db.$client.close(); }
+});
+
+it('0057 retires earlier slash fights while preserving existing parks and progress', async () => {
+  const db = createDb(':memory:');
+  const clock = makeCtx({ nowMs: 13 * 86_400_000 });
+  try {
+    for (const file of sqlFiles.filter(f => f < '0057')) execFile(db.$client, file);
+    db.$client.exec(`INSERT INTO users(discord_id, created_at_ms, last_collect_at_ms, energy, cash)
+      VALUES ('keeper', 1, 1, 7, 600);
+      INSERT INTO battle_progress(user_id, stage_id, stars, attempts, first_cleared_at_ms)
+      VALUES ('keeper','coastal_dig_1',3,12,5)`);
+    const before = db.$client.prepare('SELECT * FROM battle_progress').all();
+    const balances = db.$client.prepare('SELECT energy, cash FROM users').all();
+    for (const file of sqlFiles.filter(f => f >= '0057')) execFile(db.$client, file);
+    const through = db.select().from(schema.users).get()!.fightThrough!;
+    expect(through).toBeGreaterThan(5);
+    expect(db.select().from(schema.foodOrderClock).get()!.retiredFightAt).toBe(through);
+    const upgraded = { ...clock, db, economy: new EconomyService(db), scheduler: new Scheduler(db) };
+    const dino = db.insert(schema.dinos).values({ userId: 'keeper', speciesId: 'tyrannosaurus',
+      hatchedAt: clock.now(), lastFedAt: clock.now() }).returning().get();
+    const fight = async (createdTimestamp: number) => {
+      const request = fakeCommand({ name: 'battle', sub: 'fight', user: 'keeper', createdTimestamp,
+        options: { stage: 'coastal_dig_1', dino1: dino.id } });
+      await battlesModule.commands[0].execute(upgraded, request.asChatInput());
+      return request.replies;
+    };
+    for (const issued of [5, through]) expect(replyText((await fight(issued))[0])).toContain('out of date');
+    expect(db.$client.prepare('SELECT * FROM battle_progress').all()).toEqual(before);
+    expect(db.$client.prepare('SELECT energy, cash FROM users').all()).toEqual(balances);
+    expect(await fight(through + 1)).toHaveLength(4);
+    expect(db.select().from(schema.battleProgress).get()!.attempts).toBe(13);
+  } finally { db.$client.close(); clock.db.$client.close(); }
+});
+
 it('0056 retires old invitations across restart and clock rewind without changing matches or timers', () => {
   const db = new Database(':memory:');
   try {
@@ -41,6 +157,8 @@ it('0056 retires old invitations across restart and clock rewind without changin
     expect(history()).toEqual(before);
     expect(db.prepare('SELECT * FROM practice_cooldowns').raw().all()).toEqual([['b', 'a', 5000]]);
     expect(db.prepare('SELECT * FROM duel_answers').all()).toEqual([]);
+    // Current handlers read the complete users row, including later additive columns.
+    for (const file of sqlFiles.filter(f => f > '0056_duel_declines.sql')) execFile(db, file);
     const upgradedAt = 3_600_000;
     // The old host minted a card one minute ahead of the migration clock.
     const legacyExpiry = upgradedAt + 60_000 + DUEL_CHALLENGE_TTL_MS;
@@ -1300,7 +1418,9 @@ describe('0018 read indexes via the real drizzle migrator (production path)', ()
         'timers_due',
         'trades_status_from',
         'trades_status_to',
+        'tx_log_park_proof',
         'tx_log_purchase_message',
+        'tx_log_reset',
         'tx_log_reverses',
         'tx_log_user',
         'user_guilds_guild',

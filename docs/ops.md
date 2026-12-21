@@ -428,6 +428,21 @@ waiting period is required. Keep the host clock synchronized. A large backward c
 correction can temporarily prevent a new invitation until its deadline exceeds
 the latest retired deadline. Never delete the retirement row to bypass this check.
 
+### Campaign fights on the first upgrade through migration 0057
+
+Stop older writers and check the host clock before upgrading. The migration adds
+two timestamps. Even if the game has no parks, retire slash fights issued through
+the migration millisecond. Cash, energy, dinosaurs and campaign records stay intact. Reopen
+the command if Discord delivered an older or tied request. No slash command
+registration change is needed.
+
+Each park records the latest processed slash fight time, including normal refusals.
+A reset keeps the cutoff. Deletion includes the opening time in the anonymous
+maximum so a clock rewind cannot revive a refused request.
+New parks inherit that maximum to prevent delayed requests from acting on a new
+park. Host clock errors can temporarily delay new fights. Check clock sync before
+investigating a stale command. Never clear the cutoff to retry a charge.
+
 ## Updating to a New Version
 
 This is the **VPS / systemd** flow. For the local development machine, where the

@@ -695,8 +695,13 @@ the chapter — the two are separate checks that happen to share a name.
 
 ### Energy
 
-Campaign chapters and solo fights are private. **Fight again** uses the squad
-shown on the latest result for that stage. Each button starts one rematch.
+Campaign chapters and solo fights are private. Open a park with `/park view`
+or `/battle chapters` before your first fight. If a command is repeated or
+arrives out of order, check `/battle chapters` before starting a new fight.
+
+**Fight again** shows the energy cost and uses the squad on your latest result
+for that stage. Each result can start one rematch. A discount applies automatically.
+If the price rises, the button shows the new price and waits for confirmation.
 After a restart or an expired button, open `/battle fight` again.
 
 Fighting costs battle energy, the resource shown on `/battle chapters` and

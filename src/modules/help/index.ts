@@ -82,7 +82,7 @@ export const HELP_TOPICS: Record<string, HelpTopic> = {
   ].join('\n') },
   battles: { title: '⚔️ Battles', art: { kind: 'banners', name: 'battles' }, body: [
     '`/battle chapters` — privately browse 7 chapters themed to the expedition sites, 5 stages each, the 5th a boss.',
-    '`/battle fight stage:<stage> dino1:<id> [dino2] [dino3]` — send 1–3 dinos into a private fight. Press Skip to jump to the result. Only the latest result per stage can start one rematch with that squad.',
+    '`/battle fight stage:<stage> dino1:<id> [dino2] [dino3]` — open your park first with `/park view`, then send 1–3 dinos into a private fight. Press Skip to see the result. Only the latest result per stage can start one rematch with that squad. Discounts apply automatically. Confirm any higher cost first.',
     'Energy: every attempt costs ⚡ 1–3 by stage, win or lose. You hold up to 10 and regain 1 every 10 minutes.',
     'Squads: escaped dinos can\'t fight — rescue them first. Power comes from rarity, archetype (bruiser / tank / swift / support), and battle level: every fight pays battle XP, up to Lv.10.',
     'Stars: ★★★ win with no knockouts · ★★ win with ≤1 knockout or a fast finish · ★ any other win. Higher stars scale the cash/food payout; beating a stage for the first time also pays shards, once.',
