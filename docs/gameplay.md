@@ -1782,7 +1782,11 @@ floor and no reset.
 
 `/duel record` privately shows your rating, win-loss-draw totals and recent
 opponents. When you check another player, only their rating and totals appear.
-Ranked challenges and their results remain public. In a server, `/top metric:duels`
+Ranked challenges and their results remain public. The cards identify both
+players without pinging them. Squads show species and levels, and combat
+highlights use species names so nicknames stay private.
+
+In a server, `/top metric:duels`
 shows the server board by default. Choose the global scope for worldwide
 rankings. Ratings cluster tightly at 1000 until people actually duel, and
 there is no tiebreak rule for equal values.

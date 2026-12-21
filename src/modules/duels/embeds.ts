@@ -1,4 +1,4 @@
-import { EmbedBuilder, ActionRowBuilder, ButtonBuilder, ButtonStyle, type AttachmentBuilder } from 'discord.js';
+import { EmbedBuilder, ActionRowBuilder, ButtonBuilder, ButtonStyle, type AttachmentBuilder, type MessageMentionOptions } from 'discord.js';
 import { assetImage, dinoImage, attach } from '../../core/images.js';
 import type { DuelOutcome, DuelRecord, DuelSquadMember } from './service.js';
 
@@ -8,6 +8,7 @@ import type { DuelOutcome, DuelRecord, DuelSquadMember } from './service.js';
 export const DUEL_PREFIX = 'duel';
 
 export interface DuelPayload {
+  allowedMentions?: MessageMentionOptions;
   embeds: EmbedBuilder[];
   components: ActionRowBuilder<ButtonBuilder>[];
   files?: AttachmentBuilder[];
@@ -42,8 +43,8 @@ export function duelResultPayload(outcome: DuelOutcome): DuelPayload {
       ? `**Ghost practice** · ${outcome.rounds} rounds. No rating or record changes.\nTry a ranked match with \`/duel challenge\`.`
       : [
         `Ranked live duel · ${outcome.rounds} rounds.`,
-        ratingLine(names.challenger, ratingBefore.challenger, ratingAfter.challenger),
-        ratingLine(names.defender, ratingBefore.defender, ratingAfter.defender),
+        ratingLine(`Challenger <@${outcome.challengerId}>`, ratingBefore.challenger, ratingAfter.challenger),
+        ratingLine(`Defender <@${outcome.defenderId}>`, ratingBefore.defender, ratingAfter.defender),
       ].join('\n'))
     .addFields(
       { name: `${names.challenger} — ${survivors.challenger}/${squads.challenger.length} standing`, value: squadLine(squads.challenger) },
@@ -56,7 +57,7 @@ export function duelResultPayload(outcome: DuelOutcome): DuelPayload {
   // appends without deduping and one slot would render the other's picture. The duel
   // banner below is a different basename entirely, so it is safe alongside it.
   const lead = result === 'loss' ? squads.defender[0] : squads.challenger[0];
-  const payload: DuelPayload = { embeds: [embed], components: [] };
+  const payload: DuelPayload = { embeds: [embed], components: [], allowedMentions: { parse: [] } };
   attach(embed, payload, 'thumbnail', dinoImage(lead.speciesId, lead.archetype, lead.diet));
   // attach APPENDS and call order is upload order — the thumbnail stays files[0] and the
   // banner is files[1]. tests/duels.test.ts pins that order with toEqual; never swap them.
@@ -71,12 +72,12 @@ export function duelResultPayload(outcome: DuelOutcome): DuelPayload {
  */
 export function challengePayload(
   challengerId: string, defenderId: string,
-  challengerName: string, defenderName: string, expiresAtMs: number, cardKey = '',
+  expiresAtMs: number, cardKey = '',
 ): DuelPayload {
   const embed = new EmbedBuilder().setColor(CHALLENGE)
     .setTitle('⚔️ Duel challenge')
     .setDescription([
-      `**${challengerName}** challenges **${defenderName}** to a ranked live duel.`,
+      `<@${challengerId}> challenges <@${defenderId}> to a ranked live duel.`,
       'Accepting puts both ratings and records at stake. No energy, cash or XP.',
       `Expires <t:${Math.floor(expiresAtMs / 1000)}:R>.`,
     ].join('\n'));
@@ -86,7 +87,7 @@ export function challengePayload(
     new ButtonBuilder().setCustomId(`${DUEL_PREFIX}:decline:${challengerId}:${defenderId}:${expiresAtMs}${cardKey ? ':' + cardKey : ''}`)
       .setLabel('Decline').setStyle(ButtonStyle.Secondary),
   );
-  const payload: DuelPayload = { embeds: [embed], components: [row] };
+  const payload: DuelPayload = { embeds: [embed], components: [row], allowedMentions: { parse: [] } };
   attach(embed, payload, 'image', assetImage('banners', 'duel'));
   return payload;
 }

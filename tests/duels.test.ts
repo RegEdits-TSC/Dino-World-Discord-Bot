@@ -490,8 +490,8 @@ describe('duel embeds', () => {
     const out = outcome();
     const payload = duelResultPayload(out);
     const embed = payload.embeds[0].toJSON();
-    expect(embed.description).toContain('A');
-    expect(embed.description).toContain('B');
+    expect(embed.description).toContain('Challenger <@a>');
+    expect(embed.description).toContain('Defender <@b>');
     expect(embed.fields!.map((f) => f.name)).toEqual(
       expect.arrayContaining(['Opening clash', 'The climax']));
     expect(JSON.stringify(embed)).toContain('1000');
@@ -548,7 +548,7 @@ describe('duel embeds', () => {
   });
 
   it('dresses the challenge card with the duel banner', () => {
-    const payload = challengePayload('111', '222', 'A', 'B', 900_000);
+    const payload = challengePayload('111', '222', 900_000);
     expect(payload.files!.map((f) => f.name)).toEqual(['duel.webp']);
     expect(payload.embeds[0].toJSON().image?.url).toBe('attachment://duel.webp');
   });
@@ -565,14 +565,14 @@ describe('duel embeds', () => {
   });
 
   it('mints Accept and Decline ids carrying the pair and the expiry', () => {
-    const payload = challengePayload('111', '222', 'A', 'B', 900_000);
+    const payload = challengePayload('111', '222', 900_000);
     const ids = payload.components[0].toJSON().components.map((c) => (c as { custom_id: string }).custom_id);
     expect(ids).toEqual([`${DUEL_PREFIX}:accept:111:222:900000`, `${DUEL_PREFIX}:decline:111:222:900000`]);
     for (const id of ids) expect(id.length).toBeLessThanOrEqual(100);
   });
 
   it('shows the challenged player when the challenge expires', () => {
-    const embed = challengePayload('111', '222', 'A', 'B', 900_000).embeds[0].toJSON();
+    const embed = challengePayload('111', '222', 900_000).embeds[0].toJSON();
     expect(embed.description).toContain('<t:900:R>');
   });
 });
@@ -586,18 +586,25 @@ describe('/duel ghost', () => {
     return i;
   };
 
-  it('privately recovers a failed result without replaying practice', async () => {
-    getOrCreateUser(ctx, 'a', 'A'); getOrCreateUser(ctx, 'b', 'B');
-    addDino('a', strong.id, 3200); addDino('b', weak.id, 0);
+  it.each([false, true])('recovers practice privately without replay when acknowledged=%s', async acknowledged => {
+    getOrCreateUser(ctx, 'a', 'A'); getOrCreateUser(ctx, 'b', 'OtherAlias');
+    addDino('a', strong.id, 3200);
+    const id = addDino('b', weak.id);
+    ctx.db.update(schema.dinos).set({ nickname: 'HiddenName' }).where(eq(schema.dinos.id, id)).run();
     const i = fakeCommand({ name: 'duel', sub: 'ghost', user: 'a', guild: 'g1', options: { opponent: 'b' } });
-    vi.spyOn(i.asChatInput(), 'reply').mockImplementationOnce(async () => {
+    const command = i.asChatInput();
+    const follow = vi.spyOn(command, 'followUp');
+    vi.spyOn(command, 'reply').mockImplementationOnce(async () => {
+      command.replied = acknowledged;
       ctx.setNow(5000);
       throw new Error('synthetic callback failure');
     });
     await routeInteraction(ctx, testRegistry, i.asInteraction());
     expect(i.replies).toHaveLength(1);
     expect(i.replies[0]).toMatchObject({ flags: MessageFlags.Ephemeral, content: expect.stringContaining('<t:21600:R>') });
+    expect(follow).toHaveBeenCalledTimes(acknowledged ? 1 : 0);
     expect(replyText(i.replies[0])).toMatch(/practice/i);
+    expect(JSON.stringify(i.replies)).not.toMatch(/OtherAlias|HiddenName/);
     expect(ctx.db.select().from(schema.practiceCooldowns).all()).toEqual([
       { challengerId: 'a', defenderId: 'b', until: DUEL_PAIR_COOLDOWN_MS },
     ]);
@@ -795,6 +802,38 @@ describe('/duel challenge', () => {
     ctx = makeCtx({ db: ctx.db });
     await click(old, 'b');
     expect(duelRows()).toHaveLength(1);
+  });
+
+  it('uses non-pinging player references and species throughout a public ranked match', async () => {
+    getOrCreateUser(ctx, 'a', 'A');
+    getOrCreateUser(ctx, 'b', 'PrivateAlias');
+    for (const user of ['a', 'b']) {
+      const id = addDino(user, 'triceratops', user === 'a' ? 3200 : 0);
+      ctx.db.update(schema.dinos).set({ nickname: `PrivateDino${user}` }).where(eq(schema.dinos.id, id)).run();
+    }
+    const cmd = fakeCommand({ name: 'duel', sub: 'challenge', user: 'a', guild: 'g2', options: { opponent: 'b' } });
+    await routeInteraction(ctx, testRegistry, cmd.asInteraction());
+    const card = cmd.replies[0] as { components: Array<{ toJSON(): { components: Array<{ custom_id: string }> } }> };
+    const customId = card.components[0].toJSON().components[0].custom_id;
+    // A command in a different server between the invitation and acceptance.
+    ctx.db.update(schema.users).set({ displayName: 'PrivateAliasChanged' }).where(eq(schema.users.discordId, 'a')).run();
+    const accept = fakeButton({ customId, user: 'b', guild: 'g2', posterId: 'a' });
+    await routeInteraction(ctx, testRegistry, accept.asInteraction());
+    const result = accept.replies[0];
+    for (const message of [card, result]) {
+      expect(message).toMatchObject({ allowedMentions: { parse: [] } });
+      expect(message).not.toHaveProperty('flags');
+      const text = JSON.stringify(message);
+      expect(text).toContain('<@a>');
+      expect(text).toContain('<@b>');
+      expect(text).not.toMatch(/PrivateAlias|PrivateDino/);
+    }
+    expect(JSON.stringify(result)).toContain('Lv.10 Triceratops');
+    expect(JSON.stringify(result)).toContain('Lv.1 Triceratops');
+    expect(duelRows()).toHaveLength(1);
+    expect([rating('a'), rating('b')]).toEqual([1016, 984]);
+    expect(duelSquad(ctx, 'a')[0].name).toBe('PrivateDinoa');
+    expect(duelSquad(ctx, 'b')[0].name).toBe('PrivateDinob');
   });
 
   it('posts a public card whose buttons carry the pair and the expiry', async () => {
@@ -1007,7 +1046,7 @@ describe('/duel challenge', () => {
     pairWithDinos();
     await challenge('a', 'b');
     const b = await click(`duel:decline:a:b:${DUEL_CHALLENGE_TTL_MS}`, 'b');
-    expect(JSON.stringify(b.replies[0])).toMatch(/declined/i);
+    expect(b.replies[0]).toMatchObject({ content: expect.stringContaining('declined by <@b>'), allowedMentions: { parse: [] } });
     expect(ctx.db.select().from(schema.duels).all()).toEqual([]);
   });
 

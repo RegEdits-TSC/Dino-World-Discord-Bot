@@ -126,6 +126,11 @@ export interface DuelOutcome {
 // side — two combatants sharing a key would silently collapse into one entry.
 const keyOf = (m: DuelSquadMember) => `d${m.dinoId}`;
 
+// Battle highlights embed these names before the result is rendered.
+function bySpecies(member: DuelSquadMember): DuelSquadMember {
+  return { ...member, name: getSpecies(member.speciesId).name };
+}
+
 function combatants(squad: DuelSquadMember[], side: 0 | 1): Combatant[] {
   return squad.map((m) => {
     const s = statsFor(m.speciesId, m.level, m.traits);   // traits on BOTH sides, unlike PvE
@@ -255,11 +260,9 @@ function resolveMatch(ctx: Ctx, challengerId: string, defenderId: string, mode: 
     if (!(e instanceof DuelError)) throw e;
     throw new DuelError('You have no battle-ready dinos — hatch or rescue one first.');
   }
-  const opposing = duelSquad(ctx, defenderId);
-  // Battle highlights embed the combatants' names before the result is rendered.
-  const theirSquad = mode === 'ghost'
-    ? opposing.map(m => ({ ...m, name: getSpecies(m.speciesId).name }))
-    : opposing;
+  // Only the challenger's own private practice squad can show nicknames.
+  if (mode === 'live') mySquad = mySquad.map(bySpecies);
+  const theirSquad = duelSquad(ctx, defenderId).map(bySpecies);
 
   // Side 0 wins every initiative tie (resolveBattle sorts spd desc, then side asc,
   // then array index), and `side` is a field on each combatant rather than a
@@ -307,7 +310,7 @@ function resolveMatch(ctx: Ctx, challengerId: string, defenderId: string, mode: 
     challengerId, defenderId, mode, practiceUntil,
     names: mode === 'ghost'
       ? { challenger: 'Your squad', defender: 'Ghost squad' }
-      : { challenger: challenger.displayName || challengerId, defender: defender.displayName || defenderId },
+      : { challenger: 'Challenger', defender: 'Defender' },
     result, eloDelta: delta, ratingBefore, ratingAfter,
     squads: { challenger: mySquad, defender: theirSquad },
     survivors: { challenger: alive(mySquad), defender: alive(theirSquad) },

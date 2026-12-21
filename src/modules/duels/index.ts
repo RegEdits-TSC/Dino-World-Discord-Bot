@@ -127,7 +127,7 @@ export const duelsModule: ModuleManifest = {
             const defender = requireDuellable(ctx, target.id);
             const expiresAtMs = ctx.now() + DUEL_CHALLENGE_TTL_MS;
             await i.reply(challengePayload(
-              i.user.id, target.id, i.user.displayName, defender.displayName || target.id, expiresAtMs,
+              i.user.id, target.id, expiresAtMs,
               duelCardKey(currentPark!, defender)));
           } catch (e) {
             if (e instanceof DuelError) {
@@ -241,7 +241,10 @@ export const duelsModule: ModuleManifest = {
           // no `files` here either), and Discord retains the message's EXISTING
           // attachment set on an update that omits the key — leaving the banner hanging
           // as a bare attachment card no embed references, once the embeds are cleared.
-          await i.update({ content: `⚔️ Challenge declined by ${i.user.displayName}.`, embeds: [], components: [], attachments: [] });
+          await i.update({
+            content: `⚔️ Challenge declined by <@${defenderId}>.`, allowedMentions: { parse: [] },
+            embeds: [], components: [], attachments: [],
+          });
           return;
         }
         settleEscapes(ctx, i.user.id);   // the accepting player is the one clicking
