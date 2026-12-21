@@ -694,10 +694,11 @@ export const parkModule: ModuleManifest = {
             });
             return;
           }
+          const price = upgradeCostFor(lot.kind, lot.level);
           await i.update(confirmPayload(
             user,
-            `Upgrade **${lot.name}** to level ${lot.level + 1} for **${upgradeCostFor(lot.kind, lot.level).toLocaleString('en-US')}** cash?`,
-            `park:upgyes:${i.user.id}:${lotId}:${expected}`, `park:upgno:${i.user.id}`,
+            `Upgrade **${lot.name}** to level ${lot.level + 1} for **${price.toLocaleString('en-US')}** cash?`,
+            `park:upgyes:${i.user.id}:${lotId}:${expected}:${price}:${parkControlKey(ctx, i.user.id)}`, `park:upgno:${i.user.id}`,
             `Upgrade to lvl ${lot.level + 1}`,
           ));
           return;
@@ -1135,10 +1136,7 @@ export const parkModule: ModuleManifest = {
               await i.reply({ content: 'Not your park.', flags: MessageFlags.Ephemeral });
               return;
             }
-            // park:upgyes:<uid>:<lotId>:<expectedLevel> — both client-supplied. Parsed as
-            // integers first, then checked against a FRESH read, in that order, before any
-            // write. This is the guard, not the confirm click: another open message may
-            // still hold a stale button for the same lot.
+            // park:upgyes:<uid>:<lotId>:<expectedLevel>:<price>:<parkKey>
             const lotId = Number(parts[3]); const expected = Number(parts[4]);
             if (!Number.isInteger(lotId) || !Number.isInteger(expected)) {
               await i.reply({ content: 'That upgrade button is no longer valid — open `/park view` again.', flags: MessageFlags.Ephemeral });
@@ -1155,17 +1153,20 @@ export const parkModule: ModuleManifest = {
               });
               return;
             }
+            const price = Number(parts[5]);
+            if (parts.length !== 7 || !parts[6] || !Number.isSafeInteger(price) || price <= 0 || String(price) !== parts[5]) {
+              await i.reply({ content: 'Open the Lots tab for a fresh quote.', flags: MessageFlags.Ephemeral });
+              return;
+            }
             try {
-              // `expected` is the CLIENT-SUPPLIED anchor parsed out of the customId, never
-              // `lot.level` from the fresh read above. Passing the fresh read would make
-              // upgradeLot compare a value against itself, so its StaleLevelError could
-              // never fire — two layers over ONE anchor, not one layer applied twice.
-              const upgraded = upgradeLot(ctx, i.user.id, lotId, expected);
+              const upgraded = upgradeLot(ctx, i.user.id, lotId, expected, { price, parkKey: parts[6] });
               await renderTab(ctx, i, i.user.id, 'lots', `⬆️ **${upgraded.name}** is now level ${upgraded.level}.`);
             } catch (e) {
               // Mapped for the UPGRADE menu: LotLimitError means "already max level" here,
               // where the build handler reads the same class as "slot cap".
-              if (e instanceof LotLimitError) {
+              if (e instanceof BuildQuoteError) {
+                await i.reply({ content: e.message, flags: MessageFlags.Ephemeral });
+              } else if (e instanceof LotLimitError) {
                 await i.reply({ content: maxLevelLine(lot.kind), flags: MessageFlags.Ephemeral });
               } else if (e instanceof UnknownKindError) {
                 await i.reply({ content: 'No such lot.', flags: MessageFlags.Ephemeral });

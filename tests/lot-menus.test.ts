@@ -1,7 +1,9 @@
 import { parkControlKey } from '../src/modules/park/control-key.js';
 import { describe, it, expect, beforeEach } from 'vitest';
 import { MessageFlags } from 'discord.js';
-import { makeCtx, fakeButton, fakeSelect, replyText } from './harness.js';
+import { PADDOCKS } from '../src/data/paddocks.js';
+import { routeInteraction } from '../src/core/router.js';
+import { makeCtx, fakeButton, fakeSelect, replyText, testRegistry } from './harness.js';
 import { getOrCreateUser, buildLot } from '../src/modules/park/service.js';
 import { parkModule } from '../src/modules/park/index.js';
 import { lotsPayload } from '../src/modules/park/embeds.js';
@@ -337,7 +339,7 @@ describe('upgrade menu', () => {
     });
     await parkSelect().execute(ctx, s.asInteraction() as never);
     const json = JSON.stringify(s.replies[0]);
-    expect(json).toContain(`park:upgyes:u1:${lot.id}:1`);
+    expect(json).toContain(`park:upgyes:u1:${lot.id}:1:5000:${parkControlKey(ctx, 'u1')}`);
     // The Cancel half was minted here and asserted nowhere — see the buildno/upgno
     // handler cases for what that cost.
     expect(json).toContain('park:upgno:u1');
@@ -353,9 +355,44 @@ describe('upgrade menu', () => {
     expect(JSON.stringify(b.replies[0])).toContain('park:build:u1');
   });
 
+  it.each([1_000, 4_000])('rejects a displayed upgrade price after a cost change to %i', async buildCost => {
+    const lot = seedLot(1);
+    const value = `${lot.id}:1`;
+    const menu = fakeSelect({ customId: 'park:upgrade:u1', user: 'u1', values: [value], options: [value] });
+    await routeInteraction(ctx, testRegistry, menu.asInteraction());
+    const card = JSON.parse(JSON.stringify(menu.replies[0]));
+    expect(card.embeds[0].description).toContain('5,000');
+    const id = card.components[0].components[0].custom_id;
+    const before = cashOf('u1');
+    const def = PADDOCKS.carnivore_paddock;
+    const original = def.buildCost;
+    try {
+      def.buildCost = buildCost;
+      const click = fakeButton({ customId: id, user: 'u1', componentIds: [id] });
+      await routeInteraction(ctx, testRegistry, click.asInteraction());
+      expect(cashOf('u1')).toBe(before);
+      expect(ctx.db.select().from(schema.lots).get()!.level).toBe(1);
+      expect(ctx.db.select().from(schema.txLog).all()).toHaveLength(0);
+      expect(click.replies[0]).toMatchObject({ flags: MessageFlags.Ephemeral });
+      expect(replyText(click.replies[0])).toContain('fresh quote');
+    } finally {
+      def.buildCost = original;
+    }
+  });
+
+  it.each(['', ':5000:other-park', ':bad:other-park'])('rejects old or unverifiable upgrade terms %s', async suffix => {
+    const lot = seedLot(1);
+    const before = cashOf('u1');
+    const b = fakeButton({ customId: `park:upgyes:u1:${lot.id}:1${suffix}`, user: 'u1' });
+    await parkComp().execute(ctx, b.asInteraction() as never);
+    expect(cashOf('u1')).toBe(before);
+    expect(ctx.db.select().from(schema.lots).get()!.level).toBe(1);
+    expect(replyText(b.replies[0])).toContain('fresh quote');
+  });
+
   it('upgrades once when the level still matches', async () => {
     const lot = seedLot(1);
-    const b = fakeButton({ customId: `park:upgyes:u1:${lot.id}:1`, user: 'u1' });
+    const b = fakeButton({ customId: `park:upgyes:u1:${lot.id}:1:5000:${parkControlKey(ctx, 'u1')}`, user: 'u1' });
     await parkComp().execute(ctx, b.asInteraction() as never);
     const after = ctx.db.select().from(schema.lots).where(eq(schema.lots.id, lot.id)).get()!;
     expect(after.level).toBe(2);
@@ -364,12 +401,12 @@ describe('upgrade menu', () => {
   // The park:landmark:buy incident, in its new home. Worst measured case is 90x.
   it('refuses a stale button and charges nothing', async () => {
     const lot = seedLot(1);
-    const first = fakeButton({ customId: `park:upgyes:u1:${lot.id}:1`, user: 'u1' });
+    const first = fakeButton({ customId: `park:upgyes:u1:${lot.id}:1:5000:${parkControlKey(ctx, 'u1')}`, user: 'u1' });
     await parkComp().execute(ctx, first.asInteraction() as never);
     const afterFirst = cashOf('u1');
     // The same button clicked again: its label still says level 1 to 2, but the lot is
     // level 2 now and upgradeCostFor would charge the level-2 price.
-    const second = fakeButton({ customId: `park:upgyes:u1:${lot.id}:1`, user: 'u1' });
+    const second = fakeButton({ customId: `park:upgyes:u1:${lot.id}:1:5000:${parkControlKey(ctx, 'u1')}`, user: 'u1' });
     await parkComp().execute(ctx, second.asInteraction() as never);
     expect(cashOf('u1')).toBe(afterFirst);
     expect(ctx.db.select().from(schema.lots).where(eq(schema.lots.id, lot.id)).get()!.level).toBe(2);
@@ -422,7 +459,7 @@ describe('upgrade menu', () => {
     // The anchor matches the fresh read, so the handler's own staleness pre-check passes and
     // the click reaches upgradeLot — which is what throws LotLimitError. Anchoring anything
     // else would test the pre-check instead and never exercise this message.
-    const b = fakeButton({ customId: `park:upgyes:u1:${lot.id}:4`, user: 'u1' });
+    const b = fakeButton({ customId: `park:upgyes:u1:${lot.id}:4:78125:${parkControlKey(ctx, 'u1')}`, user: 'u1' });
     await parkComp().execute(ctx, b.asInteraction() as never);
     expect(replyText(b.replies[0])).toBe('Already max level (4) — that paddock holds 8.');
     expect(cashOf('u1')).toBe(before);
@@ -505,8 +542,8 @@ describe('confirm-button insufficiency messages', () => {
     const lot = buildLot(ctx, 'u1', 'herbivore_paddock');   // level 1
     ctx.db.update(schema.users).set({ cash: 0 }).where(eq(schema.users.discordId, 'u1')).run();
     // herbivore_paddock L1 -> L2 is round(2,000 x 2.5) = 5,000 (upgradeCostFor). The trailing
-    // :1 is the expected-level anchor the handler checks against a fresh read before the try.
-    const b = fakeButton({ customId: `park:upgyes:u1:${lot.id}:1`, user: 'u1' });
+    // level and price must agree with the service before it can report the shortfall.
+    const b = fakeButton({ customId: `park:upgyes:u1:${lot.id}:1:5000:${parkControlKey(ctx, 'u1')}`, user: 'u1' });
     await parkComp().execute(ctx, b.asInteraction() as never);
     expect(replyText(b.replies[0]))
       .toBe('Not enough cash — that upgrade costs 5,000, you have 0 (5,000 short).');
