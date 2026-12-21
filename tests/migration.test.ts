@@ -5,7 +5,9 @@ import { claimFromCommand } from '../src/modules/expeditions/service.js';
 import { orderDig } from '../src/modules/expeditions/orders.js';
 import { directEgg } from '../src/modules/shop/direct-egg.js';
 import { EconomyService } from '../src/core/economy.js';
-import { makeCtx } from './harness.js';
+import { fakeCommand, makeCtx, replyText } from './harness.js';
+import { battlesModule } from '../src/modules/battles/index.js';
+import { getOrCreateUser } from '../src/modules/park/service.js';
 import { collectIncome } from '../src/modules/park/income.js';
 import { describe, it, expect } from 'vitest';
 import Database from 'better-sqlite3';
@@ -26,6 +28,59 @@ function execFile(db: InstanceType<typeof Database>, file: string): void {
   }
 }
 
+it('0057 protects a park opened after an empty upgrade and clock rewind', async () => {
+  const db = createDb(':memory:');
+  const clock = makeCtx({ nowMs: 1 });
+  try {
+    for (const file of sqlFiles) execFile(db.$client, file);
+    const through = db.select().from(schema.foodOrderClock).get()!.retiredFightAt!;
+    expect(through).toBeGreaterThan(1);
+    const upgraded = { ...clock, db, economy: new EconomyService(db), scheduler: new Scheduler(db) };
+    const park = getOrCreateUser(upgraded, 'keeper', 'Keeper');
+    expect(park.fightThrough).toBe(through);
+    const dino = db.insert(schema.dinos).values({ userId: 'keeper', speciesId: 'tyrannosaurus',
+      hatchedAt: 1, lastFedAt: 1 }).returning().get();
+    const old = fakeCommand({ name: 'battle', sub: 'fight', user: 'keeper', createdTimestamp: through,
+      options: { stage: 'coastal_dig_1', dino1: dino.id } });
+    await battlesModule.commands[0].execute(upgraded, old.asChatInput());
+    expect(replyText(old.replies[0])).toContain('out of date');
+    expect(db.select().from(schema.users).get()!.energy).toBe(park.energy);
+    expect(db.select().from(schema.battleProgress).all()).toEqual([]);
+  } finally { db.$client.close(); clock.db.$client.close(); }
+});
+
+it('0057 retires earlier slash fights while preserving existing parks and progress', async () => {
+  const db = createDb(':memory:');
+  const clock = makeCtx({ nowMs: 13 * 86_400_000 });
+  try {
+    for (const file of sqlFiles.filter(f => f < '0057')) execFile(db.$client, file);
+    db.$client.exec(`INSERT INTO users(discord_id, created_at_ms, last_collect_at_ms, energy, cash)
+      VALUES ('keeper', 1, 1, 7, 600);
+      INSERT INTO battle_progress(user_id, stage_id, stars, attempts, first_cleared_at_ms)
+      VALUES ('keeper','coastal_dig_1',3,12,5)`);
+    const before = db.$client.prepare('SELECT * FROM battle_progress').all();
+    const balances = db.$client.prepare('SELECT energy, cash FROM users').all();
+    for (const file of sqlFiles.filter(f => f >= '0057')) execFile(db.$client, file);
+    const through = db.select().from(schema.users).get()!.fightThrough!;
+    expect(through).toBeGreaterThan(5);
+    expect(db.select().from(schema.foodOrderClock).get()!.retiredFightAt).toBe(through);
+    const upgraded = { ...clock, db, economy: new EconomyService(db), scheduler: new Scheduler(db) };
+    const dino = db.insert(schema.dinos).values({ userId: 'keeper', speciesId: 'tyrannosaurus',
+      hatchedAt: clock.now(), lastFedAt: clock.now() }).returning().get();
+    const fight = async (createdTimestamp: number) => {
+      const request = fakeCommand({ name: 'battle', sub: 'fight', user: 'keeper', createdTimestamp,
+        options: { stage: 'coastal_dig_1', dino1: dino.id } });
+      await battlesModule.commands[0].execute(upgraded, request.asChatInput());
+      return request.replies;
+    };
+    for (const issued of [5, through]) expect(replyText((await fight(issued))[0])).toContain('out of date');
+    expect(db.$client.prepare('SELECT * FROM battle_progress').all()).toEqual(before);
+    expect(db.$client.prepare('SELECT energy, cash FROM users').all()).toEqual(balances);
+    expect(await fight(through + 1)).toHaveLength(4);
+    expect(db.select().from(schema.battleProgress).get()!.attempts).toBe(13);
+  } finally { db.$client.close(); clock.db.$client.close(); }
+});
+
 it('0056 retires old invitations across restart and clock rewind without changing matches or timers', () => {
   const db = new Database(':memory:');
   try {
@@ -41,6 +96,8 @@ it('0056 retires old invitations across restart and clock rewind without changin
     expect(history()).toEqual(before);
     expect(db.prepare('SELECT * FROM practice_cooldowns').raw().all()).toEqual([['b', 'a', 5000]]);
     expect(db.prepare('SELECT * FROM duel_answers').all()).toEqual([]);
+    // Current handlers read the complete users row, including later additive columns.
+    for (const file of sqlFiles.filter(f => f > '0056_duel_declines.sql')) execFile(db, file);
     const upgradedAt = 3_600_000;
     // The old host minted a card one minute ahead of the migration clock.
     const legacyExpiry = upgradedAt + 60_000 + DUEL_CHALLENGE_TTL_MS;

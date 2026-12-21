@@ -42,7 +42,14 @@ export function resolveDeletion(ctx: Ctx, userId: string, token: string, confirm
       schema.attendanceClaims, schema.userGuilds, schema.txLog, schema.timers] as const;
     for (const table of owned) tx.delete(table).where(eq(table.userId, userId)).run();
     // Foreign keys cascade to quest chest dates, personal duel results, leaderboard consent and daily trade pairs.
-    recordParkRemoval(ctx, issuedAt, userId);
+    const applied = recordParkRemoval(ctx, issuedAt, userId);
+    // Only deletion loses the park's own fight cutoff. Preserve an anonymous
+    // maximum, including refusals tied to opening, before removing the row.
+    ctx.db.$client.prepare(`UPDATE food_order_clock SET retired_fight_at_ms = max(
+      coalesce(retired_fight_at_ms, 0), ?, coalesce((
+        SELECT max(created_at_ms, coalesce(fight_through_ms, 0)) FROM users WHERE discord_id = ?
+      ), 0)
+    ) WHERE id = 1`).run(applied, userId);
     tx.delete(schema.users).where(eq(schema.users.discordId, userId)).run();
     return 'deleted';
   }, { behavior: 'immediate' });

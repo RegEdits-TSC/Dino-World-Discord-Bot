@@ -22,6 +22,8 @@ export const foodOrderClock = sqliteTable('food_order_clock', {
   expiredEggAt: integer('expired_egg_at_ms'),
   eggReleaseAt: integer('egg_release_at_ms'),
   digReleaseAt: integer('dig_release_at_ms'),
+  // New parks inherit this anonymous cutoff, independently of purchases.
+  retiredFightAt: integer('retired_fight_at_ms'),
 });
 
 export const users = sqliteTable('users', {
@@ -38,6 +40,8 @@ export const users = sqliteTable('users', {
   digReviewThrough: integer('dig_review_through_ms'),
   // One UTC timestamp retires previous slash claim attempts, including early requests.
   digClaimThrough: integer('dig_claim_through_ms'),
+  // Last processed slash fight, including gameplay refusals. Never shifted by fast-forward.
+  fightThrough: integer('fight_through_ms'),
   digClaimPending: integer('dig_claim_pending', { mode: 'boolean' }).notNull().default(false),
   // Latest observed egg or dig order, retired together on reset or deletion.
   eggOrdersAfter: integer('egg_orders_after_ms'),

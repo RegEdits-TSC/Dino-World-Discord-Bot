@@ -52,9 +52,11 @@ export function getOrCreateUser(ctx: Ctx, userId: string, displayName: string): 
   if (existing) return existing;
   return ctx.db.transaction(() => {
     ctx.db.delete(schema.accountDeletionRequests).where(eq(schema.accountDeletionRequests.userId, userId)).run();
+    const clock = ctx.db.select().from(schema.foodOrderClock).where(eq(schema.foodOrderClock.id, 1)).get();
     const u = ctx.db.insert(schema.users).values({
       // A delayed Hub opening may have been issued before a private first-egg quote.
-      eggRetiredThrough: ctx.db.select({ at: schema.foodOrderClock.latestEggAt }).from(schema.foodOrderClock).get()?.at,
+      eggRetiredThrough: clock?.latestEggAt,
+      fightThrough: clock?.retiredFightAt,
       discordId: userId, parkInstance: randomUUID(), starterPaddock: 'awaiting_hatch', displayName, lastCollectAt: ctx.now(), createdAt: ctx.now(),
     }).returning().get();
     for (const [foodId, qty] of Object.entries(STARTER_FOOD)) {

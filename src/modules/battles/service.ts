@@ -10,7 +10,6 @@ import { modProduct } from '../../data/traits.js';
 import { settleEnergy } from '../../data/battle/energy.js';
 import { resolveBattle, starsFor, type BattleResult, type Combatant } from '../../data/battle/resolve.js';
 import { STAGES, chapterUnlocked, stageUnlocked, rosterFor, type ProgressMap } from '../../data/battle/chapters/index.js';
-import { getOrCreateUser } from '../park/service.js';
 import { settleEscapes } from '../park/escapes.js';
 import { track } from '../../core/stats.js';
 import { trackSeasonAction } from '../daily/season.js';
@@ -45,7 +44,8 @@ export function loadProgress(ctx: Ctx, userId: string): ProgressMap {
 // presentation happens (commit-before-present): a crash mid-cinematic loses
 // frames, never state. Throws BattleError for every user-facing reject.
 export function runFight(ctx: Ctx, userId: string, stageId: string, dinoIds: number[]): FightOutcome {
-  const user = getOrCreateUser(ctx, userId, userId);
+  const user = ctx.db.select().from(schema.users).where(eq(schema.users.discordId, userId)).get();
+  if (!user) throw new BattleError('Open your park with /park view before fighting.');
   settleEscapes(ctx, userId);
 
   const stage = STAGES.get(stageId);

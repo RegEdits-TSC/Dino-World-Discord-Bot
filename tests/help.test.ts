@@ -47,6 +47,8 @@ describe('/help', () => {
     expect(t.body).toContain('/battle fight');
     expect(t.body).toContain('private fight');
     expect(t.body).toContain('latest result per stage');
+    expect(t.body).toContain('/park view');
+    expect(t.body).toContain('Confirm any higher cost');
     expect(t.body).toMatch(/energy/i);
     expect(t.body).toMatch(/star/i);
     expect(t.body).toMatch(/boss/i);

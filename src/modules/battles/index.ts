@@ -11,8 +11,9 @@ import { settleEscapes } from '../park/escapes.js';
 import { getSpecies } from '../../data/species/index.js';
 import { battleLevel } from '../../data/battle/stats.js';
 import { settleEnergy } from '../../data/battle/energy.js';
-import { CAMPAIGN, stageUnlocked, chapterUnlocked } from '../../data/battle/chapters/index.js';
+import { CAMPAIGN, STAGES, stageUnlocked, chapterUnlocked } from '../../data/battle/chapters/index.js';
 import { runFight, loadProgress, energyCostFor, BattleError, type FightOutcome } from './service.js';
+import { beginCommand, forgetOffers, offerRematch, takeClick, type Rematch } from './orders.js';
 import { fightFrames, chaptersPayload, type FramePayload, type ChaptersView } from './embeds.js';
 import { InsufficientFundsError } from '../../core/economy.js';
 import { FIGHT_FRAME_DELAY_MS } from '../../data/battle/constants.js';
@@ -58,41 +59,42 @@ function queueEdit(entry: Presentation, guard: () => boolean, send: () => Promis
   entry.lock = run.catch(() => {});   // a failed edit must not wedge the queue
   return run;                         // ...but the caller still sees the rejection
 }
-// One active rematch for each park and stage. Claim the next key synchronously
-// after combat, before an older Discord acknowledgement can arrive out of order.
-interface Rematch { park: string; dinos: number[]; key: string; used: boolean }
-const lastSquads = new Map<string, Rematch>();
-function rememberFight(userId: string, park: string, outcome: FightOutcome): Rematch {
-  const key = randomUUID().replaceAll('-', '').slice(0, 24);
-  const offer = { park, dinos: outcome.squad.map(m => m.dinoId), key, used: false };
-  lastSquads.set(`${userId}:${outcome.stageId}`, offer);
-  return offer;
+class PriceIncrease extends BattleError {
+  constructor(readonly cost: number) { super('The energy cost increased.'); }
 }
 
 // A second connection can reset the park between two synchronous statements.
 // Bind the result and validate any prior offer under the same lock as combat.
 function commitFight(ctx: Ctx, userId: string, stage: string, dinos: number[],
-    prepareAction?: (at?: number) => Ctx, expected?: string) {
+    request: { issued: number } | { offer: Rematch }, prepareAction?: (at?: number) => Ctx) {
   const result = ctx.db.transaction(() => {
-    if (expected !== undefined && parkKey(ctx, userId) !== expected) {
+    if ('issued' in request) {
+      const refusal = beginCommand(ctx, userId, request.issued);
+      if (refusal) return refusal;
+    } else if (parkKey(ctx, userId) !== request.offer.park) {
       return new BattleError('That battle expired — start a new one with /battle fight.');
     }
     // Capture the router's progress owner before releasing this lock.
     const at = ctx.now();
+    const def = STAGES.get(stage);
+    // Let runFight settle escapes before refusing a retired slash stage.
+    const cost = def && energyCostFor(def.energyCost, at);
+    if ('offer' in request && cost !== undefined && cost > request.offer.cost) return new PriceIncrease(cost);
     const prepared = prepareAction?.(at) ?? ctx;
     let outcome: FightOutcome;
     try {
       outcome = runFight({ ...prepared, now: () => at }, userId, stage, dinos);
     } catch (error) {
       // Preserve normal escape settlement even on a refused squad.
-      if (error instanceof BattleError) return error;
+      if (error instanceof BattleError || error instanceof InsufficientFundsError) return error;
       throw error;
     }
     const park = parkKey(ctx, userId);
     if (!park) throw new BattleError('This park is no longer available.');
-    return { outcome, park };
+    if (cost === undefined) throw new Error('Resolved a fight without a stage price');
+    return { outcome, park, cost };
   }, { behavior: 'immediate' });
-  if (result instanceof BattleError) throw result;
+  if (result instanceof BattleError || result instanceof InsufficientFundsError) throw result;
   return result;
 }
 
@@ -100,9 +102,7 @@ export function forgetBattleSquads(userId: string): void {
   for (const [pid, entry] of presentations) {
     if (entry.userId === userId) { entry.skipped = true; presentations.delete(pid); }
   }
-  for (const key of lastSquads.keys()) {
-    if (key.startsWith(userId + ':')) lastSquads.delete(key);
-  }
+  forgetOffers(userId);
 }
 
 // entry.final (the F4 payload) has two possible send sites: presentFight's own
@@ -123,10 +123,10 @@ function skipRow(userId: string, presentationId: string) {
     new ButtonBuilder().setCustomId(`battle:skip:${userId}:${presentationId}`)
       .setLabel('⏭️ Skip').setStyle(ButtonStyle.Secondary));
 }
-function againRow(userId: string, stageId: string, key: string) {
+function againRow(userId: string, stageId: string, offer: Rematch, confirm = false) {
   return new ActionRowBuilder<ButtonBuilder>().addComponents(
-    new ButtonBuilder().setCustomId(`battle:again:${userId}:${stageId}:${key}`)
-      .setLabel('⚔️ Fight again').setStyle(ButtonStyle.Primary));
+    new ButtonBuilder().setCustomId(`battle:again:${userId}:${stageId}:${offer.key}`)
+      .setLabel(`${confirm ? 'Confirm rematch' : '⚔️ Fight again'} · ⚡${offer.cost}`).setStyle(ButtonStyle.Primary));
 }
 
 async function presentFight(ctx: Ctx, i: ChatInputCommandInteraction | ButtonInteraction,
@@ -156,13 +156,13 @@ async function presentFight(ctx: Ctx, i: ChatInputCommandInteraction | ButtonInt
     // reward before we ever got here, so a throw anywhere in this block is a
     // presentation-layer failure only, never a reason to imply nothing happened.
     const frames = fightFrames(outcome, () => skipRow(userId, pid), userId);
-    frames[3].components.push(againRow(userId, outcome.stageId, offer.key));
+    frames[3].components.push(againRow(userId, outcome.stageId, offer));
     const entry: Presentation = { userId, isCurrentPark: canEdit, final: frames[3], skipped: false, finishing: false, lock: Promise.resolve() };
     presentations.set(pid, entry);
     const unskipped = () => !entry.skipped;
     for (const idx of [0, 1, 2] as const) {
       if (entry.skipped) return;
-      const sent = await queueEdit(entry, unskipped, () => i.editReply(frames[idx]));
+      const sent = await queueEdit(entry, unskipped, () => i.editReply(idx === 0 ? { ...frames[idx], content: null } : frames[idx]));
       if (!sent) {
         // A deferred slash reply needs a first message even if its park is gone.
         // A component already has a message and must not replace a newer result.
@@ -231,14 +231,14 @@ export const battlesModule: ModuleManifest = {
           .filter((d): d is number => d !== null);
         let fight: ReturnType<typeof commitFight>;
         try {
-          fight = commitFight(ctx, i.user.id, stageId, dinoIds, prepareAction);
+          fight = commitFight(ctx, i.user.id, stageId, dinoIds, { issued: i.createdTimestamp }, prepareAction);
         } catch (e) {
           if (e instanceof BattleError) { await i.reply({ content: e.message, flags: MessageFlags.Ephemeral }); return; }
           if (e instanceof InsufficientFundsError) { await i.reply({ content: 'Not enough resources for that fight.', flags: MessageFlags.Ephemeral }); return; }
           throw e;
         }
         const { park, outcome } = fight;
-        const offer = rememberFight(i.user.id, park, outcome);
+        const offer = offerRematch(i.user.id, stageId, park, outcome.squad.map(m => m.dinoId), fight.cost);
         await deliverReceipt(i, 'Fight saved. Check /battle chapters before starting another fight.', async () => {
           await i.deferReply({ flags: MessageFlags.Ephemeral });
           await presentFight(ctx, i, i.user.id, outcome, offer);
@@ -306,7 +306,7 @@ export const battlesModule: ModuleManifest = {
         return action === 'chapter' && owner === i.user.id && privateSource(i);
       },
       async execute(ctx, i, prepareAction) {
-        const [, action, ownerId, arg, cardKey = ''] = i.customId.split(':');
+        const [, action, ownerId, arg] = i.customId.split(':');
         if (i.user.id !== ownerId) { await i.reply({ content: 'Not your battle.', flags: MessageFlags.Ephemeral }); return; }
         if (!privateSource(i)) {
           await i.reply({ content: 'This battle card expired. Reopen /battle chapters or /battle fight privately.', flags: MessageFlags.Ephemeral });
@@ -323,18 +323,31 @@ export const battlesModule: ModuleManifest = {
           await deliverReceipt(i, 'Fight saved. Check /battle chapters before starting another fight.',
             () => queueEdit(entry, () => true, () => i.editReply(finalPayload(entry))));
         } else if (action === 'again') {
-          const squad = lastSquads.get(`${i.user.id}:${arg}`);
-          if (!squad || cardKey !== squad.key) { await i.reply({ content: 'That battle expired — start a new one with /battle fight.', flags: MessageFlags.Ephemeral }); return; }
-          let outcome: FightOutcome;
+          const squad = takeClick(i);
+          if (!squad) { await i.reply({ content: 'That battle expired — start a new one with /battle fight.', flags: MessageFlags.Ephemeral }); return; }
+          let fight: ReturnType<typeof commitFight>;
           try {
-            outcome = commitFight(ctx, i.user.id, arg, squad.dinos, prepareAction, squad.park).outcome;
+            fight = commitFight(ctx, i.user.id, arg, squad.dinos, { offer: squad }, prepareAction);
           } catch (e) {
+            if (e instanceof PriceIncrease) {
+              // Keep the squad and result visible. Only the new price button
+              // can confirm. Never reuse the original cheaper authorization.
+              squad.used = true;
+              const next = offerRematch(i.user.id, arg, squad.park, squad.dinos, e.cost);
+              await deliverReceipt(i, 'Energy cost changed. No energy spent. Reopen /battle fight to try again.',
+                () => i.update({
+                  content: `This rematch now costs ⚡${e.cost} (was ⚡${squad.cost}). No energy spent on this price check. Confirm below to fight.`,
+                  components: [againRow(i.user.id, arg, next, true)],
+                }));
+              return;
+            }
             if (e instanceof BattleError) { await i.reply({ content: e.message, flags: MessageFlags.Ephemeral }); return; }
             if (e instanceof InsufficientFundsError) { await i.reply({ content: 'Not enough resources for that fight.', flags: MessageFlags.Ephemeral }); return; }
             throw e;
           }
           squad.used = true;
-          const offer = rememberFight(i.user.id, squad.park, outcome);
+          const { outcome, cost } = fight;
+          const offer = offerRematch(i.user.id, arg, squad.park, squad.dinos, cost);
           await deliverReceipt(i, 'Rematch saved. Check /battle chapters before starting another fight.', async () => {
             await i.deferUpdate();
             await presentFight(ctx, i, i.user.id, outcome, offer);
