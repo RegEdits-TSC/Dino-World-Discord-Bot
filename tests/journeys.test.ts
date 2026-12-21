@@ -1,3 +1,4 @@
+import { confirmLot } from './lot-confirm.js';
 import { seedTradeParks } from './trade-park.js';
 import { describe, it, expect } from 'vitest';
 import { eq } from 'drizzle-orm';
@@ -42,9 +43,12 @@ const paddockKindFor = (diet: string) => Object.keys(PADDOCKS).find((k) => PADDO
 // concrete `execute(ctx: Ctx, i: ChatInputCommandInteraction)` structurally
 // satisfies this looser shape without per-call-site casts.
 type AnyModule = { commands: Array<{ data: { name: string }; execute(c: unknown, i: unknown): Promise<void> }> };
-async function dispatch(ctx: unknown, module: AnyModule, name: string, opts: Parameters<typeof fakeCommand>[0]) {
+async function dispatch(ctx: ReturnType<typeof makeCtx>, module: AnyModule, name: string, opts: Parameters<typeof fakeCommand>[0]) {
   const i = fakeCommand(opts);
   await module.commands.find((c) => c.data.name === name)!.execute(ctx, i.asChatInput());
+  if (module === parkModule && (name === 'build' || name === 'upgrade')) {
+    await confirmLot(ctx, opts.user, i.replies[0]);
+  }
   return i;
 }
 async function click(ctx: unknown, module: { components: Array<{ prefix: string; execute(c: unknown, i: unknown): Promise<void> }> }, customId: string, user: string) {

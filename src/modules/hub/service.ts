@@ -5,7 +5,7 @@ import type { Ctx } from '../../core/context.js';
 import { locksFor } from '../../core/locks.js';
 import { PADDOCKS } from '../../data/paddocks.js';
 import { ratingAt } from '../park/rating.js';
-import { formatParkRating, lotSlots } from '../../data/progression.js';
+import { formatParkRating, lotSlots, nextLotSlot } from '../../data/progression.js';
 import { EXPEDITION_SITES } from '../../data/sites.js';
 import { fmtDuration } from '../../core/autocomplete.js';
 import { activeExpedition, expeditionFeeFor } from '../expeditions/service.js';
@@ -514,7 +514,8 @@ export function hubView(ctx: Ctx, userId: string, issuedAt?: number): HubSignal[
     const room = lots.length < lotSlots(user.ratingHighWater);
     out.push({ id: 'starter-paddock', section: room ? 'claim' : 'goals', lossAtMs: null,
       text: room ? `Your free ${PADDOCKS[user.starterPaddock].name} is ready. Use \`/park claim-paddock\`.`
-        : `Your free ${PADDOCKS[user.starterPaddock].name} is saved until you unlock a lot.` });
+        : nextLotSlot(user.ratingHighWater) ? `Your free ${PADDOCKS[user.starterPaddock].name} is saved until you unlock a lot.`
+        : `Your free ${PADDOCKS[user.starterPaddock].name} cannot fit. All lots are full and there are no further slots to unlock.` });
   }
   const gate = nextRatingGate(user.ratingHighWater);
   if (gate !== null) {

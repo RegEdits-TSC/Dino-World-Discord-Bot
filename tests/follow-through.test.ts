@@ -1,3 +1,4 @@
+import { confirmLot } from './lot-confirm.js';
 import { parkControlKey } from '../src/modules/park/control-key.js';
 import { describe, it, expect } from 'vitest';
 import { ActionRow, ComponentType } from 'discord.js';
@@ -574,11 +575,12 @@ const GRAPH: GraphRow[] = [
       }).returning().get();
       const cmd = fakeCommand({ name: 'build', user: OWNER, options: { kind: 'herbivore_paddock' } });
       await routeInteraction(ctx, testRegistry, cmd.asInteraction());
+      const built = await confirmLot(ctx, OWNER, cmd.replies[0]);
       const lots = ctx.db.select().from(schema.lots).where(eq(schema.lots.userId, OWNER)).all();
       expect(lots, '/build did not build exactly one lot').toHaveLength(1);
       const lot = lots[0]!;
       return {
-        payload: cmd.replies[0],
+        payload: built.replies[1],
         required: [`park:builddino:${OWNER}:${lot.id}`],
         exactly: [`park:builddino:${OWNER}:${lot.id}`],
         follow: `park:builddino:${OWNER}:${lot.id}`,

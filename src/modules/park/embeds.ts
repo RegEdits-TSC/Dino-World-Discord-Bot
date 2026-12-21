@@ -227,9 +227,8 @@ export function lotsPayload(
 }
 
 /**
- * A yes/no confirm rendered onto the card the player is already standing on, rather than
- * an ephemeral follow-up: the Lots tab must not be left displaying a state it is about to
- * change, and an ephemeral would accumulate one message per attempt.
+ * Both the private slash preview and the Lots tab use the same confirmation.
+ * A menu selection replaces its dashboard in place.
  *
  * The thing being bought rides in `yesId`, never in this builder — see the
  * park:landmark:buy incident. This builder only renders what it is handed.

@@ -8,7 +8,7 @@ import type { Ctx } from '../../core/context.js';
 import { escapeAt, ESCAPE_WARN_MS, type ClockDino } from '../../core/clock.js';
 import { FACILITIES } from '../../data/facilities.js';
 import { PADDOCKS } from '../../data/paddocks.js';
-import { lotSlots } from '../../data/progression.js';
+import { lotSlots, nextLotSlot } from '../../data/progression.js';
 import { STARTER_FOOD } from '../../data/foods.js';
 import { recomputeRating } from './rating.js';
 import { facilityLevel, levelValue, type Lot, type User } from './clock-state.js';
@@ -128,9 +128,16 @@ export function breedingSlots(lots: Lot[]): number {
   return levelValue(FACILITIES.gene_lab.breedingSlots, facilityLevel(lots, 'gene_lab'), 0);
 }
 
+// A saved grant competes with a different build only at the permanent cap.
+export function finalSlotAlternative(user: User, count: number, kind: string) {
+  const saved = user.starterPaddock;
+  if (!saved || saved === 'awaiting_hatch' || saved === kind || nextLotSlot(user.ratingHighWater)) return;
+  if (count + 1 === lotSlots(user.ratingHighWater)) return saved;
+}
+
 interface BuildOptions {
   requireFree?: boolean;
-  quote?: { count: number; price: number; parkKey: string };
+  quote?: { count: number; price: number; parkKey: string; warnedDiet?: string };
   replacement?: { lotId: number; key: string };
 }
 export function buildLot(ctx: Ctx, userId: string, kind: string, options: BuildOptions = {}): Lot {
@@ -167,6 +174,12 @@ export function buildLot(ctx: Ctx, userId: string, kind: string, options: BuildO
       : 'The price changed. Open the Lots tab for a fresh quote.');
     if (quote && parkControlKey(ctx, userId) !== quote.parkKey) throw new BuildQuoteError('Your park changed. Open the Lots tab for a fresh quote.');
     if (!replacement && lots.length >= lotSlots(user.ratingHighWater)) throw new LotLimitError();
+    if (quote) {
+      const other = finalSlotAlternative(user, lots.length, kind);
+      if ((other ? PADDOCKS[other].diet : undefined) !== quote.warnedDiet) {
+        throw new BuildQuoteError('Your free paddock options changed. Open the Lots tab for a fresh quote.');
+      }
+    }
     // Charge + insert must be atomic: EconomyService.apply commits its own transaction,
     // so without this outer transaction a failed insert after a successful charge would
     // leave the user debited with no lot to show for it.
@@ -209,11 +222,10 @@ export function upgradeCostFor(kind: string, level: number): number {
  * price: measured worst case is a hatchery_lab label reading 25,000 against a charge of
  * 2,250,000, 90x.
  *
- * Callers must pass the CLIENT-SUPPLIED anchor, never a level they just read from the
- * database — see the note at the /upgrade call site for the one legitimate exception.
+ * Player confirmations carry the displayed price, park key and expected level.
+ * Recheck them together with the debit so a stale quote cannot buy a different upgrade.
  *
- * Guard order is load-bearing: not-found BEFORE stale, so /upgrade's `lotRow?.level ?? -1`
- * sentinel still maps to 'No such lot.' for an unknown id; and stale BEFORE maxLevel, so a
+ * Check ownership before level and level before the cap, so a
  * stale anchor on a now-maxed lot reports staleness rather than "Already max level", which
  * would name the wrong problem.
  */

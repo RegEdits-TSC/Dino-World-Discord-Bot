@@ -2,7 +2,7 @@ import { SlashCommandBuilder, MessageFlags, EmbedBuilder, ActionRowBuilder, Butt
 import { eq, and } from 'drizzle-orm';
 import type { ModuleManifest } from '../../core/modules.js';
 import { schema } from '../../core/db/index.js';
-import { getOrCreateUser, buildLot, upgradeLot, upgradeCostFor, maxLevelFor, collectIncome, pendingIncome, LotLimitError, BuildQuoteError, UnknownKindError, DuplicateFacilityError, StaleLevelError, toClockDinos, needsAttentionCount, type User, type Lot } from './service.js';
+import { getOrCreateUser, buildLot, finalSlotAlternative, upgradeLot, upgradeCostFor, maxLevelFor, collectIncome, pendingIncome, LotLimitError, BuildQuoteError, UnknownKindError, DuplicateFacilityError, StaleLevelError, toClockDinos, needsAttentionCount, type User, type Lot } from './service.js';
 import { parkControlKey, retiredDashboardControl } from './control-key.js';
 import { incomeCapAt } from './income.js';
 import { EXPIRED_MEALS, feedFromCard, mealReceiptView } from '../care/service.js';
@@ -13,6 +13,7 @@ import { guestsPayload } from '../guests/embeds.js';
 import { openShowcase, postShowcase, SHOWCASE_UNAVAILABLE, nextInRing, setTourSharing } from './visit.js';
 import { bumpLegacyBest, legacyRank } from './ranks.js';
 import { withOwnerMap } from './owner-map.js';
+import { deliverReceipt } from '../shop/receipt.js';
 import { InsufficientFundsError, shortfallLine } from '../../core/economy.js';
 import { buyLandmark, nextLandmark, landmarkTierOf, LandmarkMaxedError } from './landmarks.js';
 import { landmarkFor, MAX_LANDMARK_TIER } from '../../data/landmarks.js';
@@ -106,15 +107,13 @@ function dinoListPayload(ctx: Ctx, userId: string, page: number) {
  * while current stars fall as comfort decays; a player whose live rating has
  * dipped below their best would otherwise read this as the gate having moved under them.
  *
- * Reads the row and the count itself rather than taking them as parameters: it runs on an
- * error path only, after the transaction has already rolled back, and the two call sites hold
- * different subsets of what it needs. The `!` is sound because buildLot reads that row and
- * dereferences `user.ratingHighWater` on the line immediately above its throw — an absent row
- * would have crashed there with a TypeError, so reaching this line proves it exists.
+ * Called during a slash preview or after a failed confirmation. A concurrent
+ * account deletion can remove the park before this message is formatted.
  */
 function lotSlotCapLine(ctx: Ctx, userId: string): string {
   const user = ctx.db.select().from(schema.users)
-    .where(eq(schema.users.discordId, userId)).get()!;
+    .where(eq(schema.users.discordId, userId)).get();
+  if (!user) return 'This park is no longer available.';
   const lots = ctx.db.select().from(schema.lots)
     .where(eq(schema.lots.userId, userId)).all().length;
   const head = `All lots full (${lots}/${lotSlots(user.ratingHighWater)})`;
@@ -227,6 +226,42 @@ async function assignFollowThrough(
   await i.reply({ content: `🦕 Assigned to lot #${lotId}.`, flags: MessageFlags.Ephemeral });
 }
 
+// Read ownership, lot count, grants and the reset key in one SQLite snapshot.
+// The transaction ends before we contact Discord.
+function lotSnapshot(ctx: Ctx, owner: string) {
+  return ctx.db.transaction(() => {
+    const user = ctx.db.select().from(schema.users).where(eq(schema.users.discordId, owner)).get();
+    if (!user) return;
+    const lots = ctx.db.select().from(schema.lots).where(eq(schema.lots.userId, owner)).all();
+    return { user, lots, key: parkControlKey(ctx, owner)! };
+  });
+}
+
+function buildPreview(user: User, key: string, kind: string, count: number) {
+  const def = PADDOCKS[kind] ?? FACILITIES[kind];
+  const price = user.starterPaddock === kind ? 0 : def.buildCost;
+  const warning = finalSlotAlternative(user, count, kind);
+  const question = `Build **${def.name}** for **${price.toLocaleString('en-US')}** cash?`
+    + (warning ? `\nThis is your **final slot**. If you build this instead, your free **${PADDOCKS[warning].name}** will no longer fit.` : '');
+  const id = (target: string, cost: number) => `park:construct:${user.discordId}:${target}:${count}:${cost}:${key}`;
+  const card = confirmPayload(user, question, id(kind, price) + (warning ? `:${PADDOCKS[warning].diet}` : ''),
+    `park:buildno:${user.discordId}`, `Build ${def.name}`);
+  if (warning) {
+    card.components[0].components[0].setStyle(ButtonStyle.Danger);
+    card.components[0].addComponents(new ButtonBuilder().setCustomId(id(warning, 0))
+      .setLabel(`Claim free ${PADDOCKS[warning].name}`).setStyle(ButtonStyle.Success));
+  }
+  return card;
+}
+
+function upgradePreview(user: User, key: string, lot: Lot) {
+  const price = upgradeCostFor(lot.kind, lot.level);
+  return confirmPayload(user,
+    `Upgrade **${lot.name}** (lot #${lot.id}) to level ${lot.level + 1} for **${price.toLocaleString('en-US')}** cash?`,
+    `park:upgyes:${user.discordId}:${lot.id}:${lot.level}:${price}:${key}`,
+    `park:upgno:${user.discordId}`, `Upgrade to lvl ${lot.level + 1}`);
+}
+
 export const parkModule: ModuleManifest = {
   name: 'park',
   commands: [
@@ -302,7 +337,9 @@ export const parkModule: ModuleManifest = {
               await i.reply({ content: `Your free **${lot.name}** is ready in lot #${lot.id}.`,
                 components: [buildDinoRow(i.user.id, lot.id)], flags: MessageFlags.Ephemeral });
             } catch (e) {
-              if (e instanceof LotLimitError) await i.reply({ content: `Your free paddock is saved. ${lotSlotCapLine(ctx, i.user.id)}`, flags: MessageFlags.Ephemeral });
+              if (e instanceof LotLimitError) await i.reply({ flags: MessageFlags.Ephemeral,
+                content: nextLotSlot(user.ratingHighWater) ? `Your free paddock is saved. ${lotSlotCapLine(ctx, i.user.id)}`
+                  : 'Your free paddock cannot fit. All lots are full and there are no further slots to unlock.' });
               else if (e instanceof BuildQuoteError) await i.reply({ content: 'This free paddock has already been claimed.', flags: MessageFlags.Ephemeral });
               else throw e;
             }
@@ -421,32 +458,28 @@ export const parkModule: ModuleManifest = {
           .addChoices(...kindChoices)),
       async execute(ctx, i) {
         getOrCreateUser(ctx, i.user.id, i.user.displayName);
-        // Hoisted out of the call below because the InsufficientFundsError arm in the catch
-        // dereferences it to name the building. Do NOT re-inline this read: the catch stops
-        // compiling (TS2304) and the reply loses the name the message is supposed to carry.
-        // buildLot's own Object.hasOwn check runs first, so by the time that arm is reached
-        // `kind` is a real key of PADDOCKS or FACILITIES.
+        const snapshot = lotSnapshot(ctx, i.user.id);
+        if (!snapshot) {
+          await i.reply({ content: 'This park is no longer available.', flags: MessageFlags.Ephemeral });
+          return;
+        }
+        const { user, lots, key } = snapshot;
         const kind = i.options.getString('kind', true);
-        try {
-          const lot = buildLot(ctx, i.user.id, kind);
-          // A paddock earns nothing until a dino lives in it, so the next step ships as a
-          // control instead of a sentence naming a command to type.
-          //
-          // A named local that is PUSHED onto, never an array assigned wholesale: this reply
-          // carries no other row today, and the next task to add one must be able to join it
-          // rather than having to rewrite this expression.
-          const rows: ActionRowBuilder<ButtonBuilder>[] = [];
-          if (lot.type === 'paddock') rows.push(buildDinoRow(i.user.id, lot.id));
-          await i.reply({ content: `🏗️ Built **${lot.name}** (lot #${lot.id}).`, components: rows });
-        } catch (e) {
-          if (e instanceof DuplicateFacilityError) await i.reply({ content: `You already have a ${e.message} — upgrade it instead.`, flags: MessageFlags.Ephemeral });
-          else if (e instanceof LotLimitError) await i.reply(replacementMenu(ctx, i.user.id, kind)
-            ?? { content: lotSlotCapLine(ctx, i.user.id), flags: MessageFlags.Ephemeral });
-          else if (e instanceof InsufficientFundsError) {
-            const def = PADDOCKS[kind] ?? FACILITIES[kind]!;
-            await i.reply({ content: `Not enough cash — the ${def.name} ${shortfallLine(e)}.`, flags: MessageFlags.Ephemeral });
-          }
-          else throw e;
+        const flags = MessageFlags.Ephemeral as const;
+        if (!Object.hasOwn(PADDOCKS, kind) && !Object.hasOwn(FACILITIES, kind)) {
+          await i.reply({ content: 'Choose a current building with `/build`.', flags });
+          return;
+        }
+        const def = PADDOCKS[kind] ?? FACILITIES[kind];
+        if (FACILITIES[kind] && lots.some(lot => lot.kind === kind)) {
+          await i.reply({ content: `You already have a ${def.name} — upgrade it instead.`, flags });
+        } else if (lots.length >= lotSlots(user.ratingHighWater)) {
+          await i.reply(replacementMenu(ctx, user.discordId, kind) ?? { content: lotSlotCapLine(ctx, user.discordId), flags });
+        } else if (user.starterPaddock !== kind && user.cash < def.buildCost && !finalSlotAlternative(user, lots.length, kind)) {
+          const shortage = new InsufficientFundsError('cash', def.buildCost, user.cash);
+          await i.reply({ content: `Not enough cash — the ${def.name} ${shortfallLine(shortage)}.`, flags });
+        } else {
+          await i.reply({ ...buildPreview(user, key, kind, lots.length), flags });
         }
       },
     },
@@ -455,35 +488,27 @@ export const parkModule: ModuleManifest = {
         .addIntegerOption((o) => o.setName('lot').setDescription('Lot — type to search').setRequired(true).setAutocomplete(true)),
       async execute(ctx, i) {
         getOrCreateUser(ctx, i.user.id, i.user.displayName);
+        const snapshot = lotSnapshot(ctx, i.user.id);
+        if (!snapshot) {
+          await i.reply({ content: 'This park is no longer available.', flags: MessageFlags.Ephemeral });
+          return;
+        }
+        const { user, lots, key } = snapshot;
         const lotId = i.options.getInteger('lot', true);
-        // Hoisted for upgradeLot's expectedLevel argument below, NOT for the price: the price
-        // now comes off the error the guard threw, so upgradeCostFor is no longer called on
-        // this path at all. It is still used by this command's autocomplete, by the Lots-tab
-        // upgrade select and by its confirm label — `grep -n "upgradeCostFor" src/modules/park/index.ts`.
-        const lotRow = ctx.db.select().from(schema.lots)
-          .where(and(eq(schema.lots.id, lotId), eq(schema.lots.userId, i.user.id))).get();
-        try {
-          // The one legitimate place to pass a freshly-read level: this command quotes no
-          // frozen label, so there is no client anchor to carry. The `?? -1` sentinel is
-          // only reached when the hoisted read found nothing, in which case upgradeLot's
-          // own read also finds nothing and UnknownKindError fires first.
-          const lot = upgradeLot(ctx, i.user.id, lotId, lotRow?.level ?? -1);
-          await i.reply({ content: `⬆️ **${lot.name}** is now level ${lot.level}.` });
-        } catch (e) {
-          if (e instanceof LotLimitError) await i.reply({ content: maxLevelLine(lotRow!.kind), flags: MessageFlags.Ephemeral });
-          else if (e instanceof UnknownKindError) await i.reply({ content: 'No such lot.', flags: MessageFlags.Ephemeral });
-          else if (e instanceof InsufficientFundsError) await i.reply({
-            content: `Not enough cash — that upgrade ${shortfallLine(e)}.`,
-            flags: MessageFlags.Ephemeral,
-          });
-          else if (e instanceof StaleLevelError) await i.reply({
-            // Unreachable today — the hoisted read and upgradeLot's own read happen in the
-            // same tick with no write between them — but `else throw e` on a spend path is
-            // not where anyone wants to discover otherwise.
-            content: 'That lot changed — run `/upgrade` again for the current price.',
-            flags: MessageFlags.Ephemeral,
-          });
-          else throw e;
+        const lot = lots.find(l => l.id === lotId);
+        const flags = MessageFlags.Ephemeral as const;
+        if (!lot) {
+          await i.reply({ content: 'No such lot.', flags });
+        } else if (lot.level >= maxLevelFor(lot.kind)) {
+          await i.reply({ content: maxLevelLine(lot.kind), flags });
+        } else {
+          const price = upgradeCostFor(lot.kind, lot.level);
+          if (user.cash < price) {
+            const shortage = new InsufficientFundsError('cash', price, user.cash);
+            await i.reply({ content: `Not enough cash — that upgrade ${shortfallLine(shortage)}.`, flags });
+          } else {
+            await i.reply({ ...upgradePreview(user, key, lot), flags });
+          }
         }
       },
       async autocomplete(ctx, i) {
@@ -652,12 +677,12 @@ export const parkModule: ModuleManifest = {
         // scripts/test-live.ts's select() helper and every direct-dispatch test.
         if (!submittedValuesAreOnMessage(i)) { await i.deferUpdate(); return; }
         const value = i.values[0]!;
-        const user = ctx.db.select().from(schema.users)
-          .where(eq(schema.users.discordId, i.user.id)).get();
-        if (!user) {
+        const snapshot = lotSnapshot(ctx, i.user.id);
+        if (!snapshot) {
           await i.reply({ content: 'This park is no longer available.', flags: MessageFlags.Ephemeral });
           return;
         }
+        const { user, lots, key } = snapshot;
         if (action === 'build') {
           // Defence in depth over Task 0a, which is what actually closed this: the tables
           // are null-prototype now and buildLot owns an Object.hasOwn check of its own.
@@ -668,25 +693,14 @@ export const parkModule: ModuleManifest = {
             await i.deferUpdate();
             return;
           }
-          const def = PADDOCKS[value] ?? FACILITIES[value]!;
-          const free = user.starterPaddock === value;
-          // Pin all terms the writer must recheck, including the park across a reset or recreation.
-          const lotCount = ctx.db.select().from(schema.lots)
-            .where(eq(schema.lots.userId, i.user.id)).all().length;
-          await i.update(confirmPayload(
-            user,
-            `Build **${def.name}** for **${(free ? 0 : def.buildCost).toLocaleString('en-US')}** cash?`,
-            `park:construct:${i.user.id}:${value}:${lotCount}:${free ? 0 : def.buildCost}:${parkControlKey(ctx, i.user.id)}`, `park:buildno:${i.user.id}`,
-            `Build ${def.name}`,
-          ));
+          await i.update(buildPreview(user, key, value, lots.length));
           return;
         }
         if (action === 'upgrade') {
           const [lotStr, levelStr] = value.split(':');
           const lotId = Number(lotStr); const expected = Number(levelStr);
           if (!Number.isInteger(lotId) || !Number.isInteger(expected)) { await i.deferUpdate(); return; }
-          const lot = ctx.db.select().from(schema.lots)
-            .where(and(eq(schema.lots.id, lotId), eq(schema.lots.userId, i.user.id))).get();
+          const lot = lots.find(l => l.id === lotId);
           if (!lot || lot.level !== expected) {
             await i.reply({
               content: 'That lot changed — open `/park view` again for current prices.',
@@ -694,13 +708,7 @@ export const parkModule: ModuleManifest = {
             });
             return;
           }
-          const price = upgradeCostFor(lot.kind, lot.level);
-          await i.update(confirmPayload(
-            user,
-            `Upgrade **${lot.name}** to level ${lot.level + 1} for **${price.toLocaleString('en-US')}** cash?`,
-            `park:upgyes:${i.user.id}:${lotId}:${expected}:${price}:${parkControlKey(ctx, i.user.id)}`, `park:upgno:${i.user.id}`,
-            `Upgrade to lvl ${lot.level + 1}`,
-          ));
+          await i.update(upgradePreview(user, key, lot));
           return;
         }
         if (action === 'builddinosel') {
@@ -1086,30 +1094,25 @@ export const parkModule: ModuleManifest = {
             }
             const count = Number(parts[4]);
             const price = Number(parts[5]);
-            if (parts.length !== 7 || !/^\d+$/.test(parts[4]) || !/^\d+$/.test(parts[5]) ||
+            if ((parts.length !== 7 && !(parts.length === 8 && ['herbivore', 'carnivore'].includes(parts[7]))) ||
+                !/^\d+$/.test(parts[4]) || !/^\d+$/.test(parts[5]) ||
                 !Number.isSafeInteger(count) || !Number.isSafeInteger(price) || !/^[\w-]{22}$/.test(parts[6])) {
               await i.reply({ content: 'That build button is no longer valid — open \`/park view\` again to build.', flags: MessageFlags.Ephemeral });
               return;
             }
             try {
-              const lot = buildLot(ctx, i.user.id, kind, { quote: { count, price, parkKey: parts[6] } });
-              await renderTab(ctx, i, i.user.id, 'lots', `🏗️ Built **${lot.name}** (lot #${lot.id}).`);
-              // The Lots tab's Build… dropdown is the path /park view actively pushes players
-              // toward, so this confirm owes the same follow-through the /build slash reply
-              // mints. It cannot ride on the tab: renderTab builds AND sends that whole
-              // payload, so the control arrives as an ephemeral follow-up beside it —
-              // legal here precisely because renderTab's 'lots' branch has already replied.
-              //
-              // No module gate: park mints this and park handles it. Only a CROSS-module mint
-              // has to check ctx.config.modules, because ModuleRegistry searches enabled
-              // modules only.
-              if (lot.type === 'paddock') {
-                await i.followUp({
-                  content: `**${lot.name}** (lot #${lot.id}) is empty — put a dino in it.`,
-                  components: [buildDinoRow(i.user.id, lot.id)],
-                  flags: MessageFlags.Ephemeral,
-                });
-              }
+              const lot = buildLot(ctx, i.user.id, kind, { quote: { count, price, parkKey: parts[6], warnedDiet: parts[7] } });
+              const result = `🏗️ Built **${lot.name}** (lot #${lot.id}).`;
+              await deliverReceipt(i, result, async () => {
+                await renderTab(ctx, i, i.user.id, 'lots', result);
+                if (lot.type === 'paddock') {
+                  await i.followUp({
+                    content: `**${lot.name}** (lot #${lot.id}) is empty — put a dino in it.`,
+                    components: [buildDinoRow(i.user.id, lot.id)],
+                    flags: MessageFlags.Ephemeral,
+                  });
+                }
+              });
             } catch (e) {
               // Mapped for the BUILD menu specifically: LotLimitError means "slot cap" here
               // and "already max level" in upgradeLot, and UnknownKindError is likewise
@@ -1160,7 +1163,8 @@ export const parkModule: ModuleManifest = {
             }
             try {
               const upgraded = upgradeLot(ctx, i.user.id, lotId, expected, { price, parkKey: parts[6] });
-              await renderTab(ctx, i, i.user.id, 'lots', `⬆️ **${upgraded.name}** is now level ${upgraded.level}.`);
+              const result = `⬆️ **${upgraded.name}** is now level ${upgraded.level}.`;
+              await deliverReceipt(i, result, () => renderTab(ctx, i, i.user.id, 'lots', result));
             } catch (e) {
               // Mapped for the UPGRADE menu: LotLimitError means "already max level" here,
               // where the build handler reads the same class as "slot cap".
@@ -1307,8 +1311,7 @@ function lotsTab(user: User, lots: Lot[]) {
  * without it the outgoing tab's uploads survive alongside the incoming one as orphan
  * attachment cards. This is the opposite of the omit-idiom landmarkPayload uses.
  *
- * `content` is an optional trailing result line — today only park:feedall's "Fed N
- * dinos" / skip report, spread onto the Animals tab it re-renders. It is sent as
+ * `content` carries the action result, including build and upgrade receipts. It is sent as
  * `content: content ?? ''` — an explicit empty string when absent, NEVER an omitted key
  * — in every branch's payload object. discord.js's MessagePayload drops an omitted
  * `content` key from the request body entirely, and Discord then leaves the message's
