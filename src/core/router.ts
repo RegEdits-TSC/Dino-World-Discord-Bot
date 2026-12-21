@@ -171,7 +171,7 @@ export async function routeInteraction(
     const parkPreview = isCommand
       ? parkSub === 'landmark' || interaction.commandName === 'build' || interaction.commandName === 'upgrade'
       : isSelect ? /^(replace|park:(build|upgrade)):/.test(interaction.customId)
-        : interaction.customId.startsWith('park:goto:landmark:');
+        : /^park:(goto:landmark|buildno|upgno):/.test(interaction.customId);
     const bindPost = updatePlayer && hooks?.postDispatch && (parkPreview || cmd?.canUpdatePlayer || comp?.canUpdatePlayer);
     let postPark: string | undefined;
     const prepareAction = (at?: number) => {

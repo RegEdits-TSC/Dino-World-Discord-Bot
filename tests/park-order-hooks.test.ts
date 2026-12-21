@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { schema } from '../src/core/db/index.js';
+import { readStat } from '../src/core/stats.js';
 import { routeInteraction } from '../src/core/router.js';
 import { adminReset } from '../src/modules/admin/service.js';
 import { dailyRouterHooks } from '../src/modules/daily/hooks.js';
@@ -40,14 +41,15 @@ async function order(action: string) {
   const slash = action.includes('landmark') ? fakeCommand({ user, name: 'park', sub: 'landmark' })
     : lot ? fakeCommand({ user, name: 'upgrade', options: { lot: lot.id } })
       : fakeCommand({ user, name: 'build', options: { kind } });
-  if (!action.startsWith('buy')) return slash;
+  const cancel = action.startsWith('cancel');
+  if (!action.startsWith('buy') && !cancel) return slash;
   await routeInteraction(ctx, testRegistry, slash.asInteraction());
-  const id = JSON.parse(JSON.stringify(slash.replies[0])).components[0].components[0].custom_id;
+  const id = JSON.parse(JSON.stringify(slash.replies[0])).components[0].components[cancel ? 1 : 0].custom_id;
   return fakeButton({ user, customId: id, ephemeral: true });
 }
 
 const actions = ['landmark', 'Prestige', 'buy landmark', 'build', 'upgrade', 'menu build', 'menu upgrade', 'buy build', 'buy upgrade',
-  'replacement preview', 'buy replacement'];
+  'replacement preview', 'buy replacement', 'cancel build', 'cancel upgrade'];
 
 it.each(['park:buildyes:u1:herbivore_paddock:0', 'park:starteryes:u1:herbivore_paddock:0:outdated'])(
   'only asks to reopen Lots for retired %s', async customId => {
@@ -64,6 +66,8 @@ it.each(['park:buildyes:u1:herbivore_paddock:0', 'park:starteryes:u1:herbivore_p
 
 it.each(['buy build', 'buy upgrade', 'buy replacement'])('retries a missed daily baseline before counting %s', async action => {
   const card = await order(action);
+  const stat = action === 'buy upgrade' ? 'lots_upgraded' : 'lots_built';
+  const before = readStat(ctx, user, stat);
   let attempts = 0;
   ctx.db.$client.function('first_try', () => ++attempts === 1 ? 1 : 0);
   ctx.db.$client.exec(`
@@ -75,6 +79,7 @@ it.each(['buy build', 'buy upgrade', 'buy replacement'])('retries a missed daily
   await routeInteraction(ctx, testRegistry, card.asInteraction(), dailyRouterHooks);
   expect(card.replyKinds?.[0]).toBe('update');
   expect(attempts).toBeGreaterThan(1);
+  expect(readStat(ctx, user, stat)).toBe(before + 1);
   expect(ctx.db.select().from(schema.dailyQuests).get()).toBeDefined();
 });
 
@@ -95,7 +100,7 @@ it.each(actions)('ignores the delayed %s reply after a reset', async action => {
   // Fake Discord records the outgoing receipt synchronously, then yields at the first await.
   const pending = routeInteraction(ctx, testRegistry, card.asInteraction(), dailyRouterHooks);
   expect(card.replies[0]).toBeDefined();
-  if (action.startsWith('buy') || action.startsWith('menu')) expect(card.replyKinds?.[0]).toBe('update');
+  if (/^(buy|menu|cancel) /.test(action)) expect(card.replyKinds?.[0]).toBe('update');
   expect(ctx.db.select().from(schema.seasonProgress).get()).toBeDefined();
   ctx.setNow(ctx.now() + 10);
   adminReset(ctx, user);
