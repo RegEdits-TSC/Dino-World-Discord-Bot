@@ -181,7 +181,8 @@ export function buildLot(ctx: Ctx, userId: string, kind: string, options: BuildO
         throw new BuildQuoteError('Your free paddock options changed. Open the Lots tab for a fresh quote.');
       }
     }
-    options.prepareAction?.(now);
+    // Keep the prepared context so track can retry an interrupted board draw before counting.
+    const progress = options.prepareAction?.(now) ?? ctx;
     // Charge + insert must be atomic: EconomyService.apply commits its own transaction,
     // so without this outer transaction a failed insert after a successful charge would
     // leave the user debited with no lot to show for it.
@@ -198,7 +199,7 @@ export function buildLot(ctx: Ctx, userId: string, kind: string, options: BuildO
       userId, type: paddock ? 'paddock' : 'facility', kind,
       name: paddock ? paddock.name : facility!.name,
     }).returning().get();
-    if (!free) track(ctx, userId, 'lots_built', 1);
+    if (!free) track({ ...progress, now: () => now }, userId, 'lots_built', 1);
     recomputeRating(ctx, userId);
     return built;
   });
@@ -245,12 +246,12 @@ export function upgradeLot(ctx: Ctx, userId: string, lotId: number, expectedLeve
     if (quote && (quote.price !== cost || quote.parkKey !== parkControlKey(ctx, userId))) {
       throw new BuildQuoteError('The price or park changed. Open the Lots tab for a fresh quote.');
     }
-    prepareAction?.(now);
+    const progress = prepareAction?.(now) ?? ctx;
     // See buildLot: charge + level bump must be atomic against a failed update.
     ctx.economy.apply(userId, { cash: -cost }, `upgrade:${lot.kind}:${lot.level + 1}`, now);
     const bumped = ctx.db.update(schema.lots).set({ level: lot.level + 1 })
       .where(eq(schema.lots.id, lotId)).returning().get();
-    track(ctx, userId, 'lots_upgraded', 1);
+    track({ ...progress, now: () => now }, userId, 'lots_upgraded', 1);
     recomputeRating(ctx, userId);
     return bumped;
   });

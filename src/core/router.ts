@@ -101,7 +101,7 @@ export async function routeInteraction(
     ? interaction.commandName === 'battle' && interaction.options.getSubcommand(false) === 'fight'
     : isButton && interaction.customId.startsWith('battle:again:');
   // Purchase controls validate the original park and terms before preparing progress.
-  const parkPurchase = buttonPrefix === 'replace' || (isButton && /^park:(landmark|construct|upgyes)(:|$)/.test(interaction.customId));
+  const parkPurchase = buttonPrefix === 'replace' || (isButton && /^park:(landmark|construct|upgyes|buildyes|starteryes)(:|$)/.test(interaction.customId));
   const transactional = parkPurchase || campaignFight || rankedResponse || sale || seasonAction || breeding || spliceAction || dailyClaim || guestPurchase || bulkFeed || eggPurchase || expeditionAction || eggAction;
   const logOperation = rankedResponse ? 'duel.answer' : breeding ? 'genelab.breed' : spliceAction ? 'genelab.splice' : isButton && interaction.customId.startsWith('hatch:') ? 'hatchery' : expeditionAction ? 'expedition' : eggPurchase ? 'egg.buy'
     : bulkFeed ? 'care.feed' : guestPurchase ? 'guests.buy' : rescueAction ? 'care.rescue'

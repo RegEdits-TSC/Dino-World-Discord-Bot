@@ -49,6 +49,35 @@ async function order(action: string) {
 const actions = ['landmark', 'Prestige', 'buy landmark', 'build', 'upgrade', 'menu build', 'menu upgrade', 'buy build', 'buy upgrade',
   'replacement preview', 'buy replacement'];
 
+it.each(['park:buildyes:u1:herbivore_paddock:0', 'park:starteryes:u1:herbivore_paddock:0:outdated'])(
+  'only asks to reopen Lots for retired %s', async customId => {
+    adminReset(ctx, user);
+    const before = ctx.db.select().from(schema.users).get();
+    const card = fakeButton({ user, customId, ephemeral: true });
+    await routeInteraction(ctx, testRegistry, card.asInteraction(), dailyRouterHooks);
+    expect(card.replies[0]).toMatchObject({ content: expect.stringContaining('fresh build quote') });
+    expect(ctx.db.select().from(schema.users).get()).toEqual(before);
+    expect(ctx.db.select().from(schema.dailyQuests).all()).toHaveLength(0);
+    expect(ctx.db.select().from(schema.seasonProgress).all()).toHaveLength(0);
+  },
+);
+
+it.each(['buy build', 'buy upgrade', 'buy replacement'])('retries a missed daily baseline before counting %s', async action => {
+  const card = await order(action);
+  let attempts = 0;
+  ctx.db.$client.function('first_try', () => ++attempts === 1 ? 1 : 0);
+  ctx.db.$client.exec(`
+    CREATE TRIGGER fail_once BEFORE INSERT ON daily_quests WHEN first_try()
+      BEGIN SELECT RAISE(ABORT, 'temporary board failure'); END;
+    CREATE TRIGGER require_board BEFORE INSERT ON user_stats WHEN NOT EXISTS (SELECT 1 FROM daily_quests)
+      BEGIN SELECT RAISE(ABORT, 'stat before baseline'); END;
+  `);
+  await routeInteraction(ctx, testRegistry, card.asInteraction(), dailyRouterHooks);
+  expect(card.replyKinds?.[0]).toBe('update');
+  expect(attempts).toBeGreaterThan(1);
+  expect(ctx.db.select().from(schema.dailyQuests).get()).toBeDefined();
+});
+
 it.each(actions.filter(a => a.startsWith('buy')))('does not start progress on a reset park from an old %s quote', async action => {
   const card = await order(action);
   ctx.setNow(ctx.now() + 10);
