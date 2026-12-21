@@ -394,13 +394,13 @@ export interface DuelRecord {
 
 type DuelIdentity = Pick<typeof schema.users.$inferSelect, 'parkInstance' | 'duelInstance'>;
 
-// Preserve the original encoding, including unsigned legacy cards, until an
-// owner action rotates either participant's duel identity in its transaction.
+// Earlier releases never recorded declined cards. A dot cannot occur in
+// their base64url keys. Reject both those keys and older unkeyed messages.
 export function duelCardKey(challenger: DuelIdentity, defender: DuelIdentity): string {
   const a = challenger.duelInstance ?? challenger.parkInstance;
   const b = defender.duelInstance ?? defender.parkInstance;
-  if (a === null && b === null) return '';
-  return createHash('sha256').update(JSON.stringify([a, b])).digest('base64url').slice(0, 20);
+  if (a === null && b === null) return 'r1.';
+  return 'r1.' + createHash('sha256').update(JSON.stringify([a, b])).digest('base64url').slice(0, 20);
 }
 
 const FLIP: Record<DuelResult, DuelResult> = { win: 'loss', loss: 'win', draw: 'draw' };

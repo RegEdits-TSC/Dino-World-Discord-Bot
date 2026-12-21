@@ -569,7 +569,7 @@ describe('duel embeds', () => {
   it('mints Accept and Decline ids carrying the pair and the expiry', () => {
     const payload = challengePayload('111', '222', 900_000);
     const ids = payload.components[0].toJSON().components.map((c) => (c as { custom_id: string }).custom_id);
-    expect(ids).toEqual([`${DUEL_PREFIX}:accept:111:222:900000`, `${DUEL_PREFIX}:decline:111:222:900000`]);
+    expect(ids).toEqual([`${DUEL_PREFIX}:accept:111:222:900000:r1.`, `${DUEL_PREFIX}:decline:111:222:900000:r1.`]);
     for (const id of ids) expect(id.length).toBeLessThanOrEqual(100);
   });
 
@@ -731,7 +731,7 @@ describe('/duel challenge', () => {
   const duelRows = () => ctx.db.select().from(schema.duels).all();
   function pairWithDinos(): void {
     getOrCreateUser(ctx, 'a', 'A'); getOrCreateUser(ctx, 'b', 'B');
-    // Model two pre-migration accounts so these fixtures also exercise unsigned legacy cards.
+    // Model pre-migration accounts with no park instance, now using versioned cards.
     ctx.db.update(schema.users).set({ parkInstance: null }).run();
     addDino('a', weak.id, 0); addDino('b', weak.id, 0);
   }
@@ -778,7 +778,7 @@ describe('/duel challenge', () => {
     pairWithDinos();
     const [old] = await liveButtons();
     adminFastForward(ctx, 'b', 1);
-    expect(() => resolveDuel(ctx, 'a', 'b', 'live', DUEL_CHALLENGE_TTL_MS, '')).toThrow(/fresh challenge/i);
+    expect(() => resolveDuel(ctx, 'a', 'b', 'live', DUEL_CHALLENGE_TTL_MS, 'r1.')).toThrow(/fresh challenge/i);
     expect((await click(old, 'b')).replyKinds).toEqual(['reply']);
     const [replacement] = await liveButtons();
     expect(replacement).not.toEqual(old);
@@ -845,14 +845,14 @@ describe('/duel challenge', () => {
     const i = await challenge('a', 'b');
     const payload = i.replies[0] as { components: Array<{ toJSON(): { components: Array<{ custom_id: string }> } }> };
     const ids = payload.components[0].toJSON().components.map((c) => c.custom_id);
-    expect(ids[0]).toBe(`duel:accept:a:b:${DUEL_CHALLENGE_TTL_MS}`);   // ctx.now() is 0
+    expect(ids[0]).toBe(`duel:accept:a:b:${DUEL_CHALLENGE_TTL_MS}:r1.`);   // ctx.now() is 0
     expect(ctx.db.select().from(schema.duels).all()).toEqual([]);      // nothing resolved yet
   });
 
   it('resolves the duel when the challenged player accepts, replacing the card', async () => {
     pairWithDinos();
     await challenge('a', 'b');
-    const b = await click(`duel:accept:a:b:${DUEL_CHALLENGE_TTL_MS}`, 'b');
+    const b = await click(`duel:accept:a:b:${DUEL_CHALLENGE_TTL_MS}:r1.`, 'b');
     const embed = (b.replies[0] as { embeds: Array<{ toJSON(): { title?: string } }> }).embeds[0].toJSON();
     expect(embed.title).toContain('⚔️');
     const log = ctx.db.select().from(schema.duels).all();
@@ -863,7 +863,7 @@ describe('/duel challenge', () => {
   it('replaces the card in place, shedding its buttons and attachments', async () => {
     pairWithDinos();
     await challenge('a', 'b');
-    const b = await click(`duel:accept:a:b:${DUEL_CHALLENGE_TTL_MS}`, 'b');
+    const b = await click(`duel:accept:a:b:${DUEL_CHALLENGE_TTL_MS}:r1.`, 'b');
     const payload = b.replies[0] as { components?: unknown[]; attachments?: unknown[] };
     // i.update carrying attachments: [] is what sheds the challenge card's own
     // attachment set; components: [] is what removes the live Accept/Decline buttons
@@ -875,7 +875,7 @@ describe('/duel challenge', () => {
   it('accepting uploads the result art while still shedding the challenge card attachment set', async () => {
     pairWithDinos();
     await challenge('a', 'b');
-    const b = await click(`duel:accept:a:b:${DUEL_CHALLENGE_TTL_MS}`, 'b');
+    const b = await click(`duel:accept:a:b:${DUEL_CHALLENGE_TTL_MS}:r1.`, 'b');
     const payload = b.replies[0] as { files?: Array<{ name?: string | null }>; attachments?: unknown[] };
     // i.update carrying files replaces the message's whole attachment set, and the
     // explicit attachments: [] is what drops the challenge card's own duel.webp upload
@@ -890,8 +890,8 @@ describe('/duel challenge', () => {
   it('refuses a second click of the same Accept button', async () => {
     pairWithDinos();
     await challenge('a', 'b');
-    await click(`duel:accept:a:b:${DUEL_CHALLENGE_TTL_MS}`, 'b');
-    const second = await click(`duel:accept:a:b:${DUEL_CHALLENGE_TTL_MS}`, 'b');
+    await click(`duel:accept:a:b:${DUEL_CHALLENGE_TTL_MS}:r1.`, 'b');
+    const second = await click(`duel:accept:a:b:${DUEL_CHALLENGE_TTL_MS}:r1.`, 'b');
     expect(replyText(second.replies[0])).toMatch(/already answered/i);
     expect(ctx.db.select().from(schema.duels).all()).toHaveLength(1);
   });
@@ -900,7 +900,7 @@ describe('/duel challenge', () => {
     pairWithDinos();
     getOrCreateUser(ctx, 'c', 'C');
     await challenge('a', 'b');
-    const b = await click(`duel:accept:a:b:${DUEL_CHALLENGE_TTL_MS}`, 'c');
+    const b = await click(`duel:accept:a:b:${DUEL_CHALLENGE_TTL_MS}:r1.`, 'c');
     expect(replyText(b.replies[0])).toMatch(/not for you/i);
     expect(ctx.db.select().from(schema.duels).all()).toEqual([]);
   });
@@ -908,7 +908,7 @@ describe('/duel challenge', () => {
   it('refuses the challenger clicking their own Accept', async () => {
     pairWithDinos();
     await challenge('a', 'b');
-    const b = await click(`duel:accept:a:b:${DUEL_CHALLENGE_TTL_MS}`, 'a');
+    const b = await click(`duel:accept:a:b:${DUEL_CHALLENGE_TTL_MS}:r1.`, 'a');
     expect(replyText(b.replies[0])).toMatch(/not for you/i);
   });
 
@@ -919,7 +919,7 @@ describe('/duel challenge', () => {
   // existence, nothing may be resolved from it. Renamed to say so.
   it('refuses an accept when no message carries that Accept button', async () => {
     pairWithDinos();
-    const forged = `duel:accept:a:b:${ctx.now() + 1}`;
+    const forged = `duel:accept:a:b:${ctx.now() + 1}:r1.`;
     const b = await click(forged, 'b', { posterId: 'nobody', componentIds: [] });
     expect(replyText(b.replies[0])).toMatch(/no longer valid/i);
     expect(rating('a')).toBe(1000);
@@ -936,7 +936,7 @@ describe('/duel challenge', () => {
   // fell 1000 → 984 on a duel 'a' never agreed to and was never told about.
   it("refuses an accept anchored on the challenger's own unrelated message", async () => {
     pairWithDinos();
-    const forged = `duel:accept:a:b:${ctx.now() + 1}`;
+    const forged = `duel:accept:a:b:${ctx.now() + 1}:r1.`;
     const b = await click(forged, 'b', { posterId: 'a', componentIds: ['park:collect'] });
     expect(rating('a')).toBe(1000);
     expect(rating('b')).toBe(1000);
@@ -951,11 +951,11 @@ describe('/duel challenge', () => {
     pairWithDinos();
     getOrCreateUser(ctx, 'c', 'C'); addDino('c', weak.id, 0);
     await challenge('a', 'c');
-    const b = await click(`duel:accept:a:b:${DUEL_CHALLENGE_TTL_MS}`, 'b', {
+    const b = await click(`duel:accept:a:b:${DUEL_CHALLENGE_TTL_MS}:r1.`, 'b', {
       posterId: 'a',
       componentIds: [
-        `duel:accept:a:c:${DUEL_CHALLENGE_TTL_MS}`,
-        `duel:decline:a:c:${DUEL_CHALLENGE_TTL_MS}`,
+        `duel:accept:a:c:${DUEL_CHALLENGE_TTL_MS}:r1.`,
+        `duel:decline:a:c:${DUEL_CHALLENGE_TTL_MS}:r1.`,
       ],
     });
     expect(rating('a')).toBe(1000);
@@ -974,12 +974,12 @@ describe('/duel challenge', () => {
   it('does not let an oversized expiry anchor replay a resolved duel', async () => {
     pairWithDinos();
     await challenge('a', 'b');
-    await click(`duel:accept:a:b:${DUEL_CHALLENGE_TTL_MS}`, 'b');
+    await click(`duel:accept:a:b:${DUEL_CHALLENGE_TTL_MS}:r1.`, 'b');
     expect(duelRows()).toHaveLength(1);
     const afterOne = { a: rating('a'), b: rating('b') };
     const replies = [];
     for (const mult of [2, 3, 4]) {
-      replies.push(await click(`duel:accept:a:b:${DUEL_CHALLENGE_TTL_MS * mult}`, 'b'));
+      replies.push(await click(`duel:accept:a:b:${DUEL_CHALLENGE_TTL_MS * mult}:r1.`, 'b'));
     }
     expect(duelRows()).toHaveLength(1);
     expect(rating('a')).toBe(afterOne.a);
@@ -994,7 +994,7 @@ describe('/duel challenge', () => {
   // must stay an EPHEMERAL reply, never an update, or the vandalism lands anyway.
   it('refuses a forged decline instead of blanking an unrelated message', async () => {
     pairWithDinos();
-    const forged = `duel:decline:a:b:${ctx.now() + 1}`;
+    const forged = `duel:decline:a:b:${ctx.now() + 1}:r1.`;
     const b = await click(forged, 'b', { posterId: 'a', componentIds: ['park:collect'] });
     expect(replyText(b.replies[0])).toMatch(/no longer valid/i);
     expect((b.replies[0] as { flags?: number }).flags).toBe(MessageFlags.Ephemeral);
@@ -1007,7 +1007,7 @@ describe('/duel challenge', () => {
   it('resolves a legitimate accept end to end, conserving the rating total', async () => {
     pairWithDinos();
     await challenge('a', 'b');
-    const b = await click(`duel:accept:a:b:${DUEL_CHALLENGE_TTL_MS}`, 'b');
+    const b = await click(`duel:accept:a:b:${DUEL_CHALLENGE_TTL_MS}:r1.`, 'b');
     const log = duelRows();
     expect(log).toHaveLength(1);
     expect(log[0].mode).toBe('live');
@@ -1025,11 +1025,11 @@ describe('/duel challenge', () => {
   it('resolves two genuinely distinct challenges between the same pair', async () => {
     pairWithDinos();
     await challenge('a', 'b');
-    await click(`duel:accept:a:b:${DUEL_CHALLENGE_TTL_MS}`, 'b');
+    await click(`duel:accept:a:b:${DUEL_CHALLENGE_TTL_MS}:r1.`, 'b');
     expect(duelRows()).toHaveLength(1);
     ctx.setNow(DUEL_CHALLENGE_TTL_MS + 1);
     await challenge('a', 'b');
-    const second = await click(`duel:accept:a:b:${2 * DUEL_CHALLENGE_TTL_MS + 1}`, 'b');
+    const second = await click(`duel:accept:a:b:${2 * DUEL_CHALLENGE_TTL_MS + 1}:r1.`, 'b');
     expect(replyText(second.replies[0])).not.toMatch(/already duelled|no longer valid/i);
     const log = duelRows();
     expect(log).toHaveLength(2);
@@ -1041,7 +1041,7 @@ describe('/duel challenge', () => {
     pairWithDinos();
     await challenge('a', 'b');
     ctx.setNow(DUEL_CHALLENGE_TTL_MS + 1);
-    const b = await click(`duel:accept:a:b:${DUEL_CHALLENGE_TTL_MS}`, 'b');
+    const b = await click(`duel:accept:a:b:${DUEL_CHALLENGE_TTL_MS}:r1.`, 'b');
     expect(replyText(b.replies[0])).toMatch(/expired/i);
     expect(ctx.db.select().from(schema.duels).all()).toEqual([]);
   });
@@ -1235,10 +1235,29 @@ describe('/duel challenge', () => {
     expect((await click(table === 'duels' ? decline : accept, 'b')).replyKinds).toEqual(['update']);
   });
 
+  it('retires old keyed and unkeyed cards even when their expiry matches a fresh challenge', async () => {
+    getOrCreateUser(ctx, 'a', 'A');
+    getOrCreateUser(ctx, 'b', 'B');
+    addDino('a', weak.id);
+    addDino('b', weak.id);
+    const [fresh, decline] = await liveButtons();
+    for (const id of [fresh, decline]) {
+      expect(id).toContain(':r1.');
+      for (const legacy of [id.replace(':r1.', ':'), id.split(':r1.')[0]]) {
+        const old = await click(legacy, 'b');
+        expect(old.replyKinds).toEqual(['reply']);
+        expect(replyText(old.replies[0])).toMatch(/expired/i);
+      }
+    }
+    expect(duelRows()).toEqual([]);
+    expect(ctx.db.select().from(schema.duelAnswers).all()).toEqual([]);
+    expect((await click(fresh, 'b')).replyKinds).toEqual(['update']);
+  });
+
   it('declines without resolving anything', async () => {
     pairWithDinos();
     await challenge('a', 'b');
-    const b = await click(`duel:decline:a:b:${DUEL_CHALLENGE_TTL_MS}`, 'b');
+    const b = await click(`duel:decline:a:b:${DUEL_CHALLENGE_TTL_MS}:r1.`, 'b');
     expect(b.replies[0]).toMatchObject({ content: '⚔️ Challenge declined by <@b>.', allowedMentions: { parse: [] } });
     expect(ctx.db.select().from(schema.duels).all()).toEqual([]);
   });
@@ -1255,7 +1274,7 @@ describe('/duel challenge', () => {
   it('sheds the challenge card banner on decline instead of leaving it as an orphan attachment', async () => {
     pairWithDinos();
     await challenge('a', 'b');
-    const b = await click(`duel:decline:a:b:${DUEL_CHALLENGE_TTL_MS}`, 'b');
+    const b = await click(`duel:decline:a:b:${DUEL_CHALLENGE_TTL_MS}:r1.`, 'b');
     const payload = b.replies[0] as { attachments?: unknown[] };
     expect(payload.attachments).toEqual([]);
   });

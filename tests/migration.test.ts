@@ -40,19 +40,20 @@ it('0056 retires old invitations across restart and clock rewind without changin
     execFile(db, '0056_duel_declines.sql');
     expect(history()).toEqual(before);
     expect(db.prepare('SELECT * FROM practice_cooldowns').raw().all()).toEqual([['b', 'a', 5000]]);
-    const cutoff = db.prepare("SELECT expires_at_ms FROM duel_answers WHERE card = 'retired-through'").pluck().get() as number;
-    expect(cutoff).toBeGreaterThan(DUEL_CHALLENGE_TTL_MS);
-    const upgradedAt = cutoff - DUEL_CHALLENGE_TTL_MS + 1;
+    expect(db.prepare('SELECT * FROM duel_answers').all()).toEqual([]);
+    const upgradedAt = 3_600_000;
+    // The old host minted a card one minute ahead of the migration clock.
+    const legacyExpiry = upgradedAt + 60_000 + DUEL_CHALLENGE_TTL_MS;
     const reopened = new Database(db.serialize());
     // This hand-applied SQL fixture has no Drizzle journal. Use the harness
     // clock without asking makeCtx to migrate the populated tables again.
-    const clock = makeCtx({ nowMs: upgradedAt - 1 });
+    const clock = makeCtx({ nowMs: upgradedAt + 60_000 });
     try {
       const upgraded = drizzle(reopened, { schema });
       const ctx = { ...clock, db: upgraded, economy: new EconomyService(upgraded), scheduler: new Scheduler(upgraded) };
       const ratings = () => reopened.prepare('SELECT duel_rating FROM users').pluck().all();
       const start = ratings();
-      expect(() => answerChallenge(ctx, 'accept', 'legacy', 'a', 'b', cutoff, '')).toThrow(/expired/);
+      expect(() => answerChallenge(ctx, 'accept', 'legacy', 'a', 'b', legacyExpiry, '')).toThrow(/expired/);
       expect(() => answerChallenge(ctx, 'accept', 'drained', 'a', 'b', upgradedAt, '')).toThrow(/expired/);
       expect(ratings()).toEqual(start);
       expect(reopened.prepare('SELECT * FROM duels').all()).toEqual(before);
@@ -62,7 +63,7 @@ it('0056 retires old invitations across restart and clock rewind without changin
           userId: owner, speciesId: 'triceratops', lastFedAt: upgradedAt, hatchedAt: upgradedAt,
         }).run();
       }
-      expect(answerChallenge(ctx, 'accept', 'fresh', 'a', 'b', cutoff + 1, '')?.mode).toBe('live');
+      expect(answerChallenge(ctx, 'accept', 'fresh', 'a', 'b', upgradedAt + DUEL_CHALLENGE_TTL_MS, 'r1.')?.mode).toBe('live');
       expect(reopened.prepare('SELECT * FROM duels').all()).toHaveLength(2);
     } finally { reopened.close(); clock.db.$client.close(); }
   } finally { db.close(); }

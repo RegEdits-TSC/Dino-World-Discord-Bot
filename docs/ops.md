@@ -422,8 +422,8 @@ process.
 ### Ranked invitations on the first upgrade through migration 0056
 
 Stop all older bot processes before applying the migration. Older builds did
-not save declines. On a populated database, invitations issued before this
-upgrade expire and players can issue fresh challenges immediately. No extra
+not save declines. Both buttons on earlier invitations expire when the
+new version starts. Players can issue fresh challenges immediately. No extra
 waiting period is required. Keep the host clock synchronized. A large backward clock
 correction can temporarily prevent a new invitation until its deadline exceeds
 the latest retired deadline. Never delete the retirement row to bypass this check.

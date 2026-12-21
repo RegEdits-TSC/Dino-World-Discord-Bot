@@ -72,7 +72,7 @@ export function duelResultPayload(outcome: DuelOutcome): DuelPayload {
  */
 export function challengePayload(
   challengerId: string, defenderId: string,
-  expiresAtMs: number, cardKey = '',
+  expiresAtMs: number, cardKey = 'r1.',
 ): DuelPayload {
   const embed = new EmbedBuilder().setColor(CHALLENGE)
     .setTitle('⚔️ Duel challenge')
