@@ -13,7 +13,7 @@ the duel challenge handler — plus the suites over them (`tests/battles-embeds.
 - One merged `thumb` ref feeds `dress()` (F1-F3), F4's `setThumbnail` and both `files` arrays — a second code path is a second way for F1 and F4 to disagree about what was uploaded. §one-merged-thumb-ref
 - `fightFrames` attaches files on frame 1 and frame 4 ONLY, each uploading exactly what its own embed references; give F2 or F3 a `files` or `attachments` key and F1's uploads are replaced, so its `attachment://` URLs stop resolving. §frames-attach-f1-f4-only
 - F1 and F4 both send `attachments: []` UNCONDITIONALLY, not only when they have files — a deploy missing `assets/images/sites/` is exactly the case where F1 has no files of its own, and making either send conditional reopens three distinct defects. §f1-f4-unconditional-empty-attachments
-- `tests/battles-embeds.test.ts`'s frame-contract test is the machine gate for those rules, and the Skip button replays the same F4 payload via `i.update` — let the two paths drift and only one of them is gated. §frame-contract-gate-and-skip-replay
+- `tests/battles-embeds.test.ts`'s frame-contract test is the machine gate for those rules, and the Skip button acknowledges immediately and can send the same F4 payload via `editReply` — let the two paths drift and only one of them is gated. §frame-contract-gate-and-skip-replay
 - `fightFrames` is the ONE surface that must not be converted to `attach`, however many refs it grows. §fightframes-attach-exception
 - Every edit to a presented fight goes through `queueEdit`; without that serialization a beat frame can land after F4 and restore an embed pointing at a banner F4 already dropped — a permanently broken image. §queue-edits-on-presented-message
 - A client-supplied INSTANT needs clamping from ABOVE as well as below: narrowing the duel replay window's upper edge to `ctx.now()` looks tighter and instead empties the window, letting one fixed customId replay forever. §clamp-client-instant-from-above
@@ -80,8 +80,8 @@ of its own, and it is exactly the case the bare-attachment-card defect appears i
 ## frame-contract-gate-and-skip-replay
 
 `tests/battles-embeds.test.ts`'s frame-contract test
-is the machine gate; the skip button replays the same F4 payload via
-`i.update`, so both paths must stay identical.
+is the machine gate. Skip acknowledges through `deferUpdate` before waiting for any frame.
+It uses the same F4 payload via `editReply` if the cinematic has not started sending the result.
 
 ## fightframes-attach-exception
 
@@ -95,8 +95,9 @@ payloads by the F1/F4 contract — do not convert any of them, however many ther
 
 F4's
 payload can reach two send sites — `presentFight`'s closing `editReply` and,
-if a Skip races it, the button handler's `i.update`
-(`src/modules/battles/index.ts`). Handing each of those sends its own fresh
+for an early Skip, the button handler's `editReply`
+(`src/modules/battles/index.ts`). Reserve the final send once before queueing it.
+A redundant final edit can overwrite a newer rematch. Handing each send its own fresh
 `attachments: []` is one half of what the pair needs, and is stated at
 `§payload-never-shared-across-two-sends` in
 `docs/conventions/embed-payload-builders.md`.
