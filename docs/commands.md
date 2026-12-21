@@ -15,7 +15,7 @@ Your park follows your Discord account across servers. The game can store your D
 
 Run `/account delete` for a private review. Choose **Permanently delete my account** within five minutes to erase your active game data across all servers. **Keep my park** cancels. Opening a second request replaces the first. Other players keep their own assets, balances and duel results. Your identity and shared trade terms are removed from those game records. You may start a fresh park later.
 
-Account deletion cannot recall messages already delivered to Discord. Older backups and logs may retain information separately. See [account deletion and restores](ops.md#account-deletion-and-restores).
+Deleting your account leaves earlier Discord messages in place. A reminder the bot already sent may still arrive after you confirm deletion. Older backups and logs may retain information separately. See [account deletion and restores](ops.md#account-deletion-and-restores).
 
 A park reset keeps a private history of owner adjustments for up to 30 days. Permanent account deletion removes this history from the active game. It contains the affected park, owner role, time, action and changes. Reset records group items by category. This history excludes names, operator IDs and notes.
 
