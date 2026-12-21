@@ -5,11 +5,17 @@ import { ALL_MODULES } from '../src/core/module-list.js';
 import { ModuleRegistry } from '../src/core/modules.js';
 import { eq } from 'drizzle-orm';
 import { makeCtx, fakeCommand, fakeButton, replyText, testRegistry } from './harness.js';
-import { schema } from '../src/core/db/index.js';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { createDb, migrateDb, schema } from '../src/core/db/index.js';
+import { EconomyService } from '../src/core/economy.js';
+import * as parkControls from '../src/modules/park/control-key.js';
 import { getOrCreateUser } from '../src/modules/park/service.js';
 import { parkControlKey } from '../src/modules/park/control-key.js';
 import { track } from '../src/core/stats.js';
 import { routeInteraction } from '../src/core/router.js';
+import { protectPausedHubVisit, rollDailyQuests } from '../src/modules/daily/service.js';
 import { dailyRouterHooks } from '../src/modules/daily/hooks.js';
 import { rollSeason, seasonPoints, trackSeasonAction } from '../src/modules/daily/season.js';
 import { SEASON_DAYS } from '../src/core/world.js';
@@ -35,6 +41,134 @@ describe('/season', () => {
     await run(i);
     expect(ctx.db.select().from(schema.seasonProgress).all()).toHaveLength(1);
     expect(JSON.stringify(i.replies[0])).toContain('Season 1');
+  });
+});
+
+describe('season access before a saved Hub visit', () => {
+  const visit = S1 + DAY;
+  const seasons = () => ctx.db.select().from(schema.seasonProgress).all().map(r => r.seasonIndex).sort((a, b) => a - b);
+  const open = async (user = 'p') => {
+    const i = fakeCommand({ name: 'season', user, guild: 'g', createdTimestamp: ctx.now() });
+    await routeInteraction(ctx, testRegistry, i.asInteraction(), dailyRouterHooks);
+    expect(i.replies).toHaveLength(1);
+    expect(i.replies[0]).toMatchObject({ flags: MessageFlags.Ephemeral });
+    return i.replies[0];
+  };
+  const saveVisit = () => {
+    ctx.setNow(visit);
+    ctx.config.modules.daily = false;
+    protectPausedHubVisit(ctx, 'p', visit);
+    ctx.config.modules.daily = true;
+    ctx.setNow(visit - 1);
+  };
+
+  beforeEach(() => {
+    Object.assign(ctx.config.modules, { daily: true, hub: true });
+    ctx.setNow(S1 - 1);
+    rollSeason(ctx, 'p');
+    ctx.setNow(S1);
+  });
+
+  it.each([false, true])('waits for the visit date with an earlier empty draw = %s', async empty => {
+    if (empty) rollDailyQuests(ctx, 'p');
+    saveVisit();
+    const dates = ctx.db.select().from(schema.dailyQuests).all();
+    expect(dates.map(r => r.slot).sort((a, b) => a - b)).toEqual(empty ? [-2, -1] : [-2]);
+    const reply = await open();
+    expect(seasons()).toEqual([689]);
+    expect(replyText(reply)).toContain('clock');
+    expect(replyText(reply)).toContain('/season');
+    expect(ctx.db.select().from(schema.dailyQuests).all()).toEqual(dates);
+    ctx.setNow(visit);
+    expect(JSON.stringify(await open())).toContain('Season 1');
+    expect(seasons()).toEqual([689, 690]);
+    expect(ctx.db.select().from(schema.seasonProgress).where(eq(schema.seasonProgress.seasonIndex, 690)).get()?.createdAt).toBe(visit);
+  });
+
+  it.each([false, true])('skips a replacement park after a delayed reply, clock behind = %s', async behind => {
+    if (behind) saveVisit();
+    const command = fakeCommand({ name: 'season', user: 'p', guild: 'g', createdTimestamp: ctx.now() });
+    let finish!: () => void;
+    const pending = new Promise<void>(resolve => { finish = resolve; });
+    const reply = vi.fn(() => pending);
+    Object.assign(command.asInteraction(), { reply });
+    const sent = routeInteraction(ctx, testRegistry, command.asInteraction(), dailyRouterHooks);
+    expect(reply).toHaveBeenCalledOnce();
+    adminReset(ctx, 'p');
+    finish();
+    await sent;
+    expect(seasons()).toEqual([]);
+    expect(ctx.db.select().from(schema.dailyQuests).all()).toHaveLength(0);
+  });
+
+  it.each(['validation', 'reply'])('cannot prepare a replacement park when Claim races a reset at %s', async stage => {
+    const dir = mkdtempSync(join(tmpdir(), 'dw-season-reset-'));
+    const db = createDb(join(dir, 'fixture.db'));
+    const second = createDb(join(dir, 'fixture.db'));
+    try {
+      migrateDb(db);
+      second.$client.pragma('busy_timeout = 0');
+      const game = { ...ctx, db, economy: new EconomyService(db) };
+      const other = { ...ctx, db: second, economy: new EconomyService(second) };
+      getOrCreateUser(game, 'p', 'P');
+      rollSeason(game, 'p');
+      track(game, 'p', 'expeditions_claimed', 10);
+      const key = parkControlKey(game, 'p');
+      const press = fakeButton({ customId: `season:claim:p:690:${key}`, user: 'p', guild: 'g',
+        ephemeral: true, createdTimestamp: game.now() });
+      const reset = vi.fn(() => adminReset(other, 'p'));
+      if (stage === 'validation') {
+        vi.spyOn(parkControls, 'parkControlKey').mockImplementationOnce(() => {
+          reset();
+          return key;
+        });
+      } else {
+        Object.assign(press.asInteraction(), { reply: async () => { reset(); } });
+      }
+      await routeInteraction(game, testRegistry, press.asInteraction(), dailyRouterHooks);
+      expect(reset).toHaveBeenCalledOnce();
+      expect(parkControlKey(game, 'p')).not.toBe(key);
+      expect(db.select().from(schema.seasonProgress).all()).toEqual([]);
+      expect(db.select().from(schema.dailyQuests).all()).toEqual([]);
+      expect(db.select().from(schema.seasonClaims).all()).toEqual([]);
+    } finally {
+      vi.restoreAllMocks();
+      second.$client.close();
+      db.$client.close();
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('lets an existing season pay an earned reward once while the visit date is ahead', async () => {
+    rollSeason(ctx, 'p');
+    track(ctx, 'p', 'expeditions_claimed', 10);
+    saveVisit();
+    const card = await open();
+    const id = JSON.stringify(card).match(/season:claim:[^"]+/)?.[0];
+    expect(id).toBeDefined();
+    const wallet = () => ctx.db.select().from(schema.users).get()!.cash;
+    const before = wallet();
+    for (let n = 0; n < 2; n++) {
+      const press = fakeButton({ customId: id!, user: 'p', guild: 'g', ephemeral: true, createdTimestamp: ctx.now() });
+      await routeInteraction(ctx, testRegistry, press.asInteraction(), dailyRouterHooks);
+      expect(press.replies[0]).toMatchObject({ flags: MessageFlags.Ephemeral });
+    }
+    expect(wallet()).toBe(before + 3000);
+    expect(ctx.db.select().from(schema.seasonClaims).all()).toHaveLength(1);
+    expect(seasons()).toEqual([689, 690]);
+  });
+
+  it('does not let a claim card start a missing season or block another park', async () => {
+    saveVisit();
+    const press = fakeButton({ customId: `season:claim:p:690:${parkControlKey(ctx, 'p')}`,
+      ephemeral: true, user: 'p', guild: 'g', createdTimestamp: ctx.now() });
+    await routeInteraction(ctx, testRegistry, press.asInteraction(), dailyRouterHooks);
+    expect(press.replies[0]).toMatchObject({ flags: MessageFlags.Ephemeral });
+    expect(replyText(press.replies[0])).toContain('/season');
+    expect(seasons()).toEqual([689]);
+    expect(ctx.db.select().from(schema.seasonClaims).all()).toHaveLength(0);
+    expect(JSON.stringify(await open('other'))).toContain('Season 1');
+    expect(ctx.db.select().from(schema.seasonProgress).where(eq(schema.seasonProgress.userId, 'p')).all()).toHaveLength(1);
   });
 });
 

@@ -1,8 +1,9 @@
-import { and, desc, eq, gte, isNotNull, isNull, lt, lte, or, sql } from 'drizzle-orm';
+import { and, desc, eq, gt, gte, isNotNull, isNull, lt, lte, or, sql } from 'drizzle-orm';
 import { schema } from '../../core/db/index.js';
 import type { Ctx } from '../../core/context.js';
 import { dayIndex, seasonIndexFor, seasonFor, seasonDay, seasonNumberOf, SEASON_DAYS, type Season } from '../../core/world.js';
-import { readStats, STATS, track, type StatId } from '../../core/stats.js';
+import { dayKeyUTC } from '../../core/clock.js';
+import { hasLaterHubVisit, HUB_VISIT_SLOT, newerQuestDay, readStats, STATS, track, type StatId } from '../../core/stats.js';
 import {
   HEAD_START_CAP, SEASON_SOURCES, SEASON_CAPSTONE, pointsFrom,
   type SeasonSource, type SeasonRung,
@@ -56,12 +57,37 @@ export function headStartFor(ctx: Ctx, userId: string): number {
  * in a later season would otherwise find no baseline key, read it as 0, and credit that
  * player's entire lifetime counter in a single tick.
  */
-export function rollSeason(ctx: Ctx, userId: string): void {
+export function rollSeason(context: Ctx, userId: string, source: 'activity' | 'access' = 'activity'): void {
+  const now = context.now();
+  const ctx = { ...context, now: () => now };
+  if (currentRow(ctx, userId)) return;
+  // Two connections can open different seasons, so the per-season unique
+  // key alone cannot protect the once-per-park bonus.
+  ctx.db.transaction(() => {
+    // Opening a card or refreshing progress must wait for a saved Hub date.
+    // Settling gameplay can still need the baseline of an already issued board.
+    if (source === 'access' && hasLaterHubVisit(ctx, userId, dayKeyUTC(now))) return;
+    openSeason(ctx, userId, now);
+  }, { behavior: 'immediate' });
+}
+
+// A later visit is a clock guard, but cannot replace an earlier issued
+// board. Include today's draw when opening the board's own season.
+function latestDrawAt(ctx: Ctx, userId: string, now: number): number | undefined {
+  const q = schema.dailyQuests;
+  const row = ctx.db.select({ day: q.dayKey }).from(q)
+    .where(and(eq(q.userId, userId), gte(q.dayKey, dayKeyUTC(now)), gt(q.slot, HUB_VISIT_SLOT)))
+    .orderBy(desc(q.dayKey)).limit(1).get();
+  if (!row) return;
+  const at = Date.parse(row.day + 'T00:00:00Z');
+  return Number.isFinite(at) ? at : undefined;
+}
+
+function openSeason(ctx: Ctx, userId: string, now: number): void {
   const user = ctx.db.select().from(schema.users)
     .where(eq(schema.users.discordId, userId)).get();
   if (!user) return;
   if (currentRow(ctx, userId)) return;
-  const now = ctx.now();
   const seasonIndex = seasonIndexFor(now);
   const stats = readStats(ctx, userId);
   const baselines: Record<string, number> = {};
@@ -69,6 +95,12 @@ export function rollSeason(ctx: Ctx, userId: string): void {
   // First season EVER for this player, not season 1 of the calendar.
   const isFirstEver = ctx.db.select().from(schema.seasonProgress)
     .where(eq(schema.seasonProgress.userId, userId)).get() === undefined;
+  // A board can commit before its season opens. An older preview must
+  // not spend the park's one-time head start on a previous season.
+  if (isFirstEver && newerQuestDay(ctx, userId, now)) {
+    const boardAt = latestDrawAt(ctx, userId, now);
+    if (boardAt === undefined || seasonIndexFor(boardAt) > seasonIndex) return;
+  }
   ctx.db.insert(schema.seasonProgress).values({
     userId, seasonIndex, baselines,
     tradeCredits: singleTradeCredit(ctx, seasonIndex) ? 0 : null,
@@ -156,16 +188,15 @@ export function seasonView(ctx: Ctx, userId: string): SeasonView | null {
  * dailyRouterHooks.postDispatch: an errored followUp must leave the hint owed, so this
  * is called only once the send has actually succeeded, never before.
  *
- * `topReady` must be monotonically increasing per caller — hooks.ts derives it as the
- * highest unlocked-and-unclaimed rung idx, so a later call (a further rung unlocking)
- * always passes a larger value, and a claim never lowers it (claiming doesn't touch
- * this column at all, only seasonView's live `claimed` read does).
+ * Discord replies can finish out of order. An older success must not lower
+ * the highest delivered rung and cause the next action to repeat a hint.
  */
 export function stampSeasonHint(ctx: Ctx, userId: string, seasonIndex: number, topReady: number): void {
   ctx.db.update(schema.seasonProgress).set({ hintedRung: topReady })
     .where(and(
       eq(schema.seasonProgress.userId, userId),
       eq(schema.seasonProgress.seasonIndex, seasonIndex),
+      lt(schema.seasonProgress.hintedRung, topReady),
     )).run();
 }
 
@@ -174,6 +205,8 @@ export interface SeasonClaimResult {
   rewards: { cash: number; shards: number; foods: Partial<Record<FoodId, number>> };
   eggs: Array<'rare' | 'epic'>;
 }
+
+type ClaimOptions = { existingOnly: true } | { existingOnly?: false; prepareAction?: (at?: number) => Ctx };
 
 /**
  * Pays every unlocked-unclaimed rung of the CURRENT season in one transaction with a
@@ -187,8 +220,8 @@ export interface SeasonClaimResult {
  * precisely so it survives this forfeiture.
  */
 export function claimSeason(ctx: Ctx, userId: string): SeasonClaimResult;
-export function claimSeason(ctx: Ctx, userId: string, offered: number, park?: string, options?: { existingOnly: true }): SeasonClaimResult | null;
-export function claimSeason(context: Ctx, userId: string, offered?: number, park?: string, options?: { existingOnly: true }): SeasonClaimResult | null {
+export function claimSeason(ctx: Ctx, userId: string, offered: number, park?: string, options?: ClaimOptions): SeasonClaimResult | null;
+export function claimSeason(context: Ctx, userId: string, offered?: number, park?: string, options?: ClaimOptions): SeasonClaimResult | null {
   return context.db.transaction(() => {
     const now = context.now();
     const ctx = { ...context, now: () => now };
@@ -196,8 +229,14 @@ export function claimSeason(context: Ctx, userId: string, offered?: number, park
     if (offered !== undefined && offered !== index) return null;
     if (park !== undefined && parkControlKey(ctx, userId) !== park) return null;
     if (hasNewerSeason(ctx, userId, index)) return offered === undefined ? { claimed: [], rewards: { cash: 0, shards: 0, foods: {} }, eggs: [] } : null;
-    if (offered !== undefined && !options?.existingOnly) rollSeason(ctx, userId);
+    const activeCard = offered !== undefined && !options?.existingOnly;
+    if (activeCard) {
+      // Prepare and bind only after rechecking the offered park under the payout lock.
+      options?.prepareAction?.(now);
+      rollSeason(ctx, userId, 'access');
+    }
     const view = seasonView(ctx, userId);
+    if (!view && activeCard) return null;
     const claimable = view?.rungs.filter(r => r.unlocked && !r.claimed) ?? [];
     if (!view || !claimable.length) return { claimed: [], rewards: { cash: 0, shards: 0, foods: {} }, eggs: [] };
 
@@ -253,6 +292,16 @@ export function stampSeasonBadge(context: Ctx, userId: string): boolean {
   }, { behavior: 'immediate' });
 }
 
+// Called under the gameplay writer lock, before a discovery or better care
+// can raise the head start of a drawn board whose season setup was interrupted.
+// A protected Hub date alone never opens a season.
+export function preserveIssuedSeason(ctx: Ctx, userId: string, now: number): boolean {
+  if (!newerQuestDay(ctx, userId, now)) return false;
+  const boardAt = latestDrawAt(ctx, userId, now);
+  if (boardAt !== undefined) rollSeason({ ...ctx, now: () => boardAt }, userId);
+  return true;
+}
+
 // All callers already hold their gameplay writer transaction. Freeze the baseline before
 // the counter changes and settle the badge at the action time even if Discord replies later.
 export function trackSeasonAction(context: Ctx, userId: string, stat: StatId, delta: number, activity?: KeeperActivity): void {
@@ -260,21 +309,31 @@ export function trackSeasonAction(context: Ctx, userId: string, stat: StatId, de
   const ctx = { ...context, now: () => now };
   const index = seasonIndexFor(now);
   if (delta <= 0) return;
-  const paused = !ctx.config.modules.daily;
-  if (paused || hasNewerSeason(ctx, userId, index)) {
-    // Points are lifetime counters minus a baseline. Exclude paused activity from
-    // the open season and exclude backdated activity from later seasons.
+  // Meals and ready items remain available during a clock rollback. Only
+  // lifetime counts advance. Collection checks before reserving its daily point.
+  const checkBoard = stat === 'dinos_fed' || stat === 'breedings_claimed'
+    || stat === 'eggs_hatched' || stat === 'expeditions_claimed';
+  const behind = checkBoard && preserveIssuedSeason(ctx, userId, now);
+  const lifetimeOnly = !ctx.config.modules.daily || behind;
+  if (lifetimeOnly || hasNewerSeason(ctx, userId, index)) {
+    // Offset all affected season baselines in the same transaction as the reward.
     const p = schema.seasonProgress;
-    // A pause can span rollover without opening a row. If the clock moves
-    // back, the newest stored season must still exclude that activity.
-    const latest = paused ? ctx.db.select({ index: p.seasonIndex }).from(p)
-      .where(eq(p.userId, userId)).orderBy(desc(p.seasonIndex)).limit(1).get() : undefined;
-    const firstAffected = paused ? Math.min(index, latest?.index ?? index) : index + 1;
+    // A second clock rollback can display an older leaderboard. Activity
+    // behind its board must leave every retained score unchanged.
+    let affectedSeasons;
+    if (!behind) {
+      // A pause can span rollover without opening a row. In that case the
+      // newest stored season must still exclude paused activity.
+      const latest = lifetimeOnly ? ctx.db.select({ index: p.seasonIndex }).from(p)
+        .where(eq(p.userId, userId)).orderBy(desc(p.seasonIndex)).limit(1).get() : undefined;
+      const first = lifetimeOnly ? Math.min(index, latest?.index ?? index) : index + 1;
+      affectedSeasons = gte(p.seasonIndex, first);
+    }
     const path = '$.' + stat;
     ctx.db.update(p).set({
       baselines: sql`json_set(${p.baselines}, ${path}, coalesce(json_extract(${p.baselines}, ${path}), 0) + ${delta})`,
-    }).where(and(eq(p.userId, userId), gte(p.seasonIndex, firstAffected))).run();
-    track(ctx, userId, stat, delta);
+    }).where(and(eq(p.userId, userId), affectedSeasons)).run();
+    track(ctx, userId, stat, delta, lifetimeOnly ? 'lifetime-only' : 'normal');
     return;
   }
   const keeper = keeperAvailable(ctx, index);

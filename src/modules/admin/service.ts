@@ -1,3 +1,4 @@
+import { finishDigClockChange } from '../expeditions/claim-clock.js';
 import { randomUUID } from 'node:crypto';
 import { count, eq, ne, or, and, gt, isNull, isNotNull, sql } from 'drizzle-orm';
 import { schema } from '../../core/db/index.js';
@@ -242,7 +243,6 @@ export function adminReset(ctx: Ctx, targetId: string, issuedAt = ctx.now()): vo
       before['Shop credit lock'] = Number(resetState.shop !== null && resetState.shop >= today);
       before['Collection credit lock'] = Number(resetState.collection !== null && resetState.collection >= today);
     }
-    recordParkRemoval(ctx, issuedAt);
     // Deleting the trade rows below IS the unlock, including for the counterparty: escrow is
     // derived from pending trades (src/core/locks.ts), never stored on the dino/egg. When
     // targetId is the recipient (toUser) the offer belongs to a different player, and their
@@ -251,6 +251,8 @@ export function adminReset(ctx: Ctx, targetId: string, issuedAt = ctx.now()): vo
     ctx.db.delete(schema.dinos).where(eq(schema.dinos.userId, targetId)).run();
     ctx.db.delete(schema.eggs).where(eq(schema.eggs.userId, targetId)).run();
     ctx.db.delete(schema.hatchReceipts).where(eq(schema.hatchReceipts.userId, targetId)).run();
+    ctx.db.update(schema.txLog).set({ spliceResult: null })
+      .where(and(eq(schema.txLog.userId, targetId), isNotNull(schema.txLog.spliceResult))).run();
     ctx.db.delete(schema.lots).where(eq(schema.lots.userId, targetId)).run();
     ctx.db.delete(schema.expeditions).where(eq(schema.expeditions.userId, targetId)).run();
     ctx.db.delete(schema.timers).where(eq(schema.timers.userId, targetId)).run();
@@ -304,7 +306,7 @@ export function adminReset(ctx: Ctx, targetId: string, issuedAt = ctx.now()): vo
     // null, but SQLite reuses row ids after a delete, so a stale id surviving a reset can be
     // re-hit by the account's next hatch and silently feature a dino nobody chose.
     ctx.db.update(schema.users).set({
-      foodOrdersAfter: null, hubOpenedAt: null,
+      foodOrdersAfter: null, hubOpenedAt: null, hubVerifiedAt: null,
       cash: 500, shards: 0, parkRating: 0, ratingHighWater: 0, parkName: 'New Park',
       shardsWindowStart: 0, shardsWindowEarned: 0, lastCollectAt: ctx.now(), lastShopCreditDay: null, lastCollectionCreditDay: null,
       pendingParkCash: 0, incomeSettledAt: null, incomeWindowStart: null, legacyIncomeUntil: null,
@@ -333,6 +335,11 @@ export function adminReset(ctx: Ctx, targetId: string, issuedAt = ctx.now()): vo
       userId: targetId, cashDelta: 0, shardsDelta: 0, reason: RESET_MARKER_REASON, createdAt: ctx.now(),
     }).run();
     recordOwnerAction(ctx, targetId, 'reset', {}, before);
+    const applied = recordParkRemoval(ctx, issuedAt, targetId);
+    ctx.db.update(u).set({
+      eggRetiredThrough: sql`max(coalesce(${u.eggRetiredThrough}, 0), coalesce(${u.eggOrdersAfter}, 0), coalesce(${u.digClaimThrough}, 0), ${applied})`,
+      eggOrdersAfter: null, eggReviewThrough: null, digReviewThrough: null, digClaimThrough: null, digClaimPending: false,
+    }).where(eq(u.discordId, targetId)).run();
   }, { behavior: 'immediate' });
 }
 
@@ -344,7 +351,7 @@ const HOUR_MS = 3_600_000;
 export function adminFastForward(ctx: Ctx, targetId: string, hours: number, practiceAt = ctx.now()): number {
   if (hours < 1 || hours > 720) throw new AdminError('hours must be between 1 and 720.');
   const shift = hours * HOUR_MS;
-  return ctx.db.transaction(() => {
+  const result = ctx.db.transaction(() => {
     requireExistingPark(ctx, targetId);
     // SQLite counts updated rows even for NULL - shift. Capture which
     // optional clocks actually exist before settlement stamps new escapes.
@@ -364,6 +371,8 @@ export function adminFastForward(ctx: Ctx, targetId: string, hours: number, prac
     ctx.db.update(schema.users).set({
       // Advancing shared results can move them outside an open card's replay window.
       duelInstance: randomUUID(),
+      // Verify the shifted deadline only after the outer clock change commits.
+      digClaimPending: true,
       lastCollectAt: sql`${schema.users.lastCollectAt} - ${shift}`,
       incomeSettledAt: sql`${schema.users.incomeSettledAt} - ${shift}`,
       legacyIncomeUntil: sql`${schema.users.legacyIncomeUntil} - ${shift}`,
@@ -457,6 +466,8 @@ export function adminFastForward(ctx: Ctx, targetId: string, hours: number, prac
     });
     return escaped;
   }, { behavior: 'immediate' });
+  finishDigClockChange(ctx, targetId);
+  return result;
 }
 
 // The operator's free-text reason, capped before it is stored. /admin ledger renders the note

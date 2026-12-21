@@ -592,6 +592,20 @@ Expeditions don't use any dinos — you send a dig crew to one of seven sites,
 pay a cash fee up front, wait out the duration, and claim the results. Only
 one expedition can be out at a time.
 
+Pick a site in `/expedition start` to send your crew. If the bot needs to
+verify your park, it shows a private confirmation with the price, trip time
+and departure rewards. For your first park, confirming also opens the park.
+If the terms or park change, start again for a fresh quote. If a reply goes
+missing, check `/expedition status` before placing another order.
+
+If your park has progress saved for a later UTC date, new departures wait
+until that date. You can still collect a returned expedition.
+
+Use `/expedition status` to check the crew without opening a park. Run
+`/expedition claim` once the crew returns. If an earlier command arrives late
+or twice, the bot can ask you to run it again. A private text receipt means
+your loot was saved even if the usual card failed to load.
+
 | Site | Unlocks at | Cost | Duration | Cash bonus | Food bonus |
 | --- | --- | --- | --- | --- | --- |
 | Coastal Dig | 0.0★ | 200 | 15 min | 50–200 | 2–6 |
@@ -680,6 +694,10 @@ rating gate, but that gate belongs to the expedition site, not to unlocking
 the chapter — the two are separate checks that happen to share a name.
 
 ### Energy
+
+Campaign chapters and solo fights are private. **Fight again** uses the squad
+shown on the latest result for that stage. Each button starts one rematch.
+After a restart or an expired button, open `/battle fight` again.
 
 Fighting costs battle energy, the resource shown on `/battle chapters` and
 on the fight-result screen — never on the park dashboard. The pool caps at
@@ -823,7 +841,11 @@ four-egg day. While your ceiling is still Uncommon, there are only 2
 rarities to draw from, so the shop shows 2. Trying to buy a rarity that
 isn't in today's rotation is refused.
 
-If every incubator is occupied, `/shop egg` privately shows the price and how many eggs you already own that have not started incubation. Confirm to buy it for storage, or dismiss the message to cancel. A ready egg occupies its slot until you hatch it. With a slot free, `/shop egg` buys the egg immediately. If the last slot fills while a Buy another price card is open, that same card asks whether to buy for storage before charging.
+With a free slot, a fresh `/shop egg` order normally buys the egg immediately. If the bot needs to verify your park, it shows a private price first. Choose **Buy** to confirm or dismiss to cancel. If you have no park, only confirming opens one. Opening a park doesn't guarantee you can afford the egg.
+
+If every incubator is occupied, the private quote shows how many eggs are already waiting. Confirm to buy for storage. A ready egg occupies its slot until you hatch it. If the last slot fills while a price card is open, the card asks about storage before charging.
+
+One command and its confirmations can charge only once. Running the command again places a separate order. If a quote expires or the price changes, open a fresh `/shop egg`. A reset or deletion can expire a first quote while the bot still has no park to match it to. Storage quotes from before the order protection update can only show an existing receipt. Open a fresh order to buy.
 
 **Looking for a Legendary egg?** At 7.0★, all eligible parks share the same
 Legendary shop days. Several weeks can pass between offers. At 8.0★,
@@ -852,6 +874,11 @@ Your rarity ceiling is set by your **best-ever** park rating:
 | 7.0★ | Legendary |
 
 ### Selling dinos
+
+If the park clock falls behind a saved quest board or a Hub visit recorded
+while Daily was paused, sales wait until that UTC date. Your dinosaur and
+remaining shard allowance stay intact. Reopen `/sell` when the clock catches
+up to review the current payout.
 
 `/sell` shows a confirm preview with the cash value and shard range before
 anything happens — nothing is sold until you press Confirm, and the dino is
@@ -901,6 +928,12 @@ guaranteed purchase. A dino locked in a trade or a breeding pairing, or one
 that has escaped, can't be spliced until that state clears. Unlike `/sell`
 and `/trade`, **Mythic dinos can be spliced** — nothing about the trait
 system gates on rarity.
+
+The preview and result are private. Each preview can pay for one roll.
+Choose **View receipt** on the result to see the original roll and cost.
+If the result fails to appear, retry the same button without paying twice.
+Run `/splice` again for a new paid roll. If the current traits or price
+change before confirmation, review a fresh preview first.
 
 A splice preserves current fullness and any escape grace already used.
 The new hunger rate applies from confirmation onward. Hunger stays paused
@@ -1303,6 +1336,15 @@ refused.
 
 ### Pairing rules
 
+The preview, status and claimed egg are private. Use `/hatch` in a channel
+for a public reveal. Hatching in your private Hub stays private.
+A reminder can still appear in your configured channel. Clicking
+**Claim** there sends the result only to you.
+
+Each **Breed** button pays for one pairing. If the result is missing,
+check `/breed status` or retry that button. Run `/breed start` again for
+another pairing or if the traits, fee or time have changed.
+
 `/breed start parent-a:<id> parent-b:<id>` pairs two of your own dinos.
 Every rule below must hold, or the pairing is refused before anything is
 charged:
@@ -1411,6 +1453,25 @@ setup, nothing to opt into.
 Only you see the boards opened by `/daily`, `/achievements` and `/season`. Opening another page from an older public achievement card sends the page privately.
 
 The first daily draw gives your park up to three quests from its available activities. The board stays fixed until UTC midnight, even if you gain a dinosaur or another activity opens later that day. Progress starts at the draw. If you get an empty board, open `/daily` that UTC day to protect a current quest streak. The empty day gives no payout, adds no streak day and cannot earn a chest. Your next paid quest continues the streak if every intervening empty day was protected. An ordinary missed day still breaks the streak. If the bot owner pauses a feature, unfinished quests that require it show their saved progress and can resume before UTC midnight. Completed quests can still be claimed. When only the Hub can serve meals for an issued feeding quest, its private Feed all button appears as soon as it can feed hungry housed dinosaurs. Opening `/daily` while every quest is paused protects an active streak under the same rule as opening an empty board. If Daily itself is paused, open or refresh your private `/hub` on each UTC day you want to protect. The Hub confirms the protected date. When the bot receives two first-time Hub visits out of order at midnight, it can credit both dates. A park reset or account deletion anywhere in between can expire the older request under the shared reset safeguard. The visit gives no payout or chest credit. If Daily reopens later that day, you can still draw and complete your normal quests. During the pause, unfinished daily quests keep their progress. If you already completed a quest, choose **Claim dailies** in your private Hub before UTC midnight to receive its usual payout and paid-day credit.
+
+If the game clock falls behind a quest board you already received, you can
+still feed dinosaurs, collect income, claim a breeding egg, hatch a ready
+egg or collect a finished dig. Meals use food as usual. You keep the cash,
+rewards and lifetime credit. These actions give no early quest, season or
+keeper credit. Once the clock catches up and Daily is active, new actions
+count again. Your first paying collection can still earn that day's point.
+You can still buy food with `/shop food`. You pay the usual price and get
+the food immediately. Early orders and repeat receipts leave the shopping
+point available for your first eligible food or egg purchase after recovery.
+
+Until the clock catches up, Shop and Mythic egg purchases, paid pairings
+and Splice wait without charging you, even if Daily is paused. If a paid
+egg confirmation still shows its Buy button after a failed update, clicking
+it again in the same park returns the receipt without another charge.
+A Hub visit during a pause protects its date even without a quest draw.
+Before that UTC date, `/season` explains the delay privately instead of opening a new
+season. You can still claim rewards earned in an already open current season.
+Reopen `/season` once the clock catches up.
 
 | Quest | Target | Reward | Needs |
 | --- | --- | --- | --- |
@@ -1694,14 +1755,20 @@ Only accepted live challenges change ratings and competitive records.
 ### The two formats
 
 `/duel ghost opponent:<player>` lets you practice against a snapshot of
-another squad. Both teams and the result appear in the channel. The other
-player can be offline and receives no notification. Practice never adds a
-win, loss or draw. Earlier ranked ghost results and ratings stay in place.
+another squad. Only you see the result. Your dinos keep their nicknames.
+The opposing squad shows species and levels, and the highlights use species
+names for those dinos. The other player can be offline and receives no
+notification. Practice never adds a win, loss or draw. Earlier ranked ghost
+results and ratings stay in place.
 
 `/duel challenge opponent:<player>` posts a card they can **Accept** or
 **Decline**. A challenge expires after 15 minutes or when the bot owner
 resets or fast-forwards either park. You can send a fresh challenge right
 away. Acceptance uses both players’ current squads and ratings.
+
+The first valid response saved for a card counts, even after a restart.
+Declining closes that invitation. If a result fails to appear, check
+`/duel record` before issuing a new challenge.
 
 ### Which dinos fight
 
@@ -1721,10 +1788,17 @@ loser loses, and a draw moves both toward each other. Beating someone rated
 far below you is worth very little; losing to them costs a lot. There is no
 floor and no reset.
 
-`/duel record` shows your rating, your win-loss-draw record and your recent
-opponents. `/top metric:duels` ranks everyone. Ratings cluster tightly at
-1000 until people actually duel, and there is no tiebreak rule for equal
-values.
+`/duel record` privately shows your rating, win-loss-draw totals and recent
+opponents. When you check another player, only their rating and totals appear.
+Ranked challenges and their results remain public. Invitations and accepted
+match results identify both players without pinging them. A decline names
+only the player who declined. Squads show species and levels, and combat
+highlights use species names so nicknames stay private.
+
+In a server, `/top metric:duels`
+shows the server board by default. Choose the global scope for worldwide
+rankings. Ratings cluster tightly at 1000 until people actually duel, and
+there is no tiebreak rule for equal values.
 
 ### Pacing
 

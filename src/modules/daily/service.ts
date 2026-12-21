@@ -3,7 +3,7 @@ import { and, count, eq, gt, lt, ne, or } from 'drizzle-orm';
 import { schema } from '../../core/db/index.js';
 import type { Ctx } from '../../core/context.js';
 import { dayKeyUTC, DAY_MS, currentHunger, escapeAt } from '../../core/clock.js';
-import { readStat, readStats, type StatId } from '../../core/stats.js';
+import { hasLaterHubVisit, HUB_VISIT_SLOT, readStat, readStats, type StatId } from '../../core/stats.js';
 import { CHURN_STATS, chestFor, type QuestDef, type QuestRequirement, type ChestDef } from '../../data/quests.js';
 import { ACHIEVEMENTS, TIER_REWARDS, type AchievementTrack } from '../../data/achievements.js';
 import { mulberry32, hashSeed, shuffle } from '../../core/rolls.js';
@@ -75,8 +75,6 @@ export function dailyEarningCapacity(ctx: Ctx, userId: string): number {
 
 const EMPTY_BOARD = '__empty_board';
 const PROTECTED_BOARD = '__protected_empty_board';
-// A Hub visit reserves streak continuity only. The normal board may still be drawn after reopening.
-const HUB_VISIT_SLOT = -2;
 const PENDING_HUB_VISIT = '__pending_hub_visit';
 
 function protectedYesterday(ctx: Ctx, userId: string, now: number): boolean {
@@ -330,8 +328,7 @@ export function claimQuests(ctx: Ctx, userId: string, card?: QuestCard): ClaimRe
     const user = ctx.db.select().from(schema.users).where(eq(schema.users.discordId, userId)).get()!;
     // A later paused Hub visit proves this board already expired, even if
     // Daily reopened after the host clock moved backward.
-    const laterVisit = !card && ctx.db.select({ id: schema.dailyQuests.id }).from(schema.dailyQuests).where(and(
-      eq(schema.dailyQuests.userId, userId), eq(schema.dailyQuests.slot, HUB_VISIT_SLOT), gt(schema.dailyQuests.dayKey, dayKey))).get();
+    const laterVisit = !card && hasLaterHubVisit(ctx, userId, dayKey);
     if (!claimable.length || laterVisit)
       return { claimed: [], rewards: { cash: 0, shards: 0, foods: {} }, chest: null, streak: user.questStreak,
         bestStreak: user.questStreakBest, claimDays: user.questChestDays, ticked: false };

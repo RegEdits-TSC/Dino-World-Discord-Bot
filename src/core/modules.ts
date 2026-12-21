@@ -5,7 +5,7 @@ import type { Ctx } from './context.js';
 
 export interface CommandDef {
   data: SlashCommandBuilder | SlashCommandSubcommandsOnlyBuilder | SlashCommandOptionsOnlyBuilder;
-  execute(ctx: Ctx, i: ChatInputCommandInteraction, prepareAction?: () => Ctx): Promise<void>;
+  execute(ctx: Ctx, i: ChatInputCommandInteraction, prepareAction?: (at?: number) => Ctx): Promise<void>;
   // False lets a stale command reply without changing the player's name or progress.
   canUpdatePlayer?(ctx: Ctx, i: ChatInputCommandInteraction): boolean;
   // Providers only respond(); they never reply, defer, or create user rows.

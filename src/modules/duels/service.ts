@@ -1,10 +1,11 @@
 import { createHash } from 'node:crypto';
-import { and, eq, inArray, lte, max, or } from 'drizzle-orm';
+import { and, eq, lte, max, ne, or } from 'drizzle-orm';
 import { schema } from '../../core/db/index.js';
 import type { Ctx } from '../../core/context.js';
 import { getSpecies } from '../../data/species/index.js';
 import { battleLevel, statsFor } from '../../data/battle/stats.js';
 import { escapeMoment } from '../../core/clock.js';
+import { settleEscapes } from '../park/escapes.js';
 import { toClockDinos } from '../park/service.js';
 import { resolveBattle, type BeatSummary, type Combatant } from '../../data/battle/resolve.js';
 import { outcomeFor, type DuelMode, type DuelResult } from '../../data/battle/duel.js';
@@ -126,6 +127,11 @@ export interface DuelOutcome {
 // side — two combatants sharing a key would silently collapse into one entry.
 const keyOf = (m: DuelSquadMember) => `d${m.dinoId}`;
 
+// Battle highlights embed these names before the result is rendered.
+function bySpecies(member: DuelSquadMember): DuelSquadMember {
+  return { ...member, name: getSpecies(member.speciesId).name };
+}
+
 function combatants(squad: DuelSquadMember[], side: 0 | 1): Combatant[] {
   return squad.map((m) => {
     const s = statsFor(m.speciesId, m.level, m.traits);   // traits on BOTH sides, unlike PvE
@@ -153,17 +159,81 @@ export function prunePracticeCooldowns(ctx: Ctx): void {
   ctx.db.delete(schema.practiceCooldowns).where(lte(schema.practiceCooldowns.until, ctx.now())).run();
 }
 
+// Outside the hex digest namespace. Only the latest discarded deadline
+// survives cleanup, so a host clock correction cannot revive a spent card.
+const RETIRED = 'retired-through';
+
+export function challengeRetired(ctx: Ctx, expiresAt: number): boolean {
+  const answers = schema.duelAnswers;
+  const floor = ctx.db.select().from(answers).where(eq(answers.card, RETIRED)).get();
+  return !!floor && expiresAt <= floor.expiresAt;
+}
+
+export function pruneDuelAnswers(ctx: Ctx): void {
+  const answers = schema.duelAnswers;
+  ctx.db.transaction(() => {
+    const stale = and(lte(answers.expiresAt, ctx.now()), ne(answers.card, RETIRED));
+    const latest = ctx.db.select({ at: max(answers.expiresAt) }).from(answers).where(stale).get()?.at;
+    if (latest == null) return;
+    if (!challengeRetired(ctx, latest)) {
+      ctx.db.insert(answers).values({ card: RETIRED, expiresAt: latest })
+        .onConflictDoUpdate({ target: answers.card, set: { expiresAt: latest } }).run();
+    }
+    ctx.db.delete(answers).where(stale).run();
+  }, { behavior: 'immediate' });
+}
+
+/**
+ * Both buttons share one digest of the Discord message ID and expiry. The message ID
+ * distinguishes fresh invitations even when their button IDs are identical.
+ * Check and save under the same writer lock as scoring, before any Discord edit.
+ */
+export function answerChallenge(
+  ctx: Ctx, action: 'accept' | 'decline', messageId: string, challengerId: string,
+  defenderId: string, expiresAtMs: number, cardKey: string, prepareAction?: (at: number) => Ctx,
+): DuelOutcome | null {
+  return ctx.db.transaction(() => {
+    const now = ctx.now();
+    if (!Number.isSafeInteger(expiresAtMs) || expiresAtMs <= now || challengeRetired(ctx, expiresAtMs)) {
+      throw new DuelError('That challenge expired — start a new one with `/duel challenge`.');
+    }
+    // Clamp both ends. The saved score must lie inside this exact window.
+    if (!messageId || challengerId === defenderId || expiresAtMs > now + DUEL_CHALLENGE_TTL_MS) {
+      throw new DuelError('That challenge is no longer valid — run `/duel challenge` again.');
+    }
+    const instance = (id: string) => ctx.db.select({
+      parkInstance: schema.users.parkInstance, duelInstance: schema.users.duelInstance,
+    }).from(schema.users).where(eq(schema.users.discordId, id)).get();
+    const challenger = instance(challengerId), defender = instance(defenderId);
+    if (!challenger || !defender || duelCardKey(challenger, defender) !== cardKey) {
+      throw new DuelError('This challenge expired after a park change. Send a fresh challenge.');
+    }
+    const card = createHash('sha256').update(JSON.stringify([messageId, expiresAtMs])).digest('hex');
+    const answers = schema.duelAnswers;
+    if (ctx.db.select().from(answers).where(eq(answers.card, card)).get()) {
+      throw new DuelError('This invitation was already answered. Check /duel record for ranked results.');
+    }
+    let outcome: DuelOutcome | null = null;
+    if (action === 'accept') {
+      const fixed = { ...ctx, now: () => now };
+      settleEscapes(fixed, defenderId);
+      outcome = resolveMatch(fixed, challengerId, defenderId, 'live', expiresAtMs, cardKey);
+    }
+    ctx.db.insert(answers).values({ card, expiresAt: expiresAtMs }).run();
+    // Duels grant no quest progress. Prepare only after a valid response,
+    // still inside the transaction, so rejected clicks leave parks untouched.
+    prepareAction?.(now);
+    return outcome;
+  }, { behavior: 'immediate' });
+}
+
 /**
  * Has a live duel for this pair already resolved inside this challenge's lifetime?
  *
- * A live challenge stores nothing, so its only identity is the expiry instant baked
- * into its button's customId. That makes this a TIME WINDOW rather than a true
- * challenge id, and the consequence is deliberate and accepted: two overlapping
- * challenges to the same defender inside one TTL cannot be told apart, so the effective
- * rule is one live duel per ordered pair per DUEL_CHALLENGE_TTL_MS. The alternative —
- * a per-challenge id stored on the duels row — would add a column and a migration to a
- * feature whose design point is storing nothing per challenge. The failure direction is
- * safe: this can only refuse a duel, never let one resolve twice and move Elo twice.
+ * The card marker closes one invitation. This separate time window preserves
+ * the existing rule for overlapping invitations from the same challenger.
+ * Accepting one prevents another score on the other card, but the defender
+ * can still decline that other invitation.
  */
 function challengeAlreadyResolved(
   ctx: Ctx, challengerId: string, defenderId: string, expiresAtMs: number,
@@ -236,13 +306,13 @@ function resolveMatch(ctx: Ctx, challengerId: string, defenderId: string, mode: 
     const until = cooldownUntil(ctx, challengerId, defenderId);
     if (until !== null) {
       throw new DuelError(
-        `You duelled ${defender.displayName || defenderId} recently — you can again <t:${Math.floor(until / 1000)}:R>.`);
+        `You duelled this player recently — you can again <t:${Math.floor(until / 1000)}:R>.`);
     }
   } else if (challengeExpiresAtMs !== undefined
       && challengeAlreadyResolved(ctx, challengerId, defenderId, challengeExpiresAtMs)) {
     throw new DuelError(
       'You have already duelled this player live in the last few minutes — '
-      + 'post a fresh challenge in a moment.');
+      + 'check /duel record before starting a fresh challenge.');
   }
 
   let mySquad: DuelSquadMember[];
@@ -255,7 +325,9 @@ function resolveMatch(ctx: Ctx, challengerId: string, defenderId: string, mode: 
     if (!(e instanceof DuelError)) throw e;
     throw new DuelError('You have no battle-ready dinos — hatch or rescue one first.');
   }
-  const theirSquad = duelSquad(ctx, defenderId);   // already phrased for the other player
+  // Only the challenger's own private practice squad can show nicknames.
+  if (mode === 'live') mySquad = mySquad.map(bySpecies);
+  const theirSquad = duelSquad(ctx, defenderId).map(bySpecies);
 
   // Side 0 wins every initiative tie (resolveBattle sorts spd desc, then side asc,
   // then array index), and `side` is a field on each combatant rather than a
@@ -301,7 +373,9 @@ function resolveMatch(ctx: Ctx, challengerId: string, defenderId: string, mode: 
 
   return {
     challengerId, defenderId, mode, practiceUntil,
-    names: { challenger: challenger.displayName || challengerId, defender: defender.displayName || defenderId },
+    names: mode === 'ghost'
+      ? { challenger: 'Your squad', defender: 'Ghost squad' }
+      : { challenger: 'Challenger', defender: 'Defender' },
     result, eloDelta: delta, ratingBefore, ratingAfter,
     squads: { challenger: mySquad, defender: theirSquad },
     survivors: { challenger: alive(mySquad), defender: alive(theirSquad) },
@@ -320,13 +394,13 @@ export interface DuelRecord {
 
 type DuelIdentity = Pick<typeof schema.users.$inferSelect, 'parkInstance' | 'duelInstance'>;
 
-// Preserve the original encoding, including unsigned legacy cards, until an
-// owner action rotates either participant's duel identity in its transaction.
+// Earlier releases never recorded declined cards. A dot cannot occur in
+// their base64url keys. Reject both those keys and older unkeyed messages.
 export function duelCardKey(challenger: DuelIdentity, defender: DuelIdentity): string {
   const a = challenger.duelInstance ?? challenger.parkInstance;
   const b = defender.duelInstance ?? defender.parkInstance;
-  if (a === null && b === null) return '';
-  return createHash('sha256').update(JSON.stringify([a, b])).digest('base64url').slice(0, 20);
+  if (a === null && b === null) return 'r1.';
+  return 'r1.' + createHash('sha256').update(JSON.stringify([a, b])).digest('base64url').slice(0, 20);
 }
 
 const FLIP: Record<DuelResult, DuelResult> = { win: 'loss', loss: 'win', draw: 'draw' };
@@ -364,16 +438,13 @@ function readDuelRecord(ctx: Ctx, userId: string, limit: number): DuelRecord {
   mine.sort((a, b) => b.at - a.at || b.eloDelta - a.eloDelta
     || a.result.localeCompare(b.result) || a.mode.localeCompare(b.mode));
   const recentRaw = mine.slice(0, Math.max(0, limit));
-  const opponentIds = [...new Set(recentRaw.flatMap((r) => r.opponentId === null ? [] : [r.opponentId]))];
-  const names = new Map(opponentIds.length
-    ? ctx.db.select().from(schema.users).where(inArray(schema.users.discordId, opponentIds)).all()
-        .map((u) => [u.discordId, u.displayName || u.discordId])
-    : []);
+  // Let Discord render the opponent in the viewer's context. A stored
+  // display name may come from a different server. Records disable pings.
   return {
     rating: user.duelRating,
     wins: mine.filter((r) => r.result === 'win').length,
     losses: mine.filter((r) => r.result === 'loss').length,
     draws: mine.filter((r) => r.result === 'draw').length,
-    recent: recentRaw.map((r) => ({ ...r, opponentName: r.opponentId === null ? "Former player" : names.get(r.opponentId) ?? r.opponentId })),
+    recent: recentRaw.map((r) => ({ ...r, opponentName: r.opponentId === null ? "Former player" : `<@${r.opponentId}>` })),
   };
 }

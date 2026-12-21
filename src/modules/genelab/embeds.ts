@@ -14,6 +14,7 @@ export interface Payload { embeds: EmbedBuilder[]; components?: ActionRowBuilder
 // each other for a given player. claimPayload carries eggId as well — two seeds keying
 // two different things (the banner keys on the viewer, the egg thumbnail on the egg).
 export function confirmPayload(opts: {
+  quote: string;
   aId: number; bId: number; aName: string; bName: string;
   aTraits: string[]; bTraits: string[];
   rarity: string; fee: number; durationMs: number; upgradeChance: number;
@@ -32,8 +33,8 @@ export function confirmPayload(opts: {
   const payload: Payload = {
     embeds: [embed],
     components: [new ActionRowBuilder<ButtonBuilder>().addComponents(
-      new ButtonBuilder().setCustomId(`breed:confirm:${opts.aId}:${opts.bId}`)
-        .setLabel('Breed').setStyle(ButtonStyle.Success),
+      new ButtonBuilder().setCustomId(`breed:pair:${opts.aId}:${opts.bId}:${opts.quote}`)
+        .setLabel(`Breed · $${opts.fee.toLocaleString('en-US')}`).setStyle(ButtonStyle.Success),
     )],
   };
   attach(embed, payload, 'image', assetImage('banners', 'gene_lab', opts.userId));
@@ -80,7 +81,7 @@ export function claimPayload(opts: {
 }
 
 export function splicePreviewPayload(opts: {
-  dinoId: number; speciesName: string; traits: string[]; slot: number; cost: number;
+  dinoId: number; speciesName: string; traits: string[]; slot: number; cost: number; quote: string;
 }): Payload {
   const embed = new EmbedBuilder().setColor(0x9b59b6)
     .setTitle('🧬 Gene Lab — confirm splice')
@@ -92,14 +93,21 @@ export function splicePreviewPayload(opts: {
   const payload: Payload = {
     embeds: [embed],
     components: [new ActionRowBuilder<ButtonBuilder>().addComponents(
-      new ButtonBuilder().setCustomId(`splice:confirm:${opts.dinoId}:${opts.slot}`)
-        .setLabel('Splice').setStyle(ButtonStyle.Danger),
+      new ButtonBuilder().setCustomId(`splice:confirm2:${opts.dinoId}:${opts.slot}:${opts.quote}`)
+        .setLabel(`Splice · ${opts.cost} shards`).setStyle(ButtonStyle.Danger),
     )],
   };
   // Distinct basename from the /breed banner (gene_lab) — see docs/superpowers/specs/
   // 2026-07-31-gene-lab-design.md §6.
   attach(embed, payload, 'image', assetImage('banners', 'gene_splice'));
   return payload;
+}
+
+export function spliceReceiptRow(dinoId: number, slot: number, quote: string) {
+  return new ActionRowBuilder<ButtonBuilder>().addComponents(
+    new ButtonBuilder().setCustomId(`splice:receipt:${dinoId}:${slot}:${quote}`)
+      .setLabel('View receipt').setStyle(ButtonStyle.Secondary),
+  );
 }
 
 export function splicedPayload(opts: {

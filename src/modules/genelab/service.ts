@@ -1,8 +1,11 @@
+import { createHash } from 'node:crypto';
+import { parkControlKey } from '../park/control-key.js';
 import { and, eq, isNull, isNotNull } from 'drizzle-orm';
 import { schema } from '../../core/db/index.js';
 import type { Ctx } from '../../core/context.js';
 import type { Rarity } from '../../data/types.js';
 import { getSpecies } from '../../data/species/index.js';
+import { InsufficientFundsError } from '../../core/economy.js';
 import { locksFor, lockLabel } from '../../core/locks.js';
 import { clockDino } from '../park/clock-state.js';
 import { currentHunger, hungerAgeMs, drainMsFor, escapeMoment } from '../../core/clock.js';
@@ -16,7 +19,7 @@ import {
   BREED_MS, BREED_FEE, BREED_COOLDOWN_MS, BREED_UPGRADE_CHANCE,
   BREED_MIN_HUNGER, SPLICE_SHARD_COST, breedableRarity, upgradeRarity,
 } from '../../data/breeding.js';
-import { track } from '../../core/stats.js';
+import { newerQuestDay, track } from '../../core/stats.js';
 import { trackSeasonAction } from '../daily/season.js';
 
 export class BreedError extends Error {}
@@ -27,6 +30,32 @@ type Dino = typeof schema.dinos.$inferSelect;
 export interface StartOpts {
   /** Validate and price the pairing without charging, inserting or scheduling. */
   dryRun?: boolean;
+  order?: { messageId: string; quote: string; prepareAction?: (at?: number) => Ctx };
+}
+
+const stalePairing = 'This pairing preview is out of date. Open /breed start again.';
+
+function pairingTerms(ctx: Ctx, a: Dino, b: Dino, durationMs: number) {
+  const park = parkControlKey(ctx, a.userId);
+  if (!park) throw new BreedError(stalePairing);
+  const sa = getSpecies(a.speciesId), sb = getSpecies(b.speciesId);
+  const terms = {
+    userId: a.userId, aId: a.id, bId: b.id, aName: sa.name, bName: sb.name,
+    aTraits: a.traits, bTraits: b.traits, durationMs,
+    rarity: sa.rarity, fee: BREED_FEE[sa.rarity],
+    upgradeChance: sa.rarity === 'legendary' ? 0 : BREED_UPGRADE_CHANCE,
+  };
+  const quote = createHash('sha256').update(JSON.stringify([
+    park, a.speciesId, b.speciesId, terms,
+  ])).digest('base64url').slice(0, 22);
+  return { ...terms, quote };
+}
+
+export function previewPairing(ctx: Ctx, userId: string, aId: number, bId: number, guildId: string | null) {
+  return ctx.db.transaction(() => {
+    const preview = startBreeding(ctx, userId, aId, bId, guildId, { dryRun: true });
+    return pairingTerms(ctx, ownedDino(ctx, userId, aId), ownedDino(ctx, userId, bId), preview.readyAt - preview.startedAt);
+  });
 }
 
 export function activeBreedings(ctx: Ctx, userId: string): Breeding[] {
@@ -72,6 +101,16 @@ export function startBreeding(
 ): Breeding {
   return ctx.db.transaction(() => {
     const now = ctx.now();
+    const order = opts.order;
+    const log = schema.txLog;
+    const key = order ? `breed:${order.messageId}` : null;
+    if (order && !order.messageId) throw new BreedError(stalePairing);
+    if (key) {
+      const paid = ctx.db.select({ owner: log.userId }).from(log).where(eq(log.purchaseMessageId, key)).get();
+      if (paid) throw new BreedError(paid.owner === userId
+        ? 'This preview already started a pairing. No additional charge. Check /breed status or open /breed start again.'
+        : stalePairing);
+    }
     if (aId === bId) throw new BreedError('Pick two different dinos.');
     const a = ownedDino(ctx, userId, aId);
     const b = ownedDino(ctx, userId, bId);
@@ -143,12 +182,23 @@ export function startBreeding(
       };
     }
 
-    ctx.economy.apply(userId, { cash: -fee }, `breed:${sa.rarity}`, now);
+    if (order && order.quote !== pairingTerms(ctx, a, b, readyAt - now).quote) throw new BreedError(stalePairing);
+    if (order && newerQuestDay(ctx, userId, now)) {
+      throw new BreedError('The clock is behind your latest park activity. No charge. Try again later.');
+    }
+    const action = order?.prepareAction?.(now) ?? ctx;
+    if (order) action.preparePlayerProgress?.({ ...action, now: () => now }, userId);
+    const chargeId = ctx.economy.apply(userId, { cash: -fee }, `breed:${sa.rarity}`, now);
+    if (key) {
+      const recorded = ctx.db.update(log).set({ purchaseMessageId: key })
+        .where(and(eq(log.id, chargeId), eq(log.userId, userId))).run();
+      if (recorded.changes !== 1) throw new Error('Could not record pairing order');
+    }
     const row = ctx.db.insert(schema.breedings).values({
       userId, parentA: a.id, parentB: b.id, rarity: sa.rarity, viaTrade,
       startedAt: now, readyAt,
     }).returning().get();
-    track({ ...ctx, now: () => now }, userId, 'breedings_started', 1);
+    track({ ...action, now: () => now }, userId, 'breedings_started', 1);
     // Inserting the pending row IS the parent lock — locksFor derives escrow from it,
     // so there is no flag to set and nothing to sweep.
     ctx.scheduler.enqueue({ kind: 'breeding_ready', userId, refId: row.id, originGuildId: guildId, firesAt: readyAt });
@@ -186,7 +236,7 @@ export function inheritTraits(parentA: string[], parentB: string[], rng: () => n
   return out;
 }
 
-export function claimBreeding(ctx: Ctx, userId: string, breedingId: number): { egg: Egg; upgraded: boolean } {
+export function claimBreeding(ctx: Ctx, userId: string, breedingId: number, prepareAction?: (at?: number) => Ctx): { egg: Egg; upgraded: boolean } {
   // Read eligibility and roll the egg only after this claim owns the SQLite writer.
   return ctx.db.transaction(() => {
     const now = ctx.now();
@@ -196,6 +246,7 @@ export function claimBreeding(ctx: Ctx, userId: string, breedingId: number): { e
     if (b.claimedAt !== null) throw new BreedError('That breeding has already been claimed.');
     if (b.readyAt > now) throw new BreedError('That breeding is not ready yet.');
 
+    const action = prepareAction?.(now) ?? ctx;
     // Parents may have changed since the pairing started; read them fresh and
     // degrade gracefully if one is gone.
     const a = ctx.db.select().from(schema.dinos).where(and(eq(schema.dinos.id, b.parentA), eq(schema.dinos.userId, userId))).get();
@@ -225,7 +276,7 @@ export function claimBreeding(ctx: Ctx, userId: string, breedingId: number): { e
     ctx.db.update(schema.breedings)
       .set({ claimedAt: now, traits, speciesId: egg.speciesId })
       .where(eq(schema.breedings.id, breedingId)).run();
-    trackSeasonAction({ ...ctx, now: () => now }, userId, 'breedings_claimed', 1);
+    trackSeasonAction({ ...action, now: () => now }, userId, 'breedings_claimed', 1);
     return { egg, upgraded: reallyUpgraded };
   }, { behavior: 'immediate' });
 }
@@ -245,7 +296,8 @@ export function escapedForSplice(ctx: Ctx, d: Dino, now: number): boolean {
  * replaces the chosen slot, drawing from any domain the surviving trait is not
  * using — the one-trait-per-domain rule holds without this function checking it.
  */
-export function spliceDino(context: Ctx, userId: string, dinoId: number, slot: number): { before: string[]; after: string[] } {
+export function spliceDino(context: Ctx, userId: string, dinoId: number, slot: number,
+  prepareAction?: (at?: number) => Ctx) {
   return withIncomeChange(context, [userId], now => {
     const ctx = { ...context, now: () => now };
     const d = ownedDino(ctx, userId, dinoId);
@@ -262,11 +314,21 @@ export function spliceDino(context: Ctx, userId: string, dinoId: number, slot: n
     if (slot < 0 || slot > Math.min(d.traits.length, 1))
       throw new BreedError('That dino has no trait in slot 2 yet — splice slot 1 first.');
 
+    // A rejected order must not prepare a board or schedule a hint. Prepare
+    // before spending so the last 15 shards still count for quest eligibility.
+    if (prepareAction) {
+      const wallet = ctx.db.select({ held: schema.users.shards }).from(schema.users)
+        .where(eq(schema.users.discordId, userId)).get()!;
+      if (wallet.held < SPLICE_SHARD_COST) throw new InsufficientFundsError('shards', SPLICE_SHARD_COST, wallet.held);
+    }
+    const progress = prepareAction?.(now) ?? ctx;
+    const atAction = { ...progress, now: () => now };
+    if (prepareAction) progress.preparePlayerProgress?.(atAction, userId);
     const before = d.traits;
     const after = spliceTrait(before, slot, ctx.rng);
     // Throws InsufficientFundsError if the player cannot pay; the outer transaction
     // means a failed update can never leave them charged.
-    ctx.economy.apply(userId, { shards: -SPLICE_SHARD_COST }, `splice:${dinoId}`, ctx.now());
+    const chargeId = ctx.economy.apply(userId, { shards: -SPLICE_SHARD_COST }, `splice:${dinoId}`, ctx.now());
     const age = hungerAgeMs(d, ctx.now());
     const previousRate = drainMsFor(before);
     const history = [...d.hungerHistory];
@@ -277,7 +339,7 @@ export function spliceDino(context: Ctx, userId: string, dinoId: number, slot: n
       else history.push({ endAgeMs: age, drainMs: previousRate });
     }
     ctx.db.update(schema.dinos).set({ traits: after, hungerHistory: history }).where(eq(schema.dinos.id, dinoId)).run();
-    trackSeasonAction(ctx, userId, 'splices_done', 1);
-    return { before, after };
+    trackSeasonAction(atAction, userId, 'splices_done', 1);
+    return { before, after, chargeId };
   });
 }

@@ -419,6 +419,15 @@ Changing a command builder also requires exactly one running bot instance per
 token, so run `deploy-commands` around the restart rather than alongside a second
 process.
 
+### Ranked invitations on the first upgrade through migration 0056
+
+Stop all older bot processes before applying the migration. Older builds did
+not save declines. Both buttons on earlier invitations expire when the
+new version starts. Players can issue fresh challenges immediately. No extra
+waiting period is required. Keep the host clock synchronized. A large backward clock
+correction can temporarily prevent a new invitation until its deadline exceeds
+the latest retired deadline. Never delete the retirement row to bypass this check.
+
 ## Updating to a New Version
 
 This is the **VPS / systemd** flow. For the local development machine, where the
@@ -694,6 +703,20 @@ again. No command registration changes are required for this migration.
 Migration 0049 adds an empty table for six-hour practice cooldowns. Stop older writers before migrating so they cannot continue ranking ghost fights or notifying defenders. Preserve existing ranked results and ratings. Use the matching build and [restore a compatible snapshot](#restore-and-verify) if rollback is required. Refresh command registration to show the updated descriptions.
 
 Each practice timer stores only the challenger, defender and expiry. The limit ends at expiry even if cleanup is late. Cleanup runs at startup and every 15 minutes, including when duels are paused. Resetting or deleting either park removes the timer. The private owner clock preview includes the count of affected practice timers, and confirmation checks that the pairs and deadlines still match.
+
+## Private Splice receipts
+
+Stop older writers before migration 0052. It adds one nullable column to
+`tx_log`. Existing charges have no saved result and old public Splice cards
+must be reopened. New cards use a distinct action so the previous release
+cannot treat them as its old paid button.
+
+Splice stores the original species, slot and trait changes with the charge.
+A refund returns shards and leaves the recorded roll in place. Reset clears
+the private result and keeps the spent payment key. Account deletion removes
+the ledger. If restoring an older snapshot, follow the control expiry
+procedure before resuming play. A charge made after the snapshot may have
+lost its receipt.
 
 ## Hatch receipts
 

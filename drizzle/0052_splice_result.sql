@@ -1,0 +1,1 @@
+ALTER TABLE `tx_log` ADD `splice_result` text;

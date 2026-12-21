@@ -10,6 +10,7 @@ import { mulberry32, shuffle } from '../../core/rolls.js';
 import { shopCeiling } from '../park/rating.js';
 import { SHOP_EGG_PRICES, LEGENDARY_DAY_CHANCE, DEAL_EGG_DISCOUNT, DEAL_FOOD_DISCOUNT } from '../../data/shop.js';
 import { FOODS, type FoodDef, type FoodId } from '../../data/foods.js';
+import { newerQuestDay, track } from '../../core/stats.js';
 import { recordDailyAction } from '../daily/action-credit.js';
 import { eventMods } from '../../core/world.js';
 
@@ -221,7 +222,13 @@ export function buyFood(ctx: Ctx, userId: string, foodId: string, units: number,
     if (!Number.isSafeInteger(total)) throw new ShopError('That food order is too large.');
     const receiptId = ctx.economy.apply(userId, { cash: -total, foods: { [food.id]: units } }, `shop-food:${food.id}:${units}`, now);
     ctx.db.update(log).set({ purchaseMessageId: key }).where(eq(log.id, receiptId)).run();
-    recordDailyAction(ctx, userId, 'shop_purchases', now);
+    // Keep food available during a rollback without reserving the shared
+    // food and egg shopping point before the saved date.
+    if (newerQuestDay(ctx, userId, now)) {
+      track({ ...ctx, now: () => now }, userId, 'shop_purchases', 1, 'lifetime-only');
+    } else {
+      recordDailyAction(ctx, userId, 'shop_purchases', now);
+    }
     return { food, total, receiptId, replay: false as const };
   }, { behavior: 'immediate' });
 }
