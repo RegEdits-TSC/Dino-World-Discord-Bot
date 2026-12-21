@@ -1,3 +1,4 @@
+import { adminReset } from '../src/modules/admin/service.js';
 import { beginDeletion, resolveDeletion } from '../src/modules/account/service.js';
 import { describe, it, expect, vi } from 'vitest';
 import { MessageFlags, type ButtonInteraction } from 'discord.js';
@@ -99,6 +100,64 @@ function firstButtonId(frame: unknown): string {
 }
 
 describe('battle buttons', () => {
+  it('leaves a delivered final result usable if its acknowledgement fails before the click', async () => {
+    const ctx = makeCtx();
+    const f = fakeCommand({ name: 'battle', sub: 'fight', user: 'u1',
+      options: { stage: 'coastal_dig_1', dino1: seedFighter(ctx) } });
+    const input = f.asChatInput();
+    const edit = input.editReply.bind(input);
+    vi.spyOn(input, 'editReply').mockImplementation(async payload => {
+      const sent = await edit(payload);
+      if (f.replies.length === 4) throw new Error('lost final edit acknowledgement');
+      return sent;
+    });
+    await routeInteraction(ctx, testRegistry, f.asInteraction());
+    expect(input.editReply).toHaveBeenCalledTimes(4);
+    expect(f.replies[4]).toMatchObject({ flags: MessageFlags.Ephemeral, content: expect.stringContaining('Fight saved') });
+    const click = () => fakeButton({ customId: firstButtonId(f.replies[3]), user: 'u1' });
+    await routeInteraction(ctx, testRegistry, click().asInteraction());
+    await routeInteraction(ctx, testRegistry, click().asInteraction());
+    expect(ctx.db.select().from(schema.battleProgress).get()!.attempts).toBe(2);
+  });
+
+  it('acknowledges a queued Skip without overwriting a rematch already on the message', async () => {
+    const ctx = makeCtx();
+    const f = fakeCommand({ name: 'battle', sub: 'fight', user: 'u1',
+      options: { stage: 'coastal_dig_1', dino1: seedFighter(ctx) } });
+    const input = f.asChatInput();
+    const edit = input.editReply.bind(input);
+    let release!: () => void;
+    const gate = new Promise<void>(resolve => { release = resolve; });
+    vi.spyOn(input, 'editReply').mockImplementation(async payload => {
+      const sent = await edit(payload);
+      if (f.replies.length === 4) await gate;
+      return sent;
+    });
+    const pending = routeInteraction(ctx, testRegistry, f.asInteraction());
+    await flush();
+    const skip = fakeButton({ customId: firstButtonId(f.replies[0]), user: 'u1' });
+    const skipping = routeInteraction(ctx, testRegistry, skip.asInteraction());
+    const click = fakeButton({ customId: firstButtonId(f.replies[3]), user: 'u1' });
+    try { await routeInteraction(ctx, testRegistry, click.asInteraction()); }
+    finally { release(); await Promise.all([skipping, pending]); }
+    expect(click.replies).toHaveLength(4);
+    expect(skip.replies).toHaveLength(0);
+    expect(skip.deferOpts).toEqual([{ kind: 'update' }]);
+  });
+
+  it('expires the result on an in-place admin reset even before a new squad fights', async () => {
+    const ctx = makeCtx();
+    const f = fakeCommand({ name: 'battle', sub: 'fight', user: 'u1',
+      options: { stage: 'coastal_dig_1', dino1: seedFighter(ctx) } });
+    await routeInteraction(ctx, testRegistry, f.asInteraction());
+    adminReset(ctx, 'u1');
+    const before = ctx.db.$client.prepare('SELECT total_changes()').pluck().get();
+    const click = fakeButton({ customId: firstButtonId(f.replies[3]), user: 'u1' });
+    await routeInteraction(ctx, testRegistry, click.asInteraction(), dailyRouterHooks);
+    expect(replyText(click.replies[0])).toContain('/battle fight');
+    expect(ctx.db.$client.prepare('SELECT total_changes()').pluck().get()).toBe(before);
+  });
+
   it('shows the selected squad in order on the result that offers the rematch', async () => {
     const ctx = makeCtx();
     const first = seedFighter(ctx), second = seedFighter(ctx);

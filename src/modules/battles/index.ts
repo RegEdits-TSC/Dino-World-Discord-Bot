@@ -5,6 +5,7 @@ import { eq } from 'drizzle-orm';
 import type { ModuleManifest } from '../../core/modules.js';
 import type { Ctx } from '../../core/context.js';
 import { schema } from '../../core/db/index.js';
+import { parkControlKey as parkKey } from '../park/control-key.js';
 import { getOrCreateUser } from '../park/service.js';
 import { settleEscapes } from '../park/escapes.js';
 import { getSpecies } from '../../data/species/index.js';
@@ -47,23 +48,25 @@ const presentations = new Map<string, Presentation>();
 // frame queued behind an already-sent F4 is dropped instead of sent after it.
 // The queue is per presentation and the lock is free during ctx.sleep, so in the
 // common case (Skip clicked between frames) the button still answers immediately.
-function queueEdit(entry: Presentation, guard: () => boolean, send: () => Promise<unknown>): Promise<void> {
-  const run = entry.lock.then(() => (entry.isCurrentPark() && guard() ? send() : undefined));
+function queueEdit(entry: Presentation, guard: () => boolean, send: () => Promise<unknown>): Promise<boolean> {
+  const run = entry.lock.then(async () => {
+    if (!entry.isCurrentPark() || !guard()) return false;
+    await send();
+    return true;
+  });
   entry.lock = run.catch(() => {});   // a failed edit must not wedge the queue
-  return run.then(() => {});          // ...but the caller still sees the rejection
+  return run;                         // ...but the caller still sees the rejection
 }
 // One active rematch for each park and stage. Claim the next key synchronously
 // after combat, before an older Discord acknowledgement can arrive out of order.
-interface Rematch { park: string | null; dinos: number[]; key: string; used: boolean }
+interface Rematch { park: string; dinos: number[]; key: string; used: boolean }
 const lastSquads = new Map<string, Rematch>();
-function rememberFight(userId: string, park: string | null, outcome: FightOutcome): Rematch {
+function rememberFight(userId: string, park: string, outcome: FightOutcome): Rematch {
   const key = randomUUID().replaceAll('-', '').slice(0, 24);
   const offer = { park, dinos: outcome.squad.map(m => m.dinoId), key, used: false };
   lastSquads.set(`${userId}:${outcome.stageId}`, offer);
   return offer;
 }
-const parkKey = (ctx: Ctx, id: string) => ctx.db.select({ key: schema.users.parkInstance }).from(schema.users)
-  .where(eq(schema.users.discordId, id)).get()?.key;
 
 export function forgetBattleSquads(userId: string): void {
   for (const [pid, entry] of presentations) {
@@ -121,9 +124,12 @@ async function presentFight(ctx: Ctx, i: ChatInputCommandInteraction | ButtonInt
       await ctx.sleep(FIGHT_FRAME_DELAY_MS);
     }
     if (!entry.skipped) await queueEdit(entry, unskipped, () => i.editReply(finalPayload(entry)));
-  } catch {
-    logger.debug('Battle cinematic render failed');
+  } catch (error) {
     if (!canEdit()) return;
+    // A rejected edit may have succeeded remotely. Leave that message alone
+    // and let deliverReceipt issue a separate private acknowledgement.
+    if (presentations.has(pid)) throw error;
+    logger.debug('Battle cinematic render failed');
     await i.editReply({
       content: 'The fight already resolved and your rewards were applied — the cinematic replay could not be rendered.',
       embeds: [], components: [], files: [], attachments: [],
@@ -262,10 +268,9 @@ export const battlesModule: ModuleManifest = {
           // Check the live presentation's owner and park as well as the button owner.
           if (!entry || entry.userId !== i.user.id || !entry.isCurrentPark()) { await i.deferUpdate(); return; }
           entry.skipped = true;
-          // Guard is always-true: this update is also the button's acknowledgement,
-          // so it must be sent even if the loop already reached F4 (the second send
-          // is the same content, and finalPayload hands it its own attachments array).
-          await queueEdit(entry, () => true, () => i.update(finalPayload(entry)));
+          // A rematch or reset can supersede this message while Skip is waiting.
+          const sent = await queueEdit(entry, () => true, () => i.update(finalPayload(entry)));
+          if (!sent) await i.deferUpdate();
         } else if (action === 'again') {
           const squad = lastSquads.get(`${i.user.id}:${arg}`);
           if (!squad || cardKey !== squad.key || parkKey(ctx, i.user.id) !== squad.park) { await i.reply({ content: 'That battle expired — start a new one with /battle fight.', flags: MessageFlags.Ephemeral }); return; }
