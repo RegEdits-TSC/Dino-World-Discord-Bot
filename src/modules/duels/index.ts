@@ -90,10 +90,10 @@ export const duelsModule: ModuleManifest = {
             if (sub === 'ghost') {
               const outcome = resolveDuel(ctx, i.user.id, target.id, 'ghost');
               try {
-                await i.reply(duelResultPayload(outcome));
+                await i.reply({ ...duelResultPayload(outcome), flags: MessageFlags.Ephemeral });
               } catch {
-                // Practice has committed. Never replay it or send another public result.
-                logger.warn('Could not confirm public practice result');
+                // Practice has committed. Recover with a private summary only.
+                logger.warn('Could not confirm practice result');
                 const summary = outcome.result === 'win' ? 'Your squad won.'
                   : outcome.result === 'loss' ? 'Their squad won.' : 'It was a draw.';
                 const retry = Math.ceil(outcome.practiceUntil! / 1000);

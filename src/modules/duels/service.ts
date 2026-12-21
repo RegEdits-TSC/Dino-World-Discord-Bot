@@ -236,7 +236,7 @@ function resolveMatch(ctx: Ctx, challengerId: string, defenderId: string, mode: 
     const until = cooldownUntil(ctx, challengerId, defenderId);
     if (until !== null) {
       throw new DuelError(
-        `You duelled ${defender.displayName || defenderId} recently — you can again <t:${Math.floor(until / 1000)}:R>.`);
+        `You duelled this player recently — you can again <t:${Math.floor(until / 1000)}:R>.`);
     }
   } else if (challengeExpiresAtMs !== undefined
       && challengeAlreadyResolved(ctx, challengerId, defenderId, challengeExpiresAtMs)) {
@@ -255,7 +255,11 @@ function resolveMatch(ctx: Ctx, challengerId: string, defenderId: string, mode: 
     if (!(e instanceof DuelError)) throw e;
     throw new DuelError('You have no battle-ready dinos — hatch or rescue one first.');
   }
-  const theirSquad = duelSquad(ctx, defenderId);   // already phrased for the other player
+  const opposing = duelSquad(ctx, defenderId);
+  // Battle highlights embed the combatants' names before the result is rendered.
+  const theirSquad = mode === 'ghost'
+    ? opposing.map(m => ({ ...m, name: getSpecies(m.speciesId).name }))
+    : opposing;
 
   // Side 0 wins every initiative tie (resolveBattle sorts spd desc, then side asc,
   // then array index), and `side` is a field on each combatant rather than a
@@ -301,7 +305,9 @@ function resolveMatch(ctx: Ctx, challengerId: string, defenderId: string, mode: 
 
   return {
     challengerId, defenderId, mode, practiceUntil,
-    names: { challenger: challenger.displayName || challengerId, defender: defender.displayName || defenderId },
+    names: mode === 'ghost'
+      ? { challenger: 'Your squad', defender: 'Ghost squad' }
+      : { challenger: challenger.displayName || challengerId, defender: defender.displayName || defenderId },
     result, eloDelta: delta, ratingBefore, ratingAfter,
     squads: { challenger: mySquad, defender: theirSquad },
     survivors: { challenger: alive(mySquad), defender: alive(theirSquad) },

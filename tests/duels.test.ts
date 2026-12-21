@@ -258,7 +258,7 @@ describe('resolveDuel', () => {
     // and wipes the defender's lone combatant. Exact counts, not a vacuous >= 0.
     expect(out.survivors.challenger).toBe(1);
     expect(out.survivors.defender).toBe(0);
-    expect(out.names).toEqual({ challenger: 'A', defender: 'B' });
+    expect(out.names).toEqual({ challenger: 'Your squad', defender: 'Ghost squad' });
     expect(out.beats).toHaveLength(2);
   });
 
@@ -586,7 +586,7 @@ describe('/duel ghost', () => {
     return i;
   };
 
-  it('privately recovers a failed public result without replaying practice', async () => {
+  it('privately recovers a failed result without replaying practice', async () => {
     getOrCreateUser(ctx, 'a', 'A'); getOrCreateUser(ctx, 'b', 'B');
     addDino('a', strong.id, 3200); addDino('b', weak.id, 0);
     const i = fakeCommand({ name: 'duel', sub: 'ghost', user: 'a', guild: 'g1', options: { opponent: 'b' } });
@@ -605,13 +605,39 @@ describe('/duel ghost', () => {
     expect(ctx.notifications).toEqual([]);
   });
 
-  it('posts public practice without ranked results or rating numbers', async () => {
+  it('keeps the opposing alias and nicknames out of practice highlights and the cooldown across servers', async () => {
+    getOrCreateUser(ctx, 'a', 'A');
+    getOrCreateUser(ctx, 'b', 'AliasFromServerOne');
+    const mine = addDino('a', 'triceratops', 3200);
+    const theirs = addDino('b', 'triceratops');
+    ctx.db.update(schema.dinos).set({ nickname: 'Oak' }).where(eq(schema.dinos.id, mine)).run();
+    ctx.db.update(schema.dinos).set({ nickname: 'FernPrivate' }).where(eq(schema.dinos.id, theirs)).run();
+    const practice = async () => {
+      const i = fakeCommand({ name: 'duel', sub: 'ghost', user: 'a', guild: 'server-two', options: { opponent: 'b' } });
+      await routeInteraction(ctx, testRegistry, i.asInteraction(), dailyRouterHooks);
+      expect(i.replies).toHaveLength(1);
+      expect(i.replies[0]).toMatchObject({ flags: MessageFlags.Ephemeral });
+      expect(JSON.stringify(i.replies)).not.toMatch(/AliasFromServerOne|FernPrivate/);
+      return i.replies[0];
+    };
+    const result = await practice() as { embeds: Array<{ toJSON(): { fields: Array<{ value: string }> } }> };
+    const { fields } = result.embeds[0].toJSON();
+    expect(fields[0].value).toBe('Lv.10 Oak');
+    expect(fields[1].value).toBe('Lv.1 Triceratops');
+    expect(fields.slice(2).map(f => f.value).join(' ')).toContain('Triceratops');
+    expect(replyText(await practice())).toContain('<t:21600:R>');
+    expect(duelSquad(ctx, 'b')[0].name).toBe('FernPrivate');
+    expect(ctx.db.select().from(schema.duels).all()).toEqual([]);
+    expect(ctx.notifications).toEqual([]);
+  });
+
+  it('shows practice privately without ranked results or rating numbers', async () => {
     getOrCreateUser(ctx, 'a', 'A'); getOrCreateUser(ctx, 'b', 'B');
     addDino('a', strong.id, 3200); addDino('b', weak.id, 0);
     const i = await run('a', 'b');
     const payload = i.replies[0] as { embeds: Array<{ toJSON(): { title?: string } }>; flags?: number };
     expect(payload.embeds[0].toJSON().title).toContain('⚔️');
-    expect(payload.flags).toBeUndefined();          // public, not ephemeral
+    expect(payload.flags).toBe(MessageFlags.Ephemeral);
     expect(ctx.db.select().from(schema.duels).all()).toHaveLength(0);
     const result = JSON.stringify(payload.embeds[0].toJSON());
     expect(result).toMatch(/practice/i);

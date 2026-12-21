@@ -1751,9 +1751,11 @@ Only accepted live challenges change ratings and competitive records.
 ### The two formats
 
 `/duel ghost opponent:<player>` lets you practice against a snapshot of
-another squad. Both teams and the result appear in the channel. The other
-player can be offline and receives no notification. Practice never adds a
-win, loss or draw. Earlier ranked ghost results and ratings stay in place.
+another squad. Only you see the result. Your dinos keep their nicknames.
+The opposing squad shows species and levels, and the highlights use species
+names for those dinos. The other player can be offline and receives no
+notification. Practice never adds a win, loss or draw. Earlier ranked ghost
+results and ratings stay in place.
 
 `/duel challenge opponent:<player>` posts a card they can **Accept** or
 **Decline**. A challenge expires after 15 minutes or when the bot owner
