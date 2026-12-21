@@ -164,9 +164,12 @@ export async function routeInteraction(
       }
     };
     if (updatePlayer) preparePlayer();
-    // Hub and shop mutate synchronously before awaiting Discord. Remember the park
-    // they actually used so a delayed reply cannot award progress to its replacement.
-    const bindPost = updatePlayer && hooks?.postDispatch && (cmd?.canUpdatePlayer || comp?.canUpdatePlayer);
+    // These previews and purchases read or change the park before awaiting Discord.
+    // Like Hub and shop, their replies must never refresh a replacement park.
+    const parkOrder = isCommand
+      ? parkSub === 'landmark' || interaction.commandName === 'build' || interaction.commandName === 'upgrade'
+      : /^park:(goto:landmark|landmark|build|upgrade|construct|upgyes):/.test(interaction.customId);
+    const bindPost = updatePlayer && hooks?.postDispatch && (parkOrder || cmd?.canUpdatePlayer || comp?.canUpdatePlayer);
     let postPark: string | undefined;
     const prepareAction = (at?: number) => {
       const liveClock = ctx.now;
@@ -232,7 +235,7 @@ export async function routeInteraction(
           await s.deferUpdate();
           return;
         }
-        await sel.execute(ctx, s);
+        await waitForReply(sel.execute(ctx, s));
       }
     } else {
       if (comp) {
