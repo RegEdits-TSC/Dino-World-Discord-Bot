@@ -9,7 +9,7 @@ import { SPLICE_SHARD_COST } from '../../data/breeding.js';
 // AttachmentBuilder per call and this map is module-level.
 interface HelpTopic { title: string; body: string; art?: { kind: 'eggs' | 'sites' | 'banners'; name: string } }
 
-const digPayment = 'Check the fee before submitting. If you already have a park, the command can charge immediately. For a new park, confirm privately with **Open park and dig**.';
+const digPayment = 'Check the fee first. If your park is already verified, submitting can charge immediately. A private preview costs nothing. For a new park, you pay only when you select **Open park and dig**.';
 
 function gettingStarted(modules: Ctx['config']['modules']): string {
   const steps: string[] = [];

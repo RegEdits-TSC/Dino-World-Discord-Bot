@@ -30,8 +30,9 @@ describe('/help', () => {
     await helpModule.commands[0].execute(ctx, i.asChatInput());
     const text = JSON.stringify(i.replies[0]);
     expect(text).toContain('/expedition start');
-    expect(text).toContain('Open park and dig');
-    expect(text).toContain('can charge immediately');
+    expect(text).toContain('already verified, submitting can charge immediately');
+    expect(text).toContain('A private preview costs nothing');
+    expect(text).toContain('pay only when you select **Open park and dig**');
     for (const command of ['/hub', '/battle fight', '/feed all', '/dino assign', '/eggs']) expect(text).not.toContain(command);
   });
   it('matches first-visit help to the private first dig when Hub is off', async () => {
@@ -51,8 +52,9 @@ describe('/help', () => {
     expect(ctx.db.select().from(schema.txLog).all()).toEqual([]);
     expect(ctx.db.select().from(schema.expeditions).all()).toEqual([]);
     for (const screen of [JSON.stringify(help.replies[0]), HELP_TOPICS.expeditions.body]) {
-      expect(screen).toContain(label);
-      expect(screen).toContain('can charge immediately');
+      expect(screen).toContain('already verified, submitting can charge immediately');
+      expect(screen).toContain('A private preview costs nothing');
+      expect(screen).toContain(`pay only when you select **${label}**`);
     }
   });
   it('every topic renders its own embed', async () => {
