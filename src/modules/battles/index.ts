@@ -54,11 +54,13 @@ function queueEdit(entry: Presentation, guard: () => boolean, send: () => Promis
 }
 // One active rematch for each park and stage. Claim the next key synchronously
 // after combat, before an older Discord acknowledgement can arrive out of order.
-const lastSquads = new Map<string, { park: string | null; dinos: number[]; key: string }>();
-function rememberFight(userId: string, park: string | null, outcome: FightOutcome): string {
+interface Rematch { park: string | null; dinos: number[]; key: string; used: boolean }
+const lastSquads = new Map<string, Rematch>();
+function rememberFight(userId: string, park: string | null, outcome: FightOutcome): Rematch {
   const key = randomUUID().replaceAll('-', '').slice(0, 24);
-  lastSquads.set(`${userId}:${outcome.stageId}`, { park, dinos: outcome.squad.map(m => m.dinoId), key });
-  return key;
+  const offer = { park, dinos: outcome.squad.map(m => m.dinoId), key, used: false };
+  lastSquads.set(`${userId}:${outcome.stageId}`, offer);
+  return offer;
 }
 const parkKey = (ctx: Ctx, id: string) => ctx.db.select({ key: schema.users.parkInstance }).from(schema.users)
   .where(eq(schema.users.discordId, id)).get()?.key;
@@ -98,7 +100,9 @@ function againRow(userId: string, stageId: string, key: string) {
 }
 
 async function presentFight(ctx: Ctx, i: ChatInputCommandInteraction | ButtonInteraction,
-    userId: string, outcome: FightOutcome, park: string | null, key: string): Promise<void> {
+    userId: string, outcome: FightOutcome, offer: Rematch): Promise<void> {
+  // A rematch reuses this message. A different slash command gets its own.
+  const canEdit = () => !offer.used && parkKey(ctx, userId) === offer.park;
   const pid = randomUUID();
   try {
     // fightFrames can throw on a data inconsistency (unknown stage/species/food
@@ -106,8 +110,8 @@ async function presentFight(ctx: Ctx, i: ChatInputCommandInteraction | ButtonInt
     // reward before we ever got here, so a throw anywhere in this block is a
     // presentation-layer failure only, never a reason to imply nothing happened.
     const frames = fightFrames(outcome, () => skipRow(userId, pid), userId);
-    frames[3].components.push(againRow(userId, outcome.stageId, key));
-    const entry: Presentation = { userId, isCurrentPark: () => parkKey(ctx, userId) === park, final: frames[3], skipped: false, lock: Promise.resolve() };
+    frames[3].components.push(againRow(userId, outcome.stageId, offer.key));
+    const entry: Presentation = { userId, isCurrentPark: canEdit, final: frames[3], skipped: false, lock: Promise.resolve() };
     presentations.set(pid, entry);
     const unskipped = () => !entry.skipped;
     for (const idx of [0, 1, 2] as const) {
@@ -119,7 +123,7 @@ async function presentFight(ctx: Ctx, i: ChatInputCommandInteraction | ButtonInt
     if (!entry.skipped) await queueEdit(entry, unskipped, () => i.editReply(finalPayload(entry)));
   } catch {
     logger.debug('Battle cinematic render failed');
-    if (parkKey(ctx, userId) !== park) return;
+    if (!canEdit()) return;
     await i.editReply({
       content: 'The fight already resolved and your rewards were applied — the cinematic replay could not be rendered.',
       embeds: [], components: [], files: [], attachments: [],
@@ -154,6 +158,8 @@ export const battlesModule: ModuleManifest = {
           .addIntegerOption((o) => o.setName('dino1').setDescription('Squad slot 1').setRequired(true).setAutocomplete(true))
           .addIntegerOption((o) => o.setName('dino2').setDescription('Squad slot 2').setAutocomplete(true))
           .addIntegerOption((o) => o.setName('dino3').setDescription('Squad slot 3').setAutocomplete(true))),
+      // Opt in to the router's originating-park check across a delayed cinematic.
+      canUpdatePlayer: () => true,
       async execute(ctx, i) {
         if (i.options.getSubcommand() === 'chapters') {
           getOrCreateUser(ctx, i.user.id, i.user.displayName);
@@ -174,10 +180,10 @@ export const battlesModule: ModuleManifest = {
         }
         const park = parkKey(ctx, i.user.id);
         if (park === undefined) { await i.reply({ content: 'This park is no longer available.', flags: MessageFlags.Ephemeral }); return; }
-        const key = rememberFight(i.user.id, park, outcome);
+        const offer = rememberFight(i.user.id, park, outcome);
         await deliverReceipt(i, 'Fight saved. Check /battle chapters before starting another fight.', async () => {
           await i.deferReply({ flags: MessageFlags.Ephemeral });
-          await presentFight(ctx, i, i.user.id, outcome, park, key);
+          await presentFight(ctx, i, i.user.id, outcome, offer);
         });
       },
       async autocomplete(ctx, i) {
@@ -271,10 +277,11 @@ export const battlesModule: ModuleManifest = {
             if (e instanceof InsufficientFundsError) { await i.reply({ content: 'Not enough resources for that fight.', flags: MessageFlags.Ephemeral }); return; }
             throw e;
           }
-          const key = rememberFight(i.user.id, squad.park, outcome);
+          squad.used = true;
+          const offer = rememberFight(i.user.id, squad.park, outcome);
           await deliverReceipt(i, 'Rematch saved. Check /battle chapters before starting another fight.', async () => {
             await i.deferUpdate();
-            await presentFight(ctx, i, i.user.id, outcome, squad.park, key);
+            await presentFight(ctx, i, i.user.id, outcome, offer);
           });
         } else if (action === 'chapter') {
           const cv = chaptersView(ctx, i.user.id);

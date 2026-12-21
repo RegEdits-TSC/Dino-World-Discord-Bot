@@ -99,6 +99,63 @@ function firstButtonId(frame: unknown): string {
 }
 
 describe('battle buttons', () => {
+  it('shows the selected squad in order on the result that offers the rematch', async () => {
+    const ctx = makeCtx();
+    const first = seedFighter(ctx), second = seedFighter(ctx);
+    for (const [id, nickname] of [[first, 'Oak'], [second, 'Pine']] as const) {
+      ctx.db.update(schema.dinos).set({ nickname }).where(eq(schema.dinos.id, id)).run();
+    }
+    const f = fakeCommand({ name: 'battle', sub: 'fight', user: 'u1',
+      options: { stage: 'coastal_dig_1', dino1: second, dino2: first } });
+    await battleCmd.execute(ctx, f.asChatInput());
+    expect(firstButtonId(f.replies[3])).toContain('battle:again:');
+    const frame = f.replies[3] as { embeds: Array<{ toJSON(): { fields?: Array<{ name: string; value: string }> } }> };
+    const squad = frame.embeds[0].toJSON().fields?.find(field => field.name === 'Your squad');
+    expect(squad?.value).toMatch(/Pine.*Tyrannosaurus\n.*Oak.*Tyrannosaurus/);
+  });
+
+  it('does not clear a newer rematch when Discord loses the previous final edit acknowledgement', async () => {
+    const ctx = makeCtx();
+    const f = fakeCommand({ name: 'battle', sub: 'fight', user: 'u1',
+      options: { stage: 'coastal_dig_1', dino1: seedFighter(ctx) } });
+    const input = f.asChatInput();
+    let rematchFrames = 0;
+    const edit = input.editReply.bind(input);
+    vi.spyOn(input, 'editReply').mockImplementation(async payload => {
+      const sent = await edit(payload);
+      if (f.replies.length === 4) {
+        const click = fakeButton({ customId: firstButtonId(payload), user: 'u1' });
+        await routeInteraction(ctx, testRegistry, click.asInteraction());
+        rematchFrames = click.replies.length;
+        throw new Error('lost acknowledgement');
+      }
+      return sent;
+    });
+    await routeInteraction(ctx, testRegistry, f.asInteraction());
+    expect(ctx.db.select().from(schema.battleProgress).get()!.attempts).toBe(2);
+    expect(rematchFrames).toBe(4);
+    expect(f.replies).toHaveLength(4);
+  });
+
+  it('never refreshes replacement park progress when the previous campaign finishes', async () => {
+    const { ctx, release } = gatedCtx();
+    const f = fakeCommand({ name: 'battle', sub: 'fight', user: 'u1',
+      options: { stage: 'coastal_dig_1', dino1: seedFighter(ctx) } });
+    const postDispatch = vi.fn(dailyRouterHooks.postDispatch!);
+    const pending = routeInteraction(ctx, testRegistry, f.asInteraction(), { ...dailyRouterHooks, postDispatch });
+    await flush();
+    expect(f.replies).toHaveLength(1);
+    resolveDeletion(ctx, 'u1', beginDeletion(ctx, 'u1')!, true);
+    seedFighter(ctx);
+    const changes = () => ctx.db.$client.prepare('SELECT total_changes()').pluck().get();
+    const before = changes();
+    release();
+    await pending;
+    expect(postDispatch).not.toHaveBeenCalled();
+    expect(changes()).toBe(before);
+    expect(f.replies).toHaveLength(1);
+  });
+
   it('keeps the latest squad when a previous fight acknowledgement arrives later', async () => {
     const ctx = makeCtx();
     const fight = () => fakeCommand({ name: 'battle', sub: 'fight', user: 'u1', guild: 'g',
