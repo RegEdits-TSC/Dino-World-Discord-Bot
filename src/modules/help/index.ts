@@ -9,11 +9,15 @@ import { SPLICE_SHARD_COST } from '../../data/breeding.js';
 // AttachmentBuilder per call and this map is module-level.
 interface HelpTopic { title: string; body: string; art?: { kind: 'eggs' | 'sites' | 'banners'; name: string } }
 
+const digPayment = 'Check the fee before submitting. If you already have a park, the command can charge immediately. For a new park, confirm privately with **Open park and dig**.';
+
 function gettingStarted(modules: Ctx['config']['modules']): string {
   const steps: string[] = [];
   if (modules.expeditions) {
-    const start = modules.hub ? 'Open `/hub` and preview Coastal Dig' : 'Choose Coastal Dig in `/expedition start`. Submitting the command pays the current fee and sends the crew';
-    steps.push(`**On your first visit** — ${start}. Check the fee before sending your crew. The base trip takes 15 minutes. World events can change the fee and return time.`);
+    const start = modules.hub
+      ? 'Open `/hub` and preview Coastal Dig. Check the fee before sending your crew.'
+      : 'Choose Coastal Dig in `/expedition start`. ' + digPayment;
+    steps.push(`**On your first visit** — ${start} The base trip takes 15 minutes. World events can change the fee and return time.`);
     steps.push('**When the crew returns** — Collect the egg with `/expedition claim`.');
   }
   if (modules.hatchery) steps.push('Use `/eggs` to find the egg ID, then `/incubate egg:<id>` to start its own hatch timer. When it is ready, use `/hatch egg:<id>`.');
@@ -50,7 +54,7 @@ export const HELP_TOPICS: Record<string, HelpTopic> = {
     '`/mythic species:<name>` — spend 500 shards on a Mythic egg (needs 8★ rating).',
   ].join('\n') },
   expeditions: { title: '🧭 Expeditions', art: { kind: 'sites', name: 'coastal_dig-banner' }, body: [
-    '`/expedition start site:<site>` — pay cash, wait, get loot. Higher sites need higher rating.',
+    '`/expedition start site:<site>` — send a crew. Higher sites need higher rating. ' + digPayment,
     '`/expedition status` — check the timer.',
     '`/expedition claim` — collect the egg + cash + food.',
     'Sites: Coastal Dig (15m) → Amber Ridge (1h) → Frozen Cliffs (4h) → Volcano Core (8h) → Abyssal Trench (12h) → Containment Site (24h) → Founder\'s Park (48h).',
