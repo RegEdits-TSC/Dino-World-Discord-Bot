@@ -7,6 +7,7 @@ import type { RouterHooks } from '../../core/router.js';
 import { eq } from 'drizzle-orm';
 import { schema } from '../../core/db/index.js';
 import { rollDailyQuests, questClockBehind, questProgress } from './service.js';
+import { hasNewerSeason } from './keeper.js';
 import { rollSeason, stampSeasonBadge, seasonView, stampSeasonHint } from './season.js';
 
 const EXEMPT_COMMANDS = new Set(['daily', 'achievements', 'season', 'hub']);
@@ -34,7 +35,7 @@ export const dailyRouterHooks: RouterHooks = {
       if (preparedDay === day) return;
       const atAction = { ...operation, now: () => now };
       if (!rollDailyQuests(atAction, ownerId)) return;
-      rollSeason(atAction, ownerId);
+      rollSeason(atAction, ownerId, 'access');
       // A surrounding purchase or park-creation transaction can still roll back.
       if (!operation.db.$client.inTransaction) preparedDay = day;
     }
@@ -56,7 +57,7 @@ export const dailyRouterHooks: RouterHooks = {
       const atRefresh = { ...ctx, now: () => now };
       // A refused draw cannot open a season. An existing season still
       // needs its badge check and any outstanding reward hint.
-      if (rollDailyQuests(atRefresh, i.user.id)) rollSeason(atRefresh, i.user.id);
+      if (rollDailyQuests(atRefresh, i.user.id)) rollSeason(atRefresh, i.user.id, 'access');
       stampSeasonBadge(atRefresh, i.user.id);
       return atRefresh;
     };
@@ -85,7 +86,10 @@ export const dailyRouterHooks: RouterHooks = {
     const topReady = view
       ? view.rungs.reduce((top, r) => (r.unlocked && !r.claimed && r.idx > top ? r.idx : top), -1)
       : -1;
-    const rungReady = view !== null && topReady > view.hintedRung;
+    // Match claimSeason and /season. A retained older row can still show
+    // points after a rollback, but its rewards are no longer claimable.
+    const rungReady = view !== null && topReady > view.hintedRung
+      && !hasNewerSeason(current, i.user.id, view.index);
     if (!crossed.length && !rungReady) return;
     // One combined followUp for everything that crossed this action — a single action
     // (e.g. a battle win) can complete two quests, or a quest AND a season rung, at once.

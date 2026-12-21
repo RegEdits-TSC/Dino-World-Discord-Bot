@@ -3,7 +3,7 @@ import { schema } from '../../core/db/index.js';
 import type { Ctx } from '../../core/context.js';
 import { dayIndex, seasonIndexFor, seasonFor, seasonDay, seasonNumberOf, SEASON_DAYS, type Season } from '../../core/world.js';
 import { dayKeyUTC } from '../../core/clock.js';
-import { HUB_VISIT_SLOT, newerQuestDay, readStats, STATS, track, type StatId } from '../../core/stats.js';
+import { hasLaterHubVisit, HUB_VISIT_SLOT, newerQuestDay, readStats, STATS, track, type StatId } from '../../core/stats.js';
 import {
   HEAD_START_CAP, SEASON_SOURCES, SEASON_CAPSTONE, pointsFrom,
   type SeasonSource, type SeasonRung,
@@ -57,13 +57,18 @@ export function headStartFor(ctx: Ctx, userId: string): number {
  * in a later season would otherwise find no baseline key, read it as 0, and credit that
  * player's entire lifetime counter in a single tick.
  */
-export function rollSeason(context: Ctx, userId: string): void {
+export function rollSeason(context: Ctx, userId: string, source: 'activity' | 'access' = 'activity'): void {
   const now = context.now();
   const ctx = { ...context, now: () => now };
   if (currentRow(ctx, userId)) return;
   // Two connections can open different seasons, so the per-season unique
   // key alone cannot protect the once-per-park bonus.
-  ctx.db.transaction(() => openSeason(ctx, userId, now), { behavior: 'immediate' });
+  ctx.db.transaction(() => {
+    // Opening a card or refreshing progress must wait for a saved Hub date.
+    // Settling gameplay can still need the baseline of an already issued board.
+    if (source === 'access' && hasLaterHubVisit(ctx, userId, dayKeyUTC(now))) return;
+    openSeason(ctx, userId, now);
+  }, { behavior: 'immediate' });
 }
 
 // A later visit is a clock guard, but cannot replace an earlier issued
@@ -183,16 +188,15 @@ export function seasonView(ctx: Ctx, userId: string): SeasonView | null {
  * dailyRouterHooks.postDispatch: an errored followUp must leave the hint owed, so this
  * is called only once the send has actually succeeded, never before.
  *
- * `topReady` must be monotonically increasing per caller — hooks.ts derives it as the
- * highest unlocked-and-unclaimed rung idx, so a later call (a further rung unlocking)
- * always passes a larger value, and a claim never lowers it (claiming doesn't touch
- * this column at all, only seasonView's live `claimed` read does).
+ * Discord replies can finish out of order. An older success must not lower
+ * the highest delivered rung and cause the next action to repeat a hint.
  */
 export function stampSeasonHint(ctx: Ctx, userId: string, seasonIndex: number, topReady: number): void {
   ctx.db.update(schema.seasonProgress).set({ hintedRung: topReady })
     .where(and(
       eq(schema.seasonProgress.userId, userId),
       eq(schema.seasonProgress.seasonIndex, seasonIndex),
+      lt(schema.seasonProgress.hintedRung, topReady),
     )).run();
 }
 
@@ -201,6 +205,8 @@ export interface SeasonClaimResult {
   rewards: { cash: number; shards: number; foods: Partial<Record<FoodId, number>> };
   eggs: Array<'rare' | 'epic'>;
 }
+
+type ClaimOptions = { existingOnly: true } | { existingOnly?: false; prepareAction?: (at?: number) => Ctx };
 
 /**
  * Pays every unlocked-unclaimed rung of the CURRENT season in one transaction with a
@@ -214,8 +220,8 @@ export interface SeasonClaimResult {
  * precisely so it survives this forfeiture.
  */
 export function claimSeason(ctx: Ctx, userId: string): SeasonClaimResult;
-export function claimSeason(ctx: Ctx, userId: string, offered: number, park?: string, options?: { existingOnly: true }): SeasonClaimResult | null;
-export function claimSeason(context: Ctx, userId: string, offered?: number, park?: string, options?: { existingOnly: true }): SeasonClaimResult | null {
+export function claimSeason(ctx: Ctx, userId: string, offered: number, park?: string, options?: ClaimOptions): SeasonClaimResult | null;
+export function claimSeason(context: Ctx, userId: string, offered?: number, park?: string, options?: ClaimOptions): SeasonClaimResult | null {
   return context.db.transaction(() => {
     const now = context.now();
     const ctx = { ...context, now: () => now };
@@ -223,8 +229,14 @@ export function claimSeason(context: Ctx, userId: string, offered?: number, park
     if (offered !== undefined && offered !== index) return null;
     if (park !== undefined && parkControlKey(ctx, userId) !== park) return null;
     if (hasNewerSeason(ctx, userId, index)) return offered === undefined ? { claimed: [], rewards: { cash: 0, shards: 0, foods: {} }, eggs: [] } : null;
-    if (offered !== undefined && !options?.existingOnly) rollSeason(ctx, userId);
+    const activeCard = offered !== undefined && !options?.existingOnly;
+    if (activeCard) {
+      // Prepare and bind only after rechecking the offered park under the payout lock.
+      options?.prepareAction?.(now);
+      rollSeason(ctx, userId, 'access');
+    }
     const view = seasonView(ctx, userId);
+    if (!view && activeCard) return null;
     const claimable = view?.rungs.filter(r => r.unlocked && !r.claimed) ?? [];
     if (!view || !claimable.length) return { claimed: [], rewards: { cash: 0, shards: 0, foods: {} }, eggs: [] };
 

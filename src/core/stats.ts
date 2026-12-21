@@ -20,6 +20,13 @@ export type StatId = keyof typeof STATS;
 
 // A paused Hub visit protects a date without drawing a board or starting a season.
 export const HUB_VISIT_SLOT = -2;
+
+export function hasLaterHubVisit(ctx: Ctx, userId: string, day: string): boolean {
+  const q = schema.dailyQuests;
+  return !!ctx.db.select({ id: q.id }).from(q)
+    .where(and(eq(q.userId, userId), eq(q.slot, HUB_VISIT_SLOT), gt(q.dayKey, day))).get();
+}
+
 export function newerQuestDay(ctx: Ctx, userId: string, now: number): string | undefined {
   const q = schema.dailyQuests;
   return ctx.db.select({ day: q.dayKey }).from(q)
