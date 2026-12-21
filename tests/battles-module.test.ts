@@ -115,27 +115,35 @@ describe('battle buttons', () => {
     expect(again.replies).toHaveLength(4);
   });
 
-  it('closes a rejected first edit when the park resets while Discord is processing it', async () => {
+  it.each([false, true])('closes a rejected first edit across reset (already visible: %s)', async visible => {
     const ctx = makeCtx();
     const f = fakeCommand({ name: 'battle', sub: 'fight', user: 'u1',
       options: { stage: 'coastal_dig_1', dino1: seedFighter(ctx) } });
     const input = f.asChatInput();
     let reject!: (error: Error) => void;
     const gate = new Promise<never>((_, fail) => { reject = fail; });
-    const edit = vi.spyOn(input, 'editReply').mockImplementationOnce(() => gate);
+    const send = input.editReply.bind(input);
+    const edit = vi.spyOn(input, 'editReply').mockImplementationOnce(async payload => {
+      if (visible) await send(payload);
+      return gate;
+    });
     const follow = vi.spyOn(input, 'followUp');
     const postDispatch = vi.fn(dailyRouterHooks.postDispatch!);
     const pending = routeInteraction(ctx, testRegistry, f.asInteraction(), { ...dailyRouterHooks, postDispatch });
     await flush();
     expect(edit).toHaveBeenCalledOnce();
     expect(ctx.db.select().from(schema.battleProgress).get()!.attempts).toBe(1);
+    if (visible) expect(f.replies[0]).toMatchObject({
+      embeds: [expect.anything()], components: [expect.anything()], files: expect.any(Array),
+    });
     adminReset(ctx, 'u1');
     reject(new Error('first frame unavailable'));
     await pending;
-    const expiry = { content: expect.stringContaining('battle expired') };
+    const expiry = { content: expect.stringContaining('battle expired'), embeds: [], components: [], attachments: [] };
     expect(edit).toHaveBeenCalledTimes(2);
     expect(edit).toHaveBeenLastCalledWith(expiry);
-    expect(f.replies).toEqual([expiry]);
+    expect(f.replies).toHaveLength(visible ? 2 : 1);
+    expect(f.replies.at(-1)).toEqual(expiry);
     expect(follow).not.toHaveBeenCalled();
     expect(postDispatch).not.toHaveBeenCalled();
     expect(ctx.db.select().from(schema.battleProgress).all()).toEqual([]);
@@ -159,7 +167,7 @@ describe('battle buttons', () => {
     expect(input.deferReply).toHaveBeenCalledOnce();
     expect(postDispatch).not.toHaveBeenCalled();
     expect(f.deferOpts).toEqual([{ flags: MessageFlags.Ephemeral }]);
-    const expiry = { content: expect.stringContaining('battle expired') };
+    const expiry = { content: expect.stringContaining('battle expired'), embeds: [], components: [], attachments: [] };
     expect(edit.mock.calls).toEqual(failures ? [[expiry], [expiry]] : [[expiry]]);
     expect(followUp).not.toHaveBeenCalled();
     expect(f.replies).toEqual(failures === 2 ? [] : [expiry]);

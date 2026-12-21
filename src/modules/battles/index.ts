@@ -137,12 +137,16 @@ async function presentFight(ctx: Ctx, i: ChatInputCommandInteraction | ButtonInt
   let awaitingFirstFrame = true;
   const closeExpired = async () => {
     if (offer.used || !awaitingFirstFrame || !i.isChatInputCommand()) return;
-    const expiry = { content: 'This battle expired because your park changed. Reopen /battle chapters.' };
+    // The first frame may already be visible despite a lost acknowledgement.
+    const expire = () => i.editReply({
+      content: 'This battle expired because your park changed. Reopen /battle chapters.',
+      embeds: [], components: [], attachments: [],
+    });
     // An identical edit closes the same private placeholder even on an
     // uncertain acknowledgement. Never post a second message or retry combat.
-    try { await i.editReply(expiry); }
+    try { await expire(); }
     catch {
-      try { await i.editReply(expiry); }
+      try { await expire(); }
       catch { logger.warn('Battle expiry receipt unavailable'); }
     }
   };
