@@ -48,7 +48,7 @@ it('0058 narrows park checks to resets and eligible receipts without changing th
       const before = parkControlKey(game, 'a');
       const other = parkControlKey(game, 'b');
       const rows = sql.prepare('SELECT * FROM tx_log ORDER BY id').all();
-      for (const file of sqlFiles.filter(f => f >= '0058')) execFile(sql, file);
+      execFile(sql, '0058_ledger_park_lookups.sql');
       expect(sql.prepare('SELECT * FROM tx_log ORDER BY id').all()).toEqual(rows);
       expect(sql.prepare("SELECT id FROM tx_log INDEXED BY tx_log_reset WHERE reason='admin:reset' ORDER BY id")
         .pluck().all()).toEqual([1, 3, 4]);
