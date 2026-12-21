@@ -3,7 +3,7 @@ import { setAvailability } from '../src/modules/trading/listings.js';
 import { describe, it, expect, beforeEach, vi } from 'vitest';
 import { logger } from '../src/core/logger.js';
 import { deliverNotification } from '../src/core/notify.js';
-import { Client, MessageFlags, MessagePayload, type DMChannel } from 'discord.js';
+import { Client, MessageFlags, MessagePayload, type DMChannel, type EmbedBuilder } from 'discord.js';
 import { adminReset } from '../src/modules/admin/service.js';
 import { makeCtx, fakeButton, fakeCommand, replyText, testRegistry } from './harness.js';
 import { getOrCreateUser } from '../src/modules/park/service.js';
@@ -18,7 +18,10 @@ import { rollDailyQuests, questProgress } from '../src/modules/daily/service.js'
 import { DAY_MS } from '../src/core/clock.js';
 import { SEASON_DAYS } from '../src/core/world.js';
 import { routeInteraction } from '../src/core/router.js';
-import { TRADE_MIN_RATING } from '../src/data/trade.js';
+import { beginDeletion, resolveDeletion } from '../src/modules/account/service.js';
+import { renameDino } from '../src/modules/park/dinos.js';
+import { featuredFor, setFeaturedDino } from '../src/modules/park/showcase.js';
+import { TRADE_EXPIRY_MS, TRADE_MIN_RATING } from '../src/data/trade.js';
 import { readStat, track } from '../src/core/stats.js';
 import { rollSeason, seasonBadges, seasonView } from '../src/modules/daily/season.js';
 
@@ -173,6 +176,68 @@ describe('createTrade', () => {
   it('rejects an incubating egg in the offer (no hatch-timer/slot-cap bypass via trade)', () => {
     const egg = ctx.db.insert(schema.eggs).values({ userId: 'a', rarity: 'common', speciesId: 'triceratops', source: 'shop', obtainedAt: 0, incubationStartedAt: 1, hatchesAt: 999_999 }).returning().get();
     expect(() => createTrade(ctx, 'a', 'b', { ...empty, eggIds: [egg.id] }, empty)).toThrow(TradeError);
+  });
+});
+
+describe('nicknames at ownership transfer', () => {
+  const read = (id: number) => ctx.db.select().from(schema.dinos).where(eq(schema.dinos.id, id)).get()!;
+  const side = (id: number) => ({ ...empty, dinoIds: [id] });
+
+  it('clears both names only on acceptance, preserving the animals and leaving previous transfers alone', () => {
+    const a = addDino('a', 'triceratops', { nickname: 'Clover', traits: ['hardy'], battleXp: 145, hunger: 71 });
+    const b = addDino('b', 'stegosaurus', { nickname: 'Pine', viaTrade: true, battleXp: 80 });
+    const earlier = addDino('b', 'triceratops', { nickname: 'Pebble', viaTrade: true });
+    setAvailability(ctx, 'b', 'dino:' + b.id, 1);
+    const trade = createTrade(ctx, 'a', 'b', side(a.id), side(b.id));
+    expect(read(a.id).nickname).toBe('Clover');
+    expect(read(b.id).nickname).toBe('Pine');
+    acceptTrade(ctx, 'b', trade.id);
+    for (const [before, owner] of [[a, 'b'], [b, 'a']] as const) {
+      expect(read(before.id)).toMatchObject({
+        userId: owner, nickname: null, speciesId: before.speciesId, hatchedAt: before.hatchedAt,
+        traits: before.traits, battleXp: before.battleXp, hunger: before.hunger,
+        lotId: null, tradeListed: false, viaTrade: true,
+      });
+    }
+    expect(read(earlier.id)).toEqual(earlier);
+    renameDino(ctx, 'b', a.id, 'Meadow');
+    expect(() => acceptTrade(ctx, 'b', trade.id)).toThrow(TradeError);
+    expect(read(a.id).nickname).toBe('Meadow');
+  });
+
+  it('shows the species after a gift even when the giver deletes their park', () => {
+    const dino = addDino('a', 'triceratops', { nickname: 'Test Fern' });
+    const trade = createTrade(ctx, 'a', 'b', side(dino.id), empty);
+    acceptTrade(ctx, 'b', trade.id);
+    setFeaturedDino(ctx, 'b', dino.id);
+    const name = () => featuredFor(ctx, getOrCreateUser(ctx, 'b', 'B'))?.name;
+    expect(name()).toBe('Triceratops');
+    expect(resolveDeletion(ctx, 'a', beginDeletion(ctx, 'a')!, true)).toBe('deleted');
+    expect(name()).toBe('Triceratops');
+    renameDino(ctx, 'b', dino.id, 'Fern Junior');
+    expect(name()).toBe('Fern Junior');
+  });
+
+  it('restores both nicknames if acceptance fails after both animals moved', () => {
+    const a = addDino('a', 'triceratops', { nickname: 'Clover' });
+    const b = addDino('b', 'stegosaurus', { nickname: 'Pine', tradeListed: true });
+    const trade = createTrade(ctx, 'a', 'b', side(a.id), side(b.id));
+    ctx.db.$client.exec(`CREATE TRIGGER fail_accept BEFORE UPDATE OF status ON trades
+      WHEN NEW.status = 'accepted' BEGIN SELECT RAISE(ABORT, 'synthetic failure'); END;`);
+    expect(() => acceptTrade(ctx, 'b', trade.id)).toThrow('synthetic failure');
+    expect(read(a.id)).toEqual(a);
+    expect(read(b.id)).toEqual(b);
+    expect(locksFor(ctx, 'a').dinos.has(a.id)).toBe(true);
+  });
+
+  it.each(['cancel', 'decline', 'expire'])('leaves the name intact on %s', action => {
+    const dino = addDino('a', 'triceratops', { nickname: 'Clover' });
+    const trade = createTrade(ctx, 'a', 'b', side(dino.id), empty);
+    if (action === 'cancel') cancelTrade(ctx, 'a', trade.id);
+    else if (action === 'decline') declineTrade(ctx, 'b', trade.id);
+    else { ctx.setNow(trade.createdAt + TRADE_EXPIRY_MS); expireStale(ctx, 'a'); }
+    expect(locksFor(ctx, 'a').dinos.has(dino.id)).toBe(false);
+    expect(read(dino.id)).toEqual(dino);
   });
 });
 
@@ -405,9 +470,19 @@ describe('trading module', () => {
   });
   it('/trade offer then /trade accept moves the dino', async () => {
     seedTradeParks(ctx);
-    const d = addDino('a');
+    const d = addDino('a', 'triceratops', { nickname: 'Clover' });
     const offerCmd = fakeCommand({ name: 'trade', sub: 'offer', user: 'a', options: { user: 'b', 'give-dinos': String(d.id) } });
     await tradingModule.commands[0].execute(ctx, offerCmd.asChatInput());
+    const list = fakeCommand({ name: 'trade', sub: 'list', user: 'b' });
+    await tradingModule.commands[0].execute(ctx, list.asChatInput());
+    for (const reply of [offerCmd.replies[0], list.replies[0]]) {
+      expect(reply).toMatchObject({ flags: MessageFlags.Ephemeral });
+      const embed = (reply as { embeds: EmbedBuilder[] }).embeds[0].toJSON();
+      expect(embed.footer?.text).toContain('nicknames');
+      expect(JSON.stringify(embed)).not.toContain('Clover');
+    }
+    expect(ctx.notifications[0].message).toContain('nicknames');
+    expect(ctx.notifications[0].message).not.toContain('Clover');
     const t = ctx.db.select().from(schema.trades).where(eq(schema.trades.fromUser, 'a')).get()!;
     const acceptCmd = fakeCommand({ name: 'trade', sub: 'accept', user: 'b', options: { id: t.id } });
     await tradingModule.commands[0].execute(ctx, acceptCmd.asChatInput());
@@ -422,6 +497,7 @@ describe('trading module', () => {
     expect(t.offer.foods).toEqual({ fish: 10 });
     const embed = (i.replies[0] as { embeds: Array<{ toJSON(): { description?: string } }> }).embeds[0].toJSON();
     expect(embed.description).toContain('10 Fish');
+    expect(ctx.notifications[0].message).not.toContain('nicknames');
   });
   it('/trade offer privately confirms the recipient and ships the trading banner', async () => {
     ctx.economy.apply('a', { foods: { fish: 10 } }, 'seed', 0);

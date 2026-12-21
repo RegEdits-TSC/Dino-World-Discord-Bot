@@ -58,6 +58,11 @@ async function notifyNewOffer(ctx: Ctx, recipient: string, offerId: number, mess
   if (reserved.changes) await ctx.notify(recipient, null, { content: message, nonce: `trade-${offerId}`, enforceNonce: true }, maySend);
 }
 
+const nicknameNote = 'Accepting clears transferred dinosaurs’ nicknames. Traits and battle XP stay.';
+function movesDinos({ offer, request }: { offer: TradeSide; request: TradeSide }) {
+  return offer.dinoIds.length > 0 || request.dinoIds.length > 0;
+}
+
 function tradeListPayload(ctx: Ctx, userId: string, page: number) {
   const all = listTrades(ctx, userId);
   const { items, page: p, pages } = paginate(all, page);
@@ -66,7 +71,7 @@ function tradeListPayload(ctx: Ctx, userId: string, page: number) {
     return `**#${t.id}** ${dir} — give ${summarize(t.fromUser === userId ? t.offer : t.request, emojiTag)} / get ${summarize(t.fromUser === userId ? t.request : t.offer, emojiTag)}`;
   }).join('\n') : 'No pending trades.';
   const embed = new EmbedBuilder().setTitle('🤝 Pending trades').setDescription(lines).setColor(0x5865F2)
-    .setFooter({ text: `Page ${p}/${pages}` });
+    .setFooter({ text: `Page ${p}/${pages}${items.some(movesDinos) ? ` · ${nicknameNote}` : ''}` });
   const payload: { embeds: EmbedBuilder[]; components: ReturnType<typeof pageRow>[]; files?: AttachmentBuilder[] } =
     { embeds: [embed], components: pages > 1 ? [pageRow('trade', 'list', userId, p, pages)] : [] };
   attach(embed, payload, 'image', assetImage('banners', 'trading'));
@@ -137,12 +142,13 @@ export const tradingModule: ModuleManifest = {
                 `You want: ${summarize(request, emojiTag)}`,
                 `They run \`/trade accept id:${t.id}\`.`,
               ].join('\n'));
+            if (movesDinos(t)) offerEmbed.setFooter({ text: nicknameNote });
             const offerPayload: { embeds: EmbedBuilder[]; files?: AttachmentBuilder[] } = { embeds: [offerEmbed] };
             attach(offerEmbed, offerPayload, 'image', assetImage('banners', 'trading'));
             await Promise.all([
               i.reply({ ...offerPayload, flags: MessageFlags.Ephemeral }),
               notifyNewOffer(ctx, target.id, t.id,
-                `📨 Trade #${t.id} from **${i.user.displayName}** — they give ${summarize(offer, emojiTag)}, they want ${summarize(request, emojiTag)}. Run \`/trade accept id:${t.id}\` or open \`/trade list\` for all your offers. You can receive one new-offer DM every 24 hours.`),
+                `📨 Trade #${t.id} from **${i.user.displayName}** — they give ${summarize(offer, emojiTag)}, they want ${summarize(request, emojiTag)}.${movesDinos(t) ? ` ${nicknameNote}` : ''} Run \`/trade accept id:${t.id}\` or open \`/trade list\` for all your offers. You can receive one new-offer DM every 24 hours.`),
             ]);
           } else if (sub === 'list') {
             await i.reply({ ...tradeListPayload(ctx, i.user.id, 1), flags: MessageFlags.Ephemeral });
