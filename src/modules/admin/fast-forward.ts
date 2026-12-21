@@ -5,6 +5,7 @@ import type { Ctx } from '../../core/context.js';
 import { logger } from '../../core/logger.js';
 import { TRADE_EXPIRY_MS } from '../../data/trade.js';
 import { AdminError, adminFastForward } from './service.js';
+import { finishDigClockChange } from '../expeditions/claim-clock.js';
 
 const PAGE_SIZE = 6;
 const PREVIEW_MS = 5 * 60_000;
@@ -195,6 +196,7 @@ export async function fastForwardButton(ctx: Ctx, i: ButtonInteraction) {
   if (!p.result && action === 'cancel') p.result = 'Cancelled. The park clock stayed in place.';
   if (!p.result && action === 'apply') {
     try {
+      let advanced = false;
       p.result = ctx.db.transaction(() => {
         if (expired()) return 'Preview expired. Run /admin fast-forward again.';
         // A timer can expire while this transaction is applying other changes.
@@ -205,8 +207,10 @@ export async function fastForwardButton(ctx: Ctx, i: ButtonInteraction) {
         }
         if (expired()) return 'Preview expired. Run /admin fast-forward again.';
         const escaped = adminFastForward(ctx, p.target, p.hours, practiceAt);
+        advanced = true;
         return `Fast-forwarded <@${p.target}> by ${p.hours} hours. ${escaped} dino(s) escaped.`;
       }, { behavior: 'immediate' });
+      if (advanced) finishDigClockChange(ctx, p.target);
     } catch (err) {
       if (err instanceof AdminError) p.result = err.message;
       else {

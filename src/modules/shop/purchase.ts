@@ -1,8 +1,8 @@
 import { and, eq, gt } from 'drizzle-orm';
-import { dayKeyUTC } from '../../core/clock.js';
+import { newerQuestDay } from '../../core/stats.js';
 import type { Ctx } from '../../core/context.js';
 import { schema } from '../../core/db/index.js';
-import { parkControlKey } from '../park/control-key.js';
+import { parkControlKey, RESET_MARKER_REASON } from '../park/control-key.js';
 import { recordDailyAction } from '../daily/action-credit.js';
 import type { Rarity } from '../../data/types.js';
 
@@ -11,6 +11,28 @@ export class EggReceiptError extends Error {}
 export class UsedEggConfirmation extends EggReceiptError {
   constructor(readonly eggId: number) {
     super(`This confirmation was already used for egg #${eggId}. No additional charge.`);
+  }
+}
+
+export function checkEggOrderDate(ctx: Ctx, userId: string, now: number): void {
+  if (newerQuestDay(ctx, userId, now)) {
+    throw new EggReceiptError('The park clock is behind your saved activity. No charge. Try again when the clock catches up.');
+  }
+}
+
+export function checkEggReceipt(ctx: Ctx, userId: string, key: string, bound = false) {
+  const receipt = ctx.db.select().from(schema.txLog)
+    .where(eq(schema.txLog.purchaseMessageId, key)).get();
+  if (receipt) {
+    if (receipt.userId !== userId) throw new EggReceiptError('That is not your purchase.');
+    // Both direct commands and older Shop cards lack a park key. The ledger survives a reset, so
+    // use its ordering even when payment and reset share a timestamp.
+    const log = schema.txLog;
+    if (!bound && (!parkControlKey(ctx, userId) || ctx.db.select({ id: log.id }).from(log).where(and(
+      eq(log.userId, userId), eq(log.reason, RESET_MARKER_REASON), gt(log.id, receipt.id),
+    )).get())) throw new EggReceiptError('That quote belongs to an earlier park. Open /shop egg for a fresh quote.');
+    if (receipt.purchasedEggId === null) throw new EggReceiptError('This purchase has already been recorded.');
+    throw new UsedEggConfirmation(receipt.purchasedEggId);
   }
 }
 
@@ -31,24 +53,14 @@ export function purchaseEgg(ctx: Ctx, userId: string, confirmation: EggConfirmat
         throw new EggReceiptError('That quote belongs to an earlier park. Open `/shop egg` or `/mythic` for a fresh quote.');
       }
       if (!confirmation.messageId) throw new EggReceiptError('Open a fresh purchase confirmation.');
-      const receipt = tx.select().from(schema.txLog)
-        .where(eq(schema.txLog.purchaseMessageId, confirmation.messageId)).get();
-      if (receipt) {
-        if (receipt.userId !== userId) throw new EggReceiptError('That is not your purchase.');
-        if (receipt.purchasedEggId === null) throw new EggReceiptError('This purchase has already been recorded.');
-        throw new UsedEggConfirmation(receipt.purchasedEggId);
-      }
+      checkEggReceipt(ctx, userId, confirmation.messageId, !!confirmation.park);
       // Legacy shop cards may recover their own paid receipt, never place an order.
       if (!confirmation.park) throw new EggReceiptError('This older quote has expired. Open /shop egg for a fresh quote.');
     }
     const now = ctx.now();
-    // On a worker whose clock moved backwards, a newer board cannot be
-    // replaced. Do not debit a confirmation whose progress would be backdated.
-    if (confirmation && ctx.config.modules.daily && tx.select({ id: schema.dailyQuests.id })
-      .from(schema.dailyQuests).where(and(eq(schema.dailyQuests.userId, userId),
-        gt(schema.dailyQuests.dayKey, dayKeyUTC(now)))).get()) {
-      throw new EggReceiptError('The game clock is behind your quest board. No charge. Try again later.');
-    }
+    // Paid receipts remain readable. Every new debit waits for the saved UTC
+    // date, including one-step orders and Hub visits while Daily is paused.
+    checkEggOrderDate(ctx, userId, now);
     const order = chargeForOrder(now);
     // No hooks on refusals or replays. Establish the board after payment but
     // before adding the egg or awarding credit, using the debit's UTC day.

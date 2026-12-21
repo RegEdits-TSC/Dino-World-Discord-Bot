@@ -1,6 +1,8 @@
+import { finishDigClockChange } from './claim-clock.js';
 import { InsufficientFundsError } from '../../core/economy.js';
+import { newerQuestDay } from '../../core/stats.js';
 import { createHash } from 'node:crypto';
-import { and, eq, isNull } from 'drizzle-orm';
+import { and, eq, isNull, sql } from 'drizzle-orm';
 import { schema } from '../../core/db/index.js';
 import type { Ctx } from '../../core/context.js';
 import type { Rarity } from '../../data/types.js';
@@ -102,7 +104,7 @@ export function repeatDigKey(ctx: Ctx, userId: string): string | undefined {
   return createHash('sha256').update(JSON.stringify([park, last])).digest('base64url').slice(0, 22);
 }
 
-interface ExpeditionQuote {
+export interface ExpeditionQuote {
   repeatKey?: string;
   fee: number;
   rewards: string;
@@ -110,53 +112,64 @@ interface ExpeditionQuote {
   firstParkKey?: string;
 }
 
-export function startExpedition(ctx: Ctx, userId: string, siteId: string, guildId: string | null, selection?: ExpeditionQuote | 'typed-site',
-  prepareAction?: (at?: number) => Ctx): Expedition {
+// The preview and the debit use the same eligibility and event checks.
+export function departureTerms(ctx: Ctx, userId: string, siteId: string, selection?: ExpeditionQuote | 'typed-site', opening = false) {
   const site = EXPEDITION_SITES[siteId];
   if (!Object.hasOwn(EXPEDITION_SITES, siteId)) throw new ExpeditionError('Unknown site.');
   const quote = selection === 'typed-site' ? undefined : selection;
+  if (activeExpedition(ctx, userId)) throw new ExpeditionError('You already have an expedition out — claim it first.');
+  if (quote?.firstParkKey !== undefined && parkControlKey(ctx, userId) !== quote.firstParkKey) {
+    throw new ExpeditionError('Your park changed. Open a new expedition preview.');
+  }
+  if (quote?.repeatKey !== undefined && repeatDigKey(ctx, userId) !== quote.repeatKey) {
+    throw new ExpeditionError('This dig preview expired. Open a new preview or use `/expedition status`.');
+  }
+  const owner = ctx.db.select({ cash: schema.users.cash, rating: schema.users.ratingHighWater })
+    .from(schema.users).where(eq(schema.users.discordId, userId)).get();
+  if (!owner && !opening) throw new ExpeditionError('Open your park before starting a dig.');
+  if (!siteUnlocked(site.unlockRating, owner?.rating ?? 0)) throw new ExpeditionError('That site is not unlocked yet.');
+  const now = ctx.now();
+  const savedDay = newerQuestDay(ctx, userId, now);
+  if (savedDay) throw new ExpeditionError(`Your park has activity saved for ${savedDay} UTC. Wait until then to send a crew. No charge.`);
+  // Duration and fee are captured HERE, at start — not re-derived at claim.
+  // returnsAt is written to the row and drives the scheduler timer; an event
+  // ending (or starting) mid-flight must never retroactively move it.
+  const mods = eventMods(now);
+  const returnsAt = now + Math.round(site.durationMs * mods.expeditionMs);
+  const fee = expeditionFeeFor(site.cost, mods.expeditionFee);
+  if (quote && fee !== quote.fee) {
+    throw new ExpeditionError(`${site.name} costs ${fee.toLocaleString('en-US')} cash now, not ${quote.fee.toLocaleString('en-US')} — reopen the expedition preview for the current price.`);
+  }
+  const rewardTerms = { expeditionCash: mods.expeditionCash, expeditionOddsShift: mods.expeditionOddsShift };
+  if (selection === 'typed-site' && (fee !== site.cost || returnsAt - now !== site.durationMs
+    || rewardTerms.expeditionCash !== 1 || rewardTerms.expeditionOddsShift !== 0)) {
+    throw new ExpeditionQuoteRequired(now, fee, returnsAt - now, rewardTerms);
+  }
+  if (quote && quote.rewards !== rewardQuote(rewardTerms)) {
+    throw new ExpeditionError('The cash bonus or egg odds changed. Reopen the expedition preview before sending your crew.');
+  }
+  if (quote?.duration !== undefined && returnsAt - now !== quote.duration) throw new ExpeditionError('The trip time changed. Reopen the expedition preview.');
+  if (quote?.firstParkKey !== undefined) {
+    const previous = ctx.db.select({ id: schema.expeditions.id }).from(schema.expeditions)
+      .where(eq(schema.expeditions.userId, userId)).limit(1).get();
+    if (previous) throw new ExpeditionError('Your first dig already started. Use `/expedition status` or open a new dig.');
+  }
+  return { now, returnsAt, fee, rewardTerms, cash: owner?.cash };
+}
+
+export function startExpedition(ctx: Ctx, userId: string, siteId: string, guildId: string | null, selection?: ExpeditionQuote | 'typed-site',
+  prepareAction?: (at?: number) => Ctx, orderKey?: string): Expedition {
   return ctx.db.transaction(() => {
-    if (activeExpedition(ctx, userId)) throw new ExpeditionError('You already have an expedition out — claim it first.');
-    if (quote?.firstParkKey !== undefined && parkControlKey(ctx, userId) !== quote.firstParkKey) {
-      throw new ExpeditionError('Your park changed. Open a new expedition preview.');
-    }
-    if (quote?.repeatKey !== undefined && repeatDigKey(ctx, userId) !== quote.repeatKey) {
-      throw new ExpeditionError('This dig preview expired. Open a new preview or use `/expedition status`.');
-    }
-    const owner = ctx.db.select({ cash: schema.users.cash, rating: schema.users.ratingHighWater })
-      .from(schema.users).where(eq(schema.users.discordId, userId)).get();
-    if (!owner) throw new ExpeditionError('Open your park before starting a dig.');
-    if (!siteUnlocked(site.unlockRating, owner.rating)) throw new ExpeditionError('That site is not unlocked yet.');
-    const now = ctx.now();
-    // Duration and fee are captured HERE, at start — not re-derived at claim.
-    // returnsAt is written to the row and drives the scheduler timer; an event
-    // ending (or starting) mid-flight must never retroactively move it.
-    const mods = eventMods(now);
-    const returnsAt = now + Math.round(site.durationMs * mods.expeditionMs);
-    const fee = expeditionFeeFor(site.cost, mods.expeditionFee);
-    if (quote && fee !== quote.fee) {
-      throw new ExpeditionError(`${site.name} costs ${fee.toLocaleString('en-US')} cash now, not ${quote.fee.toLocaleString('en-US')} — reopen the expedition preview for the current price.`);
-    }
-    const rewardTerms = { expeditionCash: mods.expeditionCash, expeditionOddsShift: mods.expeditionOddsShift };
-    if (selection === 'typed-site' && (fee !== site.cost || returnsAt - now !== site.durationMs
-      || rewardTerms.expeditionCash !== 1 || rewardTerms.expeditionOddsShift !== 0)) {
-      throw new ExpeditionQuoteRequired(now, fee, returnsAt - now, rewardTerms);
-    }
-    if (quote && quote.rewards !== rewardQuote(rewardTerms)) {
-      throw new ExpeditionError('The cash bonus or egg odds changed. Reopen the expedition preview before sending your crew.');
-    }
-    if (quote?.duration !== undefined && returnsAt - now !== quote.duration) throw new ExpeditionError('The trip time changed. Reopen the expedition preview.');
-    if (quote?.firstParkKey !== undefined) {
-      const previous = ctx.db.select({ id: schema.expeditions.id }).from(schema.expeditions)
-        .where(eq(schema.expeditions.userId, userId)).limit(1).get();
-      if (previous) throw new ExpeditionError('Your first dig already started. Use `/expedition status` or open a new dig.');
-    }
-    // Draw from the same pre-departure budget as /expedition start. Validate
-    // affordability here under the writer lock so a refusal never runs hooks.
-    if (owner.cash < fee) throw new InsufficientFundsError('cash', fee, owner.cash);
+    const { now, returnsAt, fee, rewardTerms, cash } = departureTerms(ctx, userId, siteId, selection);
+    if (cash === undefined) throw new ExpeditionError('Open your park before starting a dig.');
+    if (cash < fee) throw new InsufficientFundsError('cash', fee, cash);
     const progress = prepareAction?.(now);
     progress?.preparePlayerProgress?.({ ...progress, now: () => now }, userId);
-    ctx.economy.apply(userId, { cash: -fee }, `expedition:${siteId}`, now);
+    const receipt = ctx.economy.apply(userId, { cash: -fee }, `expedition:${siteId}`, now);
+    if (orderKey) {
+      const saved = ctx.db.update(schema.txLog).set({ purchaseMessageId: orderKey }).where(eq(schema.txLog.id, receipt)).run();
+      if (saved.changes !== 1) throw new Error('Missing expedition order receipt');
+    }
     const exp = ctx.db.insert(schema.expeditions).values({
       userId, siteId, departedAt: now, returnsAt, rewardTerms, loot: null, claimedAt: null,
     }).returning().get();
@@ -164,9 +177,45 @@ export function startExpedition(ctx: Ctx, userId: string, siteId: string, guildI
     return exp;
   }, { behavior: 'immediate' });
 }
+// A slash claim has no expedition ID. Retire its Discord issue time even on
+// an ordinary refusal, so a redelivery cannot select a later ready trip.
+// Tied and older commands can be reopened. Existing ID-bound buttons remain usable.
+export function claimFromCommand(ctx: Ctx, userId: string, issued: number, prepareAction?: (at?: number) => Ctx) {
+  const result = ctx.db.transaction(() => {
+    const u = schema.users;
+    const owner = ctx.db.select({ created: u.createdAt, retired: u.eggRetiredThrough, last: u.digClaimThrough,
+      pending: u.digClaimPending }).from(u).where(eq(u.discordId, userId)).get();
+    if (!owner) {
+      // A refused request must not select a future park if the clock moves
+      // backward before opening. Keep only the shared anonymous issue time.
+      if (Number.isSafeInteger(issued) && issued > 0) {
+        const clock = schema.foodOrderClock;
+        ctx.db.update(clock).set({ latestEggAt: issued })
+          .where(and(eq(clock.id, 1), sql`coalesce(${clock.latestEggAt}, 0) < ${issued}`)).run();
+      }
+      return new ExpeditionError('You have no expedition to claim. Start one with /expedition start.');
+    }
+    if (!Number.isSafeInteger(issued) || issued <= Math.max(owner.created, owner.retired ?? 0, owner.last ?? 0)) {
+      return new ExpeditionError('That claim is out of date. Check /expedition status and reopen /expedition claim for a ready trip.');
+    }
+    const now = ctx.now();
+    ctx.db.update(u).set({ digClaimThrough: owner.pending ? Math.max(issued, now) : issued, digClaimPending: false })
+      .where(eq(u.discordId, userId)).run();
+    if (owner.pending) return new ExpeditionError('The park clock changed or another crew was collected. Reopen /expedition claim to collect a ready trip.');
+    const trip = activeExpedition(ctx, userId);
+    if (!trip) return new ExpeditionError('You have no expedition to claim.');
+    if (trip.returnsAt > now) return new ExpeditionError('Your expedition has not returned yet.');
+    if (trip.returnsAt > issued) return new ExpeditionError('That command was sent before the crew returned. Reopen /expedition claim.');
+    return claimExpedition({ ...ctx, now: () => now }, userId, trip.id, prepareAction);
+  }, { behavior: 'immediate' });
+  if (result instanceof ExpeditionError) throw result;
+  finishDigClockChange(ctx, userId);
+  return result;
+}
+
 export function claimExpedition(ctx: Ctx, userId: string, expectedExpeditionId?: number,
   prepareAction?: (at?: number) => Ctx): { loot: Loot; site: SiteDef; egg: Egg; rewardTerms: ExpeditionRewardTerms; legacy: boolean } {
-  return ctx.db.transaction(() => {
+  const result = ctx.db.transaction(() => {
     const exp = activeExpedition(ctx, userId, expectedExpeditionId);
     if (!exp && expectedExpeditionId !== undefined) {
       throw new ExpeditionError('This card is out of date. Use `/expedition status` to check your current dig.');
@@ -198,7 +247,17 @@ export function claimExpedition(ctx: Ctx, userId: string, expectedExpeditionId?:
     }).returning().get();
     ctx.db.update(schema.expeditions).set({ claimedAt: now, loot })
       .where(eq(schema.expeditions.id, exp.id)).run();
+    // A button can change which trip a pending slash request would select
+    // in a legacy park with multiple ready crews. Retire requests through
+    // the collection instant on both routes, within the payout transaction.
+    const u = schema.users;
+    const remaining = activeExpedition(ctx, userId);
+    ctx.db.update(u).set({ digClaimThrough: sql`max(coalesce(${u.digClaimThrough}, 0), ${now})`,
+      ...(remaining ? { digClaimPending: true } : {}) })
+      .where(eq(u.discordId, userId)).run();
     trackSeasonAction({ ...progress, now: () => now }, userId, 'expeditions_claimed', 1, 'explore');
     return { loot, site, egg, rewardTerms: mods, legacy: exp.rewardTerms === null };
   }, { behavior: 'immediate' });
+  finishDigClockChange(ctx, userId);
+  return result;
 }
