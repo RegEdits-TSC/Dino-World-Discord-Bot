@@ -96,7 +96,10 @@ export async function routeInteraction(
   const seasonAction = isCommand ? interaction.commandName === 'season' : buttonPrefix === 'season';
   const sale = isCommand ? interaction.commandName === 'sell' : buttonPrefix === 'sell';
   const rankedResponse = buttonPrefix === 'duel';
-  const transactional = rankedResponse || sale || seasonAction || breeding || spliceAction || dailyClaim || guestPurchase || bulkFeed || eggPurchase || expeditionAction || eggAction;
+  const campaignFight = isCommand
+    ? interaction.commandName === 'battle' && interaction.options.getSubcommand(false) === 'fight'
+    : isButton && interaction.customId.startsWith('battle:again:');
+  const transactional = campaignFight || rankedResponse || sale || seasonAction || breeding || spliceAction || dailyClaim || guestPurchase || bulkFeed || eggPurchase || expeditionAction || eggAction;
   const logOperation = rankedResponse ? 'duel.answer' : breeding ? 'genelab.breed' : spliceAction ? 'genelab.splice' : isButton && interaction.customId.startsWith('hatch:') ? 'hatchery' : expeditionAction ? 'expedition' : eggPurchase ? 'egg.buy'
     : bulkFeed ? 'care.feed' : guestPurchase ? 'guests.buy' : rescueAction ? 'care.rescue'
     : isButton && interaction.customId.startsWith('care:') ? 'care.feed'

@@ -69,14 +69,18 @@ function rememberFight(userId: string, park: string, outcome: FightOutcome): Rem
 
 // A second connection can reset the park between two synchronous statements.
 // Bind the result and validate any prior offer under the same lock as combat.
-function commitFight(ctx: Ctx, userId: string, stage: string, dinos: number[], expected?: string) {
+function commitFight(ctx: Ctx, userId: string, stage: string, dinos: number[],
+    prepareAction?: (at?: number) => Ctx, expected?: string) {
   const result = ctx.db.transaction(() => {
     if (expected !== undefined && parkKey(ctx, userId) !== expected) {
       return new BattleError('That battle expired — start a new one with /battle fight.');
     }
+    // Capture the router's progress owner before releasing this lock.
+    const at = ctx.now();
+    const prepared = prepareAction?.(at) ?? ctx;
     let outcome: FightOutcome;
     try {
-      outcome = runFight(ctx, userId, stage, dinos);
+      outcome = runFight({ ...prepared, now: () => at }, userId, stage, dinos);
     } catch (error) {
       // Preserve normal escape settlement even on a refused squad.
       if (error instanceof BattleError) return error;
@@ -188,9 +192,9 @@ export const battlesModule: ModuleManifest = {
           .addIntegerOption((o) => o.setName('dino1').setDescription('Squad slot 1').setRequired(true).setAutocomplete(true))
           .addIntegerOption((o) => o.setName('dino2').setDescription('Squad slot 2').setAutocomplete(true))
           .addIntegerOption((o) => o.setName('dino3').setDescription('Squad slot 3').setAutocomplete(true))),
-      // Opt in to the router's originating-park check across a delayed cinematic.
+      // Chapter browsing uses the router's normal park check. Combat prepares under lock.
       canUpdatePlayer: () => true,
-      async execute(ctx, i) {
+      async execute(ctx, i, prepareAction) {
         if (i.options.getSubcommand() === 'chapters') {
           getOrCreateUser(ctx, i.user.id, i.user.displayName);
           const { view, frontier } = chaptersView(ctx, i.user.id)!;   // row exists: just created
@@ -202,7 +206,7 @@ export const battlesModule: ModuleManifest = {
           .filter((d): d is number => d !== null);
         let fight: ReturnType<typeof commitFight>;
         try {
-          fight = commitFight(ctx, i.user.id, stageId, dinoIds);
+          fight = commitFight(ctx, i.user.id, stageId, dinoIds, prepareAction);
         } catch (e) {
           if (e instanceof BattleError) { await i.reply({ content: e.message, flags: MessageFlags.Ephemeral }); return; }
           if (e instanceof InsufficientFundsError) { await i.reply({ content: 'Not enough resources for that fight.', flags: MessageFlags.Ephemeral }); return; }
@@ -272,14 +276,11 @@ export const battlesModule: ModuleManifest = {
   ],
   components: [
     { prefix: 'battle',
-      canUpdatePlayer(ctx, i) {
-        const [, action, owner, stage, key] = i.customId.split(':');
-        if (owner !== i.user.id || !privateSource(i)) return false;
-        if (action !== 'again') return action === 'chapter';
-        const squad = lastSquads.get(`${owner}:${stage}`);
-        return !!squad && key === squad.key && parkKey(ctx, owner) === squad.park;
+      canUpdatePlayer(_ctx, i) {
+        const [, action, owner] = i.customId.split(':');
+        return action === 'chapter' && owner === i.user.id && privateSource(i);
       },
-      async execute(ctx, i) {
+      async execute(ctx, i, prepareAction) {
         const [, action, ownerId, arg, cardKey = ''] = i.customId.split(':');
         if (i.user.id !== ownerId) { await i.reply({ content: 'Not your battle.', flags: MessageFlags.Ephemeral }); return; }
         if (!privateSource(i)) {
@@ -301,7 +302,7 @@ export const battlesModule: ModuleManifest = {
           if (!squad || cardKey !== squad.key) { await i.reply({ content: 'That battle expired — start a new one with /battle fight.', flags: MessageFlags.Ephemeral }); return; }
           let outcome: FightOutcome;
           try {
-            outcome = commitFight(ctx, i.user.id, arg, squad.dinos, squad.park).outcome;
+            outcome = commitFight(ctx, i.user.id, arg, squad.dinos, prepareAction, squad.park).outcome;
           } catch (e) {
             if (e instanceof BattleError) { await i.reply({ content: e.message, flags: MessageFlags.Ephemeral }); return; }
             if (e instanceof InsufficientFundsError) { await i.reply({ content: 'Not enough resources for that fight.', flags: MessageFlags.Ephemeral }); return; }

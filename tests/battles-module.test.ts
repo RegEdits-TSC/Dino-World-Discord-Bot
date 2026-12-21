@@ -101,6 +101,37 @@ function firstButtonId(frame: unknown): string {
 }
 
 describe('battle buttons', () => {
+  it('prepares rematch progress only while the squad and reset marker are locked', async () => {
+    const ctx = makeCtx();
+    const f = fakeCommand({ name: 'battle', sub: 'fight', user: 'u1',
+      options: { stage: 'coastal_dig_1', dino1: seedFighter(ctx) } });
+    await battleCmd.execute(ctx, f.asChatInput());
+    const again = fakeButton({ customId: firstButtonId(f.replies[3]), user: 'u1' });
+    const locked: boolean[] = [];
+    await routeInteraction(ctx, testRegistry, again.asInteraction(), {
+      preDispatch(context) { locked.push(context.db.$client.inTransaction); },
+    });
+    expect(locked).toEqual([true]);
+    expect(again.replies).toHaveLength(4);
+  });
+
+  it('cannot rebind daily progress if a reset lands as soon as the fight commits', async () => {
+    const ctx = makeCtx();
+    const f = fakeCommand({ name: 'battle', sub: 'fight', user: 'u1',
+      options: { stage: 'coastal_dig_1', dino1: seedFighter(ctx) } });
+    const input = f.asChatInput();
+    const defer = input.deferReply.bind(input);
+    const postDispatch = vi.fn(dailyRouterHooks.postDispatch!);
+    vi.spyOn(input, 'deferReply').mockImplementationOnce(async () => {
+      adminReset(ctx, 'u1');
+      return defer({ flags: MessageFlags.Ephemeral });
+    });
+    await routeInteraction(ctx, testRegistry, f.asInteraction(), { ...dailyRouterHooks, postDispatch });
+    expect(input.deferReply).toHaveBeenCalledOnce();
+    expect(postDispatch).not.toHaveBeenCalled();
+    expect(f.replies).toHaveLength(0);
+  });
+
   it('binds the fight and rechecks a rematch inside the write transaction', async () => {
     const ctx = makeCtx();
     const f = fakeCommand({ name: 'battle', sub: 'fight', user: 'u1',
