@@ -1,3 +1,5 @@
+import { answerChallenge } from '../src/modules/duels/service.js';
+import { DUEL_CHALLENGE_TTL_MS } from '../src/data/battle/constants.js';
 import { Scheduler } from '../src/core/scheduler.js';
 import { claimFromCommand } from '../src/modules/expeditions/service.js';
 import { orderDig } from '../src/modules/expeditions/orders.js';
@@ -23,6 +25,49 @@ function execFile(db: InstanceType<typeof Database>, file: string): void {
     if (stmt.trim()) db.exec(stmt);
   }
 }
+
+it('0056 retires old invitations across restart and clock rewind without changing matches or timers', () => {
+  const db = new Database(':memory:');
+  try {
+    for (const file of sqlFiles.filter(f => f < '0056')) execFile(db, file);
+    db.exec(`INSERT INTO users (discord_id, created_at_ms, last_collect_at_ms, cash)
+      VALUES ('a', 1, 1, 300), ('b', 1, 1, 400);
+      INSERT INTO duels(challenger_id,defender_id,mode,result,elo_delta,created_at_ms)
+      VALUES ('a','b','live','win',16,100);
+      INSERT INTO practice_cooldowns VALUES ('b','a',5000)`);
+    const history = () => db.prepare('SELECT * FROM duels').all();
+    const before = history();
+    execFile(db, '0056_duel_declines.sql');
+    expect(history()).toEqual(before);
+    expect(db.prepare('SELECT * FROM practice_cooldowns').raw().all()).toEqual([['b', 'a', 5000]]);
+    expect(db.prepare('SELECT * FROM duel_answers').all()).toEqual([]);
+    const upgradedAt = 3_600_000;
+    // The old host minted a card one minute ahead of the migration clock.
+    const legacyExpiry = upgradedAt + 60_000 + DUEL_CHALLENGE_TTL_MS;
+    const reopened = new Database(db.serialize());
+    // This hand-applied SQL fixture has no Drizzle journal. Use the harness
+    // clock without asking makeCtx to migrate the populated tables again.
+    const clock = makeCtx({ nowMs: upgradedAt + 60_000 });
+    try {
+      const upgraded = drizzle(reopened, { schema });
+      const ctx = { ...clock, db: upgraded, economy: new EconomyService(upgraded), scheduler: new Scheduler(upgraded) };
+      const ratings = () => reopened.prepare('SELECT duel_rating FROM users').pluck().all();
+      const start = ratings();
+      expect(() => answerChallenge(ctx, 'accept', 'legacy', 'a', 'b', legacyExpiry, '')).toThrow(/expired/);
+      expect(() => answerChallenge(ctx, 'accept', 'drained', 'a', 'b', upgradedAt, '')).toThrow(/expired/);
+      expect(ratings()).toEqual(start);
+      expect(reopened.prepare('SELECT * FROM duels').all()).toEqual(before);
+      ctx.setNow(upgradedAt);
+      for (const owner of ['a', 'b']) {
+        ctx.db.insert(schema.dinos).values({
+          userId: owner, speciesId: 'triceratops', lastFedAt: upgradedAt, hatchedAt: upgradedAt,
+        }).run();
+      }
+      expect(answerChallenge(ctx, 'accept', 'fresh', 'a', 'b', upgradedAt + DUEL_CHALLENGE_TTL_MS, 'r1.')?.mode).toBe('live');
+      expect(reopened.prepare('SELECT * FROM duels').all()).toHaveLength(2);
+    } finally { reopened.close(); clock.db.$client.close(); }
+  } finally { db.close(); }
+});
 
 it('0055 retires earlier slash requests without consuming a legacy ready expedition', () => {
   const db = createDb(':memory:');
@@ -1239,6 +1284,7 @@ describe('0018 read indexes via the real drizzle migrator (production path)', ()
         'daily_quests_user_day_slot',
         'dinos_lot',
         'dinos_user_lot',
+        'duel_answers_expiry',
         'eggs_user',
         'expeditions_user_claimed',
         'hatch_receipts_expiry',

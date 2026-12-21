@@ -451,6 +451,14 @@ export const practiceCooldowns = sqliteTable('practice_cooldowns', {
   index('practice_expiry').on(t.until),
 ]);
 
+// Only a digest of the Discord card ID and expiry, plus the original deadline.
+// Cleanup keeps just one anonymous retirement deadline in a reserved row.
+// No account links or results. A new message always has a distinct ID.
+export const duelAnswers = sqliteTable('duel_answers', {
+  card: text('card').primaryKey(),
+  expiresAt: integer('expires_at_ms').notNull(),
+}, t => [index('duel_answers_expiry').on(t.expiresAt)]);
+
 // Ranked matches only. Existing ghost rows predate practice and remain
 // ranked. The log also anchors pair cooldowns and live challenge replays.
 //   result:   ALWAYS from the challenger's side, so no reader has to flip it.
