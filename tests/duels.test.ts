@@ -812,6 +812,7 @@ describe('/duel challenge', () => {
       ctx.db.update(schema.dinos).set({ nickname: `PrivateDino${user}` }).where(eq(schema.dinos.id, id)).run();
     }
     const cmd = fakeCommand({ name: 'duel', sub: 'challenge', user: 'a', guild: 'g2', options: { opponent: 'b' } });
+    Object.assign(cmd.asChatInput().user, { displayName: 'PrivateAliasHere' });
     await routeInteraction(ctx, testRegistry, cmd.asInteraction());
     const card = cmd.replies[0] as { components: Array<{ toJSON(): { components: Array<{ custom_id: string }> } }> };
     const customId = card.components[0].toJSON().components[0].custom_id;

@@ -1782,8 +1782,9 @@ floor and no reset.
 
 `/duel record` privately shows your rating, win-loss-draw totals and recent
 opponents. When you check another player, only their rating and totals appear.
-Ranked challenges and their results remain public. The cards identify both
-players without pinging them. Squads show species and levels, and combat
+Ranked challenges and their results remain public. Invitations and accepted
+match results identify both players without pinging them. A decline names
+only the player who declined. Squads show species and levels, and combat
 highlights use species names so nicknames stay private.
 
 In a server, `/top metric:duels`
