@@ -9,7 +9,7 @@ import {
 } from './harness.js';
 import { routeInteraction } from '../src/core/router.js';
 import { schema } from '../src/core/db/index.js';
-import { getOrCreateUser, buildLot } from '../src/modules/park/service.js';
+import { getOrCreateUser, buildLot, openParkFromHub } from '../src/modules/park/service.js';
 import { repeatDigKey, startExpedition, activeExpedition, expeditionFeeFor, rewardQuote } from '../src/modules/expeditions/service.js';
 import { feedCostFor } from '../src/modules/care/service.js';
 import { dailyEggOffers, eggPriceAt } from '../src/modules/shop/service.js';
@@ -379,6 +379,7 @@ const GRAPH: GraphRow[] = [
     surface: '/shop egg',
     async run(ctx) {
       seedOwner(ctx);
+      openParkFromHub(ctx, OWNER, OWNER, ctx.now());
       // The rotation gate runs before buyEgg and reads ratingHighWater, which is 0 for a
       // fresh user. Asserted rather than assumed, because which rarities are on offer is a
       // function of the day and would otherwise fail this row while blaming the shop reply.

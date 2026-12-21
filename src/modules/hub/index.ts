@@ -1,7 +1,7 @@
 import { SlashCommandBuilder, MessageFlags } from 'discord.js';
 import type { ModuleManifest } from '../../core/modules.js';
 import { retiredDashboardControl } from '../park/control-key.js';
-import { currentHubRequest, openParkFromHub } from '../park/service.js';
+import { currentHubRequest, openParkFromHub, verifyHubOpening } from '../park/service.js';
 import { settleEscapes } from '../park/escapes.js';
 import { EXPIRED_MEALS, feedFromCard, mealReceiptView } from '../care/service.js';
 import { pausedOffersComponent } from './paused-offers.js';
@@ -24,6 +24,7 @@ function visitHub(ctx: Ctx, user: { id: string; displayName: string }, issuedAt:
   if (!visit) return null;
   const content = visit.protectedDay ? `Daily is paused. Your quest streak is protected for ${visit.protectedDay} (UTC).` : '';
   if (!visit.valid) return { content };
+  if (opening) verifyHubOpening(ctx, user.id);
   settleEscapes(ctx, user.id);
   return { ...hubCardPayload(hubView(ctx, user.id, issuedAt), user.id), content };
 }

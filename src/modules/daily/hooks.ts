@@ -35,7 +35,7 @@ export const dailyRouterHooks: RouterHooks = {
       if (preparedDay === day) return;
       const atAction = { ...operation, now: () => now };
       if (!rollDailyQuests(atAction, ownerId)) return;
-      rollSeason(atAction, ownerId);
+      rollSeason(atAction, ownerId, 'access');
       // A surrounding purchase or park-creation transaction can still roll back.
       if (!operation.db.$client.inTransaction) preparedDay = day;
     }
@@ -57,7 +57,7 @@ export const dailyRouterHooks: RouterHooks = {
       const atRefresh = { ...ctx, now: () => now };
       // A refused draw cannot open a season. An existing season still
       // needs its badge check and any outstanding reward hint.
-      if (rollDailyQuests(atRefresh, i.user.id)) rollSeason(atRefresh, i.user.id);
+      if (rollDailyQuests(atRefresh, i.user.id)) rollSeason(atRefresh, i.user.id, 'access');
       stampSeasonBadge(atRefresh, i.user.id);
       return atRefresh;
     };
