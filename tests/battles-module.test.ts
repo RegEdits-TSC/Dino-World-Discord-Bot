@@ -1,3 +1,4 @@
+import * as control from '../src/modules/park/control-key.js';
 import { adminReset } from '../src/modules/admin/service.js';
 import { beginDeletion, resolveDeletion } from '../src/modules/account/service.js';
 import { describe, it, expect, vi } from 'vitest';
@@ -100,6 +101,27 @@ function firstButtonId(frame: unknown): string {
 }
 
 describe('battle buttons', () => {
+  it('binds the fight and rechecks a rematch inside the write transaction', async () => {
+    const ctx = makeCtx();
+    const f = fakeCommand({ name: 'battle', sub: 'fight', user: 'u1',
+      options: { stage: 'coastal_dig_1', dino1: seedFighter(ctx) } });
+    const locked: boolean[] = [];
+    const key = control.parkControlKey;
+    const spy = vi.spyOn(control, 'parkControlKey').mockImplementation((context, user) => {
+      locked.push(context.db.$client.inTransaction);
+      return key(context, user);
+    });
+    try {
+      await battleCmd.execute(ctx, f.asChatInput());
+      expect(locked[0]).toBe(true);
+      locked.length = 0;
+      const again = fakeButton({ customId: firstButtonId(f.replies[3]), user: 'u1' });
+      await battleButtons.execute(ctx, again.asInteraction() as ButtonInteraction);
+      expect(locked.slice(0, 2)).toEqual([true, true]);
+      expect(again.replies).toHaveLength(4);
+    } finally { spy.mockRestore(); }
+  });
+
   it('leaves a delivered final result usable if its acknowledgement fails before the click', async () => {
     const ctx = makeCtx();
     const f = fakeCommand({ name: 'battle', sub: 'fight', user: 'u1',
@@ -323,77 +345,47 @@ describe('battle buttons', () => {
 
     const owner = fakeButton({ customId: skipId, user: 'u1' });
     await battleButtons.execute(ctx, owner.asInteraction() as unknown as ButtonInteraction);
-    expect(owner.replies).toHaveLength(1);           // i.update(final)
+    expect(owner.deferOpts).toEqual([{ kind: 'update' }]);
+    expect(owner.replyKinds).toEqual(['editReply']);
     expect(firstButtonId(owner.replies[0])).toMatch(/^battle:again:u1:coastal_dig_1:[0-9a-f]{24}$/);
 
     release();
     await playing;
     expect(fake.replies).toHaveLength(1);            // no F2-F4 edits after skip
   });
-  it('skip landing mid-F4-send gets its own attachments array, never entry.final\'s shared one', async () => {
-    // presentFight's closing editReply(F4) and, if a Skip lands while that
-    // call is still in flight, the skip handler's i.update(F4) are two
-    // independent send sites for the SAME frame. discord.js's MessagePayload
-    // mutates options.attachments IN PLACE on every send (it pushes that
-    // send's file descriptors onto whatever array it finds there) — this
-    // harness never runs MessagePayload, so it can't reproduce that mutation
-    // directly, but it CAN prove the two sends never receive the same array
-    // object, which is what makes the mutation harmless regardless of send
-    // order. Reproduced by pausing the interaction's 4th editReply call
-    // (F4's) mid-flight — mirroring the real REST round trip — and clicking
-    // Skip while it's parked there, exactly the race window described in
-    // review.
-    // The Skip is NOT awaited before the gate opens: every edit on a
-    // presentation is serialized (queueEdit), so the skip's i.update is queued
-    // behind the parked editReply and cannot resolve until it does — awaiting it
-    // first would deadlock. The ordering assertion below pins that queuing.
+  it('never queues a duplicate result behind a final edit already in flight', async () => {
     const ctx = makeCtx();
-    const dino = seedFighter(ctx);
-    const fake = fakeCommand({ name: 'battle', sub: 'fight', user: 'u1',
-      options: { stage: 'coastal_dig_1', dino1: dino } });
-    const interaction = fake.asChatInput();
-    const patchable = interaction as unknown as { editReply: (payload: unknown) => Promise<unknown> };
-    const realEditReply = patchable.editReply.bind(patchable);
-    let editCount = 0;
-    let releaseF4!: () => void;
-    const f4Gate = new Promise<void>((r) => { releaseF4 = r; });
-    let f4Payload: { attachments?: unknown[] } | undefined;
-    const order: string[] = [];
-    patchable.editReply = async (payload: unknown) => {
-      editCount++;
-      if (editCount === 4) {
-        f4Payload = payload as { attachments?: unknown[] };
-        await f4Gate;   // park F4 "in flight" so a Skip click can race in
-        order.push('loop-f4-settled');
-      }
-      return realEditReply(payload);
-    };
-
-    const playing = battleCmd.execute(ctx, interaction);
+    const f = fakeCommand({ name: 'battle', sub: 'fight', user: 'u1',
+      options: { stage: 'coastal_dig_1', dino1: seedFighter(ctx) } });
+    const input = f.asChatInput();
+    const edit = input.editReply.bind(input);
+    let release!: () => void;
+    const gate = new Promise<void>(resolve => { release = resolve; });
+    let visible: unknown;
+    vi.spyOn(input, 'editReply').mockImplementation(async payload => {
+      const sent = await edit(payload);
+      visible = payload;
+      if (f.replies.length === 4) await gate;
+      return sent;
+    });
+    const pending = battleCmd.execute(ctx, input);
     await flush();
-    expect(editCount).toBe(4);                       // parked on F4, not yet resolved
-
-    // presentations still holds the entry — delete only runs in presentFight's
-    // finally, which can't run until this awaited editReply settles.
-    const skipId = firstButtonId(fake.replies[0]);
-    const skip = fakeButton({ customId: skipId, user: 'u1' });
-    const skipping = battleButtons.execute(ctx, skip.asInteraction() as unknown as ButtonInteraction)
-      .then(() => { order.push('skip-update-sent'); });
+    const skip = fakeButton({ customId: firstButtonId(f.replies[0]), user: 'u1' });
+    const button = skip.asInteraction() as ButtonInteraction;
+    const update = button.editReply.bind(button);
+    vi.spyOn(button, 'editReply').mockImplementation(async payload => { visible = payload; return update(payload); });
+    const skipping = battleButtons.execute(ctx, button);
     await flush();
-    expect(order).toEqual([]);                       // skip is queued, not sent, while F4 is in flight
-
-    releaseF4();
-    await skipping;
-    await playing;
-    // The whole point of the queue: no edit can overtake an in-flight one.
-    expect(order).toEqual(['loop-f4-settled', 'skip-update-sent']);
-
-    const skipPayload = skip.replies[0] as { attachments?: unknown[] };
-    expect(f4Payload?.attachments).toEqual([]);
-    expect(skipPayload.attachments).toEqual([]);
-    expect(f4Payload?.attachments).not.toBe(skipPayload.attachments);   // never the same array object
-    (f4Payload!.attachments as unknown[]).push({ id: '0' });
-    expect(skipPayload.attachments).toEqual([]);      // mutating one never reaches the other
+    const rematch = fakeButton({ customId: firstButtonId(visible), user: 'u1' });
+    try {
+      expect(skip.deferOpts).toEqual([{ kind: 'update' }]);
+      await battleButtons.execute(ctx, rematch.asInteraction() as ButtonInteraction);
+      visible = rematch.replies[3];
+    } finally { release(); await Promise.all([pending, skipping]); }
+    expect(button.editReply).not.toHaveBeenCalled();
+    expect(skip.replies).toHaveLength(0);
+    expect(firstButtonId(visible)).toBe(firstButtonId(rematch.replies[3]));
+    expect(firstButtonId(visible)).not.toBe(firstButtonId(f.replies[3]));
   });
   it('skip landing mid-beat-frame is queued behind it, so F4 is strictly the last edit sent', async () => {
     // entry.skipped is only consulted between frames, so a Skip that lands while a
@@ -430,6 +422,7 @@ describe('battle buttons', () => {
     const skipping = battleButtons.execute(ctx, skip.asInteraction() as unknown as ButtonInteraction)
       .then(() => { order.push('skip-f4'); });
     await flush();
+    expect(skip.deferOpts).toEqual([{ kind: 'update' }]);
     expect(order).toEqual(['frame-1']);      // F4 queued behind the in-flight F2, not sent
 
     releaseF2();

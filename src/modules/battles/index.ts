@@ -30,6 +30,7 @@ interface Presentation {
   isCurrentPark: () => boolean;
   final: FramePayload;
   skipped: boolean;
+  finishing: boolean;
   // Tail of the serialized edit queue for this presentation's message — see queueEdit.
   lock: Promise<unknown>;
 }
@@ -48,11 +49,9 @@ const presentations = new Map<string, Presentation>();
 // frame queued behind an already-sent F4 is dropped instead of sent after it.
 // The queue is per presentation and the lock is free during ctx.sleep, so in the
 // common case (Skip clicked between frames) the button still answers immediately.
-function queueEdit(entry: Presentation, guard: () => boolean, send: () => Promise<unknown>): Promise<boolean> {
+function queueEdit(entry: Presentation, guard: () => boolean, send: () => Promise<unknown>): Promise<void> {
   const run = entry.lock.then(async () => {
-    if (!entry.isCurrentPark() || !guard()) return false;
-    await send();
-    return true;
+    if (entry.isCurrentPark() && guard()) await send();
   });
   entry.lock = run.catch(() => {});   // a failed edit must not wedge the queue
   return run;                         // ...but the caller still sees the rejection
@@ -68,6 +67,29 @@ function rememberFight(userId: string, park: string, outcome: FightOutcome): Rem
   return offer;
 }
 
+// A second connection can reset the park between two synchronous statements.
+// Bind the result and validate any prior offer under the same lock as combat.
+function commitFight(ctx: Ctx, userId: string, stage: string, dinos: number[], expected?: string) {
+  const result = ctx.db.transaction(() => {
+    if (expected !== undefined && parkKey(ctx, userId) !== expected) {
+      return new BattleError('That battle expired — start a new one with /battle fight.');
+    }
+    let outcome: FightOutcome;
+    try {
+      outcome = runFight(ctx, userId, stage, dinos);
+    } catch (error) {
+      // Preserve normal escape settlement even on a refused squad.
+      if (error instanceof BattleError) return error;
+      throw error;
+    }
+    const park = parkKey(ctx, userId);
+    if (!park) throw new BattleError('This park is no longer available.');
+    return { outcome, park };
+  }, { behavior: 'immediate' });
+  if (result instanceof BattleError) throw result;
+  return result;
+}
+
 export function forgetBattleSquads(userId: string): void {
   for (const [pid, entry] of presentations) {
     if (entry.userId === userId) { entry.skipped = true; presentations.delete(pid); }
@@ -78,9 +100,8 @@ export function forgetBattleSquads(userId: string): void {
 }
 
 // entry.final (the F4 payload) has two possible send sites: presentFight's own
-// closing editReply below, and — if a Skip lands in the narrow window while
-// that editReply is already in flight — the skip button handler's i.update,
-// racing it. discord.js's MessagePayload mutates options.attachments IN PLACE
+// closing editReply or the acknowledged Skip handler's editReply, never both.
+// discord.js's MessagePayload mutates options.attachments IN PLACE
 // on every send (it pushes that send's file descriptors onto whatever array it
 // finds there), so if both sites forwarded the same entry.final object, the
 // second send to resolve would push onto an array the first send already
@@ -114,7 +135,7 @@ async function presentFight(ctx: Ctx, i: ChatInputCommandInteraction | ButtonInt
     // presentation-layer failure only, never a reason to imply nothing happened.
     const frames = fightFrames(outcome, () => skipRow(userId, pid), userId);
     frames[3].components.push(againRow(userId, outcome.stageId, offer.key));
-    const entry: Presentation = { userId, isCurrentPark: canEdit, final: frames[3], skipped: false, lock: Promise.resolve() };
+    const entry: Presentation = { userId, isCurrentPark: canEdit, final: frames[3], skipped: false, finishing: false, lock: Promise.resolve() };
     presentations.set(pid, entry);
     const unskipped = () => !entry.skipped;
     for (const idx of [0, 1, 2] as const) {
@@ -123,7 +144,10 @@ async function presentFight(ctx: Ctx, i: ChatInputCommandInteraction | ButtonInt
       if (entry.skipped) return;   // a Skip landed while that frame was in flight
       await ctx.sleep(FIGHT_FRAME_DELAY_MS);
     }
-    if (!entry.skipped) await queueEdit(entry, unskipped, () => i.editReply(finalPayload(entry)));
+    if (!entry.skipped) {
+      entry.finishing = true;
+      await queueEdit(entry, unskipped, () => i.editReply(finalPayload(entry)));
+    }
   } catch (error) {
     if (!canEdit()) return;
     // A rejected edit may have succeeded remotely. Leave that message alone
@@ -176,16 +200,15 @@ export const battlesModule: ModuleManifest = {
         const stageId = i.options.getString('stage', true);
         const dinoIds = [i.options.getInteger('dino1', true), i.options.getInteger('dino2'), i.options.getInteger('dino3')]
           .filter((d): d is number => d !== null);
-        let outcome: FightOutcome;
+        let fight: ReturnType<typeof commitFight>;
         try {
-          outcome = runFight(ctx, i.user.id, stageId, dinoIds);
+          fight = commitFight(ctx, i.user.id, stageId, dinoIds);
         } catch (e) {
           if (e instanceof BattleError) { await i.reply({ content: e.message, flags: MessageFlags.Ephemeral }); return; }
           if (e instanceof InsufficientFundsError) { await i.reply({ content: 'Not enough resources for that fight.', flags: MessageFlags.Ephemeral }); return; }
           throw e;
         }
-        const park = parkKey(ctx, i.user.id);
-        if (park === undefined) { await i.reply({ content: 'This park is no longer available.', flags: MessageFlags.Ephemeral }); return; }
+        const { park, outcome } = fight;
         const offer = rememberFight(i.user.id, park, outcome);
         await deliverReceipt(i, 'Fight saved. Check /battle chapters before starting another fight.', async () => {
           await i.deferReply({ flags: MessageFlags.Ephemeral });
@@ -264,19 +287,21 @@ export const battlesModule: ModuleManifest = {
           return;
         }
         if (action === 'skip') {
+          // Acknowledge immediately, before waiting for a slow beat. Only one
+          // writer may send the result, even if a second Skip was already issued.
+          await i.deferUpdate();
           const entry = presentations.get(arg);
-          // Check the live presentation's owner and park as well as the button owner.
-          if (!entry || entry.userId !== i.user.id || !entry.isCurrentPark()) { await i.deferUpdate(); return; }
+          if (!entry || entry.userId !== i.user.id || entry.finishing || !entry.isCurrentPark()) return;
+          entry.finishing = true;
           entry.skipped = true;
-          // A rematch or reset can supersede this message while Skip is waiting.
-          const sent = await queueEdit(entry, () => true, () => i.update(finalPayload(entry)));
-          if (!sent) await i.deferUpdate();
+          await deliverReceipt(i, 'Fight saved. Check /battle chapters before starting another fight.',
+            () => queueEdit(entry, () => true, () => i.editReply(finalPayload(entry))));
         } else if (action === 'again') {
           const squad = lastSquads.get(`${i.user.id}:${arg}`);
-          if (!squad || cardKey !== squad.key || parkKey(ctx, i.user.id) !== squad.park) { await i.reply({ content: 'That battle expired — start a new one with /battle fight.', flags: MessageFlags.Ephemeral }); return; }
+          if (!squad || cardKey !== squad.key) { await i.reply({ content: 'That battle expired — start a new one with /battle fight.', flags: MessageFlags.Ephemeral }); return; }
           let outcome: FightOutcome;
           try {
-            outcome = runFight(ctx, i.user.id, arg, squad.dinos);   // full pipeline incl. energy check
+            outcome = commitFight(ctx, i.user.id, arg, squad.dinos, squad.park).outcome;
           } catch (e) {
             if (e instanceof BattleError) { await i.reply({ content: e.message, flags: MessageFlags.Ephemeral }); return; }
             if (e instanceof InsufficientFundsError) { await i.reply({ content: 'Not enough resources for that fight.', flags: MessageFlags.Ephemeral }); return; }
