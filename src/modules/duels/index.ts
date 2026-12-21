@@ -1,6 +1,6 @@
 import { SlashCommandBuilder, MessageFlags } from 'discord.js';
 import { eq } from 'drizzle-orm';
-import { logger } from '../../core/logger.js';
+import { deliverReceipt } from '../shop/receipt.js';
 import type { ModuleManifest } from '../../core/modules.js';
 import { schema } from '../../core/db/index.js';
 import { matches, respondRanked, emptyRow } from '../../core/autocomplete.js';
@@ -8,7 +8,7 @@ import { clickedIdIsOnMessage } from '../../core/components.js';
 import { getOrCreateUser } from '../park/service.js';
 import { settleEscapes } from '../park/escapes.js';
 import {
-  resolveDuel, duelCardKey, requireDuellable, duelSquad, setDuelSquad, eligibleForDuel, duelRecord, DuelError,
+  resolveDuel, answerChallenge, challengeRetired, duelCardKey, requireDuellable, duelSquad, setDuelSquad, eligibleForDuel, duelRecord, DuelError,
   type DuelSquadMember,
 } from './service.js';
 import { duelResultPayload, challengePayload, recordPayload, DUEL_PREFIX } from './embeds.js';
@@ -32,7 +32,7 @@ export const duelsModule: ModuleManifest = {
       async execute(ctx, i) {
         const sub = i.options.getSubcommand();
         const who = sub === 'record' ? i.options.getUser('player') : null;
-        const currentPark = !who || who.id === i.user.id ? getOrCreateUser(ctx, i.user.id, i.user.displayName) : null;
+        const currentPark = sub === 'record' ? null : getOrCreateUser(ctx, i.user.id, i.user.displayName);
         if (sub === 'squad') {
           const ids = ['dino1', 'dino2', 'dino3']
             .map((n) => i.options.getInteger(n))
@@ -57,17 +57,12 @@ export const duelsModule: ModuleManifest = {
         if (sub === 'record') {
           const targetId = who?.id ?? i.user.id;
           try {
-            const record = duelRecord(ctx, targetId);
-            // The DB row's displayName, not the Discord option's — the same "resolve the
-            // shown name from our own stored copy" rule visitPayload follows for /park
-            // view user:. The fake-command harness only echoes the raw id as a User
-            // option's displayName, so trusting who.displayName would also show the
-            // caller's own snowflake instead of the name getOrCreateUser recorded.
-            const name = who
-              ? ctx.db.select().from(schema.users).where(eq(schema.users.discordId, targetId)).get()!.displayName
-                || targetId
-              : i.user.displayName;
-            await i.reply(recordPayload(name, record));
+            const own = !who || who.id === i.user.id;
+            // Return only totals for spectators, using the label from this interaction.
+            const record = duelRecord(ctx, targetId, own ? undefined : 0);
+            const name = own ? i.user.displayName : who.displayName;
+            await i.reply({ ...recordPayload(name, record, own ? 'owner' : 'summary'),
+              allowedMentions: { parse: [] }, flags: MessageFlags.Ephemeral });
           } catch (e) {
             if (e instanceof DuelError) {
               await i.reply({ content: e.message, flags: MessageFlags.Ephemeral });
@@ -94,25 +89,12 @@ export const duelsModule: ModuleManifest = {
           try {
             if (sub === 'ghost') {
               const outcome = resolveDuel(ctx, i.user.id, target.id, 'ghost');
-              try {
-                await i.reply(duelResultPayload(outcome));
-              } catch {
-                // Practice has committed. Never replay it or send another public result.
-                logger.warn('Could not confirm public practice result');
-                const summary = outcome.result === 'win' ? 'Your squad won.'
-                  : outcome.result === 'loss' ? 'Their squad won.' : 'It was a draw.';
-                const retry = Math.ceil(outcome.practiceUntil! / 1000);
-                const payload = {
-                  flags: MessageFlags.Ephemeral as const,
-                  content: `Practice finished. ${summary} No ratings or records changed. You can practice against this opponent again <t:${retry}:R>.`,
-                };
-                try {
-                  if (i.deferred || i.replied) await i.followUp(payload);
-                  else await i.reply(payload);
-                } catch {
-                  logger.warn('Could not deliver private practice result');
-                }
-              }
+              const summary = outcome.result === 'win' ? 'Your squad won.'
+                : outcome.result === 'loss' ? 'Their squad won.' : 'It was a draw.';
+              const retry = Math.ceil(outcome.practiceUntil! / 1000);
+              await deliverReceipt(i,
+                `Practice finished. ${summary} No ratings or records changed. You can practice against this opponent again <t:${retry}:R>.`,
+                () => i.reply({ ...duelResultPayload(outcome), flags: MessageFlags.Ephemeral }));
               return;
             }
             // A challenge stores NOTHING: the squads and both ratings resolve when the
@@ -131,8 +113,11 @@ export const duelsModule: ModuleManifest = {
             }
             const defender = requireDuellable(ctx, target.id);
             const expiresAtMs = ctx.now() + DUEL_CHALLENGE_TTL_MS;
+            if (challengeRetired(ctx, expiresAtMs)) {
+              throw new DuelError('The game clock is recovering. Try a fresh challenge later.');
+            }
             await i.reply(challengePayload(
-              i.user.id, target.id, i.user.displayName, defender.displayName || target.id, expiresAtMs,
+              i.user.id, target.id, expiresAtMs,
               duelCardKey(currentPark!, defender)));
           } catch (e) {
             if (e instanceof DuelError) {
@@ -173,7 +158,7 @@ export const duelsModule: ModuleManifest = {
   components: [
     {
       prefix: DUEL_PREFIX,
-      async execute(ctx, i) {
+      async execute(ctx, i, prepareAction) {
         const [, action, challengerId, defenderId, expiresRaw, cardKey = ''] = i.customId.split(':');
         if (action !== 'accept' && action !== 'decline') { await i.deferUpdate(); return; }
         // The id segment names the CHALLENGED player: only they may answer.
@@ -189,7 +174,7 @@ export const duelsModule: ModuleManifest = {
         // vandalism with no rating change, but vandalism the same guard prevents, since
         // a genuine decline only ever sits on the challenger's own card.
         //
-        // challengerId is the segment nothing else validates and resolveDuel mutates
+        // challengerId is the segment nothing else validates and answerChallenge mutates
         // THAT player's rating on faith. What proves it is the message's own button
         // set: only a real `/duel challenge a → b` card carries a button whose custom_id
         // is exactly this one, and Message#components is Discord's record, not the
@@ -212,55 +197,32 @@ export const duelsModule: ModuleManifest = {
         // button", "…anchored on the challenger's own unrelated message", "…forged from
         // the challenger's genuine card for a third player", and "refuses a forged
         // decline instead of blanking an unrelated message". It is also the one site
-        // where the check is not purely structural: resolveDuel mutates the
+        // where the check is not purely structural: answerChallenge mutates the
         // CHALLENGER's rating off a segment nothing else validates.
         if (!clickedIdIsOnMessage(i)) {
           await i.reply({ content: 'That challenge is no longer valid — run `/duel challenge` again.', flags: MessageFlags.Ephemeral });
           return;
         }
-        if (!Number.isFinite(expiresAtMs) || expiresAtMs <= ctx.now()) {
-          await i.reply({ content: 'That challenge expired — start a new one with `/duel challenge`.', flags: MessageFlags.Ephemeral });
-          return;
-        }
-        // The anchor is clamped from ABOVE as well as below. The bot only ever mints
-        // `mintedAt + TTL`, so a genuine card always satisfies this — but without the
-        // clamp expiresAtMs is unbounded upward, and challengeAlreadyResolved derives
-        // its replay window's lower edge from it. See that function for why the clamp
-        // is what makes the window provably contain the duel it must detect.
-        if (expiresAtMs > ctx.now() + DUEL_CHALLENGE_TTL_MS) {
-          await i.reply({ content: 'That challenge is no longer valid — run `/duel challenge` again.', flags: MessageFlags.Ephemeral });
-          return;
-        }
-        const instance = (id: string) => ctx.db.select({
-          parkInstance: schema.users.parkInstance, duelInstance: schema.users.duelInstance,
-        }).from(schema.users)
-          .where(eq(schema.users.discordId, id)).get();
-        const challenger = instance(challengerId), defender = instance(defenderId);
-        if (!challenger || !defender || duelCardKey(challenger, defender) !== cardKey) {
-          await i.reply({ content: 'This challenge expired after a park change. Send a fresh challenge.', flags: MessageFlags.Ephemeral });
-          return;
-        }
-        if (action === 'decline') {
-          // attachments: [] sheds the challenge card's own duel.webp banner. Without it,
-          // discord.js's MessagePayload resolves no `attachments` key at all (there are
-          // no `files` here either), and Discord retains the message's EXISTING
-          // attachment set on an update that omits the key — leaving the banner hanging
-          // as a bare attachment card no embed references, once the embeds are cleared.
-          await i.update({ content: `⚔️ Challenge declined by ${i.user.displayName}.`, embeds: [], components: [], attachments: [] });
-          return;
-        }
-        settleEscapes(ctx, i.user.id);   // the accepting player is the one clicking
+        let outcome;
         try {
-          const outcome = resolveDuel(ctx, challengerId, defenderId, 'live', expiresAtMs, cardKey);
-          // i.update replaces the challenge card with its own result, so one challenge
-          // never accumulates messages.
-          await i.update({ ...duelResultPayload(outcome), attachments: [] });
+          outcome = answerChallenge(ctx, action, i.message.id, challengerId, defenderId, expiresAtMs, cardKey, prepareAction);
         } catch (e) {
-          if (e instanceof DuelError) {
-            await i.reply({ content: e.message, flags: MessageFlags.Ephemeral });
-            return;
-          }
-          throw e;
+          if (!(e instanceof DuelError)) throw e;
+          await i.reply({ content: e.message, flags: MessageFlags.Ephemeral });
+          return;
+        }
+
+        // Only a committed answer can reach presentation. Never retry the match
+        // or issue a second channel post when Discord's acknowledgement is lost.
+        if (outcome) {
+          await deliverReceipt(i, 'Ranked match saved. Check /duel record for your result and rating.',
+            () => i.update({ ...duelResultPayload(outcome), attachments: [] }));
+        } else {
+          await deliverReceipt(i, 'Decline saved. This invitation is closed. No ratings changed.',
+            () => i.update({
+              content: `⚔️ Challenge declined by <@${defenderId}>.`, allowedMentions: { parse: [] },
+              embeds: [], components: [], attachments: [],
+            }));
         }
       },
     },
