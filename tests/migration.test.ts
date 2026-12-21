@@ -1,3 +1,5 @@
+import { answerChallenge } from '../src/modules/duels/service.js';
+import { DUEL_CHALLENGE_TTL_MS } from '../src/data/battle/constants.js';
 import { Scheduler } from '../src/core/scheduler.js';
 import { claimFromCommand } from '../src/modules/expeditions/service.js';
 import { orderDig } from '../src/modules/expeditions/orders.js';
@@ -24,7 +26,7 @@ function execFile(db: InstanceType<typeof Database>, file: string): void {
   }
 }
 
-it('0056 adds empty card markers without changing ranked matches or practice timers', () => {
+it('0056 retires old invitations across restart and clock rewind without changing matches or timers', () => {
   const db = new Database(':memory:');
   try {
     for (const file of sqlFiles.filter(f => f < '0056')) execFile(db, file);
@@ -38,7 +40,31 @@ it('0056 adds empty card markers without changing ranked matches or practice tim
     execFile(db, '0056_duel_declines.sql');
     expect(history()).toEqual(before);
     expect(db.prepare('SELECT * FROM practice_cooldowns').raw().all()).toEqual([['b', 'a', 5000]]);
-    expect(db.prepare('SELECT * FROM duel_answers').all()).toEqual([]);
+    const cutoff = db.prepare("SELECT expires_at_ms FROM duel_answers WHERE card = 'retired-through'").pluck().get() as number;
+    expect(cutoff).toBeGreaterThan(DUEL_CHALLENGE_TTL_MS);
+    const upgradedAt = cutoff - DUEL_CHALLENGE_TTL_MS + 1;
+    const reopened = new Database(db.serialize());
+    // This hand-applied SQL fixture has no Drizzle journal. Use the harness
+    // clock without asking makeCtx to migrate the populated tables again.
+    const clock = makeCtx({ nowMs: upgradedAt - 1 });
+    try {
+      const upgraded = drizzle(reopened, { schema });
+      const ctx = { ...clock, db: upgraded, economy: new EconomyService(upgraded), scheduler: new Scheduler(upgraded) };
+      const ratings = () => reopened.prepare('SELECT duel_rating FROM users').pluck().all();
+      const start = ratings();
+      expect(() => answerChallenge(ctx, 'accept', 'legacy', 'a', 'b', cutoff, '')).toThrow(/expired/);
+      expect(() => answerChallenge(ctx, 'accept', 'drained', 'a', 'b', upgradedAt, '')).toThrow(/expired/);
+      expect(ratings()).toEqual(start);
+      expect(reopened.prepare('SELECT * FROM duels').all()).toEqual(before);
+      ctx.setNow(upgradedAt);
+      for (const owner of ['a', 'b']) {
+        ctx.db.insert(schema.dinos).values({
+          userId: owner, speciesId: 'triceratops', lastFedAt: upgradedAt, hatchedAt: upgradedAt,
+        }).run();
+      }
+      expect(answerChallenge(ctx, 'accept', 'fresh', 'a', 'b', cutoff + 1, '')?.mode).toBe('live');
+      expect(reopened.prepare('SELECT * FROM duels').all()).toHaveLength(2);
+    } finally { reopened.close(); clock.db.$client.close(); }
   } finally { db.close(); }
 });
 

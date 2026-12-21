@@ -419,6 +419,15 @@ Changing a command builder also requires exactly one running bot instance per
 token, so run `deploy-commands` around the restart rather than alongside a second
 process.
 
+### Ranked invitations on the first upgrade through migration 0056
+
+Stop all older bot processes before applying the migration. Older builds did
+not save declines. On a populated database, invitations issued before this
+upgrade expire and players can issue fresh challenges immediately. No extra
+waiting period is required. Keep the host clock synchronized. A large backward clock
+correction can temporarily prevent a new invitation until its deadline exceeds
+the latest retired deadline. Never delete the retirement row to bypass this check.
+
 ## Updating to a New Version
 
 This is the **VPS / systemd** flow. For the local development machine, where the
