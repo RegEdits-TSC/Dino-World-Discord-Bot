@@ -1,4 +1,7 @@
+import { answerChallenge } from '../src/modules/duels/service.js';
+import { DUEL_CHALLENGE_TTL_MS } from '../src/data/battle/constants.js';
 import { Scheduler } from '../src/core/scheduler.js';
+import { claimFromCommand } from '../src/modules/expeditions/service.js';
 import { orderDig } from '../src/modules/expeditions/orders.js';
 import { directEgg } from '../src/modules/shop/direct-egg.js';
 import { EconomyService } from '../src/core/economy.js';
@@ -23,13 +26,75 @@ function execFile(db: InstanceType<typeof Database>, file: string): void {
   }
 }
 
+it('0056 retires old invitations across restart and clock rewind without changing matches or timers', () => {
+  const db = new Database(':memory:');
+  try {
+    for (const file of sqlFiles.filter(f => f < '0056')) execFile(db, file);
+    db.exec(`INSERT INTO users (discord_id, created_at_ms, last_collect_at_ms, cash)
+      VALUES ('a', 1, 1, 300), ('b', 1, 1, 400);
+      INSERT INTO duels(challenger_id,defender_id,mode,result,elo_delta,created_at_ms)
+      VALUES ('a','b','live','win',16,100);
+      INSERT INTO practice_cooldowns VALUES ('b','a',5000)`);
+    const history = () => db.prepare('SELECT * FROM duels').all();
+    const before = history();
+    execFile(db, '0056_duel_declines.sql');
+    expect(history()).toEqual(before);
+    expect(db.prepare('SELECT * FROM practice_cooldowns').raw().all()).toEqual([['b', 'a', 5000]]);
+    expect(db.prepare('SELECT * FROM duel_answers').all()).toEqual([]);
+    const upgradedAt = 3_600_000;
+    // The old host minted a card one minute ahead of the migration clock.
+    const legacyExpiry = upgradedAt + 60_000 + DUEL_CHALLENGE_TTL_MS;
+    const reopened = new Database(db.serialize());
+    // This hand-applied SQL fixture has no Drizzle journal. Use the harness
+    // clock without asking makeCtx to migrate the populated tables again.
+    const clock = makeCtx({ nowMs: upgradedAt + 60_000 });
+    try {
+      const upgraded = drizzle(reopened, { schema });
+      const ctx = { ...clock, db: upgraded, economy: new EconomyService(upgraded), scheduler: new Scheduler(upgraded) };
+      const ratings = () => reopened.prepare('SELECT duel_rating FROM users').pluck().all();
+      const start = ratings();
+      expect(() => answerChallenge(ctx, 'accept', 'legacy', 'a', 'b', legacyExpiry, '')).toThrow(/expired/);
+      expect(() => answerChallenge(ctx, 'accept', 'drained', 'a', 'b', upgradedAt, '')).toThrow(/expired/);
+      expect(ratings()).toEqual(start);
+      expect(reopened.prepare('SELECT * FROM duels').all()).toEqual(before);
+      ctx.setNow(upgradedAt);
+      for (const owner of ['a', 'b']) {
+        ctx.db.insert(schema.dinos).values({
+          userId: owner, speciesId: 'triceratops', lastFedAt: upgradedAt, hatchedAt: upgradedAt,
+        }).run();
+      }
+      expect(answerChallenge(ctx, 'accept', 'fresh', 'a', 'b', upgradedAt + DUEL_CHALLENGE_TTL_MS, 'r1.')?.mode).toBe('live');
+      expect(reopened.prepare('SELECT * FROM duels').all()).toHaveLength(2);
+    } finally { reopened.close(); clock.db.$client.close(); }
+  } finally { db.close(); }
+});
+
+it('0055 retires earlier slash requests without consuming a legacy ready expedition', () => {
+  const db = createDb(':memory:');
+  const ctx = makeCtx({ nowMs: 13 * 86_400_000 });
+  try {
+    for (const file of sqlFiles.filter(f => f < '0055')) execFile(db.$client, file);
+    db.$client.exec("INSERT INTO users (discord_id, created_at_ms, last_collect_at_ms, cash) VALUES ('u', 1, 1, 300)");
+    db.$client.exec("INSERT INTO expeditions (user_id, site_id, departed_at_ms, returns_at_ms) VALUES ('u', 'coastal_dig', 2, 3)");
+    for (const file of sqlFiles.filter(f => f >= '0055')) execFile(db.$client, file);
+    const cutoff = db.select().from(schema.users).get()!.digClaimThrough!;
+    expect(cutoff).toBeGreaterThan(3);
+    const upgraded = { ...ctx, db, economy: new EconomyService(db) };
+    for (const issued of [3, cutoff]) expect(() => claimFromCommand(upgraded, 'u', issued)).toThrow(/out of date/);
+    expect(db.select().from(schema.expeditions).get()!.claimedAt).toBeNull();
+    expect(db.select().from(schema.eggs).all()).toHaveLength(0);
+    expect(claimFromCommand(upgraded, 'u', cutoff + 1).legacy).toBe(true);
+    expect(db.select().from(schema.eggs).all()).toHaveLength(1);
+  } finally { db.$client.close(); ctx.db.$client.close(); }
+});
+
 it('0054 preserves earlier charges and expires old slash departures through the migration millisecond', () => {
   const db = createDb(':memory:');
   try {
     for (const file of sqlFiles.filter(f => f < '0054')) execFile(db.$client, file);
     db.$client.exec("INSERT INTO users (discord_id, created_at_ms, last_collect_at_ms, cash, hub_opened_at_ms) VALUES ('u', 1, 1, 800, 3)");
     db.$client.exec("INSERT INTO tx_log (user_id, reason, cash_delta, created_at_ms) VALUES ('u','expedition:coastal_dig',-200,4)");
-    execFile(db.$client, '0054_dig_order_boundary.sql');
+    for (const file of sqlFiles.filter(f => f >= '0054')) execFile(db.$client, file);
     const cutoff = Number(db.$client.prepare('SELECT dig_release_at_ms FROM food_order_clock').pluck().get());
     expect(cutoff).toBeGreaterThan(4);
     const ctx = makeCtx({ nowMs: 13 * 86_400_000 });
@@ -52,7 +117,7 @@ it('0054 verifies a legacy Hub at upgrade, never at the earlier interaction time
     for (const file of sqlFiles.filter(f => f < '0054')) execFile(db.$client, file);
     db.$client.exec('UPDATE food_order_clock SET egg_release_at_ms = 1');
     db.$client.exec("INSERT INTO users (discord_id, created_at_ms, last_collect_at_ms, cash, hub_opened_at_ms) VALUES ('u', 10, 10, 800, 9)");
-    execFile(db.$client, '0054_dig_order_boundary.sql');
+    for (const file of sqlFiles.filter(f => f >= '0054')) execFile(db.$client, file);
     const cutoff = db.select().from(schema.foodOrderClock).get()!.digReleaseAt!;
     expect(db.select().from(schema.users).get()?.hubVerifiedAt).toBe(cutoff);
     const upgraded = { ...ctx, db, economy: new EconomyService(db) };
@@ -1219,6 +1284,7 @@ describe('0018 read indexes via the real drizzle migrator (production path)', ()
         'daily_quests_user_day_slot',
         'dinos_lot',
         'dinos_user_lot',
+        'duel_answers_expiry',
         'eggs_user',
         'expeditions_user_claimed',
         'hatch_receipts_expiry',

@@ -601,6 +601,11 @@ missing, check `/expedition status` before placing another order.
 If your park has progress saved for a later UTC date, new departures wait
 until that date. You can still collect a returned expedition.
 
+Use `/expedition status` to check the crew without opening a park. Run
+`/expedition claim` once the crew returns. If an earlier command arrives late
+or twice, the bot can ask you to run it again. A private text receipt means
+your loot was saved even if the usual card failed to load.
+
 | Site | Unlocks at | Cost | Duration | Cash bonus | Food bonus |
 | --- | --- | --- | --- | --- | --- |
 | Coastal Dig | 0.0★ | 200 | 15 min | 50–200 | 2–6 |
@@ -689,6 +694,10 @@ rating gate, but that gate belongs to the expedition site, not to unlocking
 the chapter — the two are separate checks that happen to share a name.
 
 ### Energy
+
+Campaign chapters and solo fights are private. **Fight again** uses the squad
+shown on the latest result for that stage. Each button starts one rematch.
+After a restart or an expired button, open `/battle fight` again.
 
 Fighting costs battle energy, the resource shown on `/battle chapters` and
 on the fight-result screen — never on the park dashboard. The pool caps at
@@ -1746,14 +1755,20 @@ Only accepted live challenges change ratings and competitive records.
 ### The two formats
 
 `/duel ghost opponent:<player>` lets you practice against a snapshot of
-another squad. Both teams and the result appear in the channel. The other
-player can be offline and receives no notification. Practice never adds a
-win, loss or draw. Earlier ranked ghost results and ratings stay in place.
+another squad. Only you see the result. Your dinos keep their nicknames.
+The opposing squad shows species and levels, and the highlights use species
+names for those dinos. The other player can be offline and receives no
+notification. Practice never adds a win, loss or draw. Earlier ranked ghost
+results and ratings stay in place.
 
 `/duel challenge opponent:<player>` posts a card they can **Accept** or
 **Decline**. A challenge expires after 15 minutes or when the bot owner
 resets or fast-forwards either park. You can send a fresh challenge right
 away. Acceptance uses both players’ current squads and ratings.
+
+The first valid response saved for a card counts, even after a restart.
+Declining closes that invitation. If a result fails to appear, check
+`/duel record` before issuing a new challenge.
 
 ### Which dinos fight
 
@@ -1773,10 +1788,17 @@ loser loses, and a draw moves both toward each other. Beating someone rated
 far below you is worth very little; losing to them costs a lot. There is no
 floor and no reset.
 
-`/duel record` shows your rating, your win-loss-draw record and your recent
-opponents. `/top metric:duels` ranks everyone. Ratings cluster tightly at
-1000 until people actually duel, and there is no tiebreak rule for equal
-values.
+`/duel record` privately shows your rating, win-loss-draw totals and recent
+opponents. When you check another player, only their rating and totals appear.
+Ranked challenges and their results remain public. Invitations and accepted
+match results identify both players without pinging them. A decline names
+only the player who declined. Squads show species and levels, and combat
+highlights use species names so nicknames stay private.
+
+In a server, `/top metric:duels`
+shows the server board by default. Choose the global scope for worldwide
+rankings. Ratings cluster tightly at 1000 until people actually duel, and
+there is no tiebreak rule for equal values.
 
 ### Pacing
 

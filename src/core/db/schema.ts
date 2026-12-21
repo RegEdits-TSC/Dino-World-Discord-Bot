@@ -36,6 +36,9 @@ export const users = sqliteTable('users', {
   eggRetiredThrough: integer('egg_retired_through_ms'),
   eggReviewThrough: integer('egg_review_through_ms'),
   digReviewThrough: integer('dig_review_through_ms'),
+  // One UTC timestamp retires previous slash claim attempts, including early requests.
+  digClaimThrough: integer('dig_claim_through_ms'),
+  digClaimPending: integer('dig_claim_pending', { mode: 'boolean' }).notNull().default(false),
   // Latest observed egg or dig order, retired together on reset or deletion.
   eggOrdersAfter: integer('egg_orders_after_ms'),
   hubOpenedAt: integer('hub_opened_at_ms'),
@@ -447,6 +450,14 @@ export const practiceCooldowns = sqliteTable('practice_cooldowns', {
   index('practice_defender').on(t.defenderId),
   index('practice_expiry').on(t.until),
 ]);
+
+// Only a digest of the Discord card ID and expiry, plus the original deadline.
+// Cleanup keeps just one anonymous retirement deadline in a reserved row.
+// No account links or results. A new message always has a distinct ID.
+export const duelAnswers = sqliteTable('duel_answers', {
+  card: text('card').primaryKey(),
+  expiresAt: integer('expires_at_ms').notNull(),
+}, t => [index('duel_answers_expiry').on(t.expiresAt)]);
 
 // Ranked matches only. Existing ghost rows predate practice and remain
 // ranked. The log also anchors pair cooldowns and live challenge replays.

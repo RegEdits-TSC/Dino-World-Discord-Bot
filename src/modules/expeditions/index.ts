@@ -5,9 +5,8 @@ import { SlashCommandBuilder, MessageFlags, EmbedBuilder, ActionRowBuilder, Butt
 import type { AttachmentBuilder } from 'discord.js';
 import { eq } from 'drizzle-orm';
 import type { ModuleManifest } from '../../core/modules.js';
-import { getOrCreateUser } from '../park/service.js';
 import type { ExpeditionRewardTerms } from '../../core/db/schema.js';
-import { repeatDigKey, rewardQuote, startExpedition, claimExpedition, activeExpedition, expeditionFeeFor, ExpeditionError, ExpeditionQuoteRequired } from './service.js';
+import { repeatDigKey, rewardQuote, startExpedition, claimFromCommand, claimExpedition, activeExpedition, expeditionFeeFor, ExpeditionError, ExpeditionQuoteRequired } from './service.js';
 import { EXPEDITION_SITES } from '../../data/sites.js';
 import { InsufficientFundsError, shortfallLine } from '../../core/economy.js';
 import { schema } from '../../core/db/index.js';
@@ -102,7 +101,6 @@ export const expeditionsModule: ModuleManifest = {
       },
       async execute(ctx, i, prepareAction) {
         const sub = i.options.getSubcommand();
-        if (sub !== 'start') getOrCreateUser(ctx, i.user.id, i.user.displayName);
         const [siteId, ...terms] = sub === 'start' ? i.options.getString('site', true).split(':') : [];
         try {
           if (sub === 'start') {
@@ -134,33 +132,37 @@ export const expeditionsModule: ModuleManifest = {
               : 'This earlier trip uses the world event when you collect.';
             await i.reply({ ...sitePayload(exp.siteId, `${progress}\n${terms}`), flags: MessageFlags.Ephemeral });
           } else {
-            const { loot, site, egg, rewardTerms, legacy } = claimExpedition(ctx, i.user.id);
+            const { loot, site, egg, rewardTerms, legacy } = claimFromCommand(ctx, i.user.id, i.createdTimestamp, prepareAction);
+            const nextStep = ctx.config.modules.hatchery ? `Check /eggs for egg #${egg.id}.` : `Egg #${egg.id} is stored.`;
             const header = `${legacy ? 'Collection' : 'Departure'} rewards · ${rewardSummary(rewardTerms)}`;
-            const next = ctx.config.modules.hatchery ? `Incubate it with \`/incubate egg:${egg.id}\`.` : 'Stored until the hatchery opens.';
-            const embed = new EmbedBuilder().setColor(0xe8590c).setTitle(`🧭 ${siteMarker(site.id)}${site.name} — returned!`)
-              .setDescription(`${header}\n\nFound a **${rarityEmoji(loot.eggRarity)}${loot.eggRarity}** egg (#${egg.id})!\n${next}`)
-              .addFields(
-                { name: `${emojiTag('dw_cash')} Cash`, value: `+${loot.cash}`, inline: true },
-                { name: `${emojiTag(FOODS[loot.food.foodId].emoji)} ${FOODS[loot.food.foodId].name}`, value: `+${loot.food.qty}`, inline: true });
-            // components starts EMPTY and is PUSHED into. Spec §3 gives this surface two
-            // controls from two separate tasks; assigning the array wholesale would make
-            // whichever lands second silently delete the other's button, with nothing failing.
-            const payload: {
-              embeds: EmbedBuilder[];
-              components: ActionRowBuilder<ButtonBuilder>[];
-              files?: AttachmentBuilder[];
-            } = { embeds: [embed], components: [] };
-            payload.components.push(digAgainRow(i.user.id, site.id));
-            // Cross-module mint, and PUSHED, never assigned. hatch:inc is handled in the
-            // HATCHERY module, and ModuleRegistry.findComponent searches only enabled modules
-            // (src/core/modules.ts), so with "hatchery": false in modules.json this button
-            // would be a dead control on the receipt — a click nothing answers at all.
-            // Task 19 (G7-A) owns digAgainRow on this same array; assigning it would delete that.
-            if (ctx.config.modules.hatchery) payload.components.push(incubateRow(i.user.id, egg.id));
-            // i.user.id seeds the banner — the viewer, same rule as every other banner call.
-            attach(embed, payload, 'image', assetImage('sites', `${site.id}-banner`, i.user.id));
-            attach(embed, payload, 'thumbnail', assetImage('sites', `${site.id}-thumb`));
-            await i.reply({ ...payload, flags: MessageFlags.Ephemeral });
+            const receipt = `${site.name} claimed — ${loot.eggRarity} egg, ${loot.cash} cash and ${loot.food.qty}× ${FOODS[loot.food.foodId].name}. ${nextStep}\n${header}`;
+            await deliverReceipt(i, receipt, async () => {
+              const next = ctx.config.modules.hatchery ? `Incubate it with \`/incubate egg:${egg.id}\`.` : 'Stored until the hatchery opens.';
+              const embed = new EmbedBuilder().setColor(0xe8590c).setTitle(`🧭 ${siteMarker(site.id)}${site.name} — returned!`)
+                .setDescription(`${header}\n\nFound a **${rarityEmoji(loot.eggRarity)}${loot.eggRarity}** egg (#${egg.id})!\n${next}`)
+                .addFields(
+                  { name: `${emojiTag('dw_cash')} Cash`, value: `+${loot.cash}`, inline: true },
+                  { name: `${emojiTag(FOODS[loot.food.foodId].emoji)} ${FOODS[loot.food.foodId].name}`, value: `+${loot.food.qty}`, inline: true });
+              // components starts EMPTY and is PUSHED into. Spec §3 gives this surface two
+              // controls from two separate tasks; assigning the array wholesale would make
+              // whichever lands second silently delete the other's button, with nothing failing.
+              const payload: {
+                embeds: EmbedBuilder[];
+                components: ActionRowBuilder<ButtonBuilder>[];
+                files?: AttachmentBuilder[];
+              } = { embeds: [embed], components: [] };
+              payload.components.push(digAgainRow(i.user.id, site.id));
+              // Cross-module mint, and PUSHED, never assigned. hatch:inc is handled in the
+              // HATCHERY module, and ModuleRegistry.findComponent searches only enabled modules
+              // (src/core/modules.ts), so with "hatchery": false in modules.json this button
+              // would be a dead control on the receipt — a click nothing answers at all.
+              // Task 19 (G7-A) owns digAgainRow on this same array; assigning it would delete that.
+              if (ctx.config.modules.hatchery) payload.components.push(incubateRow(i.user.id, egg.id));
+              // i.user.id seeds the banner — the viewer, same rule as every other banner call.
+              attach(embed, payload, 'image', assetImage('sites', `${site.id}-banner`, i.user.id));
+              attach(embed, payload, 'thumbnail', assetImage('sites', `${site.id}-thumb`));
+              await i.reply({ ...payload, flags: MessageFlags.Ephemeral });
+            });
           }
         } catch (e) {
           if (e instanceof ExpeditionQuoteRequired) {

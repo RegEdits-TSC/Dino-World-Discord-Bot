@@ -1,7 +1,8 @@
+import { finishDigClockChange } from './claim-clock.js';
 import { InsufficientFundsError } from '../../core/economy.js';
 import { newerQuestDay } from '../../core/stats.js';
 import { createHash } from 'node:crypto';
-import { and, eq, isNull } from 'drizzle-orm';
+import { and, eq, isNull, sql } from 'drizzle-orm';
 import { schema } from '../../core/db/index.js';
 import type { Ctx } from '../../core/context.js';
 import type { Rarity } from '../../data/types.js';
@@ -176,9 +177,45 @@ export function startExpedition(ctx: Ctx, userId: string, siteId: string, guildI
     return exp;
   }, { behavior: 'immediate' });
 }
+// A slash claim has no expedition ID. Retire its Discord issue time even on
+// an ordinary refusal, so a redelivery cannot select a later ready trip.
+// Tied and older commands can be reopened. Existing ID-bound buttons remain usable.
+export function claimFromCommand(ctx: Ctx, userId: string, issued: number, prepareAction?: (at?: number) => Ctx) {
+  const result = ctx.db.transaction(() => {
+    const u = schema.users;
+    const owner = ctx.db.select({ created: u.createdAt, retired: u.eggRetiredThrough, last: u.digClaimThrough,
+      pending: u.digClaimPending }).from(u).where(eq(u.discordId, userId)).get();
+    if (!owner) {
+      // A refused request must not select a future park if the clock moves
+      // backward before opening. Keep only the shared anonymous issue time.
+      if (Number.isSafeInteger(issued) && issued > 0) {
+        const clock = schema.foodOrderClock;
+        ctx.db.update(clock).set({ latestEggAt: issued })
+          .where(and(eq(clock.id, 1), sql`coalesce(${clock.latestEggAt}, 0) < ${issued}`)).run();
+      }
+      return new ExpeditionError('You have no expedition to claim. Start one with /expedition start.');
+    }
+    if (!Number.isSafeInteger(issued) || issued <= Math.max(owner.created, owner.retired ?? 0, owner.last ?? 0)) {
+      return new ExpeditionError('That claim is out of date. Check /expedition status and reopen /expedition claim for a ready trip.');
+    }
+    const now = ctx.now();
+    ctx.db.update(u).set({ digClaimThrough: owner.pending ? Math.max(issued, now) : issued, digClaimPending: false })
+      .where(eq(u.discordId, userId)).run();
+    if (owner.pending) return new ExpeditionError('The park clock changed or another crew was collected. Reopen /expedition claim to collect a ready trip.');
+    const trip = activeExpedition(ctx, userId);
+    if (!trip) return new ExpeditionError('You have no expedition to claim.');
+    if (trip.returnsAt > now) return new ExpeditionError('Your expedition has not returned yet.');
+    if (trip.returnsAt > issued) return new ExpeditionError('That command was sent before the crew returned. Reopen /expedition claim.');
+    return claimExpedition({ ...ctx, now: () => now }, userId, trip.id, prepareAction);
+  }, { behavior: 'immediate' });
+  if (result instanceof ExpeditionError) throw result;
+  finishDigClockChange(ctx, userId);
+  return result;
+}
+
 export function claimExpedition(ctx: Ctx, userId: string, expectedExpeditionId?: number,
   prepareAction?: (at?: number) => Ctx): { loot: Loot; site: SiteDef; egg: Egg; rewardTerms: ExpeditionRewardTerms; legacy: boolean } {
-  return ctx.db.transaction(() => {
+  const result = ctx.db.transaction(() => {
     const exp = activeExpedition(ctx, userId, expectedExpeditionId);
     if (!exp && expectedExpeditionId !== undefined) {
       throw new ExpeditionError('This card is out of date. Use `/expedition status` to check your current dig.');
@@ -210,7 +247,17 @@ export function claimExpedition(ctx: Ctx, userId: string, expectedExpeditionId?:
     }).returning().get();
     ctx.db.update(schema.expeditions).set({ claimedAt: now, loot })
       .where(eq(schema.expeditions.id, exp.id)).run();
+    // A button can change which trip a pending slash request would select
+    // in a legacy park with multiple ready crews. Retire requests through
+    // the collection instant on both routes, within the payout transaction.
+    const u = schema.users;
+    const remaining = activeExpedition(ctx, userId);
+    ctx.db.update(u).set({ digClaimThrough: sql`max(coalesce(${u.digClaimThrough}, 0), ${now})`,
+      ...(remaining ? { digClaimPending: true } : {}) })
+      .where(eq(u.discordId, userId)).run();
     trackSeasonAction({ ...progress, now: () => now }, userId, 'expeditions_claimed', 1, 'explore');
     return { loot, site, egg, rewardTerms: mods, legacy: exp.rewardTerms === null };
   }, { behavior: 'immediate' });
+  finishDigClockChange(ctx, userId);
+  return result;
 }
