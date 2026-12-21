@@ -7,7 +7,7 @@ import { routeInteraction } from '../src/core/router.js';
 import { makeCtx, fakeCommand, fakeButton, fakeAutocomplete, replyText, testRegistry } from './harness.js';
 import { schema } from '../src/core/db/index.js';
 import { getOrCreateUser } from '../src/modules/park/service.js';
-import { duelSquad, setDuelSquad, DuelError, resolveDuel, cooldownUntil, duelRecord, prunePracticeCooldowns } from '../src/modules/duels/service.js';
+import { duelSquad, setDuelSquad, DuelError, resolveDuel, cooldownUntil, duelRecord, prunePracticeCooldowns, pruneDuelDeclines } from '../src/modules/duels/service.js';
 import { allSpecies } from '../src/data/species/index.js';
 import { outcomeFor } from '../src/data/battle/duel.js';
 import type { BattleResult } from '../src/data/battle/resolve.js';
@@ -819,6 +819,7 @@ describe('/duel challenge', () => {
     // A command in a different server between the invitation and acceptance.
     ctx.db.update(schema.users).set({ displayName: 'PrivateAliasChanged' }).where(eq(schema.users.discordId, 'a')).run();
     const accept = fakeButton({ customId, user: 'b', guild: 'g2', posterId: 'a' });
+    Object.assign(accept.asInteraction().user, { displayName: 'PrivateAliasDefender' });
     await routeInteraction(ctx, testRegistry, accept.asInteraction());
     const result = accept.replies[0];
     for (const message of [card, result]) {
@@ -1043,11 +1044,117 @@ describe('/duel challenge', () => {
     expect(ctx.db.select().from(schema.duels).all()).toEqual([]);
   });
 
+  it('prepares only the responding park, never a spectator or a stale click', async () => {
+    pairWithDinos();
+    const [accept, decline] = await liveButtons();
+    getOrCreateUser(ctx, 'spectator', 'Unchanged');
+    const press = async (customId: string, user: string) => {
+      const i = fakeButton({ customId, user, guild: 'g1', posterId: 'a' });
+      await routeInteraction(ctx, testRegistry, i.asInteraction(), dailyRouterHooks);
+      return i;
+    };
+    const changes = () => ctx.db.$client.prepare('SELECT total_changes()').pluck().get();
+    const before = changes();
+    expect((await press(accept, 'spectator')).replies[0]).toMatchObject({ flags: MessageFlags.Ephemeral });
+    expect(changes()).toBe(before);
+    expect((await press(decline, 'b')).replyKinds?.[0]).toBe('update');
+    expect(ctx.db.select().from(schema.dailyQuests).all().map(q => q.userId)).toContain('b');
+    const saved = changes();
+    await press(accept, 'b');
+    await press(decline, 'b');
+    expect(changes()).toBe(saved);
+  });
+
+  it('keeps a decline across restart, but allows a new message with identical buttons', async () => {
+    pairWithDinos();
+    const [accept, decline] = await liveButtons();
+    const first = await click(decline, 'b');
+    expect(first.replyKinds).toEqual(['update']);
+    ctx = makeCtx({ db: ctx.db });
+    for (const id of [accept, decline]) {
+      const stale = await click(id, 'b');
+      expect(stale.replyKinds).toEqual(['reply']);
+      expect(stale.replies[0]).toMatchObject({ flags: MessageFlags.Ephemeral, content: expect.stringMatching(/already declined/i) });
+    }
+    expect(duelRows()).toEqual([]);
+    expect([rating('a'), rating('b')]).toEqual([1000, 1000]);
+    const [fresh] = await liveButtons();
+    expect(fresh).toBe(accept);
+    const next = fakeButton({ customId: fresh, user: 'b', guild: 'g1', messageId: 'new-message', posterId: 'a' });
+    await routeInteraction(ctx, testRegistry, next.asInteraction());
+    expect(next.replyKinds).toEqual(['update']);
+    expect(duelRows()).toHaveLength(1);
+    ctx.setNow(DUEL_CHALLENGE_TTL_MS - 1);
+    pruneDuelDeclines(ctx);
+    expect(ctx.db.select().from(schema.duelDeclines).all()).toEqual([
+      { card: expect.stringMatching(/^[a-f0-9]{64}$/), expiresAt: DUEL_CHALLENGE_TTL_MS },
+    ]);
+    ctx.setNow(DUEL_CHALLENGE_TTL_MS);
+    pruneDuelDeclines(ctx);
+    expect(ctx.db.select().from(schema.duelDeclines).all()).toEqual([]);
+    expect(replyText((await click(accept, 'b')).replies[0])).toMatch(/expired/i);
+    expect(duelRows()).toHaveLength(1);
+  });
+
+  it.each(['accept', 'decline'] as const)('honors the saved %s when both clicks arrive before Discord responds', async action => {
+    pairWithDinos();
+    const [accept, decline] = await liveButtons();
+    const chosen = action === 'accept' ? accept : decline;
+    const other = action === 'accept' ? decline : accept;
+    const first = fakeButton({ customId: chosen, user: 'b', guild: 'g1' });
+    const button = first.asInteraction() as ButtonInteraction;
+    let release!: () => void;
+    const blocked = new Promise<void>(resolve => { release = resolve; });
+    const update = vi.spyOn(button, 'update').mockImplementationOnce(async () => {
+      await blocked;
+      button.replied = true;
+      throw new Error('lost acknowledgement');
+    });
+    const saving = duelsModule.components[0].execute(ctx, button);
+    expect(update).toHaveBeenCalledOnce();
+    try {
+      const late = await click(other, 'b');
+      expect(late.replyKinds).toEqual(['reply']);
+      expect(late.replies[0]).toMatchObject({ flags: MessageFlags.Ephemeral });
+      expect(replyText(late.replies[0])).toMatch(action === 'accept' ? /duel record/ : /already declined/);
+    } finally { release(); await saving; }
+    expect(first.replyKinds).toEqual(['followUp']);
+    expect(first.replies[0]).toMatchObject({ flags: MessageFlags.Ephemeral });
+    expect(replyText(first.replies[0])).toMatch(action === 'accept' ? /saved.*duel record/i : /decline saved/i);
+    expect(duelRows()).toHaveLength(action === 'accept' ? 1 : 0);
+    expect(ctx.db.select().from(schema.duelDeclines).all()).toHaveLength(action === 'accept' ? 0 : 1);
+  });
+
+  it('recovers a lost ranked update before acknowledgement without scoring twice', async () => {
+    pairWithDinos();
+    const [accept] = await liveButtons();
+    const first = fakeButton({ customId: accept, user: 'b', guild: 'g1' });
+    vi.spyOn(first.asInteraction() as ButtonInteraction, 'update').mockRejectedValueOnce(new Error('unavailable'));
+    await routeInteraction(ctx, testRegistry, first.asInteraction());
+    expect(first.replyKinds).toEqual(['reply']);
+    expect(first.replies[0]).toMatchObject({ flags: MessageFlags.Ephemeral, content: expect.stringContaining('/duel record') });
+    const scores = [rating('a'), rating('b')];
+    expect(replyText((await click(accept, 'b')).replies[0])).toContain('/duel record');
+    expect([rating('a'), rating('b')]).toEqual(scores);
+    expect(duelRows()).toHaveLength(1);
+  });
+
+  it.each(['duels', 'duel_declines'])('a failed %s insert leaves the opposite answer available', async table => {
+    pairWithDinos();
+    const [accept, decline] = await liveButtons();
+    ctx.db.$client.exec(`CREATE TRIGGER offline BEFORE INSERT ON ${table} BEGIN SELECT RAISE(ABORT,'offline'); END`);
+    await expect(click(table === 'duels' ? accept : decline, 'b')).rejects.toThrow(/offline/);
+    expect(duelRows()).toEqual([]);
+    expect(ctx.db.select().from(schema.duelDeclines).all()).toEqual([]);
+    expect([rating('a'), rating('b')]).toEqual([1000, 1000]);
+    expect((await click(table === 'duels' ? decline : accept, 'b')).replyKinds).toEqual(['update']);
+  });
+
   it('declines without resolving anything', async () => {
     pairWithDinos();
     await challenge('a', 'b');
     const b = await click(`duel:decline:a:b:${DUEL_CHALLENGE_TTL_MS}`, 'b');
-    expect(b.replies[0]).toMatchObject({ content: expect.stringContaining('declined by <@b>'), allowedMentions: { parse: [] } });
+    expect(b.replies[0]).toMatchObject({ content: '⚔️ Challenge declined by <@b>.', allowedMentions: { parse: [] } });
     expect(ctx.db.select().from(schema.duels).all()).toEqual([]);
   });
 

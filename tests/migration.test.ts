@@ -24,6 +24,24 @@ function execFile(db: InstanceType<typeof Database>, file: string): void {
   }
 }
 
+it('0056 adds empty decline markers without changing ranked matches or practice timers', () => {
+  const db = new Database(':memory:');
+  try {
+    for (const file of sqlFiles.filter(f => f < '0056')) execFile(db, file);
+    db.exec(`INSERT INTO users (discord_id, created_at_ms, last_collect_at_ms, cash)
+      VALUES ('a', 1, 1, 300), ('b', 1, 1, 400);
+      INSERT INTO duels(challenger_id,defender_id,mode,result,elo_delta,created_at_ms)
+      VALUES ('a','b','live','win',16,100);
+      INSERT INTO practice_cooldowns VALUES ('b','a',5000)`);
+    const history = () => db.prepare('SELECT * FROM duels').all();
+    const before = history();
+    execFile(db, '0056_duel_declines.sql');
+    expect(history()).toEqual(before);
+    expect(db.prepare('SELECT * FROM practice_cooldowns').raw().all()).toEqual([['b', 'a', 5000]]);
+    expect(db.prepare('SELECT * FROM duel_declines').all()).toEqual([]);
+  } finally { db.close(); }
+});
+
 it('0055 retires earlier slash requests without consuming a legacy ready expedition', () => {
   const db = createDb(':memory:');
   const ctx = makeCtx({ nowMs: 13 * 86_400_000 });
@@ -1239,6 +1257,7 @@ describe('0018 read indexes via the real drizzle migrator (production path)', ()
         'daily_quests_user_day_slot',
         'dinos_lot',
         'dinos_user_lot',
+        'duel_declines_expiry',
         'eggs_user',
         'expeditions_user_claimed',
         'hatch_receipts_expiry',

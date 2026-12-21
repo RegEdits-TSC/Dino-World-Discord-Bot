@@ -5,6 +5,7 @@ import type { Ctx } from '../../core/context.js';
 import { getSpecies } from '../../data/species/index.js';
 import { battleLevel, statsFor } from '../../data/battle/stats.js';
 import { escapeMoment } from '../../core/clock.js';
+import { settleEscapes } from '../park/escapes.js';
 import { toClockDinos } from '../park/service.js';
 import { resolveBattle, type BeatSummary, type Combatant } from '../../data/battle/resolve.js';
 import { outcomeFor, type DuelMode, type DuelResult } from '../../data/battle/duel.js';
@@ -158,11 +159,63 @@ export function prunePracticeCooldowns(ctx: Ctx): void {
   ctx.db.delete(schema.practiceCooldowns).where(lte(schema.practiceCooldowns.until, ctx.now())).run();
 }
 
+export function pruneDuelDeclines(ctx: Ctx): void {
+  ctx.db.delete(schema.duelDeclines).where(lte(schema.duelDeclines.expiresAt, ctx.now())).run();
+}
+
+/**
+ * Both buttons on one Discord message share the same digest. The message ID
+ * distinguishes fresh invitations even when their button IDs are identical.
+ * Check and save under the same writer lock as scoring, before any Discord edit.
+ */
+export function answerChallenge(
+  ctx: Ctx, action: 'accept' | 'decline', messageId: string, challengerId: string,
+  defenderId: string, expiresAtMs: number, cardKey: string, prepareAction?: (at: number) => Ctx,
+): DuelOutcome | null {
+  return ctx.db.transaction(() => {
+    const now = ctx.now();
+    if (!Number.isSafeInteger(expiresAtMs) || expiresAtMs <= now) {
+      throw new DuelError('That challenge expired — start a new one with `/duel challenge`.');
+    }
+    // Clamp both ends. The saved score must lie inside this exact window.
+    if (!messageId || challengerId === defenderId || expiresAtMs > now + DUEL_CHALLENGE_TTL_MS) {
+      throw new DuelError('That challenge is no longer valid — run `/duel challenge` again.');
+    }
+    const instance = (id: string) => ctx.db.select({
+      parkInstance: schema.users.parkInstance, duelInstance: schema.users.duelInstance,
+    }).from(schema.users).where(eq(schema.users.discordId, id)).get();
+    const challenger = instance(challengerId), defender = instance(defenderId);
+    if (!challenger || !defender || duelCardKey(challenger, defender) !== cardKey) {
+      throw new DuelError('This challenge expired after a park change. Send a fresh challenge.');
+    }
+    const card = createHash('sha256').update(messageId).digest('hex');
+    const declines = schema.duelDeclines;
+    if (ctx.db.select().from(declines).where(eq(declines.card, card)).get()) {
+      throw new DuelError('You already declined this invitation. A new challenge needs a fresh card.');
+    }
+    if (action === 'decline') {
+      if (challengeAlreadyResolved(ctx, challengerId, defenderId, expiresAtMs)) {
+        throw new DuelError('A ranked match already counted for this pair. Check /duel record.');
+      }
+      ctx.db.insert(declines).values({ card, expiresAt: expiresAtMs }).run();
+      prepareAction?.(now);
+      return null;
+    }
+    const fixed = { ...ctx, now: () => now };
+    settleEscapes(fixed, defenderId);
+    const outcome = resolveMatch(fixed, challengerId, defenderId, 'live', expiresAtMs, cardKey);
+    // Duels grant no quest progress. Prepare only after a valid response,
+    // still inside the transaction, so rejected clicks leave parks untouched.
+    prepareAction?.(now);
+    return outcome;
+  }, { behavior: 'immediate' });
+}
+
 /**
  * Has a live duel for this pair already resolved inside this challenge's lifetime?
  *
- * A live challenge stores nothing, so its only identity is the expiry instant baked
- * into its button's customId. That makes this a TIME WINDOW rather than a true
+ * Accepted matches use the expiry instant baked into the button's customId.
+ * Only declines have a message-specific marker. That makes this a TIME WINDOW rather than a true
  * challenge id, and the consequence is deliberate and accepted: two overlapping
  * challenges to the same defender inside one TTL cannot be told apart, so the effective
  * rule is one live duel per ordered pair per DUEL_CHALLENGE_TTL_MS. The alternative —
@@ -247,7 +300,7 @@ function resolveMatch(ctx: Ctx, challengerId: string, defenderId: string, mode: 
       && challengeAlreadyResolved(ctx, challengerId, defenderId, challengeExpiresAtMs)) {
     throw new DuelError(
       'You have already duelled this player live in the last few minutes — '
-      + 'post a fresh challenge in a moment.');
+      + 'check /duel record before starting a fresh challenge.');
   }
 
   let mySquad: DuelSquadMember[];

@@ -1762,6 +1762,10 @@ results and ratings stay in place.
 resets or fast-forwards either park. You can send a fresh challenge right
 away. Acceptance uses both players’ current squads and ratings.
 
+The first valid response saved for a card counts, even after a restart.
+Declining closes that invitation. If a result fails to appear, check
+`/duel record` before issuing a new challenge.
+
 ### Which dinos fight
 
 By default, your top three by battle level, escaped dinos excluded. Set your
