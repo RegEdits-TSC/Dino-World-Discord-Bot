@@ -115,6 +115,32 @@ describe('battle buttons', () => {
     expect(again.replies).toHaveLength(4);
   });
 
+  it('closes a rejected first edit when the park resets while Discord is processing it', async () => {
+    const ctx = makeCtx();
+    const f = fakeCommand({ name: 'battle', sub: 'fight', user: 'u1',
+      options: { stage: 'coastal_dig_1', dino1: seedFighter(ctx) } });
+    const input = f.asChatInput();
+    let reject!: (error: Error) => void;
+    const gate = new Promise<never>((_, fail) => { reject = fail; });
+    const edit = vi.spyOn(input, 'editReply').mockImplementationOnce(() => gate);
+    const follow = vi.spyOn(input, 'followUp');
+    const postDispatch = vi.fn(dailyRouterHooks.postDispatch!);
+    const pending = routeInteraction(ctx, testRegistry, f.asInteraction(), { ...dailyRouterHooks, postDispatch });
+    await flush();
+    expect(edit).toHaveBeenCalledOnce();
+    expect(ctx.db.select().from(schema.battleProgress).get()!.attempts).toBe(1);
+    adminReset(ctx, 'u1');
+    reject(new Error('first frame unavailable'));
+    await pending;
+    const expiry = { content: expect.stringContaining('battle expired') };
+    expect(edit).toHaveBeenCalledTimes(2);
+    expect(edit).toHaveBeenLastCalledWith(expiry);
+    expect(f.replies).toEqual([expiry]);
+    expect(follow).not.toHaveBeenCalled();
+    expect(postDispatch).not.toHaveBeenCalled();
+    expect(ctx.db.select().from(schema.battleProgress).all()).toEqual([]);
+  });
+
   it.each([0, 1, 2])('closes the private reset placeholder without rebinding daily progress (%i failed edits)', async failures => {
     const ctx = makeCtx();
     const f = fakeCommand({ name: 'battle', sub: 'fight', user: 'u1',

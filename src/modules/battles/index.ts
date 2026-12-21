@@ -134,6 +134,18 @@ async function presentFight(ctx: Ctx, i: ChatInputCommandInteraction | ButtonInt
   // A rematch reuses this message. A different slash command gets its own.
   const canEdit = () => !offer.used && parkKey(ctx, userId) === offer.park;
   const pid = randomUUID();
+  let awaitingFirstFrame = true;
+  const closeExpired = async () => {
+    if (offer.used || !awaitingFirstFrame || !i.isChatInputCommand()) return;
+    const expiry = { content: 'This battle expired because your park changed. Reopen /battle chapters.' };
+    // An identical edit closes the same private placeholder even on an
+    // uncertain acknowledgement. Never post a second message or retry combat.
+    try { await i.editReply(expiry); }
+    catch {
+      try { await i.editReply(expiry); }
+      catch { logger.warn('Battle expiry receipt unavailable'); }
+    }
+  };
   try {
     // fightFrames can throw on a data inconsistency (unknown stage/species/food
     // id) — by commit-before-present design runFight already committed every
@@ -150,18 +162,10 @@ async function presentFight(ctx: Ctx, i: ChatInputCommandInteraction | ButtonInt
       if (!sent) {
         // A deferred slash reply needs a first message even if its park is gone.
         // A component already has a message and must not replace a newer result.
-        if (idx === 0 && i.isChatInputCommand()) {
-          const expiry = { content: 'This battle expired because your park changed. Reopen /battle chapters.' };
-          // An identical edit closes the same private placeholder even on an
-          // uncertain acknowledgement. Never post a second message or retry combat.
-          try { await i.editReply(expiry); }
-          catch {
-            try { await i.editReply(expiry); }
-            catch { logger.warn('Battle expiry receipt unavailable'); }
-          }
-        }
+        await closeExpired();
         return;
       }
+      awaitingFirstFrame = false;
       if (entry.skipped) return;   // a Skip landed while that frame was in flight
       await ctx.sleep(FIGHT_FRAME_DELAY_MS);
     }
@@ -170,7 +174,7 @@ async function presentFight(ctx: Ctx, i: ChatInputCommandInteraction | ButtonInt
       await queueEdit(entry, unskipped, () => i.editReply(finalPayload(entry)));
     }
   } catch (error) {
-    if (!canEdit()) return;
+    if (!canEdit()) return closeExpired();
     // A rejected edit may have succeeded remotely. Leave that message alone
     // and let deliverReceipt issue a separate private acknowledgement.
     if (presentations.has(pid)) throw error;
