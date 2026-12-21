@@ -129,7 +129,8 @@ describe('battle buttons', () => {
     await routeInteraction(ctx, testRegistry, f.asInteraction(), { ...dailyRouterHooks, postDispatch });
     expect(input.deferReply).toHaveBeenCalledOnce();
     expect(postDispatch).not.toHaveBeenCalled();
-    expect(f.replies).toHaveLength(0);
+    expect(f.deferOpts).toEqual([{ flags: MessageFlags.Ephemeral }]);
+    expect(f.replies).toEqual([{ content: expect.stringContaining('battle expired') }]);
   });
 
   it('binds the fight and rechecks a rematch inside the write transaction', async () => {

@@ -49,9 +49,11 @@ const presentations = new Map<string, Presentation>();
 // frame queued behind an already-sent F4 is dropped instead of sent after it.
 // The queue is per presentation and the lock is free during ctx.sleep, so in the
 // common case (Skip clicked between frames) the button still answers immediately.
-function queueEdit(entry: Presentation, guard: () => boolean, send: () => Promise<unknown>): Promise<void> {
+function queueEdit(entry: Presentation, guard: () => boolean, send: () => Promise<unknown>): Promise<boolean> {
   const run = entry.lock.then(async () => {
-    if (entry.isCurrentPark() && guard()) await send();
+    if (!entry.isCurrentPark() || !guard()) return false;
+    await send();
+    return true;
   });
   entry.lock = run.catch(() => {});   // a failed edit must not wedge the queue
   return run;                         // ...but the caller still sees the rejection
@@ -144,7 +146,15 @@ async function presentFight(ctx: Ctx, i: ChatInputCommandInteraction | ButtonInt
     const unskipped = () => !entry.skipped;
     for (const idx of [0, 1, 2] as const) {
       if (entry.skipped) return;
-      await queueEdit(entry, unskipped, () => i.editReply(frames[idx]));
+      const sent = await queueEdit(entry, unskipped, () => i.editReply(frames[idx]));
+      if (!sent) {
+        // A deferred slash reply needs a first message even if its park is gone.
+        // A component already has a message and must not replace a newer result.
+        if (idx === 0 && i.isChatInputCommand()) {
+          await i.editReply({ content: 'This battle expired because your park changed. Reopen /battle chapters.' });
+        }
+        return;
+      }
       if (entry.skipped) return;   // a Skip landed while that frame was in flight
       await ctx.sleep(FIGHT_FRAME_DELAY_MS);
     }
