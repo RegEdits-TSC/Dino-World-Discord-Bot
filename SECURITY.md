@@ -37,9 +37,15 @@ your application's Bot settings. Regenerating invalidates the leaked token.
 
 ## Scope
 
-Dino World has no user accounts, no payment handling, and no personal data
-beyond Discord user IDs. The realistic security surface is:
+Dino World links each game account to a Discord user ID. The SQLite database
+can also contain display names, park names, mottos, dinosaur nicknames,
+server and channel IDs, trades, duel results and support records. A database
+snapshot can contain the same information. The [account privacy guide](docs/commands.md#account-privacy)
+explains what players can delete. The [operations guide](docs/ops.md#account-deletion-and-restores)
+covers older snapshots and account deletion.
 
-- exposure of the bot token,
+The following assets and permissions need particular care.
+
+- the bot token,
 - the owner-only `/admin` commands, which can grant resources and reset players,
 - the SQLite database file, which holds every park's state.
