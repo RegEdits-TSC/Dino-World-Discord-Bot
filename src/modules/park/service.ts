@@ -217,7 +217,8 @@ export function upgradeCostFor(kind: string, level: number): number {
  * stale anchor on a now-maxed lot reports staleness rather than "Already max level", which
  * would name the wrong problem.
  */
-export function upgradeLot(ctx: Ctx, userId: string, lotId: number, expectedLevel: number): Lot {
+export function upgradeLot(ctx: Ctx, userId: string, lotId: number, expectedLevel: number,
+  quote?: { price: number; parkKey: string }): Lot {
   return withIncomeChange(ctx, [userId], () => {
     const lot = ctx.db.select().from(schema.lots)
       .where(and(eq(schema.lots.id, lotId), eq(schema.lots.userId, userId))).get();
@@ -226,6 +227,10 @@ export function upgradeLot(ctx: Ctx, userId: string, lotId: number, expectedLeve
     const maxLevel = maxLevelFor(lot.kind);
     if (lot.level >= maxLevel) throw new LotLimitError();
     const cost = upgradeCostFor(lot.kind, lot.level);
+    // An open Lots card can outlive a price update or park reset.
+    if (quote && (quote.price !== cost || quote.parkKey !== parkControlKey(ctx, userId))) {
+      throw new BuildQuoteError('The price or park changed. Open the Lots tab for a fresh quote.');
+    }
     // See buildLot: charge + level bump must be atomic against a failed update.
     ctx.economy.apply(userId, { cash: -cost }, `upgrade:${lot.kind}:${lot.level + 1}`, ctx.now());
     const bumped = ctx.db.update(schema.lots).set({ level: lot.level + 1 })
