@@ -333,6 +333,11 @@ export const txLog = sqliteTable('tx_log', {
 }, (t) => [
   // SQLite orders matching entries by rowid (the ledger ID) inside this index.
   index('tx_log_user').on(t.userId),
+  // Park checks need the latest reset even after many newer ordinary receipts.
+  index('tx_log_reset').on(t.userId).where(sql`${t.reason} = 'admin:reset'`),
+  // Match parkRequestState's eligible writer list. It must also check the
+  // timestamp and purchase key before accepting a receipt as opening evidence.
+  index('tx_log_park_proof').on(t.userId).where(sql`${t.reason} = 'feed:batch:v1' OR ${t.reason} GLOB 'build:*' OR ${t.reason} GLOB 'shop-egg:*' OR ${t.reason} GLOB 'expedition:*'`),
   index('tx_log_reverses').on(t.reversesId).where(sql`${t.reversesId} is not null`),
   uniqueIndex('tx_log_purchase_message').on(t.purchaseMessageId).where(sql`${t.purchaseMessageId} is not null`),
 ]);

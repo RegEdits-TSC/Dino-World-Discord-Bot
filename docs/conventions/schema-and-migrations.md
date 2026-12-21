@@ -10,7 +10,7 @@ Fires on: `src/core/db/` (the schema and the migrator), everything under `drizzl
 - The "production path" block in `tests/migration.test.ts` does NOT show that a recreate would fail on production — a well-formed recreate passes it, bracket and all. Know the three regressions it actually catches before you trim it. §populated-migration-test-proves-less-than-it-sounds
 - The only gate against an UNNECESSARY recreate — one drizzle-kit could have expressed as a plain `ALTER TABLE` — is reading the emitted SQL by eye. No test can do that job for you. §unnecessary-recreate-caught-only-by-reading-sql
 - Never add a blanket `user_id` index: every composite primary key in this schema already leads with `user_id`, so an index there is write cost bought for nothing. §indexes-not-a-blanket-user-id-sweep
-- `tx_log_reverses` is PARTIAL so an ordinary charge never enters it, and `tx_log.user_id` stays deliberately UNINDEXED rather than charging every economy write to serve a command an operator runs a few times a month. §tx-log-partial-index-and-unindexed-user
+- The ledger uses one general player index plus partial indexes for resets, opening checks, reversals and purchase messages. §tx-log-partial-index-and-unindexed-user
 - `locksFor`'s two per-call filters run in SQL and are covered by `trades_status_from` and `breedings_user_claimed`; the trades index leads with `status`, not the user, because `expireStale` filters on `status` alone. §locks-read-indexes
 - Leave `tx_log.reverses_id` a plain column, never a DB-level foreign key: the table is append-only, so nothing can ever dangle — the constraint would buy nothing and costs drizzle type inference. §reverses-id-not-a-foreign-key
 - The season track ships TWO migrations, 0015 and 0016, both applying on the same boot and neither dropping a column. §season-two-migrations
@@ -52,24 +52,28 @@ Every composite primary key in this schema already leads with `user_id`, so thos
 need nothing — the only two that gained an index (`season_progress`, `user_guilds`) did so
 because their hot read filters the key's *non-leftmost* column, which the key cannot serve.
 
-`tx_log` used to have no filtered read anywhere in `src/` at all; operator refunds
-(`/admin ledger` and `/admin reverse`) gave it its first, and the rule survives with one
-carve-out. The reads are: by `id`, which the primary key already serves; by `reverses_id`,
-the double-reversal guard inside `EconomyService.reverse`; and two per-player reads,
-`/admin ledger`'s scan by `user_id` and `adminReverse`'s reset-boundary lookup, which
-filters `(user_id, reason)` — worth knowing before revisiting this decision, since the
-composite is the shape an index would have to serve.
+Ledger reads by ID use the primary key. Migration 0025 added `tx_log_user`
+for player history and receipt queries. SQLite can read that index in ledger ID
+order within a park.
 
 ## tx-log-partial-index-and-unindexed-user
 
-`tx_log_reverses` (migration 0019) is **PARTIAL** — `where reverses_id is not null`, the
-same shape as `timers_due` — so an ordinary charge, on what will become the largest table
-in the schema, never enters the index and pays essentially nothing for it, while the
-double-reversal guard stays logarithmic.
+This historical section name predates the per-player index. Keep links to it
+working. Four smaller indexes serve rows with special roles.
 
-`user_id` stays deliberately UNINDEXED and should: it would charge write cost on every
-economy transaction in the game to serve a command an operator runs a few times a month.
-See the per-index comments in `src/core/db/schema.ts` for which read each one serves.
+- `tx_log_reverses` covers rows with a reversal target. The double-reversal
+  guard uses it.
+- `tx_log_purchase_message` enforces uniqueness for purchases that carry
+  a message ID.
+- `tx_log_reset` (0058) covers only `admin:reset` rows. The latest reset
+  is the highest matching ledger ID, even across a clock correction.
+  `parkControlKey` and `parkRequestState` filter by owner and exact reason.
+  Preserve that predicate so ordinary purchases and battle payouts do not
+  lengthen the reset search.
+- `tx_log_park_proof` (0058) covers Feed All, builds, egg purchases and
+  expeditions. Keep its predicate aligned with `parkRequestState`. The query
+  still checks the reset ID, time and purchase key. Membership in this index
+  alone cannot establish that a park was open when a command arrived.
 
 ## locks-read-indexes
 

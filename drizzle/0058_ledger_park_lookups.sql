@@ -1,0 +1,2 @@
+CREATE INDEX `tx_log_reset` ON `tx_log` (`user_id`) WHERE "tx_log"."reason" = 'admin:reset';--> statement-breakpoint
+CREATE INDEX `tx_log_park_proof` ON `tx_log` (`user_id`) WHERE "tx_log"."reason" = 'feed:batch:v1' OR "tx_log"."reason" GLOB 'build:*' OR "tx_log"."reason" GLOB 'shop-egg:*' OR "tx_log"."reason" GLOB 'expedition:*';
