@@ -221,6 +221,26 @@ describe('the hub no-write gate', () => {
     expect(now).toBeGreaterThan(1_000_000);
   });
 
+  it('keeps a busy paused park within the Discord field limit and preserves available actions', () => {
+    seedLivePark();
+    ctx.config.modules.hub = true;
+    ctx.db.delete(schema.foodInventory).run();
+    const signals = hubView(ctx, 'u1');
+    const card = hubCardPayload(signals, 'u1');
+    const fields = card.embeds[0].toJSON().fields!;
+    const waiting = fields.find(f => f.name === 'Waiting on')!.value;
+    for (const id of ['dinos-escaped', 'dinos-unassigned', 'food-empty', 'eggs-idle', 'income-pending',
+      'income-capped', 'guests-claimable', 'achievements-claimable', 'breeding-ready']) {
+      expect(waiting).toContain(signals.find(s => s.id === id)!.text);
+    }
+    expect(waiting.length).toBeLessThanOrEqual(1024);
+    expect(fields.some(f => f.name === 'Ready to claim')).toBe(false);
+    const buttons = card.components!.flatMap(row => row.toJSON().components);
+    expect(buttons).toContainEqual(expect.objectContaining({
+      label: 'Manage paused offers', custom_id: expect.stringMatching(/^hubtrade:list:u1:[\w-]+:0$/),
+    }));
+  });
+
   it('hubView writes nothing to any table it reads', () => {
     seedLivePark();
     const before = Object.fromEntries(
