@@ -151,7 +151,14 @@ async function presentFight(ctx: Ctx, i: ChatInputCommandInteraction | ButtonInt
         // A deferred slash reply needs a first message even if its park is gone.
         // A component already has a message and must not replace a newer result.
         if (idx === 0 && i.isChatInputCommand()) {
-          await i.editReply({ content: 'This battle expired because your park changed. Reopen /battle chapters.' });
+          const expiry = { content: 'This battle expired because your park changed. Reopen /battle chapters.' };
+          // An identical edit closes the same private placeholder even on an
+          // uncertain acknowledgement. Never post a second message or retry combat.
+          try { await i.editReply(expiry); }
+          catch {
+            try { await i.editReply(expiry); }
+            catch { logger.warn('Battle expiry receipt unavailable'); }
+          }
         }
         return;
       }

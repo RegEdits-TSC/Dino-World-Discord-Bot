@@ -115,22 +115,28 @@ describe('battle buttons', () => {
     expect(again.replies).toHaveLength(4);
   });
 
-  it('cannot rebind daily progress if a reset lands as soon as the fight commits', async () => {
+  it.each([0, 1, 2])('closes the private reset placeholder without rebinding daily progress (%i failed edits)', async failures => {
     const ctx = makeCtx();
     const f = fakeCommand({ name: 'battle', sub: 'fight', user: 'u1',
       options: { stage: 'coastal_dig_1', dino1: seedFighter(ctx) } });
     const input = f.asChatInput();
     const defer = input.deferReply.bind(input);
     const postDispatch = vi.fn(dailyRouterHooks.postDispatch!);
-    vi.spyOn(input, 'deferReply').mockImplementationOnce(async () => {
+    const edit = vi.spyOn(input, 'editReply');
+    const followUp = vi.spyOn(input, 'followUp');
+    for (let n = 0; n < failures; n++) edit.mockRejectedValueOnce(new Error('offline'));
+    vi.spyOn(input, 'deferReply').mockImplementationOnce(async options => {
       adminReset(ctx, 'u1');
-      return defer({ flags: MessageFlags.Ephemeral });
+      return defer(options);
     });
     await routeInteraction(ctx, testRegistry, f.asInteraction(), { ...dailyRouterHooks, postDispatch });
     expect(input.deferReply).toHaveBeenCalledOnce();
     expect(postDispatch).not.toHaveBeenCalled();
     expect(f.deferOpts).toEqual([{ flags: MessageFlags.Ephemeral }]);
-    expect(f.replies).toEqual([{ content: expect.stringContaining('battle expired') }]);
+    const expiry = { content: expect.stringContaining('battle expired') };
+    expect(edit.mock.calls).toEqual(failures ? [[expiry], [expiry]] : [[expiry]]);
+    expect(followUp).not.toHaveBeenCalled();
+    expect(f.replies).toEqual(failures === 2 ? [] : [expiry]);
   });
 
   it('binds the fight and rechecks a rematch inside the write transaction', async () => {
