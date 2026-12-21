@@ -1,12 +1,12 @@
 import { createHash } from 'node:crypto';
-import { and, eq, gt } from 'drizzle-orm';
-import { dayKeyUTC } from '../../core/clock.js';
+import { and, eq } from 'drizzle-orm';
 import type { Ctx } from '../../core/context.js';
 import { schema } from '../../core/db/index.js';
 import { SPLICE_SHARD_COST } from '../../data/breeding.js';
 import { parkControlKey } from '../park/control-key.js';
 import { locksFor } from '../../core/locks.js';
 import { getOrCreateUser } from '../park/service.js';
+import { newerQuestDay } from '../../core/stats.js';
 import { BreedError, escapedForSplice, spliceDino } from './service.js';
 
 type Subject = Pick<typeof schema.dinos.$inferSelect, 'userId' | 'speciesId' | 'id' | 'traits'>;
@@ -86,10 +86,8 @@ export function confirmSplice(ctx: Ctx, userId: string, order: {
     if (!d) throw new BreedError('You do not own that dino.');
     if (quote !== spliceQuote(ctx, d, slot)) throw new BreedError(expired);
     const now = ctx.now();
-    const quests = schema.dailyQuests;
-    if (ctx.config.modules.daily && tx.select({ id: quests.id }).from(quests)
-      .where(and(eq(quests.userId, userId), gt(quests.dayKey, dayKeyUTC(now)))).get()) {
-      throw new BreedError('The clock is behind your quest board. No charge. Try again later.');
+    if (newerQuestDay(ctx, userId, now)) {
+      throw new BreedError('The clock is behind your latest park activity. No charge. Try again later.');
     }
     const { before, after, chargeId } = spliceDino({ ...ctx, now: () => now }, userId, dinoId, slot, prepareAction);
     const result: Result = { slot, quote, speciesId: d.speciesId, before, after };

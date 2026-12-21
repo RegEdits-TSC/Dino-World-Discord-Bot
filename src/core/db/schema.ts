@@ -17,6 +17,11 @@ export const foodOrderClock = sqliteTable('food_order_clock', {
   id: integer('id').primaryKey(),
   latestAt: integer('latest_at_ms').notNull().default(0),
   lastLifecycleAt: integer('last_lifecycle_at_ms'),
+  // Egg and dig quotes share anonymous lifecycle times. Each has its own release cutoff.
+  latestEggAt: integer('latest_egg_at_ms'),
+  expiredEggAt: integer('expired_egg_at_ms'),
+  eggReleaseAt: integer('egg_release_at_ms'),
+  digReleaseAt: integer('dig_release_at_ms'),
 });
 
 export const users = sqliteTable('users', {
@@ -26,7 +31,18 @@ export const users = sqliteTable('users', {
   // Until the first owner reset or clock change, preserve the park's existing duel controls.
   duelInstance: text('duel_instance'),
   foodOrdersAfter: integer('food_orders_after_ms'),
+  // Commands retired by a lifecycle change must expire. A mere quote can
+  // be recovered in the same park, but can never become an automatic debit.
+  eggRetiredThrough: integer('egg_retired_through_ms'),
+  eggReviewThrough: integer('egg_review_through_ms'),
+  digReviewThrough: integer('dig_review_through_ms'),
+  // One UTC timestamp retires previous slash claim attempts, including early requests.
+  digClaimThrough: integer('dig_claim_through_ms'),
+  digClaimPending: integer('dig_claim_pending', { mode: 'boolean' }).notNull().default(false),
+  // Latest observed egg or dig order, retired together on reset or deletion.
+  eggOrdersAfter: integer('egg_orders_after_ms'),
   hubOpenedAt: integer('hub_opened_at_ms'),
+  hubVerifiedAt: integer('hub_verified_at_ms'),
   lastShopCreditDay: integer('last_shop_credit_day'),
   lastCollectionCreditDay: integer('last_collection_credit_day'),
   // NULL covers both pre-pilot parks and grants already delivered. Only a new park opts in.
@@ -434,6 +450,14 @@ export const practiceCooldowns = sqliteTable('practice_cooldowns', {
   index('practice_defender').on(t.defenderId),
   index('practice_expiry').on(t.until),
 ]);
+
+// Only a digest of the Discord card ID and expiry, plus the original deadline.
+// Cleanup keeps just one anonymous retirement deadline in a reserved row.
+// No account links or results. A new message always has a distinct ID.
+export const duelAnswers = sqliteTable('duel_answers', {
+  card: text('card').primaryKey(),
+  expiresAt: integer('expires_at_ms').notNull(),
+}, t => [index('duel_answers_expiry').on(t.expiresAt)]);
 
 // Ranked matches only. Existing ghost rows predate practice and remain
 // ranked. The log also anchors pair cooldowns and live challenge replays.

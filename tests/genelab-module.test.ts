@@ -12,9 +12,15 @@ const breedBtn = geneLabModule.components.find((c) => c.prefix === 'breed')!;
 const spliceCmd = geneLabModule.commands.find((c) => c.data.name === 'splice')!;
 const spliceBtn = geneLabModule.components.find((c) => c.prefix === 'splice')!;
 
-function spliceClick(i: ReturnType<typeof fakeCommand>, user = 'u1') {
+function previewClick(i: ReturnType<typeof fakeCommand>, user = 'u1', messageId = 'preview') {
   const card = i.replies[0] as { components: Array<{ toJSON(): { components: Array<{ custom_id: string }> } }> };
-  return fakeButton({ user, ephemeral: true, customId: card.components[0].toJSON().components[0].custom_id });
+  return fakeButton({ user, messageId, ephemeral: true, customId: card.components[0].toJSON().components[0].custom_id });
+}
+
+async function pairingClick(ctx: ReturnType<typeof makeCtx>, a: number, b: number, user = 'u1') {
+  const i = fakeCommand({ name: 'breed', sub: 'start', user: 'u1', options: { 'parent-a': a, 'parent-b': b } });
+  await breedCmd.execute(ctx, i.asChatInput());
+  return previewClick(i, user, `pair-${a}-${b}`);
 }
 
 function lab(ctx: ReturnType<typeof makeCtx>) {
@@ -157,7 +163,7 @@ describe('/breed start', () => {
     expect(ctx.db.select().from(schema.users).all()[0].cash).toBe(before);
     expect(ctx.db.select().from(schema.breedings).all()).toHaveLength(0);
 
-    const btn = fakeButton({ customId: `breed:confirm:${a.id}:${b.id}`, user: 'u1' });
+    const btn = previewClick(i);
     await breedBtn.execute(ctx, btn.asChatInput() as never);
     expect(ctx.db.select().from(schema.users).all()[0].cash).toBe(before - BREED_FEE.common);
     expect(ctx.db.select().from(schema.breedings).all()).toHaveLength(1);
@@ -185,7 +191,7 @@ describe('/breed start', () => {
     const { a, b } = pair(ctx, lot.id);
     getOrCreateUser(ctx, 'u2', 'u2');
 
-    const btn = fakeButton({ customId: `breed:confirm:${a.id}:${b.id}`, user: 'u2' });
+    const btn = await pairingClick(ctx, a.id, b.id, 'u2');
     await breedBtn.execute(ctx, btn.asChatInput() as never);
     expect(replyText(btn.replies[0])).toMatch(/do not own/);
     expect(ctx.db.select().from(schema.breedings).all()).toHaveLength(0);
@@ -197,7 +203,7 @@ describe('/breed status and claim', () => {
     const ctx = makeCtx({ nowMs: 0 });
     const lot = lab(ctx);
     const { a, b } = pair(ctx, lot.id);
-    const btn = fakeButton({ customId: `breed:confirm:${a.id}:${b.id}`, user: 'u1' });
+    const btn = await pairingClick(ctx, a.id, b.id);
     await breedBtn.execute(ctx, btn.asChatInput() as never);
 
     const status = fakeCommand({ name: 'breed', sub: 'status', user: 'u1' });
@@ -226,7 +232,7 @@ describe('/breed status and claim', () => {
     ctx.db.update(schema.lots).set({ level: 3 }).where(eq(schema.lots.id, geneLabLot.id)).run();
 
     const { a, b } = pair(ctx, lot.id);
-    const btn1 = fakeButton({ customId: `breed:confirm:${a.id}:${b.id}`, user: 'u1' });
+    const btn1 = await pairingClick(ctx, a.id, b.id);
     await breedBtn.execute(ctx, btn1.asChatInput() as never);
 
     // The second pairing starts 10s later, so its readyAt is strictly later than the first's.
@@ -237,7 +243,7 @@ describe('/breed status and claim', () => {
     const d = ctx.db.insert(schema.dinos).values({
       userId: 'u1', speciesId: 'othnielia', lotId: lot.id, lastFedAt: 0, hatchedAt: 0,
     }).returning().get();
-    const btn2 = fakeButton({ customId: `breed:confirm:${c.id}:${d.id}`, user: 'u1' });
+    const btn2 = await pairingClick(ctx, c.id, d.id);
     await breedBtn.execute(ctx, btn2.asChatInput() as never);
     expect(ctx.db.select().from(schema.breedings).all()).toHaveLength(2);
 
@@ -289,7 +295,7 @@ describe('claimPayload', () => {
 describe('the Gene Lab banner is seeded at every builder that ships it', () => {
   it('confirmPayload banners the lab on the viewer', () => {
     const p = confirmPayload({
-      aId: 1, bId: 2, aName: 'A', bName: 'B', aTraits: [], bTraits: [],
+      quote: 'sample', aId: 1, bId: 2, aName: 'A', bName: 'B', aTraits: [], bTraits: [],
       rarity: 'common', fee: 100, durationMs: 3_600_000, upgradeChance: 0.1, userId: 'u1',
     });
     expect(p.embeds[0].toJSON().image?.url).toBe('attachment://gene_lab-v2.webp');
@@ -306,11 +312,11 @@ describe('the Gene Lab banner is seeded at every builder that ships it', () => {
 });
 
 describe('breed:claim button', () => {
-  it('claims for the owner and updates the message with the egg', async () => {
+  it('claims for the owner and replies privately with the egg', async () => {
     const ctx = makeCtx({ nowMs: 0 });
     const lot = lab(ctx);
     const { a, b } = pair(ctx, lot.id);
-    const confirmBtn = fakeButton({ customId: `breed:confirm:${a.id}:${b.id}`, user: 'u1' });
+    const confirmBtn = await pairingClick(ctx, a.id, b.id);
     await breedBtn.execute(ctx, confirmBtn.asChatInput() as never);
     const breeding = ctx.db.select().from(schema.breedings).all()[0];
 
@@ -339,7 +345,7 @@ describe('breed:claim button', () => {
     const ctx = makeCtx({ nowMs: 0 });
     const lot = lab(ctx);
     const { a, b } = pair(ctx, lot.id);
-    const confirmBtn = fakeButton({ customId: `breed:confirm:${a.id}:${b.id}`, user: 'u1' });
+    const confirmBtn = await pairingClick(ctx, a.id, b.id);
     await breedBtn.execute(ctx, confirmBtn.asChatInput() as never);
     const breeding = ctx.db.select().from(schema.breedings).all()[0];
     ctx.setNow(BREED_MS.common);
@@ -412,7 +418,7 @@ describe('/splice', () => {
     expect(ctx.db.select().from(schema.users).all()[0].shards).toBe(100);
     expect(ctx.db.select().from(schema.dinos).all()[0].traits).toEqual(['prolific', 'savage']);
 
-    const btn = spliceClick(i);
+    const btn = previewClick(i);
     await spliceBtn.execute(ctx, btn.asChatInput() as never);
     expect(ctx.db.select().from(schema.users).all()[0].shards).toBe(100 - SPLICE_SHARD_COST);
     const after = ctx.db.select().from(schema.dinos).all()[0].traits;
@@ -430,7 +436,7 @@ describe('/splice', () => {
 
     const preview = fakeCommand({ name: 'splice', user: 'u1', options: { dino: d.id, slot: 1 } });
     await spliceCmd.execute(ctx, preview.asChatInput());
-    const btn = spliceClick(preview, 'u2');
+    const btn = previewClick(preview, 'u2');
     await spliceBtn.execute(ctx, btn.asChatInput() as never);
     expect(replyText(btn.replies[0])).toMatch(/do not own/);
     // Untouched: neither the trait nor u1's shards moved.
@@ -480,7 +486,7 @@ describe('splice eligibility and cost', () => {
     const state = () => [schema.users, schema.txLog, schema.dinos].map(table => ctx.db.select().from(table).all());
     const before = state();
     ctx.setNow(ctx.now() + 1);
-    const button = spliceClick(early);
+    const button = previewClick(early);
     await spliceBtn.execute(ctx, button.asChatInput() as never);
     expect(replyText(button.replies[0])).toContain('escaped');
     const late = preview();
@@ -499,7 +505,7 @@ describe('splice eligibility and cost', () => {
     const preview = fakeCommand({ name: 'splice', user: 'u1', options: { dino: dino.id, slot: 1 } });
     await spliceCmd.execute(ctx, preview.asChatInput());
     ctx.db.update(schema.users).set({ shards: 3 }).where(eq(schema.users.discordId, 'u1')).run();
-    const b = spliceClick(preview);
+    const b = previewClick(preview);
     await spliceBtn.execute(ctx, b.asChatInput() as never);
     // Class 1: SPLICE_SHARD_COST is the flat literal 15 in src/data/breeding.ts. Pinned as a
     // literal on purpose — SPLICE_SHARD_COST is imported by this file but deliberately not

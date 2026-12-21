@@ -37,15 +37,23 @@ export const dailyModule: ModuleManifest = {
     },
     {
       data: new SlashCommandBuilder().setName('season').setDescription('Your season track, rewards, and badge'),
-      async execute(ctx, i) {
-        getOrCreateUser(ctx, i.user.id, i.user.displayName);
-        if (hasNewerSeason(ctx, i.user.id, seasonIndexFor(ctx.now()))) {
-          await i.reply({ content: 'The park clock is behind your latest season. Your rewards are saved. Check again when the clock catches up.', flags: MessageFlags.Ephemeral });
+      async execute(ctx, i, prepareAction) {
+        const card = ctx.db.transaction(() => {
+          const now = ctx.now();
+          const at = { ...ctx, now: () => now };
+          getOrCreateUser(at, i.user.id, i.user.displayName);
+          // Bind the refresh to this park, even if the reply is a clock delay.
+          prepareAction?.(now);
+          if (hasNewerSeason(at, i.user.id, seasonIndexFor(now))) return;
+          rollSeason(at, i.user.id, 'access');
+          const view = seasonView(at, i.user.id);
+          if (view) return { view, park: parkControlKey(at, i.user.id)!, keeper: keeperAvailable(at, view.index) };
+        }, { behavior: 'immediate' });
+        if (!card) {
+          await i.reply({ content: 'The park clock is behind your saved progress. Your rewards are saved. Reopen /season when the clock catches up.', flags: MessageFlags.Ephemeral });
           return;
         }
-        rollSeason(ctx, i.user.id);
-        const view = seasonView(ctx, i.user.id)!;
-        await i.reply({ ...seasonPayload(view, i.user.id, parkControlKey(ctx, i.user.id)!, keeperAvailable(ctx, view.index)), flags: MessageFlags.Ephemeral });
+        await i.reply({ ...seasonPayload(card.view, i.user.id, card.park, card.keeper), flags: MessageFlags.Ephemeral });
       },
     },
   ],
@@ -102,13 +110,7 @@ export const dailyModule: ModuleManifest = {
     },
     {
       prefix: 'season',
-      canUpdatePlayer: (ctx, i) => {
-        const [, action, user, index, park] = i.customId.split(':');
-        const season = seasonIndexFor(ctx.now());
-        return action === 'claim' && user === i.user.id && Number(index) === season
-          && !!park && park === parkControlKey(ctx, user) && !hasNewerSeason(ctx, user, season);
-      },
-      async execute(ctx, i) {
+      async execute(ctx, i, prepareAction) {
         // Same owner-lock discipline as 'daily' and 'ach', plus a season check: the
         // customId carries the season it was minted for, and a card left open across a
         // rollover must not pay this season's rungs against last season's ladder.
@@ -136,7 +138,7 @@ export const dailyModule: ModuleManifest = {
           await i.reply({ content: 'This season card expired. Open /season for your current park.', flags: MessageFlags.Ephemeral });
           return;
         }
-        const result = claimSeason(ctx, i.user.id, offered, park);
+        const result = claimSeason(ctx, i.user.id, offered, park, { prepareAction });
         if (!result) {
           await i.reply({ content: 'This reward card is no longer current. Open /season to check your park’s season status.', flags: MessageFlags.Ephemeral });
           return;

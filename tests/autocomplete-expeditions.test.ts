@@ -2,7 +2,7 @@ import { MessageFlags } from 'discord.js';
 import { describe, it, expect } from 'vitest';
 import { makeCtx, fakeAutocomplete, fakeCommand } from './harness.js';
 import { expeditionsModule } from '../src/modules/expeditions/index.js';
-import { getOrCreateUser } from '../src/modules/park/service.js';
+import { getOrCreateUser, openParkFromHub } from '../src/modules/park/service.js';
 import { schema } from '../src/core/db/index.js';
 import { eq } from 'drizzle-orm';
 
@@ -29,7 +29,9 @@ describe('/expedition start site autocomplete', () => {
 
   it('honours the selected reward terms or asks for a fresh choice before charging', async () => {
     const day = 86_400_000;
-    const ctx = makeCtx({ nowMs: 14 * day });
+    const ctx = makeCtx({ nowMs: 13 * day });
+    openParkFromHub(ctx, 'u1', 'Digger', ctx.now());
+    ctx.setNow(14 * day);
     const ac = fakeAutocomplete({ name: 'expedition', sub: 'start', user: 'u1', focused: { name: 'site', value: 'coastal' } });
     await cmd().autocomplete!(ctx, ac.asAutocomplete());
     const [choice] = ac.replies[0] as Array<{ name: string; value: string }>;
@@ -50,7 +52,7 @@ describe('/expedition start site autocomplete', () => {
 
   it('reports the shortfall for a quoted site and requires a new choice for a newly unlocked site', async () => {
     const ctx = makeCtx();
-    getOrCreateUser(ctx, 'u1', 'Digger');
+    openParkFromHub(ctx, 'u1', 'Digger', ctx.now());
     const ac = fakeAutocomplete({ name: 'expedition', sub: 'start', user: 'u1', focused: { name: 'site', value: '' } });
     await cmd().autocomplete!(ctx, ac.asAutocomplete());
     const choices = ac.replies[0] as Array<{ name: string; value: string }>;
@@ -72,7 +74,7 @@ describe('/expedition start site autocomplete', () => {
 
   it('keeps a bare site ID as a direct order under the current terms', async () => {
     const ctx = makeCtx();
-    getOrCreateUser(ctx, 'u1', 'Digger');
+    openParkFromHub(ctx, 'u1', 'Digger', ctx.now());
     // An older picker returned this same literal for a locked site.
     const site = 'amber_ridge';
     ctx.db.update(schema.users).set({ cash: 2000, ratingHighWater: 300 }).run();

@@ -7,7 +7,7 @@ import { eggHatchHandler } from '../src/core/notify.js';
 import { worldModule } from '../src/modules/world/index.js';
 import { eventHeaderLine, anyModRelevant } from '../src/modules/world/embeds.js';
 import { NEUTRAL_MODS } from '../src/data/world-events.js';
-import { getOrCreateUser } from '../src/modules/park/service.js';
+import { getOrCreateUser, openParkFromHub } from '../src/modules/park/service.js';
 import { parkModule } from '../src/modules/park/index.js';
 import { PARK_HEADER_KEYS } from '../src/modules/park/embeds.js';
 import { shopModule, SHOP_VIEW_HEADER_KEYS } from '../src/modules/shop/index.js';
@@ -162,7 +162,7 @@ describe('world header lines', () => {
 
   it('quotes a typed dig on Amber Storm with World disabled and charges the selected fee once', async () => {
     const ctx = makeCtx({ nowMs: 10 * DAY });  // amber_storm: expeditionMs + expeditionFee
-    getOrCreateUser(ctx, 'u1', 'Reg');
+    openParkFromHub(ctx, 'u1', 'Reg', ctx.now());
     const i = fakeCommand({ name: 'expedition', sub: 'start', user: 'u1', guild: 'g1', options: { site: 'coastal_dig' } });
     await expeditionsModule.commands[0].execute(ctx, i.asChatInput());
     const payload = i.replies[0] as EmbedPayload;
