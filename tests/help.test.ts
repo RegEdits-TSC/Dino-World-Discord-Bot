@@ -45,6 +45,8 @@ describe('/help', () => {
     expect(t).toBeTruthy();
     expect(t.body).toContain('/battle chapters');
     expect(t.body).toContain('/battle fight');
+    expect(t.body).toContain('private fight');
+    expect(t.body).toContain('latest result per stage');
     expect(t.body).toMatch(/energy/i);
     expect(t.body).toMatch(/star/i);
     expect(t.body).toMatch(/boss/i);
@@ -174,6 +176,9 @@ describe('/help', () => {
       expect(body, `HELP_TOPICS.duel should mention /duel ${sub}`).toContain(`/duel ${sub}`);
     }
     expect(body).toContain('Only accepted live challenges');
+    expect(body).toContain('practice privately');
+    expect(body).toContain('public ranked challenge');
+    expect(body).toContain('Only you see your recent opponents');
     expect(body).toContain('no notification');
     // The duel topic shipped art-less in 3b because that branch added no image files.
     // It has its own banner now, so it must also appear in the hard-coded sorted list

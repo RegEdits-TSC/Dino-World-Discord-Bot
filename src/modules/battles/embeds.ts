@@ -138,6 +138,7 @@ export function fightFrames(
     .setDescription(`${starGlyphs(outcome.stars)} · ${outcome.result.rounds} round(s)`)
     .addFields(
       { name: 'Rewards', value: lines.join('\n') },
+      { name: 'Your squad', value: squadLines },
       { name: 'Energy', value: energyLine(outcome.energyAfter, outcome.energyUpdatedAtMs) },
     );
   // Deliberately NOT dress()ed: F4 shows the outcome banner, not the chapter one.

@@ -323,8 +323,8 @@ describe('Dig again — the confirm click', () => {
     const depart = async (viaButton: boolean) => {
       const ctx = makeCtx({ nowMs: 9 * DAY });
       try {
+        openParkFromHub(ctx, 'u1', 'Reg', ctx.now());
         Object.assign(ctx.config.modules, { daily: true, park: true, expeditions: true, hatchery: true, shop: true });
-        getOrCreateUser(ctx, 'u1', 'Reg');
         ctx.db.update(schema.users).set({ cash: 1000, ratingHighWater: 300 }).run();
         if (viaButton) {
           const open = fakeButton({ customId: 'exp:again:u1:amber_ridge', user: 'u1' });

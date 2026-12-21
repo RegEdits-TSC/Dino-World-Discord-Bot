@@ -281,7 +281,10 @@ describe('dig and hatch visibility in a server', () => {
       else expect(i.replies[0]).toMatchObject({ flags: MessageFlags.Ephemeral });
       return i.replies[0];
     }
-    await command('expedition', 'start', { site: 'coastal_dig' });
+    const quote = await command('expedition', 'start', { site: 'coastal_dig' });
+    const send = fakeButton({ ...player, customId: mintedIds(quote)[0], ephemeral: true });
+    await routeInteraction(ctx, testRegistry, send.asInteraction());
+    expect(send.replyKinds).toEqual(['update']);
     await command('expedition', 'status');
     ctx.setNow(16 * MIN);
     await command('expedition', 'claim');

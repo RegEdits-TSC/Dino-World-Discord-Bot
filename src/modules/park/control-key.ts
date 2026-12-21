@@ -24,7 +24,8 @@ export function recordParkRemoval(ctx: Ctx, issuedAt: number, owner: string): nu
   // the writer. Include the application time, without changing the Hub clock.
   const applied = Math.max(issuedAt, ctx.now());
   ctx.db.$client.prepare(`INSERT INTO food_order_clock (id, latest_at_ms, last_lifecycle_at_ms, latest_egg_at_ms)
-    VALUES (1, 0, ?, max(?, coalesce((SELECT max(coalesce(egg_orders_after_ms, 0), coalesce(egg_retired_through_ms, 0))
+    VALUES (1, 0, ?, max(?, coalesce((SELECT max(coalesce(egg_orders_after_ms, 0),
+      coalesce(egg_retired_through_ms, 0), coalesce(dig_claim_through_ms, 0))
       FROM users WHERE discord_id = ?), 0)))
     ON CONFLICT(id) DO UPDATE SET expired_egg_at_ms = max(coalesce(expired_egg_at_ms, 0), coalesce(latest_egg_at_ms, 0), excluded.latest_egg_at_ms),
     latest_egg_at_ms = max(coalesce(latest_egg_at_ms, 0), excluded.latest_egg_at_ms),
@@ -40,19 +41,24 @@ export const RESET_MARKER_REASON = 'admin:reset';
 // With no such evidence, preview the purchase and require confirmation.
 export function parkRequestState(ctx: Ctx, owner: string, issuedAt: number, allowHub = false) {
   if (!Number.isSafeInteger(issuedAt)) return 'expired';
-  const account = ctx.db.select({ created: schema.users.createdAt, opened: schema.users.hubOpenedAt })
+  const account = ctx.db.select({ created: schema.users.createdAt, opened: schema.users.hubOpenedAt, verified: schema.users.hubVerifiedAt })
     .from(schema.users).where(eq(schema.users.discordId, owner)).get();
   if (!account || account.created >= issuedAt || (account.opened !== null && account.opened >= issuedAt)) return 'expired';
   const reset = ctx.db.$client.prepare<[string, string], { id: number; stamp: number }>(`
     SELECT id, created_at_ms AS stamp FROM tx_log WHERE user_id = ? AND reason = ? ORDER BY id DESC LIMIT 1
   `).get(owner, RESET_MARKER_REASON);
   if (reset && reset.stamp >= issuedAt) return 'expired';
-  if (allowHub && account.opened !== null) return 'current';
-  const first = ctx.db.$client.prepare<[string, number, string], { stamp: number }>(`
+  if (allowHub && account.opened !== null && account.verified !== null && account.verified < issuedAt) return 'current';
+  // A private first dig or egg purchase creates the park and debits it
+  // under the same lock and timestamp. A tied receipt cannot prove that
+  // the park was committed before another command was issued.
+  const first = ctx.db.$client.prepare<[string, number, string, number], { stamp: number }>(`
     SELECT created_at_ms AS stamp FROM tx_log WHERE user_id = ? AND id > ?
       AND (reason = ? OR reason GLOB 'build:*' OR reason GLOB 'shop-egg:*' OR reason GLOB 'expedition:*')
+      AND (created_at_ms <> ? OR purchase_message_id IS NULL
+        OR (purchase_message_id NOT GLOB 'dig:*' AND purchase_message_id NOT GLOB 'egg:*'))
     ORDER BY id LIMIT 1
-  `).get(owner, reset?.id ?? 0, FEED_BATCH_REASON);
+  `).get(owner, reset?.id ?? 0, FEED_BATCH_REASON, account.created);
   if (!first) return 'review';
   if (first.stamp < issuedAt) return 'current';
   // An egg order already in flight can request private review in this

@@ -1,3 +1,4 @@
+import { logger } from '../../core/logger.js';
 import { randomUUID } from 'node:crypto';
 import { replacementQuote, ReplacementError } from './replacement.js';
 import { parkControlKey } from './control-key.js';
@@ -78,7 +79,7 @@ export function currentHubRequest(ctx: Ctx, userId: string, issuedAt: number, op
 
 /** Only an explicit Hub opening enables new food orders for a new or reset park. */
 export function openParkFromHub(ctx: Ctx, userId: string, displayName: string, issuedAt: number): boolean {
-  return ctx.db.transaction(() => {
+  const opened = ctx.db.transaction(() => {
     if (!currentHubRequest(ctx, userId, issuedAt, true)) return false;
     const park = getOrCreateUser(ctx, userId, displayName);
     if (park.foodOrdersAfter !== null) return true;
@@ -93,6 +94,30 @@ export function openParkFromHub(ctx: Ctx, userId: string, displayName: string, i
     }
     return true;
   }, { behavior: 'immediate' });
+  if (opened) verifyHubOpening(ctx, userId);
+  return opened;
+}
+
+// The Hub may be nested inside a visit transaction. Only a committed
+// opening proves that a later command was issued against this park.
+export function verifyHubOpening(ctx: Ctx, userId: string) {
+  if (ctx.db.$client.inTransaction) return;
+  const u = schema.users;
+  try {
+    // A delayed reset can reuse the Hub interaction time. Prevent another
+    // writer from replacing this opening between the read and the stamp.
+    ctx.db.transaction(() => {
+      const pending = ctx.db.select({ stamp: u.hubOpenedAt }).from(u)
+        .where(and(eq(u.discordId, userId), isNull(u.hubVerifiedAt))).get();
+      if (pending?.stamp == null) return;
+      const now = ctx.now();
+      ctx.db.update(u).set({ hubVerifiedAt: now })
+        .where(and(eq(u.discordId, userId), eq(u.hubOpenedAt, pending.stamp), isNull(u.hubVerifiedAt))).run();
+    }, { behavior: 'immediate' });
+  } catch {
+    // The visit already committed. Keep confirmations until a later visit.
+    logger.warn('Could not verify Hub opening for one-step purchases');
+  }
 }
 
 // Returns 0 without a Gene Lab, unlike capHours/incubatorSlots: there is no free

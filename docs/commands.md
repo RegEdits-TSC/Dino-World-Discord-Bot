@@ -76,16 +76,16 @@ A return reminder can name the dig site and mention you in the server's configur
 
 | Command | What it does | Notes |
 | --- | --- | --- |
-| `/expedition start` | Privately send a dig crew out to a site | Autocomplete: site. Also offered as a **🧭 Dig again** button on the `/expedition claim` reply, which privately quotes the fee and departure rewards before charging. Starting a trip or resetting the park expires other pending confirmations |
-| `/expedition status` | Privately check how long your active expedition has left | |
-| `/expedition claim` | Collect the rewards from a returned expedition | Your receipt is private even when you claim from a channel reminder. It shows the cash multiplier and egg rarity shift used for that trip, and normally offers **🧭 Dig again** and, if the hatchery is enabled, **🥚 Incubate**. If a button claim returns a plain-text receipt, the loot is yours. You can start another dig, or check `/eggs` if the hatchery is enabled. Dig again quotes today's fee and asks you to confirm before it charges |
+| `/expedition start` | Privately send a dig crew out to a site | Autocomplete: site. One charge per order. Confirm privately if your park needs verification. A later saved UTC date delays new trips only. Also offered as a **🧭 Dig again** button on the `/expedition claim` reply, which privately quotes the fee and departure rewards before charging. Starting a trip or resetting the park expires other pending confirmations |
+| `/expedition status` | Privately check how long your active expedition has left | Checking status never opens a park or draws quests |
+| `/expedition claim` | Collect the rewards from a returned expedition | Your receipt is private even when you claim from a channel reminder. It shows the cash multiplier and egg rarity shift used for that trip, and normally offers **🧭 Dig again** and, if the hatchery is enabled, **🥚 Incubate**. If a claim returns a plain-text receipt, the loot is yours. A repeated slash claim cannot collect a later trip. If the command is out of date, run it again for the ready trip. You can start another dig, or check `/eggs` if the hatchery is enabled. Dig again quotes today's fee and asks you to confirm before it charges |
 
 ## ⚔️ Battles
 
 | Command | What it does | Notes |
 | --- | --- | --- |
-| `/battle chapters` | Browse the campaign, your stars, and your energy | Prev/Next buttons |
-| `/battle fight` | Send a squad of one to three dinos into a stage | Autocomplete: stage, dino1, dino2, dino3. Costs energy |
+| `/battle chapters` | Privately browse the campaign, your stars, and your energy | Prev/Next buttons |
+| `/battle fight` | Privately fight with one to three dinos | Autocomplete: stage, dino1, dino2, dino3. Costs energy. Only the latest result per stage can start one rematch with that squad. |
 
 ## 🛒 Shop and selling
 
@@ -138,10 +138,10 @@ A return reminder can name the dig site and mention you in the server's configur
 
 | Command | What it does | Notes |
 | --- | --- | --- |
-| `/duel ghost` | Practice against a snapshot of another squad | Public result, no defender alert, rewards, rating or record changes. Wait 6 hours after a practice match or after that opponent accepts your live challenge before practicing against them again. |
-| `/duel challenge` | Post a ranked live challenge with Accept / Decline | Expires after 15 minutes or when the bot owner resets or fast-forwards either park. Acceptance resolves the current squads and updates both records and ratings. |
+| `/duel ghost` | Practice against a snapshot of another squad | Only you see the result. Opposing dinos show species and level. No defender alert, rewards, rating or record changes. Wait 6 hours after a practice match or after that opponent accepts your live challenge before practicing against them again. |
+| `/duel challenge` | Post a ranked live challenge with Accept / Decline | Expires after 15 minutes or when the bot owner resets or fast-forwards either park. The first saved response counts. Acceptance resolves the current squads and updates both records and ratings. Public cards identify players without pings and show species and levels only for dinos. |
 | `/duel squad` | Pick the dinos you field in duels | Up to 3. Run with no options to go back to your top three by level |
-| `/duel record` | Duel rating, win-loss-draw record and recent opponents | Add `player:` to read someone else's |
+| `/duel record` | Privately check your rating, win-loss-draw totals and recent opponents | Add `player:` to privately check another player’s rating and totals. Only you see your recent opponents here |
 
 ## 🎡 Park guests
 
