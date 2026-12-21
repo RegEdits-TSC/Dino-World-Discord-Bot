@@ -695,6 +695,10 @@ the chapter — the two are separate checks that happen to share a name.
 
 ### Energy
 
+Campaign chapters and solo fights are private. **Fight again** uses the squad
+shown on the latest result for that stage. Each button starts one rematch.
+After a restart or an expired button, open `/battle fight` again.
+
 Fighting costs battle energy, the resource shown on `/battle chapters` and
 on the fight-result screen — never on the park dashboard. The pool caps at
 10 and regenerates one point every 10 minutes, so a full refill from empty
@@ -1761,6 +1765,10 @@ results and ratings stay in place.
 **Decline**. A challenge expires after 15 minutes or when the bot owner
 resets or fast-forwards either park. You can send a fresh challenge right
 away. Acceptance uses both players’ current squads and ratings.
+
+The first valid response saved for a card counts, even after a restart.
+Declining closes that invitation. If a result fails to appear, check
+`/duel record` before issuing a new challenge.
 
 ### Which dinos fight
 

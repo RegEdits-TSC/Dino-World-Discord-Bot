@@ -66,13 +66,13 @@ export function duelResultPayload(outcome: DuelOutcome): DuelPayload {
 }
 
 /**
- * The public challenge card. Nothing about it is stored: the pair and the expiry
+ * Posting the public card stores nothing. The pair and the expiry
  * instant ride in the customId, so a stale button rejects itself rather than
  * resolving a duel the poster no longer expects — the landmark stale-button lesson.
  */
 export function challengePayload(
   challengerId: string, defenderId: string,
-  expiresAtMs: number, cardKey = '',
+  expiresAtMs: number, cardKey = 'r1.',
 ): DuelPayload {
   const embed = new EmbedBuilder().setColor(CHALLENGE)
     .setTitle('⚔️ Duel challenge')
