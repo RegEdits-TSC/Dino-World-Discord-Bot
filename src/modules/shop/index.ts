@@ -7,7 +7,8 @@ import type { Rarity } from '../../data/types.js';
 import { getOrCreateUser } from '../park/service.js';
 import { dailyEggOffers, buyEgg, buyFood, foodOrderRejection, lastFoodReceipt, eggPriceAt, foodPriceAt, previewShopEgg, FullIncubatorQuote, todaysDeal, roundCharge, ShopError } from './service.js';
 import { deliverEggReceipt, deliverReceipt } from './receipt.js';
-import { checkEggOrderDate, EggReceiptError, UsedEggConfirmation } from './purchase.js';
+import { directEgg, confirmDirectEgg } from './direct-egg.js';
+import { EggReceiptError, UsedEggConfirmation } from './purchase.js';
 import { eventMods } from '../../core/world.js';
 import { eventHeaderLine } from '../world/embeds.js';
 import { sellDino, previewSell, sellCashAt, SaleClockBehind, SaleQuoteChanged, ShardError } from './shards.js';
@@ -60,10 +61,20 @@ export function buyAnotherRow(userId: string, rarity: Rarity): ActionRowBuilder<
       .setLabel('🥚 Buy another').setStyle(ButtonStyle.Primary));
 }
 
-function fullEggCard(userId: string, quote: FullIncubatorQuote) {
+function orderCard(user: string, rarity: Rarity, price: number, park: string, token: string) {
+  const cash = price.toLocaleString('en-US');
+  const row = new ActionRowBuilder<ButtonBuilder>().addComponents(
+    new ButtonBuilder().setCustomId(`shop:buy:${user}:${rarity}:${price}:${park}:${token}`)
+      .setLabel(`Buy — ${cash} cash`).setStyle(ButtonStyle.Success));
+  const start = park.startsWith('n.') ? 'Open your park and buy' : 'Buy';
+  return { content: `${start} a **${rarity}** egg for **${cash}** cash? Dismiss to cancel.`,
+    components: [row], flags: MessageFlags.Ephemeral as const };
+}
+
+function fullEggCard(userId: string, quote: FullIncubatorQuote, token?: string) {
   const price = quote.price.toLocaleString('en-US');
   const row = new ActionRowBuilder<ButtonBuilder>().addComponents(
-    new ButtonBuilder().setCustomId(`shop:waitbuy:${userId}:${quote.rarity}:${quote.price}:${quote.park}`)
+    new ButtonBuilder().setCustomId(`shop:waitbuy:${userId}:${quote.rarity}:${quote.price}:${quote.park}:${token ?? 'card'}`)
       .setLabel(`Buy — ${price} cash`).setStyle(ButtonStyle.Primary));
   return {
     content: `All incubator slots are occupied. Eggs already waiting: **${quote.waiting}**.\nBuy a **${quote.rarity}** egg for **${price}** cash to keep in storage? Dismiss this message to cancel.`,
@@ -156,49 +167,38 @@ export const shopModule: ModuleManifest = {
             await i.reply(payload);
           } else if (sub === 'egg') {
             const rarity = i.options.getString('rarity', true) as Rarity;
-            const egg = ctx.db.transaction(() => {
-              const now = ctx.now();
-              checkEggOrderDate(ctx, i.user.id, now);
-              const at = { ...ctx, now: () => now };
-              getOrCreateUser(at, i.user.id, i.user.displayName);
-              // Bind the post-reply refresh to the park just opened. A full
-              // incubator only needs a private storage preview, without hooks.
-              const progress = fullIncubator(at, i.user.id) ? undefined : prepareAction?.(now);
-              const buyer = progress ? { ...progress, now: at.now } : at;
-              // Initial setup is mandatory even if the best-effort hook failed.
-              progress?.preparePlayerProgress?.(buyer, i.user.id);
-              try { return buyEgg(buyer, i.user.id, rarity); }
-              catch (e) {
-                // Keep normal first-park setup on a price, rotation or balance refusal.
-                // The nested purchase has already rolled back any debit.
-                if (e instanceof ShopError || e instanceof InsufficientFundsError) return e;
-                throw e;
-              }
-            }, { behavior: 'immediate' });
-            if (egg instanceof Error) throw egg;
-            const eggEmbed = new EmbedBuilder().setColor(RARITY_COLOR[egg.rarity] ?? 0x95a5a6)
-              .setTitle(`🥚 Bought a ${rarityEmoji(egg.rarity)}${egg.rarity} egg (#${egg.id})`)
-              // `/incubate egg:<id>`, never `/incubate <id>`: the option is NAMED
-              // (src/modules/hatchery/index.ts, o.setName('egg')), so the old text was not
-              // valid Discord syntax. Names only the typed path — the button beside it is
-              // gated on the hatchery module being enabled.
-              .setDescription(`Incubate it with \`/incubate egg:${egg.id}\`.`);
-            // components starts EMPTY and is PUSHED into. Spec §3 gives this surface two
-            // controls from two separate tasks; assigning the array wholesale would make
-            // whichever lands second silently delete the other's button, with nothing failing.
-            const eggPayload: {
-              embeds: EmbedBuilder[];
-              components: ActionRowBuilder<ButtonBuilder>[];
-              files?: AttachmentBuilder[];
-            } = { embeds: [eggEmbed], components: [] };
-            eggPayload.components.push(buyAnotherRow(i.user.id, egg.rarity));
-            // Cross-module mint, and PUSHED, never assigned — same reasoning as the
-            // /expedition claim reply: ModuleRegistry routes only enabled modules, so with
-            // "hatchery": false this button would answer nothing, and Task 23 (G7-D) owns
-            // buyAnotherRow on this same array.
-            if (ctx.config.modules.hatchery) eggPayload.components.push(incubateRow(i.user.id, egg.id));
-            attach(eggEmbed, eggPayload, 'thumbnail', assetImage('eggs', egg.rarity, String(egg.id)));
-            await i.reply(eggPayload);
+            const egg = directEgg(ctx, i.user, rarity, i.id, i.createdTimestamp, prepareAction);
+            if ('token' in egg) {
+              await i.reply(egg.full
+                ? fullEggCard(i.user.id, new FullIncubatorQuote(rarity, egg.price, egg.full.waiting, egg.park), egg.token)
+                : orderCard(i.user.id, rarity, egg.price, egg.park, egg.token));
+              return;
+            }
+            await deliverReceipt(i, `Purchase recorded for egg #${egg.id}. No additional charge for this order.`, async () => {
+              const eggEmbed = new EmbedBuilder().setColor(RARITY_COLOR[egg.rarity] ?? 0x95a5a6)
+                .setTitle(`🥚 Bought a ${rarityEmoji(egg.rarity)}${egg.rarity} egg (#${egg.id})`)
+                // `/incubate egg:<id>`, never `/incubate <id>`: the option is NAMED
+                // (src/modules/hatchery/index.ts, o.setName('egg')), so the old text was not
+                // valid Discord syntax. Names only the typed path — the button beside it is
+                // gated on the hatchery module being enabled.
+                .setDescription(`Incubate it with \`/incubate egg:${egg.id}\`.`);
+              // components starts EMPTY and is PUSHED into. Spec §3 gives this surface two
+              // controls from two separate tasks; assigning the array wholesale would make
+              // whichever lands second silently delete the other's button, with nothing failing.
+              const eggPayload: {
+                embeds: EmbedBuilder[];
+                components: ActionRowBuilder<ButtonBuilder>[];
+                files?: AttachmentBuilder[];
+              } = { embeds: [eggEmbed], components: [] };
+              eggPayload.components.push(buyAnotherRow(i.user.id, egg.rarity));
+              // Cross-module mint, and PUSHED, never assigned — same reasoning as the
+              // /expedition claim reply: ModuleRegistry routes only enabled modules, so with
+              // "hatchery": false this button would answer nothing, and Task 23 (G7-D) owns
+              // buyAnotherRow on this same array.
+              if (ctx.config.modules.hatchery) eggPayload.components.push(incubateRow(i.user.id, egg.id));
+              attach(eggEmbed, eggPayload, 'thumbnail', assetImage('eggs', egg.rarity, String(egg.id)));
+              await i.reply(eggPayload);
+            });
           } else {
             const units = i.options.getInteger('units', true);
             if (!i.id) throw new ShopError('Could not identify this order. Open a fresh food command.');
@@ -398,7 +398,12 @@ export const shopModule: ModuleManifest = {
         const storage = action === 'waitbuy';
         const legacy = action === 'buy' && parts.length === 5;
         const park = parts[5] ?? '';
-        if ((!legacy && (parts.length !== 6 || !park)) || !/^\d+$/.test(parts[4]!) || !Number.isSafeInteger(quoted)) {
+        // Old storage cards did not identify the slash order. Only newer
+        // Buy another previews can use their own message as the payment key.
+        const oldStorage = storage && parts.length === 6;
+        const token = storage && parts[6] === 'card' ? undefined : parts[6];
+        if (parts.length > 7 || (token !== undefined && !/^[A-Za-z0-9_-]{22}$/.test(token)) ||
+            (!legacy && (parts.length < 6 || !park)) || !/^\d+$/.test(parts[4]!) || !Number.isSafeInteger(quoted)) {
           await i.deferUpdate(); return;
         }
         if (!i.message.flags?.has(MessageFlags.Ephemeral)) {
@@ -407,13 +412,21 @@ export const shopModule: ModuleManifest = {
         }
         // Legacy cards may still read a paid receipt. An empty key can never authorize a new purchase.
         try {
-          const egg = buyEgg(ctx, i.user.id, rarity, { messageId: i.message.id, price: quoted, park, storage }, prepareAction);
+          const egg = token
+            ? confirmDirectEgg(ctx, i.user, rarity, { token, price: quoted, park, storage }, prepareAction)
+            : buyEgg(ctx, i.user.id, rarity, { messageId: i.message.id, price: quoted, park: oldStorage ? '' : park, storage }, prepareAction);
+          if ('token' in egg) {
+            const { content, components } = fullEggCard(uid, new FullIncubatorQuote(rarity, quoted, egg.full.waiting, park), egg.token);
+            await i.update({ content, components });
+            return;
+          }
           await deliverEggReceipt(i, egg.id, async () => {
             // One named local, pushed into. Cross-module mint: hatch:inc is handled in the
             // HATCHERY module and ModuleRegistry.findComponent searches only ENABLED modules
             // (src/core/modules.ts), so with "hatchery": false this button would answer nothing.
             const rows: ActionRowBuilder<ButtonBuilder>[] = [];
             const showIncubate = ctx.config.modules.hatchery && (!storage || !fullIncubator(ctx, i.user.id));
+            if (token && !storage) rows.push(buyAnotherRow(uid, egg.rarity));
             if (showIncubate) rows.push(incubateRow(i.user.id, egg.id));
             await i.update({
               // `/incubate egg:<id>`, never `/incubate <id>`: the option is NAMED
@@ -421,7 +434,7 @@ export const shopModule: ModuleManifest = {
               // TYPED path — "below" would be a lie in exactly the configuration the gate above
               // exists for, and nothing would catch it.
               content: storage ? `Bought **${egg.rarity}** egg #${egg.id} for **${quoted.toLocaleString('en-US')}** cash. ${ctx.config.modules.hatchery ? 'Find it in \`/eggs\`.' : 'Your egg is in storage.'}`
-                : `🥚 Bought another **${egg.rarity}** egg (#${egg.id}) for **${quoted.toLocaleString('en-US')}** cash. Incubate it with \`/incubate egg:${egg.id}\`.`,
+                : `🥚 Bought${token ? '' : ' another'} **${egg.rarity}** egg (#${egg.id}) for **${quoted.toLocaleString('en-US')}** cash. Incubate it with \`/incubate egg:${egg.id}\`.`,
               embeds: [], components: rows, attachments: [],
             });
           });

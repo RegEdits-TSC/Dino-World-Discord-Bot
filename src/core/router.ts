@@ -73,7 +73,8 @@ export async function routeInteraction(
   const isReceipt = isButton && /^(admin|hatch):receipts(:|$)/.test(interaction.customId);
   const isLedger = (isCommand && interaction.commandName === 'admin' && interaction.options.getSubcommand(false) === 'ledger')
     || (isButton && /^admin:ledger(:|$)/.test(interaction.customId));
-  const privateOperation = isLedger ? 'admin.ledger' : isReceipt ? 'hatch.receipts' : accountAction ? 'account.delete' : isClockTool ? 'admin.fast-forward'
+  const duelRecord = isCommand && interaction.commandName === 'duel' && interaction.options.getSubcommand(false) === 'record';
+  const privateOperation = duelRecord ? 'duel.record' : isLedger ? 'admin.ledger' : isReceipt ? 'hatch.receipts' : accountAction ? 'account.delete' : isClockTool ? 'admin.fast-forward'
     : isReversal ? 'admin.reverse' : isHistory ? 'admin.history' : undefined;
   const guestPurchase = isButton && interaction.customId.startsWith('guests:buy:');
   const bulkFeed = (isCommand && interaction.commandName === 'feed' && interaction.options.getSubcommand(false) === 'all')
@@ -81,7 +82,9 @@ export async function routeInteraction(
   const eggPurchase = isCommand
     ? interaction.commandName === 'shop' && interaction.options.getSubcommand(false) === 'egg'
     : isButton && /^(mythic:|shop:(buy|waitbuy)(:|$))/.test(interaction.customId);
-  const expeditionAction = isButton && interaction.customId.startsWith('exp:');
+  const expeditionAction = isCommand
+    ? interaction.commandName === 'expedition'
+    : isButton && interaction.customId.startsWith('exp:');
   const eggAction = isButton && /^hatch:(inc|crack)(:|$)/.test(interaction.customId);
   const dailyClaim = isButton && /^daily:claim(:|$)/.test(interaction.customId);
   const splice = isButton && interaction.customId.startsWith('splice:');
@@ -92,8 +95,12 @@ export async function routeInteraction(
   const buttonPrefix = isButton ? interaction.customId.split(':', 1)[0] : undefined;
   const seasonAction = isCommand ? interaction.commandName === 'season' : buttonPrefix === 'season';
   const sale = isCommand ? interaction.commandName === 'sell' : buttonPrefix === 'sell';
-  const transactional = sale || seasonAction || breeding || spliceAction || dailyClaim || guestPurchase || bulkFeed || eggPurchase || expeditionAction || eggAction;
-  const logOperation = breeding ? 'genelab.breed' : spliceAction ? 'genelab.splice' : isButton && interaction.customId.startsWith('hatch:') ? 'hatchery' : expeditionAction ? 'expedition' : eggPurchase ? 'egg.buy'
+  const rankedResponse = buttonPrefix === 'duel';
+  const campaignFight = isCommand
+    ? interaction.commandName === 'battle' && interaction.options.getSubcommand(false) === 'fight'
+    : isButton && interaction.customId.startsWith('battle:again:');
+  const transactional = campaignFight || rankedResponse || sale || seasonAction || breeding || spliceAction || dailyClaim || guestPurchase || bulkFeed || eggPurchase || expeditionAction || eggAction;
+  const logOperation = rankedResponse ? 'duel.answer' : breeding ? 'genelab.breed' : spliceAction ? 'genelab.splice' : isButton && interaction.customId.startsWith('hatch:') ? 'hatchery' : expeditionAction ? 'expedition' : eggPurchase ? 'egg.buy'
     : bulkFeed ? 'care.feed' : guestPurchase ? 'guests.buy' : rescueAction ? 'care.rescue'
     : isButton && interaction.customId.startsWith('care:') ? 'care.feed'
     : dailyClaim || (isButton && interaction.customId.startsWith('hubdaily:')) ? 'quest.claim'
@@ -287,6 +294,8 @@ export async function routeInteraction(
   } catch (err) {
     const i = interaction as ChatInputCommandInteraction | ButtonInteraction | StringSelectMenuInteraction;
     let content = accountAction ? 'Open `/account delete` to check your current account status.'
+      : duelRecord ? 'Reopen /duel record to check your results.'
+      : rankedResponse ? 'Check /duel record before trying this invitation again.'
       : isReceipt ? 'Reopen the private list to check hatch receipts.'
       : isReversal ? 'Check the original transaction ID in the target player’s /admin ledger with show-all: true before trying another reversal.'
       : isClockTool ? 'Check the park before requesting another clock preview.'
@@ -309,6 +318,6 @@ export async function routeInteraction(
     const payload: InteractionReplyOptions = { content, flags: MessageFlags.Ephemeral };
     if (i.deferred || i.replied) await i.followUp(payload).catch(() => {});
     else await i.reply(payload).catch(() => {});
-    logger.error(breeding || spliceAction || rescueAction || guestPurchase || eggPurchase || expeditionAction || logOperation === 'hatchery' ? { operation: logOperation, stage: 'dispatch' } : privateOperation ? { operation: privateOperation } : { operation, stage: 'dispatch', ...deliveryErrorFields(err) }, 'interaction handling failed');
+    logger.error(rankedResponse || breeding || spliceAction || rescueAction || guestPurchase || eggPurchase || expeditionAction || logOperation === 'hatchery' ? { operation: logOperation, stage: 'dispatch' } : privateOperation ? { operation: privateOperation } : { operation, stage: 'dispatch', ...deliveryErrorFields(err) }, 'interaction handling failed');
   }
 }

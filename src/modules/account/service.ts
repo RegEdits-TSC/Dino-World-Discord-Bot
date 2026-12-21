@@ -33,7 +33,6 @@ export function resolveDeletion(ctx: Ctx, userId: string, token: string, confirm
       eq(requests.token, token), gt(requests.expiresAt, ctx.now()))).run();
     if (!consumed.changes) return 'expired';
     if (!confirm) return 'cancelled';
-    recordParkRemoval(ctx, issuedAt);
 
     detachSharedHistory(tx, userId, ctx.now(), 'delete');
 
@@ -43,6 +42,7 @@ export function resolveDeletion(ctx: Ctx, userId: string, token: string, confirm
       schema.attendanceClaims, schema.userGuilds, schema.txLog, schema.timers] as const;
     for (const table of owned) tx.delete(table).where(eq(table.userId, userId)).run();
     // Foreign keys cascade to quest chest dates, personal duel results, leaderboard consent and daily trade pairs.
+    recordParkRemoval(ctx, issuedAt, userId);
     tx.delete(schema.users).where(eq(schema.users.discordId, userId)).run();
     return 'deleted';
   }, { behavior: 'immediate' });
