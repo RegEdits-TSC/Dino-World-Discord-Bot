@@ -2,6 +2,7 @@ import { MessageFlags } from 'discord.js';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { schema } from '../src/core/db/index.js';
 import { routeInteraction } from '../src/core/router.js';
+import { beginDeletion, resolveDeletion } from '../src/modules/account/service.js';
 import { adminReset } from '../src/modules/admin/service.js';
 import { hubView } from '../src/modules/hub/service.js';
 import { buildLot, getOrCreateUser } from '../src/modules/park/service.js';
@@ -88,10 +89,44 @@ describe('private construction orders', () => {
     await routeInteraction(ctx, testRegistry, button);
     expect(click.replies[0]).toMatchObject({ flags: MessageFlags.Ephemeral });
     expect(replyText(click.replies[0])).toContain(lot ? 'level 2' : 'Built');
+    if (!lot) expect(JSON.stringify(click.replies[0])).toContain(`park:builddino:${owner}:1`);
     await confirmLot(ctx, owner, card);
     expect(park().cash).toBe(lot ? 43_500 : 48_500);
     expect(lots()).toHaveLength(1);
     expect(lots()[0].level).toBe(lot ? 2 : 1);
+  });
+
+  it.each(['build', 'upgrade'])('never recreates a deleted account on delayed %s delivery', async name => {
+    const send = async (createdTimestamp: number) => {
+      const cmd = fakeCommand({ name, user: owner, interactionId: String(createdTimestamp), createdTimestamp,
+        options: name === 'build' ? { kind: herb } : { lot: 1 } });
+      await routeInteraction(ctx, testRegistry, cmd.asInteraction());
+      expect(cmd.replies[0]).toMatchObject({ flags: MessageFlags.Ephemeral });
+    };
+    await send(ctx.now());
+    const before = ctx.now();
+    ctx.setNow(before + 10);
+    expect(resolveDeletion(ctx, owner, beginDeletion(ctx, owner)!, true)).toBe('deleted');
+    await send(before);
+    expect(ctx.db.select().from(schema.users).get()).toBeUndefined();
+    expect(ctx.db.select().from(schema.foodInventory).all()).toHaveLength(0);
+    await send(before + 20);
+    expect(park().cash).toBe(500);
+    expect(lots()).toHaveLength(0);
+  });
+
+  it('keeps Assign in a private receipt if the follow-up fails after updating Lots', async () => {
+    const card = await preview(herb);
+    const id = JSON.parse(JSON.stringify(card)).components[0].components[0].custom_id;
+    const click = fakeButton({ user: owner, customId: id });
+    const button = click.asInteraction();
+    if (!button.isButton()) throw new Error('Expected a button');
+    vi.spyOn(button, 'followUp').mockRejectedValueOnce(new Error('synthetic lost follow-up'));
+    await routeInteraction(ctx, testRegistry, button);
+    expect(click.replyKinds).toEqual(['update', 'followUp']);
+    expect(click.replies[1]).toMatchObject({ flags: MessageFlags.Ephemeral });
+    expect(JSON.stringify(click.replies[1])).toContain(`park:builddino:${owner}:1`);
+    expect(park().cash).toBe(48_500);
   });
 
   it('rejects a card from before reset even at the same price and lot count', async () => {

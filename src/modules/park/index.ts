@@ -2,7 +2,7 @@ import { SlashCommandBuilder, MessageFlags, EmbedBuilder, ActionRowBuilder, Butt
 import { eq, and } from 'drizzle-orm';
 import type { ModuleManifest } from '../../core/modules.js';
 import { schema } from '../../core/db/index.js';
-import { getOrCreateUser, buildLot, finalSlotAlternative, upgradeLot, upgradeCostFor, maxLevelFor, collectIncome, pendingIncome, LotLimitError, BuildQuoteError, UnknownKindError, DuplicateFacilityError, StaleLevelError, toClockDinos, needsAttentionCount, type User, type Lot } from './service.js';
+import { currentHubRequest, getOrCreateUser, buildLot, finalSlotAlternative, upgradeLot, upgradeCostFor, maxLevelFor, collectIncome, pendingIncome, LotLimitError, BuildQuoteError, UnknownKindError, DuplicateFacilityError, StaleLevelError, toClockDinos, needsAttentionCount, type User, type Lot } from './service.js';
 import { parkControlKey, retiredDashboardControl } from './control-key.js';
 import { incomeCapAt } from './income.js';
 import { EXPIRED_MEALS, feedFromCard, mealReceiptView } from '../care/service.js';
@@ -228,13 +228,17 @@ async function assignFollowThrough(
 
 // Read ownership, lot count, grants and the reset key in one SQLite snapshot.
 // The transaction ends before we contact Discord.
-function lotSnapshot(ctx: Ctx, owner: string) {
+function lotSnapshot(ctx: Ctx, owner: string, opening?: { issuedAt: number; name: string }) {
   return ctx.db.transaction(() => {
-    const user = ctx.db.select().from(schema.users).where(eq(schema.users.discordId, owner)).get();
+    let user = ctx.db.select().from(schema.users).where(eq(schema.users.discordId, owner)).get();
+    // Old slash deliveries must not reopen a deleted park. Menus never open one.
+    if (!user && opening && currentHubRequest(ctx, owner, opening.issuedAt, true)) {
+      user = getOrCreateUser(ctx, owner, opening.name);
+    }
     if (!user) return;
     const lots = ctx.db.select().from(schema.lots).where(eq(schema.lots.userId, owner)).all();
     return { user, lots, key: parkControlKey(ctx, owner)! };
-  });
+  }, { behavior: opening ? 'immediate' : 'deferred' });
 }
 
 function buildPreview(user: User, key: string, kind: string, count: number) {
@@ -457,10 +461,9 @@ export const parkModule: ModuleManifest = {
         .addStringOption((o) => o.setName('kind').setDescription('What to build').setRequired(true)
           .addChoices(...kindChoices)),
       async execute(ctx, i) {
-        getOrCreateUser(ctx, i.user.id, i.user.displayName);
-        const snapshot = lotSnapshot(ctx, i.user.id);
+        const snapshot = lotSnapshot(ctx, i.user.id, { issuedAt: i.createdTimestamp, name: i.user.displayName });
         if (!snapshot) {
-          await i.reply({ content: 'This park is no longer available.', flags: MessageFlags.Ephemeral });
+          await i.reply({ content: 'That request expired. Run `/build` again for a new preview.', flags: MessageFlags.Ephemeral });
           return;
         }
         const { user, lots, key } = snapshot;
@@ -487,10 +490,9 @@ export const parkModule: ModuleManifest = {
       data: new SlashCommandBuilder().setName('upgrade').setDescription('Upgrade a lot')
         .addIntegerOption((o) => o.setName('lot').setDescription('Lot — type to search').setRequired(true).setAutocomplete(true)),
       async execute(ctx, i) {
-        getOrCreateUser(ctx, i.user.id, i.user.displayName);
-        const snapshot = lotSnapshot(ctx, i.user.id);
+        const snapshot = lotSnapshot(ctx, i.user.id, { issuedAt: i.createdTimestamp, name: i.user.displayName });
         if (!snapshot) {
-          await i.reply({ content: 'This park is no longer available.', flags: MessageFlags.Ephemeral });
+          await i.reply({ content: 'That request expired. Run `/upgrade` again for a new preview.', flags: MessageFlags.Ephemeral });
           return;
         }
         const { user, lots, key } = snapshot;
@@ -1103,16 +1105,17 @@ export const parkModule: ModuleManifest = {
             try {
               const lot = buildLot(ctx, i.user.id, kind, { quote: { count, price, parkKey: parts[6], warnedDiet: parts[7] } });
               const result = `🏗️ Built **${lot.name}** (lot #${lot.id}).`;
+              const assign = lot.type === 'paddock' ? [buildDinoRow(i.user.id, lot.id)] : undefined;
               await deliverReceipt(i, result, async () => {
                 await renderTab(ctx, i, i.user.id, 'lots', result);
-                if (lot.type === 'paddock') {
+                if (assign) {
                   await i.followUp({
                     content: `**${lot.name}** (lot #${lot.id}) is empty — put a dino in it.`,
-                    components: [buildDinoRow(i.user.id, lot.id)],
+                    components: assign,
                     flags: MessageFlags.Ephemeral,
                   });
                 }
-              });
+              }, assign);
             } catch (e) {
               // Mapped for the BUILD menu specifically: LotLimitError means "slot cap" here
               // and "already max level" in upgradeLot, and UnknownKindError is likewise
