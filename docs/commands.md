@@ -84,8 +84,8 @@ A return reminder can name the dig site and mention you in the server's configur
 
 | Command | What it does | Notes |
 | --- | --- | --- |
-| `/battle chapters` | Browse the campaign, your stars, and your energy | Prev/Next buttons |
-| `/battle fight` | Send a squad of one to three dinos into a stage | Autocomplete: stage, dino1, dino2, dino3. Costs energy |
+| `/battle chapters` | Privately browse the campaign, your stars, and your energy | Prev/Next buttons |
+| `/battle fight` | Privately fight with one to three dinos | Autocomplete: stage, dino1, dino2, dino3. Costs energy. Only the latest result per stage can start one rematch with that squad. |
 
 ## 🛒 Shop and selling
 
