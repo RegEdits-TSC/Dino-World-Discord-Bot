@@ -113,14 +113,16 @@ export function hubView(ctx: Ctx, userId: string, issuedAt?: number): HubSignal[
     //              refuses. Something has to hatch first, and a ready-but-uncracked egg
     //              still holds its slot, so cracking one is the fastest route.
     const labLevel = facilityLevel(lots, 'hatchery_lab');
-    const remedy = labLevel === 0
-      ? 'a Hatchery Lab adds slots from level 2 — `/build kind:hatchery_lab`, then `/upgrade`'
-      : labLevel < maxLevelFor('hatchery_lab')
-        ? 'upgrade your Hatchery Lab for another slot — `/upgrade`'
-        : 'every slot your Hatchery Lab can hold is in use — one has to hatch first';
+    const freeSlot = ready.length ? 'crack a ready egg to free a slot'
+      : 'hatch an egg when it is ready to free a slot';
+    const remedy = !ctx.config.modules.park || labLevel >= maxLevelFor('hatchery_lab')
+      ? freeSlot
+      : labLevel === 0
+        ? 'a Hatchery Lab adds slots from level 2 — `/build kind:hatchery_lab`, then `/upgrade`'
+        : 'upgrade your Hatchery Lab for another slot — `/upgrade`';
     out.push({
       id: 'eggs-idle',
-      section: ctx.config.modules.hatchery ? 'ready' : 'waiting',
+      section: ctx.config.modules.hatchery && freeSlots > 0 ? 'ready' : 'waiting',
       // The row is worth showing either way — an egg earning nothing is the fact — but it
       // must not say "not incubating" as though that were a choice when there is nowhere to
       // put it.
@@ -186,10 +188,12 @@ export function hubView(ctx: Ctx, userId: string, issuedAt?: number): HubSignal[
   if (escaped.length > 0) {
     out.push({
       id: 'dinos-escaped',
-      section: 'attention',
+      section: ctx.config.modules.care ? 'attention' : 'waiting',
       // No control: rescueDino is reachable only from /rescue, and adding a button would be
       // new spend surface in the care module. Recorded in spec §5.5, not an oversight.
-      text: `🏃 ${escaped.length} escaped — bring them back with \`/rescue\``,
+      text: ctx.config.modules.care
+        ? `🏃 ${escaped.length} escaped — bring them back with \`/rescue\``
+        : `🏃 ${escaped.length} escaped — rescue is paused.`,
       lossAtMs: null,
     });
   }
@@ -198,7 +202,7 @@ export function hubView(ctx: Ctx, userId: string, issuedAt?: number): HubSignal[
   if (unassigned.length > 0) {
     out.push({
       id: 'dinos-unassigned',
-      section: 'attention',
+      section: ctx.config.modules.park ? 'attention' : 'waiting',
       // No control, and unlike the escaped and off-diet rows beside it this one is a
       // DELIBERATE omission rather than a structural impossibility: spec §5.1 lists the
       // whole park:assign family as hub-safe, and it is — every one of those handlers, the
@@ -214,7 +218,8 @@ export function hubView(ctx: Ctx, userId: string, issuedAt?: number): HubSignal[
       // path would be called once, for the first unassigned dino — the same shape eggs-idle
       // already accepts above — so cost was never the blocker. `/dino assign` stays the route;
       // revisit if HubControl and assignRow ever meet in one shape.
-      text: `🦕 ${unassigned.length} ${unassigned.length === 1 ? 'dino has' : 'dinos have'} no paddock — they earn nothing · \`/dino assign\``,
+      text: `🦕 ${unassigned.length} ${unassigned.length === 1 ? 'dino has' : 'dinos have'} no paddock — they earn nothing`
+        + (ctx.config.modules.park ? ' · `/dino assign`' : ' · Assignment paused.'),
       lossAtMs: null,
     });
   }
@@ -268,8 +273,8 @@ export function hubView(ctx: Ctx, userId: string, issuedAt?: number): HubSignal[
   if (!hasFood && dinos.length > 0) {
     out.push({
       id: 'food-empty',
-      section: 'attention',
-      text: '🥩 No food in stock — `/shop food`',
+      section: ctx.config.modules.shop ? 'attention' : 'waiting',
+      text: ctx.config.modules.shop ? '🥩 No food in stock — `/shop food`' : '🥩 No food in stock — shop paused.',
       lossAtMs: null,
     });
   }
@@ -280,8 +285,9 @@ export function hubView(ctx: Ctx, userId: string, issuedAt?: number): HubSignal[
   if (capped) {
     out.push({
       id: 'income-capped',
-      section: 'attention',
-      text: '⛔ Idle earnings hit the Visitor Center cap — collect to restart them',
+      section: ctx.config.modules.park ? 'attention' : 'waiting',
+      text: ctx.config.modules.park ? '⛔ Idle earnings hit the Visitor Center cap — collect to restart them'
+        : '⛔ Idle earnings hit the Visitor Center cap.',
       // Deliberately in the PAST: the park stopped earning at this instant and has been
       // losing ever since, which is what ranks it above a row that merely expires later.
       // This row carries NO control — the Collect button lives on income-pending — so
@@ -354,8 +360,9 @@ export function hubView(ctx: Ctx, userId: string, issuedAt?: number): HubSignal[
   if (claimableTiers.length > 0) {
     out.push({
       id: 'achievements-claimable',
-      section: 'claim',
-      text: `🏆 ${claimableTiers.length} achievement tier${claimableTiers.length === 1 ? '' : 's'} ready`,
+      section: ctx.config.modules.daily ? 'claim' : 'waiting',
+      text: `🏆 ${claimableTiers.length} achievement tier${claimableTiers.length === 1 ? '' : 's'}`
+        + (ctx.config.modules.daily ? ' ready' : ' · Achievement claims paused.'),
       lossAtMs: null,
       // ach:claimall is registered under the `ach` prefix by the DAILY module, not one of
       // its own — the prefix and the owner do not have to match, and the flag follows the
@@ -404,8 +411,8 @@ export function hubView(ctx: Ctx, userId: string, issuedAt?: number): HubSignal[
     const first = milestones[0];
     out.push({
       id: 'guests-claimable',
-      section: 'claim',
-      text: `🎁 ${first.name} milestone ready to claim`,
+      section: ctx.config.modules.guests ? 'claim' : 'waiting',
+      text: `🎁 ${first.name} milestone` + (ctx.config.modules.guests ? ' ready to claim' : ' · Claims paused.'),
       lossAtMs: null,
       ...(ctx.config.modules.guests
         ? {
@@ -422,8 +429,8 @@ export function hubView(ctx: Ctx, userId: string, issuedAt?: number): HubSignal[
   if (pending > 0) {
     out.push({
       id: 'income-pending',
-      section: 'claim',
-      text: `💰 ${pending.toLocaleString()} idle earnings waiting`,
+      section: ctx.config.modules.park ? 'claim' : 'waiting',
+      text: `💰 ${pending.toLocaleString()} idle earnings waiting` + (ctx.config.modules.park ? '' : ' · Collection paused.'),
       // The capped deadline belongs on THIS row, because this is the row that carries the
       // Collect button and rankSignals drops every row that carries none before it sorts.
       // Left on income-capped alone it could never reach the ranking at all, and Collect —

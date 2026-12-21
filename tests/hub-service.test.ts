@@ -240,10 +240,70 @@ describe('hubView — the READY section', () => {
   });
 });
 
+describe('hubView — paused command guidance', () => {
+  it('keeps care facts and restores each command only with its owning module', () => {
+    seedDino({ escapedAt: 500_000 });
+    seedDino();
+    ctx.db.delete(schema.foodInventory).run();
+    const flags = ctx.config.modules;
+    Object.assign(flags, { care: false, shop: false, park: false });
+    const rows = () => hubView(ctx, 'u1');
+    const paused = rows();
+    for (const [id, fact, owner, command] of [
+      ['dinos-escaped', '1 escaped', 'care', '/rescue'],
+      ['dinos-unassigned', '1 dino has no paddock', 'park', '/dino assign'],
+      ['food-empty', 'No food in stock', 'shop', '/shop food'],
+    ] as const) {
+      const row = paused.find(s => s.id === id)!;
+      expect(row.section).toBe('waiting');
+      expect(row.text).toContain(fact);
+      expect(row.text).toMatch(/paused/i);
+      expect(row.text).not.toContain(command);
+      expect(row.control).toBeUndefined();
+      flags[owner] = true;
+      expect(rows().find(s => s.id === id)?.text).toContain(command);
+      flags[owner] = false;
+    }
+  });
+
+  it.each([0, 1])('explains full slots at lab level %i without recommending paused construction', level => {
+    if (level) seedHatcheryLab(level);
+    egg({ incubationStartedAt: 0, hatchesAt: ctx.now() + 500 });
+    egg();
+    ctx.config.modules.park = false;
+    const idle = () => hubView(ctx, 'u1').find(s => s.id === 'eggs-idle')!;
+    expect(idle().section).toBe('waiting');
+    expect(idle().text).toContain('incubator full (1/1)');
+    expect(idle().text).not.toMatch(/\/build|\/upgrade/);
+    expect(idle().text).toMatch(/hatch/i);
+    expect(idle().control).toBeUndefined();
+    ctx.setNow(ctx.now() + 500);
+    expect(idle().text).toMatch(/crack/i);
+    expect(hubView(ctx, 'u1').find(s => s.id === 'eggs-ready')?.control?.customId).toMatch(/^hatch:crack:/);
+    ctx.config.modules.hatchery = false;
+    expect(idle().text).toContain('Hatchery paused');
+    expect(idle().text).not.toMatch(/crack|\/build|\/upgrade/i);
+  });
+
+  it('shows capped earnings while collection is paused, then restores the same amount and deadline', () => {
+    seedIncomeAtCap();
+    const rows = () => hubView(ctx, 'u1').filter(s => s.id === 'income-pending' || s.id === 'income-capped');
+    const active = rows();
+    expect(active).toHaveLength(2);
+    ctx.config.modules.park = false;
+    const paused = rows();
+    expect(paused.map(s => s.lossAtMs)).toEqual(active.map(s => s.lossAtMs));
+    expect(paused.find(s => s.id === 'income-capped')?.text).not.toContain('collect to restart');
+    expect(paused.find(s => s.id === 'income-pending')?.text).toContain(active.find(s => s.id === 'income-pending')!.text);
+    expect(paused.every(s => s.section === 'waiting' && !s.control)).toBe(true);
+    ctx.config.modules.park = true;
+    expect(rows()).toEqual(active);
+  });
+});
+
 describe('hubView — the NEEDS YOU section', () => {
   it('reports dinos with no paddock, which nothing else in the product surfaces', () => {
-    // accruedIncome skips them outright (`if (!d.paddock) continue;`), so an unassigned
-    // dino is pure silent loss: it eats, it can escape, and it earns nothing.
+    // Stored dinosaurs have paused hunger and earn nothing until assigned.
     seedDino({ lotId: null });
     const row = hubView(ctx, 'u1').find((s) => s.id === 'dinos-unassigned');
     expect(row, 'no dinos-unassigned row').toBeTruthy();
@@ -911,6 +971,8 @@ describe('hubView — every cross-module control is gated on its owning module',
       c.seed();
       const off = hubView(ctx, 'u1').find((s) => s.id === c.row);
       expect(off, `${c.row} vanished — the gate withholds the control, never the row`).toBeTruthy();
+      expect(off!.section).toBe('waiting');
+      expect(off!.text).toMatch(/paused/i);
       expect(off!.control, `${c.row} still mints ${c.owner}'s customId with that module off`)
         .toBeUndefined();
     });
