@@ -95,6 +95,32 @@ it.each(actions.filter(a => a.startsWith('buy')))('does not start progress on a 
   expect(ctx.db.select().from(schema.seasonProgress).all()).toHaveLength(0);
 });
 
+it.each(['cancel build', 'cancel upgrade', 'menu build', 'menu upgrade'])(
+  'keeps the original park when reset starts inside the outgoing %s edit', async action => {
+    const interaction = (await order(action)).asInteraction();
+    if (!interaction.isButton() && !interaction.isStringSelectMenu()) throw new Error('Expected an edit');
+    const update = vi.spyOn(interaction, 'update').mockImplementationOnce(async () => {
+      ctx.setNow(ctx.now() + 10);
+      adminReset(ctx, user);
+      return {} as never;
+    });
+    await routeInteraction(ctx, testRegistry, interaction, dailyRouterHooks);
+    expect(update).toHaveBeenCalledOnce();
+    expect(ctx.db.select().from(schema.dailyQuests).all()).toHaveLength(0);
+    expect(ctx.db.select().from(schema.seasonProgress).all()).toHaveLength(0);
+  },
+);
+
+it('prepares a first-time landmark park before replying without attaching a late refresh', async () => {
+  const card = fakeCommand({ user: 'new', name: 'park', sub: 'landmark' });
+  const postDispatch = vi.fn(dailyRouterHooks.postDispatch!);
+  await routeInteraction(ctx, testRegistry, card.asInteraction(), { ...dailyRouterHooks, postDispatch });
+  expect(card.replies[0]).toBeDefined();
+  expect(ctx.db.select().from(schema.dailyQuests).get()?.userId).toBe('new');
+  expect(ctx.db.select().from(schema.seasonProgress).get()?.userId).toBe('new');
+  expect(postDispatch).not.toHaveBeenCalled();
+});
+
 it.each(actions)('ignores the delayed %s reply after a reset', async action => {
   const card = await order(action);
   // Fake Discord records the outgoing receipt synchronously, then yields at the first await.

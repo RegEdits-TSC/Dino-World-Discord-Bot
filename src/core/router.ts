@@ -166,14 +166,15 @@ export async function routeInteraction(
       }
     };
     if (updatePlayer) preparePlayer();
-    // These previews read the park before awaiting Discord.
-    // Like Hub and shop, their replies must never refresh a replacement park.
+    // Pin previews before invoking the handler. Discord may start an edit
+    // before execute returns its promise. First-use previews prepare progress
+    // during park creation and have no prior park to refresh afterward.
     const parkPreview = isCommand
       ? parkSub === 'landmark' || interaction.commandName === 'build' || interaction.commandName === 'upgrade'
       : isSelect ? /^(replace|park:(build|upgrade)):/.test(interaction.customId)
         : /^park:(goto:landmark|buildno|upgno):/.test(interaction.customId);
     const bindPost = updatePlayer && hooks?.postDispatch && (parkPreview || cmd?.canUpdatePlayer || comp?.canUpdatePlayer);
-    let postPark: string | undefined;
+    let postPark = bindPost && parkPreview ? parkControlKey(ctx, interaction.user.id) : undefined;
     const prepareAction = (at?: number) => {
       const liveClock = ctx.now;
       if (at !== undefined) ctx = { ...ctx, now: () => at };
@@ -185,7 +186,7 @@ export async function routeInteraction(
       return ctx;
     };
     const waitForReply = (response: Promise<void>) => {
-      if (bindPost) {
+      if (bindPost && !parkPreview) {
         try {
           postPark = parkControlKey(ctx, interaction.user.id);
         } catch {
@@ -238,7 +239,7 @@ export async function routeInteraction(
           await s.deferUpdate();
           return;
         }
-        await waitForReply(sel.execute(ctx, s));
+        await sel.execute(ctx, s);
       }
     } else {
       if (comp) {
