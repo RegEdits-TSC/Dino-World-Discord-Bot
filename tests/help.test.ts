@@ -30,7 +30,32 @@ describe('/help', () => {
     await helpModule.commands[0].execute(ctx, i.asChatInput());
     const text = JSON.stringify(i.replies[0]);
     expect(text).toContain('/expedition start');
+    expect(text).toContain('already verified, submitting can charge immediately');
+    expect(text).toContain('A private preview costs nothing');
+    expect(text).toContain('pay only when you select **Open park and dig**');
     for (const command of ['/hub', '/battle fight', '/feed all', '/dino assign', '/eggs']) expect(text).not.toContain(command);
+  });
+  it('matches first-visit help to the private first dig when Hub is off', async () => {
+    ctx.setNow(13 * 86_400_000);
+    Object.assign(ctx.config.modules, { expeditions: true, hub: false });
+    const user = 'new-digger';
+    const help = fakeCommand({ name: 'help', user });
+    await helpModule.commands[0].execute(ctx, help.asChatInput());
+    const dig = fakeCommand({ name: 'expedition', sub: 'start', user, guild: 'g',
+      interactionId: 'first', createdTimestamp: ctx.now() + 1, options: { site: 'coastal_dig:200:900000:1,0' } });
+    await routeInteraction(ctx, testRegistry, dig.asInteraction());
+    const reply = dig.replies[0] as { flags: number; components: Array<{ toJSON(): { components: Array<{ label?: string }> } }> };
+    expect(reply.flags).toBe(MessageFlags.Ephemeral);
+    const label = reply.components[0].toJSON().components[0].label!.split(' — ')[0];
+    expect(label).toBe('Open park and dig');
+    expect(ctx.db.select().from(schema.users).all()).toEqual([]);
+    expect(ctx.db.select().from(schema.txLog).all()).toEqual([]);
+    expect(ctx.db.select().from(schema.expeditions).all()).toEqual([]);
+    for (const screen of [JSON.stringify(help.replies[0]), HELP_TOPICS.expeditions.body]) {
+      expect(screen).toContain('already verified, submitting can charge immediately');
+      expect(screen).toContain('A private preview costs nothing');
+      expect(screen).toContain(`pay only when you select **${label}**`);
+    }
   });
   it('every topic renders its own embed', async () => {
     for (const topic of Object.keys(HELP_TOPICS)) {
