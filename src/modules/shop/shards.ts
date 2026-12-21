@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto';
+import { newerQuestDay } from '../../core/stats.js';
 import { parkControlKey } from '../park/control-key.js';
 import { individualName } from '../../core/text.js';
 import { withIncomeChange } from '../park/income.js';
@@ -19,6 +20,11 @@ import { eventMods } from '../../core/world.js';
 export { SHARD_DAILY_CAP } from '../../data/sell.js';
 
 export class ShardError extends Error {}
+export class SaleClockBehind extends ShardError {
+  constructor() {
+    super('The park clock is behind your saved activity. Nothing was sold. Reopen /sell when the clock catches up.');
+  }
+}
 type Egg = typeof schema.eggs.$inferSelect;
 type Species = ReturnType<typeof getSpecies>;
 
@@ -51,6 +57,8 @@ export class SaleQuoteChanged extends ShardError {
 }
 
 function saleState(ctx: Ctx, userId: string, dinoId: number, now: number) {
+  // Recheck under the income writer lock on Confirm, even while Daily is paused.
+  if (newerQuestDay(ctx, userId, now)) throw new SaleClockBehind();
   const dino = ctx.db.select().from(schema.dinos)
     .where(and(eq(schema.dinos.id, dinoId), eq(schema.dinos.userId, userId))).get();
   if (!dino) throw new ShardError('You do not own that dino.');
@@ -74,13 +82,16 @@ function saleState(ctx: Ctx, userId: string, dinoId: number, now: number) {
   return { species, viaTrade: dino.viaTrade, quote, remaining, windowStart, earned };
 }
 
-export function previewSell(ctx: Ctx, userId: string, dinoId: number) {
-  const { species, quote } = saleState(ctx, userId, dinoId, ctx.now());
+export function previewSell(context: Ctx, userId: string, dinoId: number) {
+  const now = context.now();
+  const ctx = { ...context, now: () => now };
+  const { species, quote } = saleState(ctx, userId, dinoId, now);
   return { ...quote, sellable: !saleBlockReason(species.rarity, locksFor(ctx, userId).dinos.has(dinoId)) };
 }
 
-export function sellDino(ctx: Ctx, userId: string, dinoId: number, expected?: SaleQuote) {
-  return withIncomeChange(ctx, [userId], now => {
+export function sellDino(context: Ctx, userId: string, dinoId: number, expected?: SaleQuote, prepareAction?: (at?: number) => Ctx) {
+  return withIncomeChange(context, [userId], now => {
+    const ctx = { ...context, now: () => now };
     const { species, viaTrade, quote, remaining, windowStart, earned } = saleState(ctx, userId, dinoId, now);
     const blocked = saleBlockReason(species.rarity, species.rarity !== 'mythic' && locksFor(ctx, userId).dinos.has(dinoId));
     if (blocked) throw new ShardError(blocked);
@@ -88,10 +99,12 @@ export function sellDino(ctx: Ctx, userId: string, dinoId: number, expected?: Sa
         || expected.minShards !== quote.minShards || expected.maxShards !== quote.maxShards)) {
       throw new SaleQuoteChanged(quote);
     }
+    // Prepare the board before the sale can change spare-dinosaur eligibility.
+    const progress = prepareAction?.(now) ?? ctx;
     const rolled = viaTrade ? 0 : rollSellShards(species.rarity, ctx.rng);
     const shards = Math.min(rolled, remaining);
     const cash = quote.cashValue;
-    trackSeasonAction({ ...ctx, now: () => now }, userId, 'dinos_sold', 1);
+    trackSeasonAction({ ...progress, now: ctx.now }, userId, 'dinos_sold', 1);
     ctx.economy.apply(userId, { cash, shards }, `sell:${species.id}`, now);
     ctx.db.update(schema.users)
       .set({ shardsWindowStart: windowStart, shardsWindowEarned: earned + shards })
