@@ -247,10 +247,10 @@ as text. An open lot on your own map points you to `/build`.
 
 ### Landmarks
 
-`/park landmark` shows your park's monument: a six-rung prestige ladder, bought
-with cash once you have nowhere else to put it. It is purely cosmetic — it buys
-no mechanical advantage of any kind. It doesn't touch income, comfort, escapes,
-habitat fit, or park rating; it exists to be looked at.
+`/park landmark` and your Prestige tab open a private card. The Build
+button buys the next tier at the price shown. Reopen the command if the
+card predates a reset or the price changed. Old public cards cannot spend
+cash. A monument adds no income, comfort or rating bonus.
 
 | Tier | Landmark | Cost |
 | --- | --- | --- |
@@ -261,12 +261,9 @@ habitat fit, or park rating; it exists to be looked at.
 | 5 | Grand Rotunda | 80,000,000 |
 | 6 | Titan Monument | 160,000,000 |
 
-315,000,000 cash across all six rungs. Only the next rung is ever purchasable —
-you can't skip ahead, and once a rung is built there's no going back to buy a
-cheaper one instead. That also means there's no refund: since the only legal
-purchase is always the next one, there's nothing to mis-buy. Once you've built
-at least one rung, it appears as an extra tile on the `/park view` map,
-alongside your lots.
+All six tiers cost 315,000,000 cash in total. You buy them in order.
+Your current monument appears on your own park map and on the map
+visitors see when you choose to share your park.
 
 ## 4. Income
 

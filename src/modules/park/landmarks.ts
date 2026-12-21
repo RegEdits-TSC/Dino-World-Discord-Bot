@@ -1,3 +1,4 @@
+import { parkControlKey } from './control-key.js';
 import { eq } from 'drizzle-orm';
 import { schema } from '../../core/db/index.js';
 import type { Ctx } from '../../core/context.js';
@@ -21,28 +22,24 @@ export function nextLandmark(ctx: Ctx, userId: string): LandmarkDef | null {
   return landmarkFor(landmarkTierOf(ctx, userId) + 1);
 }
 
-/**
- * Buy the next rung. There is no tier argument on purpose: the only legal purchase is the
- * next one, which is what removes the misclick surface a catalog of 5,000,000-plus objects
- * would have had — and therefore the refund path this feature does not ship.
- *
- * That is a property of THIS function, not of the surface: a buy button is a durable
- * message that nobody refreshes, so the rung it was minted for has to travel in its
- * customId and be re-checked against the live tier before this is called. Without that
- * check, one button labelled "Build Stone Marker" charged 5M, 10M, 20M and then 40M on
- * four clicks — see the landmark branch in src/modules/park/index.ts.
- *
- * Charge and increment share one transaction, so a rejected charge cannot leave the tier
- * advanced. economy.apply throws InsufficientFundsError, which the caller reports.
- */
-export function buyLandmark(ctx: Ctx, userId: string): LandmarkDef {
-  const tier = landmarkTierOf(ctx, userId) + 1;
-  const def = landmarkFor(tier);
-  if (!def) throw new LandmarkMaxedError();
-  ctx.db.transaction(() => {
+export class LandmarkQuoteError extends Error {
+  constructor() { super('That landmark offer changed. Reopen `/park landmark` for the current price.'); }
+}
+
+type LandmarkQuote = { tier: number; price: number; parkKey: string };
+
+/** Only the next tier is for sale. Validate the displayed terms under the same lock as the debit. */
+export function buyLandmark(ctx: Ctx, userId: string, quote: LandmarkQuote): LandmarkDef {
+  return ctx.db.transaction(() => {
+    const tier = landmarkTierOf(ctx, userId) + 1;
+    const def = landmarkFor(tier);
+    if (!def) throw new LandmarkMaxedError();
+    if (quote.tier !== tier || quote.price !== def.cost || parkControlKey(ctx, userId) !== quote.parkKey) {
+      throw new LandmarkQuoteError();
+    }
     ctx.economy.apply(userId, { cash: -def.cost }, `landmark:${tier}`, ctx.now());
     ctx.db.update(schema.users).set({ landmarkTier: tier })
       .where(eq(schema.users.discordId, userId)).run();
-  });
-  return def;
+    return def;
+  }, { behavior: 'immediate' });
 }

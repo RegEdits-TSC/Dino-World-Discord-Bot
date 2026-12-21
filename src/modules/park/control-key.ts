@@ -14,7 +14,7 @@ export function retiredDashboardControl(i: MessageComponentInteraction): boolean
     return i.message.components.some(row => row.type === ComponentType.ActionRow
       && row.components.some(button => 'customId' in button && button.customId === 'park:collect'));
   }
-  return /^park:(dinos|tab|feedall|collect|build|upgrade|construct|upgyes|buildno|upgno|goto:(roster|landmark|guests))(:|$)/.test(i.customId);
+  return /^park:(dinos|tab|feedall|collect|build|upgrade|construct|landmark|upgyes|buildno|upgno|goto:(roster|landmark|guests))(:|$)/.test(i.customId);
 }
 
 // A single anonymous reset/deletion time invalidates older in-flight Hub openings.

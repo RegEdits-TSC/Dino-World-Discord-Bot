@@ -39,7 +39,7 @@ export const HELP_TOPICS: Record<string, HelpTopic> = {
     '`/park tour [action]` — browse this server’s shared parks privately, share your showcase for visits here, or stop sharing. Leaving closes visits here. Share again if you rejoin.',
     '`/park feature [dino]` — pick one dino to display on your park card; leave blank to clear.',
     '`/park alerts state:on|off` — DM warnings before a dino escapes, when income caps, and before the season ends. On by default.',
-    '`/park landmark` — your park\'s prestige monument: a six-rung ladder from 5,000,000 to 160,000,000. Purely cosmetic, and the one place endgame cash has to go.',
+    '`/park landmark` — privately buy the next cosmetic tier at the price shown. Shared maps show the monument.',
     '`/build kind:<lot>` — confirm the price privately. Your final slot offers any saved free paddock. At ten lots, choose a missing facility to preview replacing an empty paddock.',
     '`/upgrade lot:<id>` — privately confirm the next level and price.',
     '`/decorate lot:<id> item:<decor>` — matching biome decor lifts fit to 100%, then a 2nd/3rd distinct matching kind adds +5%/+10% to income and escape resistance (never rating).',
