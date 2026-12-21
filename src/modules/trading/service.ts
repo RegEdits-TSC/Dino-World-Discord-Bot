@@ -115,7 +115,8 @@ function moveItems(ctx: Ctx, side: TradeSide, toUser: string): void {
     for (const d of moving) {
       recordSpeciesSeen(ctx, toUser, d.speciesId);
       ctx.db.update(schema.dinos).set({
-        userId: toUser, tradeListed: false, lotId: null, viaTrade: true,
+        // Retire the outgoing keeper’s nickname in the same write as ownership.
+        userId: toUser, nickname: null, tradeListed: false, lotId: null, viaTrade: true,
         storedHungerAgeMs: hungerAgeMs(d, ctx.now()), habitatClock: habitatChange(ctx, d, ctx.now()),
       }).where(eq(schema.dinos.id, d.id)).run();
     }

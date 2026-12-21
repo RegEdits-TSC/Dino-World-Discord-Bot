@@ -1005,6 +1005,11 @@ yours, a new partner can still earn theirs. Your first paid purchase still earns
 one point independently. The season in progress at the update keeps 15 points
 per qualifying pair per day. Commerce remains capped at 60 points each season.
 
+Accepting a gift or trade clears the nicknames of dinosaurs changing hands
+in either direction. Their species, traits and battle XP stay with them.
+The new keeper can use `/dino rename`. Declining, cancelling or letting
+an offer expire leaves the names alone.
+
 When a trade goes through, both players' park ratings are recalculated
 immediately, and any dinos received arrive unassigned — you'll need to place
 them in a paddock before they start earning. Anything you receive through a
