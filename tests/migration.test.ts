@@ -69,7 +69,9 @@ it('0058 narrows park checks to resets and eligible receipts without changing th
           [proof, ['a', 3, FEED_BATCH_REASON, 1], 'tx_log_park_proof'],
         ] as const) {
           const plan = sql.prepare('EXPLAIN QUERY PLAN ' + query).all(...args) as { detail: string }[];
-          expect(plan.map(r => r.detail).join(' ')).toContain('INDEX ' + index);
+          const bounds = index === 'tx_log_park_proof' ? '(user_id=? AND rowid>?)' : '(user_id=?)';
+          const step = plan.find(r => r.detail.startsWith('SEARCH tx_log '));
+          expect(step?.detail).toContain('INDEX ' + index + ' ' + bounds);
         }
       } finally { inspect.mockRestore(); }
       sql.exec("INSERT INTO tx_log(user_id, reason, cash_delta, created_at_ms) VALUES ('a','admin:reset',0,10001)");
