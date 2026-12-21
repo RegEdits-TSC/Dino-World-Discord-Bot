@@ -771,8 +771,8 @@
       "uniqueConstraints": {},
       "checkConstraints": {}
     },
-    "duel_declines": {
-      "name": "duel_declines",
+    "duel_answers": {
+      "name": "duel_answers",
       "columns": {
         "card": {
           "name": "card",
@@ -790,8 +790,8 @@
         }
       },
       "indexes": {
-        "duel_declines_expiry": {
-          "name": "duel_declines_expiry",
+        "duel_answers_expiry": {
+          "name": "duel_answers_expiry",
           "columns": [
             "expires_at_ms"
           ],

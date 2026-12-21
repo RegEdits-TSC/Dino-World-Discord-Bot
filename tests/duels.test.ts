@@ -1,5 +1,7 @@
 import { describe, it, expect, beforeEach, vi } from 'vitest';
 import { eq } from 'drizzle-orm';
+import Database from 'better-sqlite3';
+import { drizzle } from 'drizzle-orm/better-sqlite3';
 import { MessageFlags } from 'discord.js';
 import type { ButtonInteraction } from 'discord.js';
 import { dailyRouterHooks } from '../src/modules/daily/hooks.js';
@@ -7,7 +9,7 @@ import { routeInteraction } from '../src/core/router.js';
 import { makeCtx, fakeCommand, fakeButton, fakeAutocomplete, replyText, testRegistry } from './harness.js';
 import { schema } from '../src/core/db/index.js';
 import { getOrCreateUser } from '../src/modules/park/service.js';
-import { duelSquad, setDuelSquad, DuelError, resolveDuel, cooldownUntil, duelRecord, prunePracticeCooldowns, pruneDuelDeclines } from '../src/modules/duels/service.js';
+import { duelSquad, setDuelSquad, DuelError, resolveDuel, cooldownUntil, duelRecord, prunePracticeCooldowns, pruneDuelAnswers } from '../src/modules/duels/service.js';
 import { allSpecies } from '../src/data/species/index.js';
 import { outcomeFor } from '../src/data/battle/duel.js';
 import type { BattleResult } from '../src/data/battle/resolve.js';
@@ -890,7 +892,7 @@ describe('/duel challenge', () => {
     await challenge('a', 'b');
     await click(`duel:accept:a:b:${DUEL_CHALLENGE_TTL_MS}`, 'b');
     const second = await click(`duel:accept:a:b:${DUEL_CHALLENGE_TTL_MS}`, 'b');
-    expect(replyText(second.replies[0])).toMatch(/already duelled/i);
+    expect(replyText(second.replies[0])).toMatch(/already answered/i);
     expect(ctx.db.select().from(schema.duels).all()).toHaveLength(1);
   });
 
@@ -1074,7 +1076,7 @@ describe('/duel challenge', () => {
     for (const id of [accept, decline]) {
       const stale = await click(id, 'b');
       expect(stale.replyKinds).toEqual(['reply']);
-      expect(stale.replies[0]).toMatchObject({ flags: MessageFlags.Ephemeral, content: expect.stringMatching(/already declined/i) });
+      expect(stale.replies[0]).toMatchObject({ flags: MessageFlags.Ephemeral, content: expect.stringMatching(/already answered/i) });
     }
     expect(duelRows()).toEqual([]);
     expect([rating('a'), rating('b')]).toEqual([1000, 1000]);
@@ -1085,13 +1087,14 @@ describe('/duel challenge', () => {
     expect(next.replyKinds).toEqual(['update']);
     expect(duelRows()).toHaveLength(1);
     ctx.setNow(DUEL_CHALLENGE_TTL_MS - 1);
-    pruneDuelDeclines(ctx);
-    expect(ctx.db.select().from(schema.duelDeclines).all()).toEqual([
+    pruneDuelAnswers(ctx);
+    expect(ctx.db.select().from(schema.duelAnswers).all()).toEqual([
+      { card: expect.stringMatching(/^[a-f0-9]{64}$/), expiresAt: DUEL_CHALLENGE_TTL_MS },
       { card: expect.stringMatching(/^[a-f0-9]{64}$/), expiresAt: DUEL_CHALLENGE_TTL_MS },
     ]);
     ctx.setNow(DUEL_CHALLENGE_TTL_MS);
-    pruneDuelDeclines(ctx);
-    expect(ctx.db.select().from(schema.duelDeclines).all()).toEqual([]);
+    pruneDuelAnswers(ctx);
+    expect(ctx.db.select().from(schema.duelAnswers).all()).toEqual([]);
     expect(replyText((await click(accept, 'b')).replies[0])).toMatch(/expired/i);
     expect(duelRows()).toHaveLength(1);
   });
@@ -1116,13 +1119,66 @@ describe('/duel challenge', () => {
       const late = await click(other, 'b');
       expect(late.replyKinds).toEqual(['reply']);
       expect(late.replies[0]).toMatchObject({ flags: MessageFlags.Ephemeral });
-      expect(replyText(late.replies[0])).toMatch(action === 'accept' ? /duel record/ : /already declined/);
+      expect(replyText(late.replies[0])).toMatch(/already answered/);
     } finally { release(); await saving; }
     expect(first.replyKinds).toEqual(['followUp']);
     expect(first.replies[0]).toMatchObject({ flags: MessageFlags.Ephemeral });
     expect(replyText(first.replies[0])).toMatch(action === 'accept' ? /saved.*duel record/i : /decline saved/i);
     expect(duelRows()).toHaveLength(action === 'accept' ? 1 : 0);
-    expect(ctx.db.select().from(schema.duelDeclines).all()).toHaveLength(action === 'accept' ? 0 : 1);
+    expect(ctx.db.select().from(schema.duelAnswers).all()).toHaveLength(1);
+  });
+
+  it('recovers privately through the webhook when Discord acknowledged a lost ranked update', async () => {
+    pairWithDinos();
+    const [accept] = await liveButtons();
+    const first = fakeButton({ customId: accept, user: 'b', guild: 'g1' });
+    const button = first.asInteraction() as ButtonInteraction;
+    const send = vi.fn().mockResolvedValue(undefined);
+    Object.assign(button, { webhook: { send } });
+    vi.spyOn(button, 'update').mockRejectedValueOnce(new Error('lost response'));
+    vi.spyOn(button, 'reply').mockRejectedValueOnce({ code: 40060 });
+    await routeInteraction(ctx, testRegistry, first.asInteraction());
+    expect(button.replied).toBe(false);
+    expect(button.deferred).toBe(false);
+    expect(send).toHaveBeenCalledExactlyOnceWith({
+      flags: MessageFlags.Ephemeral, content: expect.stringContaining('/duel record'),
+    });
+    expect(duelRows()).toHaveLength(1);
+    expect(ctx.db.select().from(schema.duelAnswers).all()).toHaveLength(1);
+  });
+
+  it('lets a different invitation close after the first scores, even after reopening SQLite', async () => {
+    pairWithDinos();
+    const [accept, decline] = await liveButtons();
+    const respond = async (customId: string, messageId: string) => {
+      const i = fakeButton({ customId, messageId, user: 'b', guild: 'g1', posterId: 'a' });
+      await routeInteraction(ctx, testRegistry, i.asInteraction());
+      return i;
+    };
+    expect((await respond(accept, 'first')).replyKinds).toEqual(['update']);
+    const snapshot = ctx.db.$client.serialize();
+    ctx.db.$client.close();
+    const reopened = new Database(snapshot);
+    try {
+      ctx = makeCtx({ db: drizzle(reopened, { schema }) });
+      expect((await respond(decline, 'first')).replyKinds).toEqual(['reply']);
+      expect(replyText((await respond(accept, 'second')).replies[0])).toMatch(/already duelled/);
+      expect((await respond(decline, 'second')).replyKinds).toEqual(['update']);
+      expect((await respond(accept, 'first')).replyKinds).toEqual(['reply']);
+      expect(duelRows()).toHaveLength(1);
+      expect(ctx.db.select().from(schema.duelAnswers).all()).toHaveLength(2);
+    } finally { reopened.close(); }
+  });
+
+  it('rolls back scoring if the card marker cannot be saved', async () => {
+    pairWithDinos();
+    const [accept, decline] = await liveButtons();
+    ctx.db.$client.exec("CREATE TRIGGER offline BEFORE INSERT ON duel_answers BEGIN SELECT RAISE(ABORT,'offline'); END");
+    await expect(click(accept, 'b')).rejects.toThrow(/offline/);
+    expect(duelRows()).toEqual([]);
+    expect([rating('a'), rating('b')]).toEqual([1000, 1000]);
+    ctx.db.$client.exec('DROP TRIGGER offline');
+    expect((await click(decline, 'b')).replyKinds).toEqual(['update']);
   });
 
   it('recovers a lost ranked update before acknowledgement without scoring twice', async () => {
@@ -1139,14 +1195,15 @@ describe('/duel challenge', () => {
     expect(duelRows()).toHaveLength(1);
   });
 
-  it.each(['duels', 'duel_declines'])('a failed %s insert leaves the opposite answer available', async table => {
+  it.each(['duels', 'duel_answers'])('a failed %s insert leaves the opposite answer available', async table => {
     pairWithDinos();
     const [accept, decline] = await liveButtons();
     ctx.db.$client.exec(`CREATE TRIGGER offline BEFORE INSERT ON ${table} BEGIN SELECT RAISE(ABORT,'offline'); END`);
     await expect(click(table === 'duels' ? accept : decline, 'b')).rejects.toThrow(/offline/);
     expect(duelRows()).toEqual([]);
-    expect(ctx.db.select().from(schema.duelDeclines).all()).toEqual([]);
+    expect(ctx.db.select().from(schema.duelAnswers).all()).toEqual([]);
     expect([rating('a'), rating('b')]).toEqual([1000, 1000]);
+    ctx.db.$client.exec('DROP TRIGGER offline');
     expect((await click(table === 'duels' ? decline : accept, 'b')).replyKinds).toEqual(['update']);
   });
 

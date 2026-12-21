@@ -24,7 +24,7 @@ function execFile(db: InstanceType<typeof Database>, file: string): void {
   }
 }
 
-it('0056 adds empty decline markers without changing ranked matches or practice timers', () => {
+it('0056 adds empty card markers without changing ranked matches or practice timers', () => {
   const db = new Database(':memory:');
   try {
     for (const file of sqlFiles.filter(f => f < '0056')) execFile(db, file);
@@ -38,7 +38,7 @@ it('0056 adds empty decline markers without changing ranked matches or practice 
     execFile(db, '0056_duel_declines.sql');
     expect(history()).toEqual(before);
     expect(db.prepare('SELECT * FROM practice_cooldowns').raw().all()).toEqual([['b', 'a', 5000]]);
-    expect(db.prepare('SELECT * FROM duel_declines').all()).toEqual([]);
+    expect(db.prepare('SELECT * FROM duel_answers').all()).toEqual([]);
   } finally { db.close(); }
 });
 
@@ -1257,7 +1257,7 @@ describe('0018 read indexes via the real drizzle migrator (production path)', ()
         'daily_quests_user_day_slot',
         'dinos_lot',
         'dinos_user_lot',
-        'duel_declines_expiry',
+        'duel_answers_expiry',
         'eggs_user',
         'expeditions_user_claimed',
         'hatch_receipts_expiry',

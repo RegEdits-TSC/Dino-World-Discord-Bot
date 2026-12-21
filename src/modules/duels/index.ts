@@ -1,6 +1,6 @@
 import { SlashCommandBuilder, MessageFlags } from 'discord.js';
 import { eq } from 'drizzle-orm';
-import { logger } from '../../core/logger.js';
+import { deliverReceipt } from '../shop/receipt.js';
 import type { ModuleManifest } from '../../core/modules.js';
 import { schema } from '../../core/db/index.js';
 import { matches, respondRanked, emptyRow } from '../../core/autocomplete.js';
@@ -89,25 +89,12 @@ export const duelsModule: ModuleManifest = {
           try {
             if (sub === 'ghost') {
               const outcome = resolveDuel(ctx, i.user.id, target.id, 'ghost');
-              try {
-                await i.reply({ ...duelResultPayload(outcome), flags: MessageFlags.Ephemeral });
-              } catch {
-                // Practice has committed. Recover with a private summary only.
-                logger.warn('Could not confirm practice result');
-                const summary = outcome.result === 'win' ? 'Your squad won.'
-                  : outcome.result === 'loss' ? 'Their squad won.' : 'It was a draw.';
-                const retry = Math.ceil(outcome.practiceUntil! / 1000);
-                const payload = {
-                  flags: MessageFlags.Ephemeral as const,
-                  content: `Practice finished. ${summary} No ratings or records changed. You can practice against this opponent again <t:${retry}:R>.`,
-                };
-                try {
-                  if (i.deferred || i.replied) await i.followUp(payload);
-                  else await i.reply(payload);
-                } catch {
-                  logger.warn('Could not deliver private practice result');
-                }
-              }
+              const summary = outcome.result === 'win' ? 'Your squad won.'
+                : outcome.result === 'loss' ? 'Their squad won.' : 'It was a draw.';
+              const retry = Math.ceil(outcome.practiceUntil! / 1000);
+              await deliverReceipt(i,
+                `Practice finished. ${summary} No ratings or records changed. You can practice against this opponent again <t:${retry}:R>.`,
+                () => i.reply({ ...duelResultPayload(outcome), flags: MessageFlags.Ephemeral }));
               return;
             }
             // A challenge stores NOTHING: the squads and both ratings resolve when the
@@ -224,29 +211,15 @@ export const duelsModule: ModuleManifest = {
 
         // Only a committed answer can reach presentation. Never retry the match
         // or issue a second channel post when Discord's acknowledgement is lost.
-        try {
-          if (outcome) {
-            await i.update({ ...duelResultPayload(outcome), attachments: [] });
-          } else {
-            await i.update({
+        if (outcome) {
+          await deliverReceipt(i, 'Ranked match saved. Check /duel record for your result and rating.',
+            () => i.update({ ...duelResultPayload(outcome), attachments: [] }));
+        } else {
+          await deliverReceipt(i, 'Decline saved. This invitation is closed. No ratings changed.',
+            () => i.update({
               content: `⚔️ Challenge declined by <@${defenderId}>.`, allowedMentions: { parse: [] },
               embeds: [], components: [], attachments: [],
-            });
-          }
-        } catch {
-          logger.warn('Could not confirm ranked challenge update');
-          const payload = {
-            flags: MessageFlags.Ephemeral as const,
-            content: outcome
-              ? 'Ranked match saved. Check /duel record for your result and rating.'
-              : 'Decline saved. This invitation is closed. No ratings changed.',
-          };
-          try {
-            if (i.deferred || i.replied) await i.followUp(payload);
-            else await i.reply(payload);
-          } catch {
-            logger.warn('Could not deliver private ranked confirmation');
-          }
+            }));
         }
       },
     },
