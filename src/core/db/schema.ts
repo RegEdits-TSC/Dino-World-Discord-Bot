@@ -452,6 +452,7 @@ export const practiceCooldowns = sqliteTable('practice_cooldowns', {
 ]);
 
 // Only a digest of the Discord card ID and expiry, plus the original deadline.
+// Cleanup keeps just one anonymous retirement deadline in a reserved row.
 // No account links or results. A new message always has a distinct ID.
 export const duelAnswers = sqliteTable('duel_answers', {
   card: text('card').primaryKey(),

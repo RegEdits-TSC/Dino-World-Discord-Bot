@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { and, eq, lte, max, or } from 'drizzle-orm';
+import { and, eq, lte, max, ne, or } from 'drizzle-orm';
 import { schema } from '../../core/db/index.js';
 import type { Ctx } from '../../core/context.js';
 import { getSpecies } from '../../data/species/index.js';
@@ -159,8 +159,28 @@ export function prunePracticeCooldowns(ctx: Ctx): void {
   ctx.db.delete(schema.practiceCooldowns).where(lte(schema.practiceCooldowns.until, ctx.now())).run();
 }
 
+// Outside the hex digest namespace. Only the latest discarded deadline
+// survives cleanup, so a host clock correction cannot revive a spent card.
+const RETIRED = 'retired-through';
+
+export function challengeRetired(ctx: Ctx, expiresAt: number): boolean {
+  const answers = schema.duelAnswers;
+  const floor = ctx.db.select().from(answers).where(eq(answers.card, RETIRED)).get();
+  return !!floor && expiresAt <= floor.expiresAt;
+}
+
 export function pruneDuelAnswers(ctx: Ctx): void {
-  ctx.db.delete(schema.duelAnswers).where(lte(schema.duelAnswers.expiresAt, ctx.now())).run();
+  const answers = schema.duelAnswers;
+  ctx.db.transaction(() => {
+    const stale = and(lte(answers.expiresAt, ctx.now()), ne(answers.card, RETIRED));
+    const latest = ctx.db.select({ at: max(answers.expiresAt) }).from(answers).where(stale).get()?.at;
+    if (latest == null) return;
+    if (!challengeRetired(ctx, latest)) {
+      ctx.db.insert(answers).values({ card: RETIRED, expiresAt: latest })
+        .onConflictDoUpdate({ target: answers.card, set: { expiresAt: latest } }).run();
+    }
+    ctx.db.delete(answers).where(stale).run();
+  }, { behavior: 'immediate' });
 }
 
 /**
@@ -174,7 +194,7 @@ export function answerChallenge(
 ): DuelOutcome | null {
   return ctx.db.transaction(() => {
     const now = ctx.now();
-    if (!Number.isSafeInteger(expiresAtMs) || expiresAtMs <= now) {
+    if (!Number.isSafeInteger(expiresAtMs) || expiresAtMs <= now || challengeRetired(ctx, expiresAtMs)) {
       throw new DuelError('That challenge expired — start a new one with `/duel challenge`.');
     }
     // Clamp both ends. The saved score must lie inside this exact window.

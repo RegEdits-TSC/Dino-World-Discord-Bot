@@ -8,7 +8,7 @@ import { clickedIdIsOnMessage } from '../../core/components.js';
 import { getOrCreateUser } from '../park/service.js';
 import { settleEscapes } from '../park/escapes.js';
 import {
-  resolveDuel, answerChallenge, duelCardKey, requireDuellable, duelSquad, setDuelSquad, eligibleForDuel, duelRecord, DuelError,
+  resolveDuel, answerChallenge, challengeRetired, duelCardKey, requireDuellable, duelSquad, setDuelSquad, eligibleForDuel, duelRecord, DuelError,
   type DuelSquadMember,
 } from './service.js';
 import { duelResultPayload, challengePayload, recordPayload, DUEL_PREFIX } from './embeds.js';
@@ -113,6 +113,9 @@ export const duelsModule: ModuleManifest = {
             }
             const defender = requireDuellable(ctx, target.id);
             const expiresAtMs = ctx.now() + DUEL_CHALLENGE_TTL_MS;
+            if (challengeRetired(ctx, expiresAtMs)) {
+              throw new DuelError('The game clock is recovering. Try a fresh challenge later.');
+            }
             await i.reply(challengePayload(
               i.user.id, target.id, expiresAtMs,
               duelCardKey(currentPark!, defender)));

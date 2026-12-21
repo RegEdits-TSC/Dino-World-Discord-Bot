@@ -1094,7 +1094,9 @@ describe('/duel challenge', () => {
     ]);
     ctx.setNow(DUEL_CHALLENGE_TTL_MS);
     pruneDuelAnswers(ctx);
-    expect(ctx.db.select().from(schema.duelAnswers).all()).toEqual([]);
+    expect(ctx.db.select().from(schema.duelAnswers).all()).toEqual([
+      { card: 'retired-through', expiresAt: DUEL_CHALLENGE_TTL_MS },
+    ]);
     expect(replyText((await click(accept, 'b')).replies[0])).toMatch(/expired/i);
     expect(duelRows()).toHaveLength(1);
   });
@@ -1126,6 +1128,32 @@ describe('/duel challenge', () => {
     expect(replyText(first.replies[0])).toMatch(action === 'accept' ? /saved.*duel record/i : /decline saved/i);
     expect(duelRows()).toHaveLength(action === 'accept' ? 1 : 0);
     expect(ctx.db.select().from(schema.duelAnswers).all()).toHaveLength(1);
+  });
+
+  it('keeps a lost decline closed after cleanup, a backward clock correction and restart', async () => {
+    pairWithDinos();
+    const [accept, decline] = await liveButtons();
+    const first = fakeButton({ customId: decline, user: 'b', guild: 'g1' });
+    vi.spyOn(first.asInteraction() as ButtonInteraction, 'update').mockRejectedValueOnce(new Error('offline'));
+    await routeInteraction(ctx, testRegistry, first.asInteraction());
+    expect(replyText(first.replies[0])).toMatch(/decline saved/i);
+    ctx.setNow(DUEL_CHALLENGE_TTL_MS);
+    pruneDuelAnswers(ctx);
+    const bytes = ctx.db.$client.serialize();
+    ctx.db.$client.close();
+    const reopened = new Database(bytes);
+    try {
+      ctx = makeCtx({ db: drizzle(reopened, { schema }), nowMs: 0 });
+      pruneDuelAnswers(ctx);
+      expect(replyText((await click(accept, 'b')).replies[0])).toMatch(/expired/i);
+      expect(duelRows()).toEqual([]);
+      expect([rating('a'), rating('b')]).toEqual([1000, 1000]);
+      expect(replyText((await challenge('a', 'b')).replies[0])).toMatch(/clock/i);
+      ctx.setNow(1);
+      const [fresh] = await liveButtons();
+      expect((await click(fresh, 'b')).replyKinds).toEqual(['update']);
+      expect(duelRows()).toHaveLength(1);
+    } finally { reopened.close(); }
   });
 
   it('recovers privately through the webhook when Discord acknowledged a lost ranked update', async () => {
