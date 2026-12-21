@@ -122,7 +122,8 @@ export function hubView(ctx: Ctx, userId: string, issuedAt?: number): HubSignal[
         : 'upgrade your Hatchery Lab for another slot — `/upgrade`';
     out.push({
       id: 'eggs-idle',
-      section: ctx.config.modules.hatchery && freeSlots > 0 ? 'ready' : 'waiting',
+      // With Park enabled a full incubator still offers normal lab guidance.
+      section: ctx.config.modules.hatchery && (freeSlots > 0 || ctx.config.modules.park) ? 'ready' : 'waiting',
       // The row is worth showing either way — an egg earning nothing is the fact — but it
       // must not say "not incubating" as though that were a choice when there is nowhere to
       // put it.

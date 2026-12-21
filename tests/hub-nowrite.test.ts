@@ -235,7 +235,10 @@ describe('the hub no-write gate', () => {
     }
     expect(waiting.length).toBeLessThanOrEqual(1024);
     expect(fields.some(f => f.name === 'Ready to claim')).toBe(false);
-    expect(signals.find(s => s.id === 'trades-paused')?.control?.label).toBe('Manage paused offers');
+    const buttons = card.components!.flatMap(row => row.toJSON().components);
+    expect(buttons).toContainEqual(expect.objectContaining({
+      label: 'Manage paused offers', custom_id: expect.stringMatching(/^hubtrade:list:u1:[\w-]+:0$/),
+    }));
   });
 
   it('hubView writes nothing to any table it reads', () => {

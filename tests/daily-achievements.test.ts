@@ -137,7 +137,14 @@ describe('Park Architect Platinum', () => {
       expect(readStat(ctx, 'owner', 'lots_built')).toBe(9);
       expect(architect().claimable).toEqual([3]);
       expect(line()).toBe('🥉🥈🥇 MAXED');
-      expect(hubView(ctx, 'owner').find(s => s.id === 'achievements-claimable')?.text).toContain('1 achievement tier ready');
+      ctx.config.modules.daily = false;
+      const award = () => hubView(ctx, 'owner').find(s => s.id === 'achievements-claimable')!;
+      expect(award().section).toBe('waiting');
+      expect(award().text).toContain('1 achievement tier');
+      expect(award().control).toBeUndefined();
+      ctx.config.modules.daily = true;
+      expect(award().text).toContain('1 achievement tier ready');
+      expect(award().control?.customId).toBe('ach:claimall:owner');
       const before = txRows(ctx, 'owner', 'quest:achievements').length;
       const wallet = () => ctx.db.select({ cash: schema.users.cash, shards: schema.users.shards }).from(schema.users)
         .where(eq(schema.users.discordId, 'owner')).get()!;

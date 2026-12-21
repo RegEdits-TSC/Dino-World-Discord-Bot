@@ -270,8 +270,10 @@ describe('hubView — paused command guidance', () => {
     if (level) seedHatcheryLab(level);
     egg({ incubationStartedAt: 0, hatchesAt: ctx.now() + 500 });
     egg();
-    ctx.config.modules.park = false;
     const idle = () => hubView(ctx, 'u1').find(s => s.id === 'eggs-idle')!;
+    expect(idle().section).toBe('ready');
+    expect(idle().text).toContain('/upgrade');
+    ctx.config.modules.park = false;
     expect(idle().section).toBe('waiting');
     expect(idle().text).toContain('incubator full (1/1)');
     expect(idle().text).not.toMatch(/\/build|\/upgrade/);
