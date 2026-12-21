@@ -478,15 +478,9 @@ export function assignSelectRow(
 }
 
 /**
- * The follow-through on a freshly built paddock: one button that opens a private menu of the
- * dinos that could move in. Minted by BOTH build paths — the /build slash reply and the
- * park:construct confirm behind the Lots tab's Build… dropdown — which is why the id and the
- * label live here and are written nowhere else.
- *
- * A button rather than the menu itself, because the /build reply is a PUBLIC message: a
- * select sitting on it would be visible to the channel, and the roster it lists is the
- * owner's business. The button carries the owner uid so a bystander's click is refused, and
- * the lot id so the handler re-reads that exact lot instead of trusting the label.
+ * A private paddock receipt can open a private menu of eligible dinosaurs.
+ * Older public /build cards carry this same control. Keep owner and lot IDs
+ * on the button so the handler can verify both before revealing the roster.
  *
  * Unicode glyph in the label, never emojiTag/setEmoji — the same reason tabRow gives.
  */

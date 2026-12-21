@@ -2,7 +2,7 @@ import { SlashCommandBuilder, MessageFlags, EmbedBuilder, ActionRowBuilder, Butt
 import { eq, and } from 'drizzle-orm';
 import type { ModuleManifest } from '../../core/modules.js';
 import { schema } from '../../core/db/index.js';
-import { currentHubRequest, getOrCreateUser, buildLot, finalSlotAlternative, upgradeLot, upgradeCostFor, maxLevelFor, collectIncome, pendingIncome, LotLimitError, BuildQuoteError, UnknownKindError, DuplicateFacilityError, StaleLevelError, toClockDinos, needsAttentionCount, type User, type Lot } from './service.js';
+import { getOrCreateUser, buildLot, finalSlotAlternative, upgradeLot, upgradeCostFor, maxLevelFor, collectIncome, pendingIncome, LotLimitError, BuildQuoteError, UnknownKindError, DuplicateFacilityError, StaleLevelError, toClockDinos, needsAttentionCount, type User, type Lot } from './service.js';
 import { parkControlKey, retiredDashboardControl } from './control-key.js';
 import { incomeCapAt } from './income.js';
 import { EXPIRED_MEALS, feedFromCard, mealReceiptView } from '../care/service.js';
@@ -232,7 +232,12 @@ function lotSnapshot(ctx: Ctx, owner: string, opening?: { issuedAt: number; name
   return ctx.db.transaction(() => {
     let user = ctx.db.select().from(schema.users).where(eq(schema.users.discordId, owner)).get();
     // Old slash deliveries must not reopen a deleted park. Menus never open one.
-    if (!user && opening && currentHubRequest(ctx, owner, opening.issuedAt, true)) {
+    if (!user && opening) {
+      // recordParkRemoval stores the Discord time in lastLifecycleAt. The
+      // shared order cutoff also includes when the removal acquired the writer.
+      const clock = ctx.db.select().from(schema.foodOrderClock).where(eq(schema.foodOrderClock.id, 1)).get();
+      if (!clock || !Number.isSafeInteger(opening.issuedAt) ||
+          opening.issuedAt <= Math.max(clock.lastLifecycleAt ?? -1, clock.expiredEggAt ?? -1)) return;
       user = getOrCreateUser(ctx, owner, opening.name);
     }
     if (!user) return;
@@ -1013,12 +1018,8 @@ export const parkModule: ModuleManifest = {
             return;
           }
           case 'builddino': {
-            // park:builddino:<uid>:<lotId> — minted on the PUBLIC /build reply and on the
-            // ephemeral follow-up park:construct sends. routeInteraction dispatches on the
-            // PREFIX alone, so both segments have to be here and both are re-read: the lot id
-            // rides in the id rather than only in the label because a Discord message is
-            // durable and its label is never re-derived.
-            //
+            // Current receipts are private. Older public /build messages can still
+            // carry this button, so verify the owner and look up the exact lot.
             // This owner check is a MESSAGE-QUALITY layer, not the write barrier, and must
             // not be described as one: assignableDinosFor scopes every read to the CALLER, so
             // a bystander is already refused one line down. What it buys is that they are

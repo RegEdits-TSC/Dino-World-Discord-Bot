@@ -106,8 +106,12 @@ describe('private construction orders', () => {
     await send(ctx.now());
     const before = ctx.now();
     ctx.setNow(before + 10);
-    expect(resolveDeletion(ctx, owner, beginDeletion(ctx, owner)!, true)).toBe('deleted');
+    // A deletion can wait for the writer while Discord issues another command.
+    const issued = before + 1;
+    expect(resolveDeletion(ctx, owner, beginDeletion(ctx, owner)!, true, issued)).toBe('deleted');
     await send(before);
+    await send(issued + 1);
+    await send(ctx.now());
     expect(ctx.db.select().from(schema.users).get()).toBeUndefined();
     expect(ctx.db.select().from(schema.foodInventory).all()).toHaveLength(0);
     await send(before + 20);
