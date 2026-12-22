@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeEach } from 'vitest';
+import { describe, it, expect, beforeEach, vi } from 'vitest';
 import { readFileSync, readdirSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { eq } from 'drizzle-orm';
@@ -6,9 +6,15 @@ import { LANDMARKS, MAX_LANDMARK_TIER, landmarkFor, landmarkBandFor } from '../s
 import { schema } from '../src/core/db/index.js';
 import { getOrCreateUser } from '../src/modules/park/service.js';
 import { InsufficientFundsError } from '../src/core/economy.js';
-import { makeCtx, fakeCommand, fakeButton, replyText } from './harness.js';
-import { buyLandmark, nextLandmark, LandmarkMaxedError } from '../src/modules/park/landmarks.js';
+import { MessageFlags } from 'discord.js';
+import { routeInteraction } from '../src/core/router.js';
+import { adminReset } from '../src/modules/admin/service.js';
+import { beginDeletion, resolveDeletion } from '../src/modules/account/service.js';
+import { makeCtx, fakeCommand, fakeButton, replyText, testRegistry } from './harness.js';
+import { buildParkSnapshot, describeGrounds } from '../src/modules/park/snapshot.js';
+import { buyLandmark, nextLandmark, LandmarkMaxedError, LandmarkQuoteError } from '../src/modules/park/landmarks.js';
 import { landmarkPayload } from '../src/modules/park/embeds.js';
+import { parkControlKey } from '../src/modules/park/control-key.js';
 import { parkModule } from '../src/modules/park/index.js';
 
 let ctx: ReturnType<typeof makeCtx>;
@@ -108,9 +114,28 @@ describe('buyLandmark', () => {
   const rich = (c: ReturnType<typeof makeCtx>, cash: number) =>
     c.db.update(schema.users).set({ cash }).where(eq(schema.users.discordId, 'u1')).run();
 
+  const terms = (tier: number) => ({ tier, price: landmarkFor(tier)!.cost, parkKey: parkControlKey(ctx, 'u1')! });
+
+  it('checks the quoted tier in the writer even if the previous handler read was current', () => {
+    rich(ctx, 30_000_000);
+    const first = terms(1);
+    buyLandmark(ctx, 'u1', first);
+    expect(() => buyLandmark(ctx, 'u1', first)).toThrow(LandmarkQuoteError);
+    expect(ctx.db.select().from(schema.users).get()).toMatchObject({ landmarkTier: 1, cash: 25_000_000 });
+  });
+
+  it('rolls back the payment when saving the new tier fails', () => {
+    rich(ctx, 5_000_000);
+    ctx.db.$client.exec(`CREATE TRIGGER stop_tier BEFORE UPDATE OF landmark_tier ON users
+      BEGIN SELECT RAISE(ABORT, 'synthetic failure'); END;`);
+    expect(() => buyLandmark(ctx, 'u1', terms(1))).toThrow('synthetic failure');
+    expect(ctx.db.select().from(schema.users).get()).toMatchObject({ landmarkTier: 0, cash: 5_000_000 });
+    expect(ctx.db.select().from(schema.txLog).all()).toHaveLength(0);
+  });
+
   it('charges the next tier and increments by exactly one', () => {
     rich(ctx, 5_000_000);
-    const def = buyLandmark(ctx, 'u1');
+    const def = buyLandmark(ctx, 'u1', terms(1));
     expect(def.tier).toBe(1);
     const row = ctx.db.select().from(schema.users).where(eq(schema.users.discordId, 'u1')).get()!;
     expect(row.landmarkTier).toBe(1);
@@ -119,8 +144,8 @@ describe('buyLandmark', () => {
 
   it('walks the ladder one rung at a time', () => {
     rich(ctx, 15_000_000);
-    buyLandmark(ctx, 'u1');
-    const second = buyLandmark(ctx, 'u1');
+    buyLandmark(ctx, 'u1', terms(1));
+    const second = buyLandmark(ctx, 'u1', terms(2));
     expect(second.tier).toBe(2);
     expect(ctx.db.select().from(schema.users).where(eq(schema.users.discordId, 'u1')).get()!.cash).toBe(0);
   });
@@ -128,12 +153,12 @@ describe('buyLandmark', () => {
   it('refuses past the top rung', () => {
     ctx.db.update(schema.users).set({ landmarkTier: MAX_LANDMARK_TIER, cash: 999_999_999 })
       .where(eq(schema.users.discordId, 'u1')).run();
-    expect(() => buyLandmark(ctx, 'u1')).toThrow(LandmarkMaxedError);
+    expect(() => buyLandmark(ctx, 'u1', terms(1))).toThrow(LandmarkMaxedError);
   });
 
   it('refuses without the cash and leaves the tier untouched', () => {
     rich(ctx, 4_999_999);
-    expect(() => buyLandmark(ctx, 'u1')).toThrow(InsufficientFundsError);
+    expect(() => buyLandmark(ctx, 'u1', terms(1))).toThrow(InsufficientFundsError);
     const row = ctx.db.select().from(schema.users).where(eq(schema.users.discordId, 'u1')).get()!;
     expect(row.landmarkTier).toBe(0);
     expect(row.cash).toBe(4_999_999);
@@ -151,8 +176,11 @@ type EmbedFields = Array<{ name: string; value: string }>;
 const fieldsOf = (payload: unknown): EmbedFields =>
   (payload as { embeds: Array<{ toJSON(): { fields?: EmbedFields } }> }).embeds[0].toJSON().fields!;
 
+const quoted = (tier: number, owner = 'u1') =>
+  `park:landmark:buy:${owner}:v2:${tier}:${landmarkFor(tier)!.cost}:${parkControlKey(ctx, owner)}`;
+
 const click = async (customId: string, user = 'u1') => {
-  const i = fakeButton({ customId, user });
+  const i = fakeButton({ customId, user, ephemeral: true });
   await parkModule.components.find((c) => c.prefix === 'park')!.execute(ctx, i.asInteraction() as never);
   return i;
 };
@@ -164,6 +192,78 @@ describe('/park landmark', () => {
     return i;
   };
 
+  it('honors a real private quote once, recovers after a lost edit and retains the monument in a shared map', async () => {
+    ctx.db.update(schema.users).set({ cash: 20_000_000 }).run();
+    const original = await run();
+    const card = JSON.parse(JSON.stringify(original.replies[0]));
+    const id = card.components[0].components[0].custom_id;
+    expect(card.flags).toBe(MessageFlags.Ephemeral);
+    ctx = makeCtx({ db: ctx.db, nowMs: 5_000 });
+    const spent = fakeButton({ user: 'u1', customId: id, ephemeral: true });
+    const button = spent.asInteraction();
+    if (!button.isButton()) throw new Error('Expected a button');
+    vi.spyOn(button, 'update').mockRejectedValueOnce(new Error('lost edit'));
+    await routeInteraction(ctx, testRegistry, button);
+    expect(spent.replies[0]).toMatchObject({ flags: MessageFlags.Ephemeral });
+    expect(replyText(spent.replies[0])).toContain('Built the **Stone Marker**');
+    const repeat = fakeButton({ user: 'u1', customId: id, ephemeral: true });
+    await routeInteraction(ctx, testRegistry, repeat.asInteraction());
+    expect(ctx.db.select().from(schema.users).get()).toMatchObject({ landmarkTier: 1, cash: 15_000_000 });
+    const grounds = buildParkSnapshot(ctx, 'u1', 'showcase');
+    expect(grounds.landmarkTier).toBe(1);
+    expect(describeGrounds(grounds)).toContain('Stone Marker');
+  });
+
+  it('does not reopen a deleted park from a delayed landmark command', async () => {
+    const issued = ctx.now();
+    ctx.setNow(issued + 10);
+    expect(resolveDeletion(ctx, 'u1', beginDeletion(ctx, 'u1')!, true, issued)).toBe('deleted');
+    const late = fakeCommand({ name: 'park', sub: 'landmark', user: 'u1', createdTimestamp: issued + 1 });
+    await routeInteraction(ctx, testRegistry, late.asInteraction());
+    expect(late.replies[0]).toMatchObject({ flags: MessageFlags.Ephemeral });
+    expect(replyText(late.replies[0])).toContain('expired');
+    expect(ctx.db.select().from(schema.users).get()).toBeUndefined();
+  });
+
+  it('opens privately from slash and Prestige and rejects public copies', async () => {
+    ctx.db.update(schema.users).set({ cash: 10_000_000 }).run();
+    const slash = await run();
+    const panel = await click('park:goto:landmark:u1');
+    for (const card of [slash, panel]) {
+      expect(card.replies[0]).toMatchObject({ flags: MessageFlags.Ephemeral });
+      const id = JSON.parse(JSON.stringify(card.replies[0])).components[0].components[0].custom_id;
+      const old = fakeButton({ user: 'u1', customId: id, ephemeral: false });
+      await routeInteraction(ctx, testRegistry, old.asInteraction());
+      expect(old.replies[0]).toMatchObject({ flags: MessageFlags.Ephemeral });
+      expect(replyText(old.replies[0])).toContain('/park landmark');
+    }
+    expect(ctx.db.select().from(schema.users).get()!.cash).toBe(10_000_000);
+  });
+
+  it.each(['reset', 'delete', 'price', 'legacy'])('keeps an obsolete purchase from spending after %s', async scenario => {
+    const fund = () => ctx.db.update(schema.users).set({ cash: 15_000_000 }).run();
+    fund();
+    const slash = await run();
+    const id = JSON.parse(JSON.stringify(slash.replies[0])).components[0].components[0].custom_id;
+    const cost = LANDMARKS[0].cost;
+    try {
+      if (scenario === 'reset') adminReset(ctx, 'u1');
+      if (scenario === 'delete') {
+        expect(resolveDeletion(ctx, 'u1', beginDeletion(ctx, 'u1')!, true)).toBe('deleted');
+        getOrCreateUser(ctx, 'u1', 'Fresh');
+      }
+      if (scenario === 'price') LANDMARKS[0].cost = 8_000_000;
+      fund();
+      const stale = fakeButton({ customId: scenario === 'legacy' ? 'park:landmark:buy:u1:1' : id, user: 'u1', ephemeral: true });
+      await routeInteraction(ctx, testRegistry, stale.asInteraction());
+      expect(ctx.db.select().from(schema.users).get()).toMatchObject({ landmarkTier: 0, cash: 15_000_000 });
+      expect(stale.replies[0]).toMatchObject({ flags: MessageFlags.Ephemeral });
+      expect(replyText(stale.replies[0])).toContain('/park landmark');
+    } finally {
+      LANDMARKS[0].cost = cost;
+    }
+  });
+
   it('shows the next rung with a grouped price and a buy button carrying that rung', async () => {
     const i = await run();
     const text = JSON.stringify(i.replies[0]);
@@ -172,7 +272,7 @@ describe('/park landmark', () => {
     // '15,000,000' just as happily, so it cannot tell a right price from a wrong one.
     expect(fieldsOf(i.replies[0]).find((f) => f.name === 'Next')!.value)
       .toBe('Stone Marker — 5,000,000 cash');
-    expect(text).toContain('park:landmark:buy:u1:1');
+    expect(text).toContain(quoted(1));
   });
 
   it('shows the current rung once one is built', async () => {
@@ -190,10 +290,10 @@ describe('/park landmark', () => {
   it('mints a customId that fits Discord\'s 100-character cap at the widest snowflake', () => {
     const wide = '9'.repeat(20);        // 20 digits — the widest a 64-bit snowflake prints
     const user = getOrCreateUser(ctx, wide, 'Wide');
-    const row = landmarkPayload(user, LANDMARKS[MAX_LANDMARK_TIER - 2], LANDMARKS[MAX_LANDMARK_TIER - 1]);
+    const row = landmarkPayload(user, LANDMARKS[MAX_LANDMARK_TIER - 2], LANDMARKS[MAX_LANDMARK_TIER - 1], parkControlKey(ctx, wide)!);
     const id = (row.components[0].toJSON().components[0] as { custom_id: string }).custom_id;
-    expect(id).toBe(`park:landmark:buy:${wide}:${MAX_LANDMARK_TIER}`);
-    expect(id.length).toBe(40);
+    expect(id).toBe(quoted(MAX_LANDMARK_TIER, wide));
+    expect(id.length).toBeLessThanOrEqual(100);
     expect(id.length).toBeLessThanOrEqual(100);
   });
 
@@ -206,7 +306,7 @@ describe('/park landmark', () => {
 
   it('buys on click and refreshes the same message to the next rung', async () => {
     ctx.db.update(schema.users).set({ cash: 5_000_000 }).where(eq(schema.users.discordId, 'u1')).run();
-    const i = await click('park:landmark:buy:u1:1');
+    const i = await click(quoted(1));
     expect(ctx.db.select().from(schema.users).where(eq(schema.users.discordId, 'u1')).get()!.landmarkTier).toBe(1);
     // i.update, not i.reply: the payload carries the freshly built embed, so the message the
     // player just clicked now offers tier 2 instead of the rung it already sold.
@@ -214,7 +314,7 @@ describe('/park landmark', () => {
     const fields = fieldsOf(i.replies[0]);
     expect(fields.find((f) => f.name === 'Built')!.value).toBe('Tier 1 — Stone Marker');
     expect(fields.find((f) => f.name === 'Next')!.value).toBe('Fossil Plinth — 10,000,000 cash');
-    expect(JSON.stringify(i.replies[0])).toContain('park:landmark:buy:u1:2');
+    expect(JSON.stringify(i.replies[0])).toContain(quoted(2));
   });
 
   // THE finding this branch exists for. Pre-fix the customId carried no tier and the handler
@@ -224,7 +324,7 @@ describe('/park landmark', () => {
   // 32x the label, with no refund path anywhere in the feature.
   it('honours one button once: four clicks of the tier-1 button charge 5,000,000 in total', async () => {
     ctx.db.update(schema.users).set({ cash: 100_000_000 }).where(eq(schema.users.discordId, 'u1')).run();
-    for (let n = 0; n < 4; n++) await click('park:landmark:buy:u1:1');
+    for (let n = 0; n < 4; n++) await click(quoted(1));
     const row = ctx.db.select().from(schema.users).where(eq(schema.users.discordId, 'u1')).get()!;
     expect(row.landmarkTier).toBe(1);
     expect(row.cash).toBe(95_000_000);           // pre-fix: 25,000,000
@@ -233,7 +333,7 @@ describe('/park landmark', () => {
   it('rejects a stale button whose rung is already built, charging nothing', async () => {
     ctx.db.update(schema.users).set({ landmarkTier: 1, cash: 100_000_000 })
       .where(eq(schema.users.discordId, 'u1')).run();
-    const i = await click('park:landmark:buy:u1:1');
+    const i = await click(quoted(1));
     const row = ctx.db.select().from(schema.users).where(eq(schema.users.discordId, 'u1')).get()!;
     expect(row.landmarkTier).toBe(1);
     expect(row.cash).toBe(100_000_000);
@@ -243,7 +343,7 @@ describe('/park landmark', () => {
 
   it('rejects a rung further up the ladder than the next one', async () => {
     ctx.db.update(schema.users).set({ cash: 300_000_000 }).where(eq(schema.users.discordId, 'u1')).run();
-    const i = await click('park:landmark:buy:u1:6');
+    const i = await click(quoted(6));
     const row = ctx.db.select().from(schema.users).where(eq(schema.users.discordId, 'u1')).get()!;
     expect(row.landmarkTier).toBe(0);
     expect(row.cash).toBe(300_000_000);
@@ -255,14 +355,16 @@ describe('/park landmark', () => {
     expect(replyText(i.replies[0])).toContain('you can buy tier 1');
   });
 
-  // Everything after the prefix is CLIENT-supplied, so a forged or truncated tier segment must
-  // be refused rather than coerced: Number('abc') is NaN, Number('') is 0, and both would have
-  // sailed past a bare `!==` comparison into buyLandmark at whatever rung was next. What is
-  // validated is the numeric VALUE, not the spelling — '1e0' is tier 1 and buying it when tier
-  // 1 is next is correct, so it is deliberately absent from this list.
-  it.each(['abc', '', '0', '-1', '7', '1.5', 'NaN', '1;2'])('rejects the non-rung tier segment %o', async (seg) => {
+  it('rejects a noncanonical price even when numerically equal', async () => {
+    ctx.db.update(schema.users).set({ cash: 10_000_000 }).run();
+    const i = await click(quoted(1).replace(':5000000:', ':5e6:'));
+    expect(replyText(i.replies[0])).toContain('no longer valid');
+    expect(ctx.db.select().from(schema.users).get()).toMatchObject({ landmarkTier: 0, cash: 10_000_000 });
+  });
+
+  it.each(['abc', '', '0', '-1', '7', '1.5', 'NaN', '1;2', '1e0'])('rejects the non-rung tier segment %o', async (seg) => {
     ctx.db.update(schema.users).set({ cash: 100_000_000 }).where(eq(schema.users.discordId, 'u1')).run();
-    const i = await click(`park:landmark:buy:u1:${seg}`);
+    const i = await click(quoted(1).replace(':v2:1:', `:v2:${seg}:`));
     const row = ctx.db.select().from(schema.users).where(eq(schema.users.discordId, 'u1')).get()!;
     expect(row.landmarkTier, seg).toBe(0);
     expect(row.cash, seg).toBe(100_000_000);
@@ -271,13 +373,13 @@ describe('/park landmark', () => {
 
   it('rejects a click from another player before charging anyone', async () => {
     ctx.db.update(schema.users).set({ cash: 5_000_000 }).where(eq(schema.users.discordId, 'u1')).run();
-    const i = await click('park:landmark:buy:u1:1', 'u2');
+    const i = await click(quoted(1), 'u2');
     expect(ctx.db.select().from(schema.users).where(eq(schema.users.discordId, 'u1')).get()!.landmarkTier).toBe(0);
     expect(replyText(i.replies[0])).toContain('Not your park');
   });
 
   it('reports insufficient cash with the exact price of the rung the button offered', async () => {
-    const i = await click('park:landmark:buy:u1:1');
+    const i = await click(quoted(1));
     expect(replyText(i.replies[0]))
       .toBe('Not enough cash — the Stone Marker costs 5,000,000, you have 500 (4,999,500 short).');
   });
@@ -288,7 +390,7 @@ describe('/park landmark', () => {
   it('reports the ladder complete when the top rung is clicked again', async () => {
     ctx.db.update(schema.users).set({ landmarkTier: MAX_LANDMARK_TIER, cash: 500_000_000 })
       .where(eq(schema.users.discordId, 'u1')).run();
-    const i = await click(`park:landmark:buy:u1:${MAX_LANDMARK_TIER}`);
+    const i = await click(quoted(MAX_LANDMARK_TIER));
     const row = ctx.db.select().from(schema.users).where(eq(schema.users.discordId, 'u1')).get()!;
     expect(row.landmarkTier).toBe(MAX_LANDMARK_TIER);
     expect(row.cash).toBe(500_000_000);
@@ -314,7 +416,7 @@ describe('/park landmark', () => {
   // this, the message the player just paid on would silently lose its image.
   it('the buy button re-renders with the banner rather than blanking the message art', async () => {
     ctx.db.update(schema.users).set({ cash: 5_000_000 }).where(eq(schema.users.discordId, 'u1')).run();
-    const i = await click('park:landmark:buy:u1:1');
+    const i = await click(quoted(1));
     const update = i.replies[0] as {
       embeds: Array<{ toJSON(): { image?: { url: string } } }>;
       files?: Array<{ name?: string | null }>;

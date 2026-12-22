@@ -879,7 +879,7 @@ describe('/upgrade, /decorate, /park rename, /dino unassign, park:collect', () =
     expect(ctx.db.select().from(schema.users).all()[0].parkName).toBe('Raptor Ranch');
   });
   it('/park rename defangs a masked link in both the stored name and the confirmation', async () => {
-    // parkName reaches landmarkPayload's public embed DESCRIPTION on /park landmark,
+    // parkName reaches the private /park landmark description,
     // where `[text](url)` renders as a masked link with arbitrary visible text.
     const ctx = makeCtx(); getOrCreateUser(ctx, 'u1', 'u1');
     const cmd = parkModule.commands.find((c) => c.data.name === 'park')!;

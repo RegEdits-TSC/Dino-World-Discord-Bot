@@ -31,7 +31,7 @@ New roster replies and confirmations for changing a name, motto or featured dino
 | `/park rename` | Rename your park | Up to 60 characters |
 | `/park alerts` | Turn proactive park alerts on or off | DM-only warnings before a dino escapes, when park income caps and before the season ends. On by default; also turned off by the 🔕 Mute button on an alert itself |
 | `/park claim-paddock` | Claim the matching paddock saved at your first hatch | Free. Requires an open lot. Repeat claims cannot spend cash. |
-| `/park landmark` | Your park's prestige monument — the six-rung cash-sink ladder | Shows the built and next rungs with a Build button. Purely cosmetic. Also reachable from the Prestige tab of `/park view` |
+| `/park landmark` | Browse and buy your park’s six cosmetic landmark tiers privately | The Build button buys the displayed tier at the displayed price. Reopen the command if an older card expires. Your shared park map still shows the monument. Also available on the Prestige tab |
 | `/park motto` | The line visitors see on the Park tab of your park card | Up to 80 characters. Leave the option blank to clear it |
 | `/park feature` | Feature one dinosaur on your Animals tab and shared showcase | Autocomplete: dino. Shows its name and art to anyone visiting. Leave the option blank to clear it. An escaped dino is still a valid choice |
 | `/build` | Privately review the building and price before you confirm | Also available in the Lots tab. The final slot offers your saved free paddock as an alternative. After a paddock build, choose **Assign a dino**. At ten occupied lots, use this command to preview replacing an empty paddock with a missing facility. |

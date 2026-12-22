@@ -15,7 +15,7 @@ import { bumpLegacyBest, legacyRank } from './ranks.js';
 import { withOwnerMap } from './owner-map.js';
 import { deliverReceipt } from '../shop/receipt.js';
 import { InsufficientFundsError, shortfallLine } from '../../core/economy.js';
-import { buyLandmark, nextLandmark, landmarkTierOf, LandmarkMaxedError } from './landmarks.js';
+import { buyLandmark, landmarkTierOf, LandmarkMaxedError, LandmarkQuoteError } from './landmarks.js';
 import { landmarkFor, MAX_LANDMARK_TIER } from '../../data/landmarks.js';
 import { setMotto, setFeaturedDino, featuredFor, ShowcaseError } from './showcase.js';
 import { defangLinks } from '../../core/text.js';
@@ -246,6 +246,11 @@ function lotSnapshot(ctx: Ctx, owner: string, opening?: { issuedAt: number; name
   }, { behavior: opening ? 'immediate' : 'deferred' });
 }
 
+function landmarkCard(snapshot: NonNullable<ReturnType<typeof lotSnapshot>>) {
+  const { user, key } = snapshot;
+  return landmarkPayload(user, landmarkFor(user.landmarkTier), landmarkFor(user.landmarkTier + 1), key);
+}
+
 function buildPreview(user: User, key: string, kind: string, count: number) {
   const def = PADDOCKS[kind] ?? FACILITIES[kind];
   const price = user.starterPaddock === kind ? 0 : def.buildCost;
@@ -330,6 +335,12 @@ export const parkModule: ModuleManifest = {
           await openShowcase(ctx, i, targetUser.id);
           return;
         }
+        if (i.options.getSubcommand() === 'landmark') {
+          const snapshot = lotSnapshot(ctx, i.user.id, { issuedAt: i.createdTimestamp, name: i.user.displayName });
+          await i.reply(snapshot ? { ...landmarkCard(snapshot), flags: MessageFlags.Ephemeral }
+            : { content: 'That request expired. Reopen `/park landmark`.', flags: MessageFlags.Ephemeral });
+          return;
+        }
         const user = getOrCreateUser(ctx, i.user.id, i.user.displayName);
         // A real switch, not a chain of equality checks with the view path as the
         // fallthrough: /park previously reported success for any subcommand nobody had
@@ -356,7 +367,7 @@ export const parkModule: ModuleManifest = {
           }
           case 'rename': {
             // Defanged before it is stored, the same way setMotto/renameDino are: parkName
-            // reaches landmarkPayload's public embed DESCRIPTION (`/park landmark`), where
+            // reaches the private landmark embed description (`/park landmark`), where
             // `[text](url)` renders as a masked link. Storing the defanged value once is
             // what keeps this reply and every later read (dashboard title, landmark
             // description) in agreement — nothing downstream re-defangs.
@@ -376,12 +387,6 @@ export const parkModule: ModuleManifest = {
                 : '🔕 Park alerts are **off**. Season reminders are muted too. Egg, breeding, and expedition notifications are unaffected. Turn them back on with `/park alerts state:on`.',
               flags: MessageFlags.Ephemeral,
             });
-            return;
-          }
-          case 'landmark': {
-            // getOrCreateUser already returned the row with landmarkTier in hand:
-            // landmarkTierOf and nextLandmark would each re-select the same row for one render.
-            await i.reply(landmarkPayload(user, landmarkFor(user.landmarkTier), landmarkFor(user.landmarkTier + 1)));
             return;
           }
           case 'motto': {
@@ -757,7 +762,8 @@ export const parkModule: ModuleManifest = {
       prefix: 'park',
       async execute(ctx, i, prepareAction) {
         if (retiredDashboardControl(i)) {
-          await i.reply({ content: 'Open /park view for a fresh private dashboard.', flags: MessageFlags.Ephemeral });
+          const command = i.customId.startsWith('park:landmark:') ? '/park landmark' : '/park view';
+          await i.reply({ content: `Open ${command} for a fresh private dashboard.`, flags: MessageFlags.Ephemeral });
           return;
         }
         if (i.customId === 'park:collect') {
@@ -852,23 +858,15 @@ export const parkModule: ModuleManifest = {
             return;
           }
           case 'landmark': {
-            // customId is park:landmark:buy:<userId>:<tier> — five parts, so the owner id sits
-            // at index 3 (not the outer destructure's `uid`, which caught 'buy' there) and the
-            // rung the button OFFERED at index 4.
-            //
-            // The tier is checked, not trusted, and that check is the actual guard against a
-            // stale button: a /park landmark message is never refreshed by anything else, so its
-            // label stays frozen on the rung it was minted for while buyLandmark re-derives
-            // current+1 fresh on every click. Four clicks of one button labelled "Build Stone
-            // Marker" charged 5,000,000, 10,000,000, 20,000,000 and 40,000,000 — 32x its own
-            // label, and there is no refund path. The i.update on success is a second layer
-            // only: another open message still holds a stale button.
-            const [, , , landmarkUid, tierStr] = parts;
+            // A version marker where the old tier lived makes these cards
+            // fail closed if the bot rolls back to the previous handler.
+            const [, , verb, landmarkUid, version, tierStr, amount, key] = parts;
             if (i.user.id !== landmarkUid) { await i.reply({ content: 'Not your park.', flags: MessageFlags.Ephemeral }); return; }
-            // tierStr is CLIENT-supplied. Number('') is 0 and Number(undefined) is NaN, so a
-            // truncated or forged customId is rejected here rather than reaching buyLandmark.
             const offered = Number(tierStr);
-            if (!Number.isInteger(offered) || offered < 1 || offered > MAX_LANDMARK_TIER) {
+            const price = Number(amount);
+            if (verb !== 'buy' || version !== 'v2' || parts.length !== 8 ||
+                !Number.isInteger(offered) || offered < 1 || offered > MAX_LANDMARK_TIER || String(offered) !== tierStr ||
+                !Number.isSafeInteger(price) || price <= 0 || String(price) !== amount || !/^[\w-]{22}$/.test(key)) {
               await i.reply({ content: 'That landmark button is no longer valid — run `/park landmark` again.', flags: MessageFlags.Ephemeral });
               return;
             }
@@ -892,21 +890,18 @@ export const parkModule: ModuleManifest = {
               return;
             }
             try {
-              const def = buyLandmark(ctx, i.user.id);
-              const fresh = ctx.db.select().from(schema.users).where(eq(schema.users.discordId, i.user.id)).get()!;
-              // i.update, not i.reply: the message the player just clicked must stop offering a
-              // rung it has already sold. No attachments key by hand — landmarkPayload attaches
-              // banners/landmark on every call, so this update replaces the message's attachment
-              // set with an identical one. Setting `attachments: []` here would be the fightFrames
-              // rule misapplied: that rule exists because one MessagePayload object reaches two
-              // send sites and each must shed the other's set, and landmarkPayload builds a fresh
-              // object per call that is spread into exactly one send.
-              await i.update({
-                ...landmarkPayload(fresh, def, nextLandmark(ctx, i.user.id)),
-                content: `🏛️ Built the **${def.name}**.`,
+              const def = buyLandmark(ctx, i.user.id, { tier: offered, price, parkKey: key }, prepareAction);
+              const content = `🏛️ Built the **${def.name}**.`;
+              await deliverReceipt(i, content, async () => {
+                const snapshot = lotSnapshot(ctx, i.user.id);
+                if (!snapshot || snapshot.key !== key) {
+                  await i.reply({ content, flags: MessageFlags.Ephemeral });
+                  return;
+                }
+                await i.update({ ...landmarkCard(snapshot), content });
               });
             } catch (e) {
-              if (e instanceof LandmarkMaxedError) await i.reply({ content: e.message, flags: MessageFlags.Ephemeral });
+              if (e instanceof LandmarkMaxedError || e instanceof LandmarkQuoteError) await i.reply({ content: e.message, flags: MessageFlags.Ephemeral });
               else if (e instanceof InsufficientFundsError) {
                 await i.reply({
                   content: `Not enough cash — the ${rung.name} ${shortfallLine(e)}.`,
@@ -960,15 +955,14 @@ export const parkModule: ModuleManifest = {
             // Ephemeral, never i.update: a routed payload mints its own components under a
             // foreign prefix, and those handlers re-render THEIR message with no tab row —
             // so updating in place would strand the player one click from losing navigation.
-            const fresh = ctx.db.select().from(schema.users)
-              .where(eq(schema.users.discordId, i.user.id)).get()!;
             if (target === 'landmark') {
-              await i.reply({
-                ...landmarkPayload(fresh, landmarkFor(fresh.landmarkTier), landmarkFor(fresh.landmarkTier + 1)),
-                flags: MessageFlags.Ephemeral,
-              });
+              const snapshot = lotSnapshot(ctx, i.user.id);
+              await i.reply(snapshot ? { ...landmarkCard(snapshot), flags: MessageFlags.Ephemeral }
+                : { content: 'This park is no longer available.', flags: MessageFlags.Ephemeral });
               return;
             }
+            const fresh = ctx.db.select().from(schema.users)
+              .where(eq(schema.users.discordId, i.user.id)).get()!;
             if (target === 'guests') {
               await i.reply({ ...guestsPayload(ctx, i.user.id), flags: MessageFlags.Ephemeral });
               return;
@@ -1104,7 +1098,7 @@ export const parkModule: ModuleManifest = {
               return;
             }
             try {
-              const lot = buildLot(ctx, i.user.id, kind, { quote: { count, price, parkKey: parts[6], warnedDiet: parts[7] } });
+              const lot = buildLot(ctx, i.user.id, kind, { prepareAction, quote: { count, price, parkKey: parts[6], warnedDiet: parts[7] } });
               const result = `🏗️ Built **${lot.name}** (lot #${lot.id}).`;
               const assign = lot.type === 'paddock' ? [buildDinoRow(i.user.id, lot.id)] : undefined;
               await deliverReceipt(i, result, async () => {
@@ -1166,7 +1160,7 @@ export const parkModule: ModuleManifest = {
               return;
             }
             try {
-              const upgraded = upgradeLot(ctx, i.user.id, lotId, expected, { price, parkKey: parts[6] });
+              const upgraded = upgradeLot(ctx, i.user.id, lotId, expected, { price, parkKey: parts[6] }, prepareAction);
               const result = `⬆️ **${upgraded.name}** is now level ${upgraded.level}.`;
               await deliverReceipt(i, result, () => renderTab(ctx, i, i.user.id, 'lots', result));
             } catch (e) {

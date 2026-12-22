@@ -338,7 +338,7 @@ export function withParkImage<T extends { embeds: EmbedBuilder[]; files?: Attach
 // No setEmoji here on purpose: rarityEmoji and friends return '' with no emoji map
 // loaded (always true in tests), and setEmoji throws on that rather than degrading —
 // see the repo-wide note on this. The unicode glyph lives in the title text instead.
-export function landmarkPayload(user: User, current: LandmarkDef | null, next: LandmarkDef | null) {
+export function landmarkPayload(user: User, current: LandmarkDef | null, next: LandmarkDef | null, parkKey: string) {
   const embed = new EmbedBuilder()
     .setTitle('🏛️ Park Landmark')
     .setColor(0xc9a227)
@@ -355,13 +355,9 @@ export function landmarkPayload(user: User, current: LandmarkDef | null, next: L
     files?: AttachmentBuilder[];
   } = { embeds: [embed], components: [] };
   if (next) {
-    // The OFFERED tier travels in the customId — the hatch:crack:<eggId> /
-    // dex:page:<uid>:<page>:<slugs> precedent — because the label is frozen the moment
-    // this message is posted while buyLandmark re-derives current+1 on every click. The
-    // handler rejects any rung that is no longer next. Worst case 40 of Discord's 100
-    // characters: 18 for the prefix, 20 for a snowflake, 1 colon, 1 digit of tier.
+    // The quote must fit one Discord button and survive an ordinary restart.
     payload.components.push(new ActionRowBuilder<ButtonBuilder>().addComponents(
-      new ButtonBuilder().setCustomId(`park:landmark:buy:${user.discordId}:${next.tier}`)
+      new ButtonBuilder().setCustomId(`park:landmark:buy:${user.discordId}:v2:${next.tier}:${next.cost}:${parkKey}`)
         .setLabel(`Build ${next.name}`).setStyle(ButtonStyle.Primary),
     ));
   }
