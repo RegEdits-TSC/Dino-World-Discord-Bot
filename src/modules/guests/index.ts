@@ -1,6 +1,7 @@
 import { SlashCommandBuilder, MessageFlags } from 'discord.js';
 import type { ModuleManifest } from '../../core/modules.js';
 import { getOrCreateUser } from '../park/service.js';
+import { deliverReceipt } from '../shop/receipt.js';
 import { recomputeRating } from '../park/rating.js';
 import { InsufficientFundsError, shortfallLine } from '../../core/economy.js';
 import { ATTRACTIONS } from '../../data/attractions.js';
@@ -71,16 +72,10 @@ export const guestsModule: ModuleManifest = {
   components: [
     {
       prefix: 'guests',
-      canUpdatePlayer(_ctx, i) {
-        const [, action, owner] = i.customId.split(':');
-        return action === 'claim' && owner === i.user.id;
-      },
-      async execute(ctx, i, recordPurchase) {
-        // The milestone rides in the customId, validated after the owner check and before
-        // any read or write. This is the park:landmark:buy lesson: a Discord message is
-        // durable and its label is not re-derived, so one stale button charged 5M/10M/20M/40M
-        // against a ladder that re-derived its own rung on every click.
-        const [, action, uid, atStr] = i.customId.split(':');
+      // Only a validated claim or purchase may prepare a player's progress.
+      canUpdatePlayer: () => false,
+      async execute(ctx, i, prepareAction) {
+        const [, action, uid, kind] = i.customId.split(':');
         if (action !== 'claim' && action !== 'buy') { await i.deferUpdate(); return; }
         if (i.user.id !== uid) {
           await i.reply({ content: 'Not your park.', flags: MessageFlags.Ephemeral });
@@ -91,9 +86,8 @@ export const guestsModule: ModuleManifest = {
             await i.reply({ content: 'Open /guests build for a fresh confirmation.', flags: MessageFlags.Ephemeral });
             return;
           }
-          const kind = atStr;
           let purchase;
-          try { purchase = confirmAttraction(ctx, uid, kind, i.customId, recordPurchase); }
+          try { purchase = confirmAttraction(ctx, uid, kind, i.customId, prepareAction); }
           catch (e) {
             await i.reply({ content: purchaseError(e, kind), flags: MessageFlags.Ephemeral });
             return;
@@ -103,30 +97,16 @@ export const guestsModule: ModuleManifest = {
             content: `Paid **${cost.toLocaleString('en-US')} cash**.` });
           return;
         }
-        const at = Number(atStr);
-        if (!Number.isInteger(at)) {
-          await i.reply({ content: 'That reward is no longer available.', flags: MessageFlags.Ephemeral });
-          return;
-        }
-        // claimMilestone throws MilestoneUnavailableError for BOTH "high-water not
-        // reached" and "already claimed" — the two are textually indistinguishable
-        // (src/modules/guests/service.ts), so both collapse to one shared, honest reply
-        // rather than a wrong specific one.
+        let milestone;
         try {
-          claimMilestone(ctx, i.user.id, at);
+          milestone = claimMilestone(ctx, uid, i.customId, prepareAction);
         } catch (e) {
           if (!(e instanceof MilestoneUnavailableError)) throw e;
-          await i.reply({ content: 'That reward is no longer available.', flags: MessageFlags.Ephemeral });
+          await i.reply({ content: e.message, flags: MessageFlags.Ephemeral });
           return;
         }
-        // Re-render so the message that was just used advances — a second layer only.
-        // The customId check above is what actually protects the claim. No attachments
-        // key by hand: guestsPayload attaches banners/guests on every render, so this
-        // update replaces the message's attachment set with an identical one. Setting
-        // `attachments: []` here would be the fightFrames rule misapplied — that rule
-        // exists because one MessagePayload object reaches two send sites and each must
-        // shed the other's set; this payload is built fresh and sent exactly once.
-        await i.update(guestsPayload(ctx, i.user.id));
+        await deliverReceipt(i, `Claimed **${milestone.name}**. Reopen /guests claim for remaining rewards.`,
+          () => i.update(guestsPayload(ctx, uid)));
       },
     },
   ],

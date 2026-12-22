@@ -22,7 +22,7 @@ import { questClaimId, questClockBehind, questProgress, achievementsView } from 
 import { parkControlKey } from '../park/control-key.js';
 import { hasNewerSeason } from '../daily/keeper.js';
 import { seasonView } from '../daily/season.js';
-import { claimableMilestones, nextMilestone } from '../guests/service.js';
+import { claimableMilestones, milestoneClaimId, nextMilestone } from '../guests/service.js';
 import { nextRatingGate } from './gates.js';
 import { settleEnergy } from '../../data/battle/energy.js';
 import { energyLine } from '../battles/embeds.js';
@@ -415,10 +415,10 @@ export function hubView(ctx: Ctx, userId: string, issuedAt?: number): HubSignal[
       section: ctx.config.modules.guests ? 'claim' : 'waiting',
       text: `🎁 ${first.name} milestone` + (ctx.config.modules.guests ? ' ready to claim' : ' · Claims paused.'),
       lossAtMs: null,
-      ...(ctx.config.modules.guests
+      ...(ctx.config.modules.guests && park
         ? {
           control: {
-            customId: `guests:claim:${userId}:${first.at}`,
+            customId: milestoneClaimId(userId, park, first),
             label: '🎁 Claim milestone',
             style: ButtonStyle.Success,
           },
