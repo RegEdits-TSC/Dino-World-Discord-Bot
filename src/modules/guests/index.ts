@@ -93,8 +93,9 @@ export const guestsModule: ModuleManifest = {
             return;
           }
           const { def, level, cost } = purchase;
-          await i.update({ ...builtPayload(ctx, uid, def, level), components: [],
-            content: `Paid **${cost.toLocaleString('en-US')} cash**.` });
+          const paid = `Paid **${cost.toLocaleString('en-US')} cash**.`;
+          await deliverReceipt(i, `${def.name} reached level ${level}. ${paid}`,
+            () => i.update({ ...builtPayload(ctx, uid, def, level), components: [], content: paid }));
           return;
         }
         let milestone;
