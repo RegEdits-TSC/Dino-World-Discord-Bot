@@ -1,3 +1,4 @@
+import { confirmLot } from './lot-confirm.js';
 import { FACILITIES } from '../src/data/facilities.js';
 import { parkControlKey } from '../src/modules/park/control-key.js';
 import { describe, it, expect, beforeEach } from 'vitest';
@@ -52,20 +53,17 @@ describe('/build offers the next step as a control', () => {
   it('a paddock build mints the assign button, carrying the owner and the lot', async () => {
     const i = fakeCommand({ name: 'build', user: 'u1', options: { kind: 'herbivore_paddock' } });
     await buildCmd().execute(ctx, i.asChatInput());
-    // The WHOLE id, not a stem: a reply that merely carried something starting with
-    // 'park:builddino' would still pass with the lot segment dropped — the segment that
-    // stops one button opening a menu against the wrong lot.
-    expect(idsOf(i.replies[0])).toContain('park:builddino:u1:1');
-    // The whole content string, so "no longer names /dino assign" is proven by what the
-    // reply IS rather than by a negative substring check.
-    expect((i.replies[0] as { content: string }).content)
-      .toBe('🏗️ Built **Herbivore Paddock** (lot #1).');
+    const result = await confirmLot(ctx, 'u1', i.replies[0]);
+    expect(idsOf(result.replies[1])).toContain('park:builddino:u1:1');
+    expect(replyText(result.replies[0])).toBe('🏗️ Built **Herbivore Paddock** (lot #1).');
   });
 
   it('a facility build mints no assign button — nothing lives in a Visitor Center', async () => {
     const i = fakeCommand({ name: 'build', user: 'u1', options: { kind: 'visitor_center' } });
     await buildCmd().execute(ctx, i.asChatInput());
-    expect(hasIdStarting(i.replies[0], 'park:builddino')).toBe(false);
+    const result = await confirmLot(ctx, 'u1', i.replies[0]);
+    expect(result.replyKinds).toEqual(['update']);
+    expect(hasIdStarting(result.replies[0], 'park:builddino')).toBe(false);
   });
 });
 

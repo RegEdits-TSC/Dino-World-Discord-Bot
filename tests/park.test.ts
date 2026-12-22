@@ -1,3 +1,4 @@
+import { confirmLot } from './lot-confirm.js';
 import { describe, it, expect, beforeEach } from 'vitest';
 import { eq } from 'drizzle-orm';
 import { MessageFlags } from 'discord.js';
@@ -236,12 +237,9 @@ describe('park module commands', () => {
     ctx.economy.apply('u1', { cash: 100_000 }, 'seed', 0);
     const i = fakeCommand({ name: 'build', user: 'u1', options: { kind: 'herbivore_paddock' } });
     await parkModule.commands.find((c) => c.data.name === 'build')!.execute(ctx, i.asChatInput());
-    // Retargeted, not deleted: this case guarded "a paddock build points at assigning a
-    // dino", which is still true — it is a button now rather than an instruction to type.
-    // The WHOLE content string, so the old hint's absence is proven by what the reply is.
-    expect((i.replies[0] as { content: string }).content)
-      .toBe('🏗️ Built **Herbivore Paddock** (lot #1).');
-    expect(JSON.stringify(i.replies[0])).toContain('park:builddino:u1:1');
+    const result = await confirmLot(ctx, 'u1', i.replies[0]);
+    expect(replyText(result.replies[0])).toBe('🏗️ Built **Herbivore Paddock** (lot #1).');
+    expect(JSON.stringify(result.replies[1])).toContain('park:builddino:u1:1');
   });
 });
 
@@ -791,7 +789,8 @@ describe('/upgrade, /decorate, /park rename, /dino unassign, park:collect', () =
     const cmd = parkModule.commands.find((c) => c.data.name === 'upgrade')!;
     const okI = fakeCommand({ name: 'upgrade', user: 'u1', options: { lot: lot.id } });
     await cmd.execute(ctx, okI.asChatInput());
-    expect(replyText(okI.replies[0])).toContain('level 2');
+    const upgraded = await confirmLot(ctx, 'u1', okI.replies[0]);
+    expect(replyText(upgraded.replies[0])).toContain('level 2');
     const noneI = fakeCommand({ name: 'upgrade', user: 'u1', options: { lot: 9999 } });
     await cmd.execute(ctx, noneI.asChatInput());
     expect(replyText(noneI.replies[0])).toContain('No such lot');
@@ -880,7 +879,7 @@ describe('/upgrade, /decorate, /park rename, /dino unassign, park:collect', () =
     expect(ctx.db.select().from(schema.users).all()[0].parkName).toBe('Raptor Ranch');
   });
   it('/park rename defangs a masked link in both the stored name and the confirmation', async () => {
-    // parkName reaches landmarkPayload's public embed DESCRIPTION on /park landmark,
+    // parkName reaches the private /park landmark description,
     // where `[text](url)` renders as a masked link with arbitrary visible text.
     const ctx = makeCtx(); getOrCreateUser(ctx, 'u1', 'u1');
     const cmd = parkModule.commands.find((c) => c.data.name === 'park')!;

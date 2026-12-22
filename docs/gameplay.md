@@ -23,7 +23,7 @@ Every new park begins with the same starting package:
 | Incubator slots | 1 |
 
 You begin with no dinos, no eggs, and no built lots — the pantry above is the
-only inventory you start with. Parks opened after the first-hatch update get one free level-one paddock matching the diet of the first dinosaur they hatch. Choose Assign on the hatch reveal to move it in. If your lots are full, your park saves the paddock until a slot opens. Use `/park claim-paddock` to claim it for free. Paid construction and its rewards continue normally for later builds.
+only inventory you start with. Parks opened after the first-hatch update get one free level-one paddock matching the diet of the first dinosaur they hatch. Choose Assign on the hatch reveal to move it in. If your lots are full, your park saves the paddock until a slot opens. Use `/park claim-paddock` to claim it for free. While the free paddock is waiting, a different build in your tenth and final slot asks you to choose. Claim the free paddock there or confirm the other building. Once all ten slots are filled, there is no further slot to unlock.
 
 ## 2. Currencies
 
@@ -71,11 +71,10 @@ currently on renders as a disabled button so you always know where you are.
 - **Lots** — the lots you've built, how many of your slots are in use, and,
   when there's something to act on, a **Build…** dropdown (if you have a free
   slot) and/or an **Upgrade…** dropdown (if any lot isn't maxed), each option
-  priced right there in its label. Picking one shows a confirm screen naming
-  the lot and its price, with a Yes button to go ahead and a Cancel button
-  to back out untouched — nothing is charged until you press Yes. `/build`
-  and `/upgrade` still work exactly the same as slash commands, if you'd
-  rather type them directly.
+  priced in its label. The menus and the `/build` and `/upgrade` commands
+  show a private confirmation. Check the building, price and next level
+  before you confirm. Cancel returns to Lots without a charge. After a
+  paddock build, choose **Assign a dino** to move in a resident.
 - **Prestige** — Rating again, Attendance, Achievement tiers earned, your
   Legacy rank, Season badges, and your landmark tier, with buttons that jump
   to `/park landmark` and `/guests`.
@@ -248,10 +247,10 @@ as text. An open lot on your own map points you to `/build`.
 
 ### Landmarks
 
-`/park landmark` shows your park's monument: a six-rung prestige ladder, bought
-with cash once you have nowhere else to put it. It is purely cosmetic — it buys
-no mechanical advantage of any kind. It doesn't touch income, comfort, escapes,
-habitat fit, or park rating; it exists to be looked at.
+`/park landmark` and your Prestige tab open a private card. The Build
+button buys the next tier at the price shown. Reopen the command if the
+card predates a reset or the price changed. Old public cards cannot spend
+cash. A monument adds no income, comfort or rating bonus.
 
 | Tier | Landmark | Cost |
 | --- | --- | --- |
@@ -262,12 +261,9 @@ habitat fit, or park rating; it exists to be looked at.
 | 5 | Grand Rotunda | 80,000,000 |
 | 6 | Titan Monument | 160,000,000 |
 
-315,000,000 cash across all six rungs. Only the next rung is ever purchasable —
-you can't skip ahead, and once a rung is built there's no going back to buy a
-cheaper one instead. That also means there's no refund: since the only legal
-purchase is always the next one, there's nothing to mis-buy. Once you've built
-at least one rung, it appears as an extra tile on the `/park view` map,
-alongside your lots.
+All six tiers cost 315,000,000 cash in total. You buy them in order.
+Your current monument appears on your own park map and on the map
+visitors see when you choose to share your park.
 
 ## 4. Income
 

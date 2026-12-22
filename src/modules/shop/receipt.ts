@@ -1,4 +1,4 @@
-import { MessageFlags, type ChatInputCommandInteraction, type ButtonInteraction } from 'discord.js';
+import { MessageFlags, type ChatInputCommandInteraction, type ButtonInteraction, type ActionRowBuilder, type ButtonBuilder } from 'discord.js';
 import { logger } from '../../core/logger.js';
 
 export function deliverEggReceipt(i: ButtonInteraction, eggId: number, send: () => Promise<unknown>) {
@@ -6,12 +6,13 @@ export function deliverEggReceipt(i: ButtonInteraction, eggId: number, send: () 
 }
 
 /** The action has already committed when Discord receives the receipt. */
-export async function deliverReceipt(i: ButtonInteraction | ChatInputCommandInteraction, content: string, send: () => Promise<unknown>) {
+export async function deliverReceipt(i: ButtonInteraction | ChatInputCommandInteraction, content: string, send: () => Promise<unknown>,
+  components?: ActionRowBuilder<ButtonBuilder>[]) {
   try {
     await send();
   } catch {
     logger.warn('Action receipt delivery failed');
-    const notice = { content, flags: MessageFlags.Ephemeral as const };
+    const notice = { content, flags: MessageFlags.Ephemeral as const, ...(components && { components }) };
     try {
       if (i.replied || i.deferred) await i.followUp(notice);
       else {

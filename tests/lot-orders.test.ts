@@ -1,0 +1,224 @@
+import { MessageFlags } from 'discord.js';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { schema } from '../src/core/db/index.js';
+import { routeInteraction } from '../src/core/router.js';
+import { beginDeletion, resolveDeletion } from '../src/modules/account/service.js';
+import { adminReset } from '../src/modules/admin/service.js';
+import { hubView } from '../src/modules/hub/service.js';
+import { buildLot, getOrCreateUser } from '../src/modules/park/service.js';
+import { fakeButton, fakeCommand, fakeSelect, makeCtx, replyText, testRegistry } from './harness.js';
+import { confirmLot } from './lot-confirm.js';
+
+const owner = '12345678901234567890';
+let ctx: ReturnType<typeof makeCtx>;
+const park = () => ctx.db.select().from(schema.users).get()!;
+const lots = () => ctx.db.select().from(schema.lots).all();
+const herb = 'herbivore_paddock';
+const carn = 'carnivore_paddock';
+
+beforeEach(() => {
+  ctx = makeCtx({ nowMs: 1_000_000 });
+  ctx.config.modules.park = true;
+  getOrCreateUser(ctx, owner, 'Player');
+  ctx.economy.apply(owner, { cash: 50_000 }, 'fixture', 0);
+});
+afterEach(() => ctx.db.$client.close());
+
+async function preview(kind: string, lot?: number, interactionId = '1454121380465541121') {
+  const i = fakeCommand({ user: owner, name: lot ? 'upgrade' : 'build', interactionId,
+    options: lot ? { lot } : { kind } });
+  await routeInteraction(ctx, testRegistry, i.asInteraction());
+  expect(i.replies[0]).toMatchObject({ flags: MessageFlags.Ephemeral });
+  return i.replies[0];
+}
+
+describe('private construction orders', () => {
+  it('quotes repeated slash requests without spending and charges one confirmed build', async () => {
+    const first = await preview(herb);
+    const second = await preview(herb);
+    expect(JSON.stringify(first)).toContain('2,000');
+    expect(lots()).toHaveLength(0);
+    expect(park().cash).toBe(50_500);
+    const ok = await confirmLot(ctx, owner, first);
+    expect(ok.replyKinds).toEqual(['update', 'followUp']);
+    expect(ok.replies[1]).toMatchObject({ flags: MessageFlags.Ephemeral });
+    await confirmLot(ctx, owner, second);
+    expect(lots()).toHaveLength(1);
+    expect(park().cash).toBe(48_500);
+    await confirmLot(ctx, owner, await preview(herb, undefined, '1454121380465541122'));
+    expect(lots()).toHaveLength(2);
+    expect(park().cash).toBe(46_500);
+  });
+
+  it('does not turn a repeated free build into a paid one', async () => {
+    ctx.db.update(schema.users).set({ starterPaddock: carn }).run();
+    const first = await preview(carn);
+    const second = await preview(carn);
+    expect(JSON.stringify(first)).toContain('**0** cash');
+    await confirmLot(ctx, owner, first);
+    await confirmLot(ctx, owner, second);
+    expect(lots()).toHaveLength(1);
+    expect(park()).toMatchObject({ cash: 50_500, starterPaddock: null });
+  });
+
+  it('requires the actual owner, fresh terms and one confirmation per upgrade', async () => {
+    const lot = buildLot(ctx, owner, herb);
+    const card = await preview(herb, lot.id);
+    const duplicate = await preview(herb, lot.id);
+    expect(JSON.stringify(card)).toContain('5,000');
+    await confirmLot(ctx, 'outsider', card);
+    await confirmLot(ctx, owner, card, 1);
+    expect(lots()[0].level).toBe(1);
+    expect(park().cash).toBe(48_500);
+    await confirmLot(ctx, owner, duplicate);
+    expect(lots()[0].level).toBe(2);
+    expect(park().cash).toBe(43_500);
+    await confirmLot(ctx, owner, card);
+    expect(lots()[0].level).toBe(2);
+    expect(park().cash).toBe(43_500);
+  });
+
+  it.each(['build', 'upgrade'])('reports a committed %s privately when the message update fails', async action => {
+    const lot = action === 'upgrade' ? buildLot(ctx, owner, herb) : undefined;
+    const card = await preview(herb, lot?.id);
+    const id = JSON.parse(JSON.stringify(card)).components[0].components[0].custom_id;
+    const click = fakeButton({ user: owner, customId: id });
+    const button = click.asInteraction();
+    if (!button.isButton()) throw new Error('Expected a button');
+    vi.spyOn(button, 'update').mockRejectedValueOnce(new Error('synthetic lost edit'));
+    await routeInteraction(ctx, testRegistry, button);
+    expect(click.replies[0]).toMatchObject({ flags: MessageFlags.Ephemeral });
+    expect(replyText(click.replies[0])).toContain(lot ? 'level 2' : 'Built');
+    if (!lot) expect(JSON.stringify(click.replies[0])).toContain(`park:builddino:${owner}:1`);
+    await confirmLot(ctx, owner, card);
+    expect(park().cash).toBe(lot ? 43_500 : 48_500);
+    expect(lots()).toHaveLength(1);
+    expect(lots()[0].level).toBe(lot ? 2 : 1);
+  });
+
+  it.each(['build', 'upgrade'])('never recreates a deleted account on delayed %s delivery', async name => {
+    const send = async (createdTimestamp: number) => {
+      const cmd = fakeCommand({ name, user: owner, interactionId: String(createdTimestamp), createdTimestamp,
+        options: name === 'build' ? { kind: herb } : { lot: 1 } });
+      await routeInteraction(ctx, testRegistry, cmd.asInteraction());
+      expect(cmd.replies[0]).toMatchObject({ flags: MessageFlags.Ephemeral });
+    };
+    await send(ctx.now());
+    const before = ctx.now();
+    ctx.setNow(before + 10);
+    // A deletion can wait for the writer while Discord issues another command.
+    const issued = before + 1;
+    expect(resolveDeletion(ctx, owner, beginDeletion(ctx, owner)!, true, issued)).toBe('deleted');
+    await send(before);
+    await send(issued + 1);
+    await send(ctx.now());
+    expect(ctx.db.select().from(schema.users).get()).toBeUndefined();
+    expect(ctx.db.select().from(schema.foodInventory).all()).toHaveLength(0);
+    await send(before + 20);
+    expect(park().cash).toBe(500);
+    expect(lots()).toHaveLength(0);
+  });
+
+  it('keeps Assign in a private receipt if the follow-up fails after updating Lots', async () => {
+    const card = await preview(herb);
+    const id = JSON.parse(JSON.stringify(card)).components[0].components[0].custom_id;
+    const click = fakeButton({ user: owner, customId: id });
+    const button = click.asInteraction();
+    if (!button.isButton()) throw new Error('Expected a button');
+    vi.spyOn(button, 'followUp').mockRejectedValueOnce(new Error('synthetic lost follow-up'));
+    await routeInteraction(ctx, testRegistry, button);
+    expect(click.replyKinds).toEqual(['update', 'followUp']);
+    expect(click.replies[1]).toMatchObject({ flags: MessageFlags.Ephemeral });
+    expect(JSON.stringify(click.replies[1])).toContain(`park:builddino:${owner}:1`);
+    expect(park().cash).toBe(48_500);
+  });
+
+  it('rejects a card from before reset even at the same price and lot count', async () => {
+    const old = await preview(herb);
+    adminReset(ctx, owner);
+    ctx.economy.apply(owner, { cash: 50_000 }, 'fixture', 0);
+    const before = park().cash;
+    await confirmLot(ctx, owner, old);
+    expect(lots()).toHaveLength(0);
+    expect(park().cash).toBe(before);
+  });
+});
+
+describe('last slot with an unclaimed first-hatch paddock', () => {
+  function almostFull() {
+    ctx.db.update(schema.users).set({ ratingHighWater: 950, starterPaddock: carn }).run();
+    for (let i = 0; i < 9; i++) buildLot(ctx, owner, herb);
+  }
+
+  it('offers the free alternative and cannot spend a second time', async () => {
+    almostFull();
+    const card = await preview('visitor_center');
+    const before = park().cash;
+    expect(JSON.stringify(card)).toContain('final slot');
+    expect(JSON.stringify(card)).toContain('Carnivore Paddock');
+    await confirmLot(ctx, owner, card, 2);
+    await confirmLot(ctx, owner, card);
+    expect(lots()).toHaveLength(10);
+    expect(lots().at(-1)?.kind).toBe(carn);
+    expect(park()).toMatchObject({ starterPaddock: null, cash: before });
+  });
+
+  it('leaves the free choice available when cash is short and the other grant is owed', async () => {
+    almostFull();
+    ctx.db.update(schema.users).set({ starterPaddock: herb, cash: 0 }).run();
+    const card = await preview(carn);
+    const failed = await confirmLot(ctx, owner, card);
+    expect(replyText(failed.replies[0])).toContain('Not enough cash');
+    expect(lots()).toHaveLength(9);
+    await confirmLot(ctx, owner, card, 2);
+    expect(lots()).toHaveLength(10);
+    expect(lots().at(-1)?.kind).toBe(herb);
+    expect(park()).toMatchObject({ cash: 0, starterPaddock: null });
+  });
+
+  it('also warns through Lots, allows the paid choice and explains why the grant cannot fit', async () => {
+    almostFull();
+    const s = fakeSelect({ user: owner, customId: `park:build:${owner}`, values: [herb], options: [herb] });
+    await routeInteraction(ctx, testRegistry, s.asInteraction());
+    const card = JSON.parse(JSON.stringify(s.replies[0]));
+    expect(card.embeds[0].description).toContain('final slot');
+    expect(card.components[0].components).toHaveLength(3);
+    for (const item of card.components[0].components) expect(item.custom_id.length).toBeLessThanOrEqual(100);
+    const before = park().cash;
+    const id = card.components[0].components[0].custom_id;
+    const click = fakeButton({ user: owner, customId: id });
+    await routeInteraction(ctx, testRegistry, click.asInteraction());
+    expect(lots()).toHaveLength(10);
+    expect(park()).toMatchObject({ cash: before - 2_000, starterPaddock: carn });
+    const claim = fakeCommand({ user: owner, name: 'park', sub: 'claim-paddock' });
+    await routeInteraction(ctx, testRegistry, claim.asInteraction());
+    expect(replyText(claim.replies[0])).toContain('no further slots');
+    expect(hubView(ctx, owner).find(s => s.id === 'starter-paddock')?.text).toContain('no further slots');
+  });
+
+  it('blocks a previously unwarned purchase if the free paddock becomes available', async () => {
+    almostFull();
+    ctx.db.update(schema.users).set({ starterPaddock: 'awaiting_hatch' }).run();
+    const card = await preview(herb);
+    expect(JSON.stringify(card)).not.toContain('final slot');
+    ctx.db.update(schema.users).set({ starterPaddock: carn }).run();
+    const before = park().cash;
+    const stale = await confirmLot(ctx, owner, card);
+    expect(replyText(stale.replies[0])).toContain('fresh quote');
+    expect(lots()).toHaveLength(9);
+    expect(park().cash).toBe(before);
+  });
+
+  it('does not warn for the free build itself or for a temporary cap', async () => {
+    ctx.db.update(schema.users).set({ starterPaddock: carn }).run();
+    buildLot(ctx, owner, herb);
+    buildLot(ctx, owner, herb);
+    expect(JSON.stringify(await preview(herb))).not.toContain('final slot');
+    ctx.db.update(schema.users).set({ ratingHighWater: 950 }).run();
+    for (let i = 2; i < 9; i++) buildLot(ctx, owner, herb);
+    const free = await preview(carn);
+    expect(JSON.stringify(free)).not.toContain('final slot');
+    await confirmLot(ctx, owner, free);
+    expect(park().starterPaddock).toBeNull();
+  });
+});

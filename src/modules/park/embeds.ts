@@ -227,9 +227,8 @@ export function lotsPayload(
 }
 
 /**
- * A yes/no confirm rendered onto the card the player is already standing on, rather than
- * an ephemeral follow-up: the Lots tab must not be left displaying a state it is about to
- * change, and an ephemeral would accumulate one message per attempt.
+ * Both the private slash preview and the Lots tab use the same confirmation.
+ * A menu selection replaces its dashboard in place.
  *
  * The thing being bought rides in `yesId`, never in this builder — see the
  * park:landmark:buy incident. This builder only renders what it is handed.
@@ -339,7 +338,7 @@ export function withParkImage<T extends { embeds: EmbedBuilder[]; files?: Attach
 // No setEmoji here on purpose: rarityEmoji and friends return '' with no emoji map
 // loaded (always true in tests), and setEmoji throws on that rather than degrading —
 // see the repo-wide note on this. The unicode glyph lives in the title text instead.
-export function landmarkPayload(user: User, current: LandmarkDef | null, next: LandmarkDef | null) {
+export function landmarkPayload(user: User, current: LandmarkDef | null, next: LandmarkDef | null, parkKey: string) {
   const embed = new EmbedBuilder()
     .setTitle('🏛️ Park Landmark')
     .setColor(0xc9a227)
@@ -356,13 +355,9 @@ export function landmarkPayload(user: User, current: LandmarkDef | null, next: L
     files?: AttachmentBuilder[];
   } = { embeds: [embed], components: [] };
   if (next) {
-    // The OFFERED tier travels in the customId — the hatch:crack:<eggId> /
-    // dex:page:<uid>:<page>:<slugs> precedent — because the label is frozen the moment
-    // this message is posted while buyLandmark re-derives current+1 on every click. The
-    // handler rejects any rung that is no longer next. Worst case 40 of Discord's 100
-    // characters: 18 for the prefix, 20 for a snowflake, 1 colon, 1 digit of tier.
+    // The quote must fit one Discord button and survive an ordinary restart.
     payload.components.push(new ActionRowBuilder<ButtonBuilder>().addComponents(
-      new ButtonBuilder().setCustomId(`park:landmark:buy:${user.discordId}:${next.tier}`)
+      new ButtonBuilder().setCustomId(`park:landmark:buy:${user.discordId}:v2:${next.tier}:${next.cost}:${parkKey}`)
         .setLabel(`Build ${next.name}`).setStyle(ButtonStyle.Primary),
     ));
   }
@@ -479,15 +474,9 @@ export function assignSelectRow(
 }
 
 /**
- * The follow-through on a freshly built paddock: one button that opens a private menu of the
- * dinos that could move in. Minted by BOTH build paths — the /build slash reply and the
- * park:construct confirm behind the Lots tab's Build… dropdown — which is why the id and the
- * label live here and are written nowhere else.
- *
- * A button rather than the menu itself, because the /build reply is a PUBLIC message: a
- * select sitting on it would be visible to the channel, and the roster it lists is the
- * owner's business. The button carries the owner uid so a bystander's click is refused, and
- * the lot id so the handler re-reads that exact lot instead of trusting the label.
+ * A private paddock receipt can open a private menu of eligible dinosaurs.
+ * Older public /build cards carry this same control. Keep owner and lot IDs
+ * on the button so the handler can verify both before revealing the roster.
  *
  * Unicode glyph in the label, never emojiTag/setEmoji — the same reason tabRow gives.
  */
