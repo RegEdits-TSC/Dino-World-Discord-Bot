@@ -117,6 +117,35 @@ it('retains the application cutoff if removal has to initialize the clock row', 
   expect(openParkFromHub(ctx, user, 'New park', saved + 1)).toBe(true);
 });
 
+it('honors the pre-upgrade removal time on a clock row rebuilt by the old writer', async () => {
+  remove();
+  // Old recordParkRemoval inserted latest_egg_at_ms alone when the clock
+  // was missing. Deletion also stamped the retired fight time.
+  ctx.db.delete(schema.foodOrderClock).run();
+  ctx.db.insert(schema.foodOrderClock).values({
+    id: 1, latestAt: 0, lastLifecycleAt: before + 1, latestEggAt: applied, retiredFightAt: applied,
+  }).run();
+  ctx = makeCtx({ db: ctx.db, nowMs: applied + 10 });
+  const send = async (createdTimestamp: number) => {
+    const cmd = fakeCommand({ name: 'eggs', user, createdTimestamp });
+    await routeInteraction(ctx, testRegistry, cmd.asInteraction(), dailyRouterHooks);
+    return cmd.replies[0];
+  };
+  const tied = await send(applied);
+  expectEmpty();
+  expect(tied).toMatchObject({ flags: MessageFlags.Ephemeral });
+  expect(replyText(tied)).toContain('expired');
+  await send(applied + 1);
+  expect(ctx.db.select().from(schema.users).get()?.cash).toBe(500);
+});
+
+it('does not use a newer unpaid preview as the cutoff on an ordinary installation', async () => {
+  ctx.db.update(schema.foodOrderClock).set({ lastLifecycleAt: before, latestEggAt: applied }).run();
+  const cmd = fakeCommand({ name: 'eggs', user: 'newcomer', createdTimestamp: before + 1 });
+  await routeInteraction(ctx, testRegistry, cmd.asInteraction());
+  expect(ctx.db.select().from(schema.users).all().map(row => row.discordId)).toContain('newcomer');
+});
+
 it('does not use a delayed Collect click to open a park or start progress', async () => {
   remove();
   const old = fakeButton({ customId: 'park:collect', user, ephemeral: true, createdTimestamp: before });

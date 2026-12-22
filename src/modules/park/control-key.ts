@@ -22,10 +22,15 @@ export class ExpiredParkOpening extends Error {}
 // lastLifecycleAt records the Discord request. The shared order cutoff
 // also covers requests issued while a removal waited for the SQLite writer.
 export function canOpenMissingPark(
-  clock: { lastLifecycleAt: number | null; expiredEggAt: number | null } | undefined, issuedAt: number,
+  clock: typeof schema.foodOrderClock.$inferSelect | undefined, issuedAt: number,
 ): boolean {
-  return !!clock && Number.isSafeInteger(issuedAt)
-    && issuedAt > Math.max(clock.lastLifecycleAt ?? -1, clock.expiredEggAt ?? -1);
+  if (!clock || !Number.isSafeInteger(issuedAt)) return false;
+  // A row rebuilt by the old removal writer lacked both release stamps
+  // and stored the removal boundary only in latestEggAt. On initialized
+  // installations that field also includes unpaid previews.
+  const legacy = clock.lastLifecycleAt != null && clock.eggReleaseAt == null && clock.digReleaseAt == null;
+  const removed = clock.expiredEggAt ?? (legacy ? clock.latestEggAt : null);
+  return issuedAt > Math.max(clock.lastLifecycleAt ?? -1, removed ?? -1);
 }
 
 // A single anonymous reset/deletion time invalidates older in-flight Hub openings.
