@@ -17,16 +17,34 @@ export function retiredDashboardControl(i: MessageComponentInteraction): boolean
   return /^park:(dinos|tab|feedall|collect|build|upgrade|construct|landmark|upgyes|buildno|upgno|goto:(roster|landmark|guests))(:|$)/.test(i.customId);
 }
 
+export class ExpiredParkOpening extends Error {}
+
+// lastLifecycleAt records the Discord request. The shared order cutoff
+// also covers requests issued while a removal waited for the SQLite writer.
+export function canOpenMissingPark(
+  clock: typeof schema.foodOrderClock.$inferSelect | undefined, issuedAt: number,
+): boolean {
+  if (!clock || !Number.isSafeInteger(issuedAt)) return false;
+  // A row rebuilt by the old removal writer lacked both release stamps
+  // and stored the removal boundary only in latestEggAt. On initialized
+  // installations that field also includes unpaid previews.
+  const legacy = clock.lastLifecycleAt != null && clock.eggReleaseAt == null && clock.digReleaseAt == null;
+  const removed = clock.expiredEggAt ?? (legacy ? clock.latestEggAt : null);
+  return issuedAt > Math.max(clock.lastLifecycleAt ?? -1, removed ?? -1);
+}
+
 // A single anonymous reset/deletion time invalidates older in-flight Hub openings.
 export function recordParkRemoval(ctx: Ctx, issuedAt: number, owner: string): number {
   if (!Number.isSafeInteger(issuedAt)) throw new Error('Missing lifecycle interaction timestamp');
   // Discord may have issued additional orders while the removal waited for
   // the writer. Include the application time, without changing the Hub clock.
   const applied = Math.max(issuedAt, ctx.now());
-  ctx.db.$client.prepare(`INSERT INTO food_order_clock (id, latest_at_ms, last_lifecycle_at_ms, latest_egg_at_ms)
-    VALUES (1, 0, ?, max(?, coalesce((SELECT max(coalesce(egg_orders_after_ms, 0),
-      coalesce(egg_retired_through_ms, 0), coalesce(dig_claim_through_ms, 0))
-      FROM users WHERE discord_id = ?), 0)))
+  ctx.db.$client.prepare(`INSERT INTO food_order_clock (id, latest_at_ms, last_lifecycle_at_ms, expired_egg_at_ms, latest_egg_at_ms)
+    SELECT 1, 0, ?, cutoff, cutoff FROM (
+      SELECT max(?, coalesce((SELECT max(coalesce(egg_orders_after_ms, 0),
+        coalesce(egg_retired_through_ms, 0), coalesce(dig_claim_through_ms, 0))
+        FROM users WHERE discord_id = ?), 0)) AS cutoff
+    ) WHERE true
     ON CONFLICT(id) DO UPDATE SET expired_egg_at_ms = max(coalesce(expired_egg_at_ms, 0), coalesce(latest_egg_at_ms, 0), excluded.latest_egg_at_ms),
     latest_egg_at_ms = max(coalesce(latest_egg_at_ms, 0), excluded.latest_egg_at_ms),
     last_lifecycle_at_ms = max(coalesce(last_lifecycle_at_ms, excluded.last_lifecycle_at_ms), excluded.last_lifecycle_at_ms)`).run(issuedAt, applied, owner);

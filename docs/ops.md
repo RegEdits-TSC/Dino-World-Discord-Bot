@@ -6,6 +6,8 @@ Migration 0030 adds deletion confirmations, individual duel results, outgoing of
 
 A snapshot carries the accounts, shared records and unexpired confirmations that existed when it was taken. Before reopening a restored game, discard outstanding deletion confirmations and verify that deletions since the recovery point have been reapplied. If the erased accounts cannot be reliably identified, use a verified post-deletion recovery point or keep the restored game offline. The live database retains no identity list of former players. A send already submitted to Discord may arrive after confirmation. Earlier messages and historical logs have separate retention.
 
+New park creation checks the original Discord interaction time against the existing anonymous reset and deletion cutoff. A late request cannot recreate a missing park at or before that cutoff. An unrelated new player may also need to retry during a removal. Existing parks keep their usual access. Keep the host clock synchronized with Discord. If it runs ahead during removal, new park openings can remain unavailable until Discord time passes the saved cutoff. Check the clock before investigating repeated expiry messages. Do not clear the cutoff to force an opening.
+
 This guide covers deploying Dino World to production, running it as a system service, managing backups, and the release smoke test checklist.
 
 ## Deploying to a VPS
