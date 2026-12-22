@@ -327,7 +327,7 @@ export function hubView(ctx: Ctx, userId: string, issuedAt?: number): HubSignal[
   // CLAIM. Every control below is reused verbatim from its owning command, never proxied.
   // daily:claim, ach:claimall, season:claim and park:collect all reply ephemerally, so
   // clicking any of them leaves the hub card standing — with a now-stale label, which is
-  // what the Refresh button is for. guests:claim is the odd one out: its handler calls
+  // what the Refresh button is for. The guests:reward handler calls
   // i.update with a fresh guestsPayload, so clicking it replaces the hub card with the
   // guests card instead of leaving it up.
   const quests = issuedAt !== undefined && questClockBehind(issuedAt, now)
