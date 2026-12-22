@@ -128,16 +128,22 @@ describe('one-step food orders', () => {
       expect(ctx.db.select().from(schema.users).all()).toHaveLength(0);
       expect(ctx.db.select().from(schema.txLog).all()).toHaveLength(0);
 
+      // The deletion applied at host time 10,000. Until Discord passes that
+      // boundary we cannot tell a genuine reopening from an in-flight command.
+      expect(await send('hub', 'early-reopen', 200)).toMatchObject({ content: expect.stringContaining('expired') });
+      expect(await send('hub', 'tied-reopen', 10_000)).toMatchObject({ content: expect.stringContaining('expired') });
+      expect(ctx.db.select().from(schema.users).all()).toHaveLength(0);
+
       // The host clock is behind Discord when the player opens their replacement park.
       ctx.setNow(50);
       // The food request arrives first although Discord issued the Hub request earlier.
-      expect(await send('shop', 'raced', 205)).toMatchObject(openFirst);
-      await send('hub', 'reopen', 200, 'New name');
-      expect(await send('hub', 'current-hub', 203, 'New name')).toMatchObject({ embeds: expect.any(Array) });
+      expect(await send('shop', 'raced', 10_205)).toMatchObject(openFirst);
+      await send('hub', 'reopen', 10_200, 'New name');
+      expect(await send('hub', 'current-hub', 10_203, 'New name')).toMatchObject({ embeds: expect.any(Array) });
       hooks.preDispatch.mockClear();
       hooks.postDispatch.mockClear();
       expect(await send('hub', 'delayed-hub', 102, 'Old name')).toMatchObject({ content: expect.stringContaining('expired') });
-      for (const [id, time] of [['paid',101], ['unused',99], ['tie',200], ['raced',205]] as const) {
+      for (const [id, time] of [['paid',101], ['unused',99], ['tie',10_200], ['raced',10_205]] as const) {
         expect(await send('shop', id, time, 'Old name')).toMatchObject({ flags: MessageFlags.Ephemeral, content: expect.stringContaining('too old') });
       }
       expect(ctx.db.select().from(schema.users).get()).toMatchObject({ cash: 500, displayName: 'New name' });
@@ -146,22 +152,22 @@ describe('one-step food orders', () => {
       expect(ctx.economy.getFoodInventory('buyer').ferns).toBe(10);
       expect(ctx.db.select().from(schema.txLog).all()).toHaveLength(0);
       expect(readStat(ctx, 'buyer', 'shop_season_credits')).toBe(0);
-      ctx.setNow(10_000); // An ahead host clock must not reject a genuinely newer Discord order.
-      await send('shop', 'new', 206);
-      await send('shop', 'new', 206);
+      ctx.setNow(20_000); // An ahead host clock must not reject a genuinely newer Discord order.
+      await send('shop', 'new', 10_206);
+      await send('shop', 'new', 10_206);
       expect(ctx.db.select().from(schema.users).get()?.cash).toBe(480);
       expect(ctx.economy.getFoodInventory('buyer').ferns).toBe(12);
       expect(readStat(ctx, 'buyer', 'shop_season_credits')).toBe(1);
-      adminReset(ctx, 'buyer', 300);
+      adminReset(ctx, 'buyer', 10_300);
       hooks.preDispatch.mockClear();
       hooks.postDispatch.mockClear();
-      expect(await send('hub', 'before-reset', 250, 'Deleted name')).toMatchObject({ content: expect.stringContaining('expired') });
-      expect(await send('shop', 'before-reset-order', 260)).toMatchObject(openFirst);
+      expect(await send('hub', 'before-reset', 10_250, 'Deleted name')).toMatchObject({ content: expect.stringContaining('expired') });
+      expect(await send('shop', 'before-reset-order', 10_260)).toMatchObject(openFirst);
       expect(ctx.db.select().from(schema.users).get()?.displayName).toBe('Buyer');
       expect(hooks.preDispatch).not.toHaveBeenCalled();
       expect(hooks.postDispatch).not.toHaveBeenCalled();
-      await send('hub', 'after-reset', 301);
-      await send('shop', 'after-reset-order', 302);
+      await send('hub', 'after-reset', 10_301);
+      await send('shop', 'after-reset-order', 10_302);
       expect(ctx.db.select().from(schema.users).get()?.cash).toBe(480);
     } finally { ctx.db.$client.close(); }
   });

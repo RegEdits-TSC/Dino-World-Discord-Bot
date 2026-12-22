@@ -13,7 +13,7 @@ drive, and `/help` walks you through your first ten minutes in Discord.
 
 Your park follows your Discord account across servers. The game can store your Discord ID and display name alongside your park name, motto, dinosaur nicknames, inventory, trades and battle history. Server-specific records include sharing and leaderboard choices. Keep personal details out of names and mottos that other players might see.
 
-Run `/account delete` for a private review. Choose **Permanently delete my account** within five minutes to erase your active game data across all servers. **Keep my park** cancels. Opening a second request replaces the first. Other players keep their own assets, balances and duel results. Your identity and shared trade terms are removed from those game records. You may start a fresh park later.
+Run `/account delete` for a private review. Choose **Permanently delete my account** within five minutes to erase your active game data across all servers. **Keep my park** cancels. Opening a second request replaces the first. Other players keep their own assets, balances and duel results. Your identity and shared trade terms are removed from those game records. You can start fresh with any command that normally opens a park. If a request expires during a reset or deletion, run the command again. You still need to open `/hub` before your first food purchase.
 
 Deleting your account leaves earlier Discord messages in place. A reminder the bot already sent may still arrive after you confirm deletion. Older backups and logs may retain information separately. See [account deletion and restores](ops.md#account-deletion-and-restores).
 

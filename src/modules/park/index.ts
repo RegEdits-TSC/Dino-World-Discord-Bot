@@ -3,7 +3,7 @@ import { eq, and } from 'drizzle-orm';
 import type { ModuleManifest } from '../../core/modules.js';
 import { schema } from '../../core/db/index.js';
 import { getOrCreateUser, buildLot, finalSlotAlternative, upgradeLot, upgradeCostFor, maxLevelFor, collectIncome, pendingIncome, LotLimitError, BuildQuoteError, UnknownKindError, DuplicateFacilityError, StaleLevelError, toClockDinos, needsAttentionCount, type User, type Lot } from './service.js';
-import { parkControlKey, retiredDashboardControl } from './control-key.js';
+import { canOpenMissingPark, parkControlKey, retiredDashboardControl } from './control-key.js';
 import { incomeCapAt } from './income.js';
 import { EXPIRED_MEALS, feedFromCard, mealReceiptView } from '../care/service.js';
 import { settleEscapes } from './escapes.js';
@@ -233,11 +233,8 @@ function lotSnapshot(ctx: Ctx, owner: string, opening?: { issuedAt: number; name
     let user = ctx.db.select().from(schema.users).where(eq(schema.users.discordId, owner)).get();
     // Old slash deliveries must not reopen a deleted park. Menus never open one.
     if (!user && opening) {
-      // recordParkRemoval stores the Discord time in lastLifecycleAt. The
-      // shared order cutoff also includes when the removal acquired the writer.
       const clock = ctx.db.select().from(schema.foodOrderClock).where(eq(schema.foodOrderClock.id, 1)).get();
-      if (!clock || !Number.isSafeInteger(opening.issuedAt) ||
-          opening.issuedAt <= Math.max(clock.lastLifecycleAt ?? -1, clock.expiredEggAt ?? -1)) return;
+      if (!canOpenMissingPark(clock, opening.issuedAt)) return;
       user = getOrCreateUser(ctx, owner, opening.name);
     }
     if (!user) return;

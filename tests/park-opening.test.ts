@@ -1,0 +1,132 @@
+import { MessageFlags } from 'discord.js';
+import { afterEach, beforeEach, expect, it } from 'vitest';
+import { schema } from '../src/core/db/index.js';
+import { routeInteraction } from '../src/core/router.js';
+import { beginDeletion, resolveDeletion } from '../src/modules/account/service.js';
+import { dailyRouterHooks } from '../src/modules/daily/hooks.js';
+import { getOrCreateUser, openParkFromHub } from '../src/modules/park/service.js';
+import { fakeButton, fakeCommand, makeCtx, replyText, testRegistry } from './harness.js';
+
+let ctx: ReturnType<typeof makeCtx>;
+const before = 1_000_000;
+const applied = before + 10;
+const user = 'keeper';
+
+function remove() {
+  const token = beginDeletion(ctx, user)!;
+  ctx.setNow(applied);
+  expect(resolveDeletion(ctx, user, token, true, before + 1)).toBe('deleted');
+  ctx.setNow(applied + 10);
+}
+
+beforeEach(() => {
+  ctx = makeCtx({ nowMs: before });
+  ctx.config.modules.daily = true;
+  ctx.config.modules.park = true;
+  ctx.config.modules.hub = true;
+  getOrCreateUser(ctx, user, 'Old park');
+});
+afterEach(() => ctx.db.$client.close());
+
+function expectEmpty() {
+  expect(ctx.db.select().from(schema.users).all()).toHaveLength(0);
+  expect(ctx.db.select().from(schema.foodInventory).all()).toHaveLength(0);
+  expect(ctx.db.select().from(schema.dailyQuests).all()).toHaveLength(0);
+  expect(ctx.db.select().from(schema.seasonProgress).all()).toHaveLength(0);
+  expect(ctx.db.select().from(schema.txLog).all()).toHaveLength(0);
+}
+
+const openings = ['park view', 'daily', 'season', 'achievements', 'eggs', 'dex list', 'dino list',
+  'battle chapters', 'guests view', 'trade list', 'shop view', 'hub', 'park landmark'];
+
+it.each(openings)('only a fresh /%s can start a park after deletion', async route => {
+  remove();
+  const [name, sub] = route.split(' ');
+  const send = async (createdTimestamp: number) => {
+    const cmd = fakeCommand({ name, sub, user, createdTimestamp });
+    await routeInteraction(ctx, testRegistry, cmd.asInteraction(), dailyRouterHooks);
+    return cmd.replies[0];
+  };
+  for (const issued of [before, before + 2, applied]) {
+    const reply = await send(issued);
+    expectEmpty();
+    expect(reply).toMatchObject({ flags: MessageFlags.Ephemeral });
+    expect(replyText(reply)).toMatch(/expired|again/i);
+  }
+  await send(applied + 1);
+  expect(ctx.db.select().from(schema.users).get()?.cash).toBe(500);
+  expect(ctx.db.select().from(schema.foodInventory).all()).toHaveLength(2);
+  expect(ctx.db.select().from(schema.seasonProgress).all()).toHaveLength(1);
+});
+
+it('keeps the anonymous cutoff through restart and does not require the Hub', async () => {
+  remove();
+  ctx = makeCtx({ db: ctx.db, nowMs: applied + 50 });
+  ctx.config.modules.hub = false;
+  for (const issued of [before, applied, applied + 1]) {
+    const cmd = fakeCommand({ name: 'eggs', user: 'newcomer', createdTimestamp: issued });
+    await routeInteraction(ctx, testRegistry, cmd.asInteraction());
+    if (issued <= applied) expectEmpty();
+  }
+  expect(ctx.db.select().from(schema.users).get()).toMatchObject({ discordId: 'newcomer', cash: 500 });
+});
+
+it('allows a different established park to continue during another keeper’s deletion', async () => {
+  const original = getOrCreateUser(ctx, 'other', 'Other');
+  remove();
+  const cmd = fakeCommand({ name: 'eggs', user: 'other', createdTimestamp: before });
+  await routeInteraction(ctx, testRegistry, cmd.asInteraction(), dailyRouterHooks);
+  expect(replyText(cmd.replies[0])).not.toMatch(/expired/);
+  expect(ctx.db.select().from(schema.users).get()?.parkInstance).toBe(original.parkInstance);
+  expect(ctx.db.select().from(schema.seasonProgress).get()?.userId).toBe('other');
+});
+
+it('applies the same boundary to a Hub button and its service', async () => {
+  remove();
+  expect(openParkFromHub(ctx, user, 'Old', applied)).toBe(false);
+  const click = async (createdTimestamp: number) => {
+    const btn = fakeButton({ customId: 'hub:open:keeper', user, createdTimestamp, ephemeral: true });
+    await routeInteraction(ctx, testRegistry, btn.asInteraction(), dailyRouterHooks);
+    return btn;
+  };
+  const late = await click(before + 2);
+  expect(replyText(late.replies[0])).toMatch(/expired/);
+  expectEmpty();
+  await click(applied + 1);
+  expect(ctx.db.select().from(schema.users).get()?.hubOpenedAt).toBe(applied + 1);
+});
+
+it('rechecks the cutoff when deletion happens after dispatch begins', async () => {
+  const cmd = fakeCommand({ name: 'eggs', user, createdTimestamp: before });
+  await routeInteraction(ctx, testRegistry, cmd.asInteraction(), { preDispatch: () => { remove(); } });
+  expectEmpty();
+  expect(cmd.replies[0]).toMatchObject({ flags: MessageFlags.Ephemeral });
+});
+
+it('retains the application cutoff if removal has to initialize the clock row', async () => {
+  ctx.db.delete(schema.foodOrderClock).run();
+  remove();
+  const command = fakeCommand({ name: 'eggs', user, createdTimestamp: applied });
+  await routeInteraction(ctx, testRegistry, command.asInteraction(), dailyRouterHooks);
+  expectEmpty();
+  expect(ctx.db.select().from(schema.foodOrderClock).get()).toMatchObject({
+    lastLifecycleAt: before + 1, expiredEggAt: applied,
+  });
+});
+
+it('does not use a delayed Collect click to open a park or start progress', async () => {
+  remove();
+  const old = fakeButton({ customId: 'park:collect', user, ephemeral: true, createdTimestamp: before });
+  await routeInteraction(ctx, testRegistry, old.asInteraction(), dailyRouterHooks);
+  expectEmpty();
+  expect(old.replies[0]).toMatchObject({ flags: MessageFlags.Ephemeral });
+  expect(replyText(old.replies[0])).toContain('expired');
+});
+
+it('cannot create a park on an unverifiable interaction timestamp', async () => {
+  remove();
+  const cmd = fakeCommand({ name: 'eggs', user, createdTimestamp: Number.NaN });
+  await routeInteraction(ctx, testRegistry, cmd.asInteraction());
+  expectEmpty();
+  expect(cmd.replies[0]).toMatchObject({ flags: MessageFlags.Ephemeral });
+});

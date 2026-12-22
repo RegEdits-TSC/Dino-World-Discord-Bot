@@ -1,7 +1,7 @@
 import { MessageFlags } from 'discord.js';
 import type { Interaction, ChatInputCommandInteraction, ButtonInteraction, StringSelectMenuInteraction, InteractionReplyOptions } from 'discord.js';
 import { retirePausedFight } from '../modules/battles/orders.js';
-import { parkControlKey, retiredDashboardControl } from '../modules/park/control-key.js';
+import { ExpiredParkOpening, parkControlKey, retiredDashboardControl } from '../modules/park/control-key.js';
 import { eq } from 'drizzle-orm';
 import type { Ctx } from './context.js';
 import type { ModuleRegistry } from './modules.js';
@@ -134,6 +134,9 @@ export async function routeInteraction(
       }
       return;
     }
+    // The missing-park check belongs in the creation transaction, even for handlers
+    // that await Discord or acquire a writer after this point.
+    ctx = { ...ctx, parkRequest: { issuedAt: interaction.createdTimestamp } };
     // Permission to prepare a daily board and the board itself must see
     // the same date, even when the host clock changes during dispatch.
     const boardClock = isCommand && interaction.commandName === 'daily' ? ctx.now : undefined;
@@ -302,6 +305,12 @@ export async function routeInteraction(
     }
   } catch (err) {
     const i = interaction as ChatInputCommandInteraction | ButtonInteraction | StringSelectMenuInteraction;
+    if (err instanceof ExpiredParkOpening || (err instanceof InteractionFailure && err.cause instanceof ExpiredParkOpening)) {
+      const expired = { content: 'That request expired. Run the command again to start a new park.', flags: MessageFlags.Ephemeral as const };
+      if (i.deferred || i.replied) await i.followUp(expired).catch(() => {});
+      else await i.reply(expired).catch(() => {});
+      return;
+    }
     let content = accountAction ? 'Open `/account delete` to check your current account status.'
       : duelRecord ? 'Reopen /duel record to check your results.'
       : campaignFight ? 'Check /battle chapters before starting another fight.'
