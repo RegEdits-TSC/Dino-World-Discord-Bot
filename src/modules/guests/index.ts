@@ -1,6 +1,7 @@
 import { SlashCommandBuilder, MessageFlags } from 'discord.js';
 import type { ModuleManifest } from '../../core/modules.js';
 import { getOrCreateUser } from '../park/service.js';
+import { deliverReceipt } from '../shop/receipt.js';
 import { recomputeRating } from '../park/rating.js';
 import { InsufficientFundsError, shortfallLine } from '../../core/economy.js';
 import { ATTRACTIONS } from '../../data/attractions.js';
@@ -99,8 +100,9 @@ export const guestsModule: ModuleManifest = {
             return;
           }
           const { def, level, cost } = purchase;
-          await i.update({ ...builtPayload(ctx, uid, def, level), components: [],
-            content: `Paid **${cost.toLocaleString('en-US')} cash**.` });
+          const paid = `Paid **${cost.toLocaleString('en-US')} cash**.`;
+          await deliverReceipt(i, `${def.name} reached level ${level}. ${paid}`,
+            () => i.update({ ...builtPayload(ctx, uid, def, level), components: [], content: paid }));
           return;
         }
         const at = Number(atStr);

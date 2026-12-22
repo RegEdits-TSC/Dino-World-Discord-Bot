@@ -491,7 +491,10 @@ describe('private guest purchase quotes', () => {
 
     const lost = fakeButton({ user: 'u1', customId: id, ephemeral: true });
     Object.assign(lost.asInteraction(), { update: async () => { throw new Error('reply lost'); } });
-    await expect(comp().execute(ctx, lost.asInteraction() as ButtonInteraction)).rejects.toThrow('reply lost');
+    await dispatch(lost);
+    expect(lost.replies[0]).toMatchObject({
+      flags: MessageFlags.Ephemeral, content: 'Picnic Lawn reached level 1. Paid **250,000 cash**.',
+    });
     const committed = writes();
     expect(replyText(await click(id))).toContain('no longer current');
     const next = await preview();
@@ -503,6 +506,33 @@ describe('private guest purchase quotes', () => {
     const upgraded = writes();
     await click(confirmId(next));
     expect(writes()).toEqual(upgraded);
+    expect(ctx.db.select().from(schema.attractions).get()!.level).toBe(2);
+  });
+
+  it.each([true, false])('keeps an upgrade final after a lost edit (fallback available: %s)', async available => {
+    rich();
+    await click(confirmId(await preview()));
+    const id = confirmId(await preview());
+    const before = ctx.db.select().from(schema.users).get()!.cash;
+    const upgrade = fakeButton({ user: 'u1', customId: id, ephemeral: true });
+    const fail = async () => { throw new Error('receipt unavailable'); };
+    const interaction = upgrade.asInteraction();
+    Object.assign(interaction, { update: async () => {
+      Object.assign(interaction, { replied: true });
+      throw new Error('acknowledged edit lost');
+    } });
+    if (!available) Object.assign(interaction, { followUp: fail });
+    await dispatch(upgrade);
+    if (available) {
+      expect(upgrade.replyKinds?.[0]).toBe('followUp');
+      expect(upgrade.replies[0]).toMatchObject({
+        flags: MessageFlags.Ephemeral, content: 'Picnic Lawn reached level 2. Paid **750,000 cash**.',
+      });
+    } else expect(upgrade.replies).toHaveLength(0);
+    const committed = writes();
+    expect(replyText(await click(id))).toContain('no longer current');
+    expect(writes()).toEqual(committed);
+    expect(ctx.db.select().from(schema.users).get()!.cash).toBe(before - 750_000);
     expect(ctx.db.select().from(schema.attractions).get()!.level).toBe(2);
   });
 
