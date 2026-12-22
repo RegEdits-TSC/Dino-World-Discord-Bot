@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { and, eq } from 'drizzle-orm';
 import { schema } from '../../core/db/index.js';
 import type { Ctx } from '../../core/context.js';
@@ -138,28 +139,34 @@ export function nextMilestone(ctx: Ctx, userId: string): MilestoneDef | null {
   return ATTENDANCE_MILESTONES.find((m) => m.at > highWater && !claimed.has(m.at)) ?? null;
 }
 
-/**
- * Claim one milestone. Everything is validated before anything is written, and the whole
- * grant sits in one transaction so a failed egg insert cannot leave the claim row behind
- * (which would silently consume the reward forever). The composite primary key on
- * (userId, milestone) is the backstop against a double-click race.
- */
-export function claimMilestone(ctx: Ctx, userId: string, at: number): MilestoneDef {
-  const def = ATTENDANCE_MILESTONES.find((m) => m.at === at);
-  if (!def) throw new MilestoneUnavailableError('No such milestone.');
-  if (highWaterOf(ctx, userId) < def.at) throw new MilestoneUnavailableError(def.name);
-  if (claimedSet(ctx, userId).has(def.at)) throw new MilestoneUnavailableError(def.name);
+// Keep the park key out of the card. A new action lets older handlers
+// ignore this control before preparing progress or granting a reward.
+export function milestoneClaimId(userId: string, park: string, milestone: MilestoneDef): string {
+  const token = createHash('sha256').update(JSON.stringify([userId, park, milestone])).digest('base64url').slice(0, 22);
+  return `guests:reward:${userId}:${milestone.at}:${token}`;
+}
 
-  ctx.db.transaction(() => {
+/** Recheck the entire offer before progress, then commit the grant and claim together. */
+export function claimMilestone(ctx: Ctx, userId: string, customId: string, prepare?: (at: number) => Ctx): MilestoneDef {
+  const at = Number(customId.split(':')[3]);
+  return ctx.db.transaction(() => {
+    const park = parkControlKey(ctx, userId);
+    const def = ATTENDANCE_MILESTONES.find(m => m.at === at);
+    if (!park || !def || customId !== milestoneClaimId(userId, park, def) ||
+        highWaterOf(ctx, userId) < at || claimedSet(ctx, userId).has(at)) {
+      throw new MilestoneUnavailableError('That reward is no longer available. Reopen /guests claim.');
+    }
+    const now = ctx.now();
+    prepare?.(now);
     const { cash, shards, foods, egg } = def.reward;
-    ctx.economy.apply(userId, { cash, shards, foods }, `milestone:${def.at}`, ctx.now());
+    ctx.economy.apply(userId, { cash, shards, foods }, `milestone:${def.at}`, now);
     if (egg) {
       ctx.db.insert(schema.eggs).values({
-        userId, rarity: egg, speciesId: null, source: 'guests', obtainedAt: ctx.now(),
+        userId, rarity: egg, speciesId: null, source: 'guests', obtainedAt: now,
       }).run();
     }
     ctx.db.insert(schema.attendanceClaims)
-      .values({ userId, milestone: def.at, claimedAt: ctx.now() }).run();
-  });
-  return def;
+      .values({ userId, milestone: def.at, claimedAt: now }).run();
+    return def;
+  }, { behavior: 'immediate' });
 }

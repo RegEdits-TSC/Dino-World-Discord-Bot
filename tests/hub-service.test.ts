@@ -18,7 +18,7 @@ import { claimQuests } from '../src/modules/daily/service.js';
 import { rollSeason, seasonView } from '../src/modules/daily/season.js';
 import { SEASON_DAYS, seasonIndexFor } from '../src/core/world.js';
 import { recomputeRating } from '../src/modules/park/rating.js';
-import { claimableMilestones, nextMilestone } from '../src/modules/guests/service.js';
+import { claimableMilestones, milestoneClaimId, nextMilestone } from '../src/modules/guests/service.js';
 import { ATTENDANCE_MILESTONES } from '../src/data/attendance.js';
 import { settleEnergy } from '../src/data/battle/energy.js';
 import { energyLine } from '../src/modules/battles/embeds.js';
@@ -491,7 +491,7 @@ describe('hubView — the CLAIM section', () => {
     expect(first, 'fixture crossed no milestone').toBeTruthy();
     const row = hubView(ctx, 'u1').find((s) => s.id === 'guests-claimable');
     expect(row, 'no guests-claimable row').toBeTruthy();
-    expect(row!.control!.customId).toBe(`guests:claim:u1:${first.at}`);
+    expect(row!.control!.customId).toBe(milestoneClaimId('u1', parkControlKey(ctx, 'u1')!, first));
   });
 
   it('uncollected income yields income-pending, with park:collect carrying no uid', () => {

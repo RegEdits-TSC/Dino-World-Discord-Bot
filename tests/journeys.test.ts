@@ -600,7 +600,9 @@ describe('journeys', () => {
     const milestone = ATTENDANCE_MILESTONES[0];
     const cashBeforeClaim = users().cash;
     const fernsBeforeClaim = ctx.economy.getFoodInventory('p1').ferns ?? 0;
-    const claim = await click(ctx, guestsModule, `guests:claim:p1:${milestone.at}`, 'p1');
+    const claimCard = await dispatch(ctx, guestsModule, 'guests', { name: 'guests', sub: 'claim', user: 'p1' });
+    const claimId = JSON.parse(JSON.stringify(claimCard.replies[0])).components[0].components[0].custom_id;
+    const claim = await click(ctx, guestsModule, claimId, 'p1');
     expect(JSON.stringify(claim.replies[0])).not.toMatch(/no longer available/i);
     expect(users().cash).toBe(cashBeforeClaim + (milestone.reward.cash ?? 0));
     expect(ctx.economy.getFoodInventory('p1').ferns ?? 0).toBe(fernsBeforeClaim + (milestone.reward.foods?.ferns ?? 0));
@@ -609,7 +611,7 @@ describe('journeys', () => {
     // A second claim of the SAME milestone must be refused and must pay nothing —
     // the idempotency backstop this whole ladder depends on.
     const cashAfterClaim = users().cash;
-    const reclaim = await click(ctx, guestsModule, `guests:claim:p1:${milestone.at}`, 'p1');
+    const reclaim = await click(ctx, guestsModule, claimId, 'p1');
     expect(replyText(reclaim.replies[0])).toMatch(/no longer available/i);
     expect(users().cash).toBe(cashAfterClaim);
     expect(ctx.db.select().from(schema.attendanceClaims).all()).toHaveLength(1);
