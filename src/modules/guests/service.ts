@@ -139,16 +139,16 @@ export function nextMilestone(ctx: Ctx, userId: string): MilestoneDef | null {
   return ATTENDANCE_MILESTONES.find((m) => m.at > highWater && !claimed.has(m.at)) ?? null;
 }
 
-// Keep the underlying park key out of the card. The version occupies the old
-// numeric threshold position so older handlers also refuse these controls.
+// Keep the park key out of the card. A new action lets older handlers
+// ignore this control before preparing progress or granting a reward.
 export function milestoneClaimId(userId: string, park: string, milestone: MilestoneDef): string {
   const token = createHash('sha256').update(JSON.stringify([userId, park, milestone])).digest('base64url').slice(0, 22);
-  return `guests:claim:${userId}:v2:${milestone.at}:${token}`;
+  return `guests:reward:${userId}:${milestone.at}:${token}`;
 }
 
 /** Recheck the entire offer before progress, then commit the grant and claim together. */
 export function claimMilestone(ctx: Ctx, userId: string, customId: string, prepare?: (at: number) => Ctx): MilestoneDef {
-  const at = Number(customId.split(':')[4]);
+  const at = Number(customId.split(':')[3]);
   return ctx.db.transaction(() => {
     const park = parkControlKey(ctx, userId);
     const def = ATTENDANCE_MILESTONES.find(m => m.at === at);

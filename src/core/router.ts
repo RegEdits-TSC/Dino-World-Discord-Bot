@@ -77,7 +77,7 @@ export async function routeInteraction(
   const duelRecord = isCommand && interaction.commandName === 'duel' && interaction.options.getSubcommand(false) === 'record';
   const privateOperation = duelRecord ? 'duel.record' : isLedger ? 'admin.ledger' : isReceipt ? 'hatch.receipts' : accountAction ? 'account.delete' : isClockTool ? 'admin.fast-forward'
     : isReversal ? 'admin.reverse' : isHistory ? 'admin.history' : undefined;
-  const guestClaim = isButton && /^guests:claim(:|$)/.test(interaction.customId);
+  const guestClaim = isButton && /^guests:(claim|reward)(:|$)/.test(interaction.customId);
   const guestPurchase = isButton && interaction.customId.startsWith('guests:buy:');
   const bulkFeed = (isCommand && interaction.commandName === 'feed' && interaction.options.getSubcommand(false) === 'all')
     || (isButton && /^(care:bulk|(hub|park|alert):feedall)(:|$)/.test(interaction.customId));

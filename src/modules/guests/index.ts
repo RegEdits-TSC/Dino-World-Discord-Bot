@@ -76,7 +76,7 @@ export const guestsModule: ModuleManifest = {
       canUpdatePlayer: () => false,
       async execute(ctx, i, prepareAction) {
         const [, action, uid, kind] = i.customId.split(':');
-        if (action !== 'claim' && action !== 'buy') { await i.deferUpdate(); return; }
+        if (action !== 'reward' && action !== 'claim' && action !== 'buy') { await i.deferUpdate(); return; }
         if (i.user.id !== uid) {
           await i.reply({ content: 'Not your park.', flags: MessageFlags.Ephemeral });
           return;
