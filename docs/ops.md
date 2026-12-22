@@ -10,7 +10,7 @@ This guide covers deploying Dino World to production, running it as a system ser
 
 ## Attendance claim compatibility
 
-Old attendance buttons remain in Discord. Current builds refuse unbound claims and direct the owner to `/guests claim`. For a rollback, retain the park-bound claim handler and its router checks. A build from before this change may honor original cards against a replacement park. If a compatible rollback is unavailable, pause Guests on the older build until the checks are restored. Verify with an old card and a fresh claim in a disposable test park. Pausing Guests also pauses attraction purchases.
+Old attendance buttons remain in Discord. Current builds refuse unbound claims and direct the owner to `/guests claim`. For a rollback, keep the entire claim path together. Retain `milestoneClaimId` and `claimMilestone` in `src/modules/guests/service.ts`, both card issuers in `src/modules/guests/embeds.ts` and `src/modules/hub/service.ts`, the handler in `src/modules/guests/index.ts` and the checks in `src/core/router.ts`. A build from before this change may honor original cards against a replacement park. If a compatible rollback is unavailable, pause Guests on the older build until the checks are restored. Pausing Guests also pauses attraction purchases. Before enabling Guests, verify in disposable parks that an old card pays nothing and that fresh cards from both Guests and the Hub each pay once for an eligible milestone. Retry each to confirm no duplicate payout.
 
 ## Deploying to a VPS
 

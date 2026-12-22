@@ -4,6 +4,7 @@ import { schema } from '../src/core/db/index.js';
 import { routeInteraction } from '../src/core/router.js';
 import { ATTENDANCE_MILESTONES } from '../src/data/attendance.js';
 import { beginDeletion, resolveDeletion } from '../src/modules/account/service.js';
+import { pruneOwnerHistory } from '../src/modules/admin/history.js';
 import { adminReset } from '../src/modules/admin/service.js';
 import { dailyRouterHooks } from '../src/modules/daily/hooks.js';
 import { hubView } from '../src/modules/hub/service.js';
@@ -60,6 +61,28 @@ it.each(['view', 'claim', 'prestige', 'hub'])('expires a %s card across reset ev
   expect(replyText(stale.replies[0])).toContain('/guests claim');
   await click(await issue(source));
   expect(park().cash).toBe(before.cash + 250_000);
+});
+
+it('distinguishes simultaneous resets even after owner history expires', async () => {
+  const original = await issue('claim');
+  adminReset(ctx, user);
+  reach();
+  const second = await issue('claim');
+  adminReset(ctx, user);
+  reach();
+  const current = await issue('claim');
+  expect(new Set([original, second, current]).size).toBe(3);
+  expect(ctx.db.select().from(schema.ownerActions).all()).toHaveLength(2);
+  ctx.setNow(ctx.now() + 31 * 86_400_000);
+  pruneOwnerHistory(ctx);
+  expect(ctx.db.select().from(schema.ownerActions).all()).toHaveLength(0);
+  expect(await issue('claim')).toBe(current);
+  const before = park().cash;
+  await click(original);
+  await click(second);
+  expect(park().cash).toBe(before);
+  await click(current);
+  expect(park().cash).toBe(before + 250_000);
 });
 
 it('retires unbound cards and old accounts while preserving a genuine card through restart', async () => {
