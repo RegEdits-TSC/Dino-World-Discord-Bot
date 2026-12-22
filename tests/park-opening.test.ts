@@ -104,14 +104,17 @@ it('rechecks the cutoff when deletion happens after dispatch begins', async () =
 });
 
 it('retains the application cutoff if removal has to initialize the clock row', async () => {
+  const saved = applied + 5;
+  ctx.db.update(schema.users).set({ digClaimThrough: saved }).run();
   ctx.db.delete(schema.foodOrderClock).run();
   remove();
-  const command = fakeCommand({ name: 'eggs', user, createdTimestamp: applied });
+  const command = fakeCommand({ name: 'eggs', user, createdTimestamp: saved });
   await routeInteraction(ctx, testRegistry, command.asInteraction(), dailyRouterHooks);
   expectEmpty();
   expect(ctx.db.select().from(schema.foodOrderClock).get()).toMatchObject({
-    lastLifecycleAt: before + 1, expiredEggAt: applied,
+    lastLifecycleAt: before + 1, expiredEggAt: saved,
   });
+  expect(openParkFromHub(ctx, user, 'New park', saved + 1)).toBe(true);
 });
 
 it('does not use a delayed Collect click to open a park or start progress', async () => {
