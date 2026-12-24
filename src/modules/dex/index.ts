@@ -62,6 +62,11 @@ export const dexModule: ModuleManifest = {
   components: [
     {
       prefix: 'dex',
+      // Gate preparation before the router updates the display name or opens a daily board.
+      canUpdatePlayer(_ctx, i) {
+        const [, action, uid] = i.customId.split(':');
+        return action === 'page' && uid === i.user.id;
+      },
       async execute(ctx, i) {
         // Same owner-lock discipline as the 'ach' prefix (src/modules/daily/index.ts):
         // the customId's uid segment is checked against the clicker before any read
