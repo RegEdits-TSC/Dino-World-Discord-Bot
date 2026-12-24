@@ -15,7 +15,7 @@ import { ESCAPE_WARN_MS, GRACE_MS, HUNGER_DRAIN_MS } from '../src/core/clock.js'
 import { claimSeason, rollSeason, trackSeasonAction } from '../src/modules/daily/season.js';
 import { InteractionContextType, MessageFlags, type ButtonInteraction } from 'discord.js';
 import { dailyRouterHooks } from '../src/modules/daily/hooks.js';
-import { getOrCreateUser } from '../src/modules/park/service.js';
+import { getOrCreateUser, pendingIncome } from '../src/modules/park/service.js';
 import { beginDeletion, resolveDeletion } from '../src/modules/account/service.js';
 import { adminReset } from '../src/modules/admin/service.js';
 import { reserveCareDm } from '../src/modules/park/alert-record.js';
@@ -144,6 +144,27 @@ describe('reminder account and park boundaries', () => {
       expect(i.replies[0]).toMatchObject({ flags: MessageFlags.Ephemeral, content: expect.stringContaining('expired') });
     }
     expect(changes()).toBe(before);
+  });
+
+  it('samples available cash after progress preparation on an older same-park reminder', async () => {
+    const { ctx, collect, user } = await reminder();
+    const start = ctx.now();
+    ctx.db.update(schema.dinos).set({ hunger: 100, lastFedAt: start }).run();
+    ctx.db.update(schema.users).set({ pendingParkCash: 4.99999, lastCollectAt: start }).run();
+    const before = user().cash;
+    const i = fakeButton({ customId: collect, user: 'u1', createdTimestamp: start });
+    expect(pendingIncome(ctx, 'u1')).toBe(4);
+    await routeInteraction(ctx, testRegistry, i.asInteraction(), {
+      ...dailyRouterHooks,
+      preDispatch(operation, id) {
+        const prepared = dailyRouterHooks.preDispatch!(operation, id);
+        ctx.setNow(start + 100);
+        return prepared;
+      },
+    });
+    expect(user().cash - before).toBe(5);
+    expect(user().lastCollectAt).toBe(start + 100);
+    expect(i.replies[0]).toMatchObject({ content: expect.stringContaining('**5**') });
   });
 
   it('keeps a committed payment when Discord cannot edit the DM and an immediate retry pays nothing', async () => {

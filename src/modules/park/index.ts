@@ -1238,20 +1238,21 @@ export const parkModule: ModuleManifest = {
           const receipt = ctx.db.transaction(() => {
             const current = parkControlKey(ctx, uid);
             if (!current) return;
-            const now = ctx.now();
             if (action === 'silence') {
               const owner = ctx.db.select({ instance: schema.users.parkInstance }).from(schema.users)
                 .where(eq(schema.users.discordId, uid)).get();
               if (!owner || account !== alertAccountKey(uid, owner.instance)) return;
               // A pre-reset opt-out changes only consent in the replacement park.
-              if (park === current) prepareAction?.(now);
+              if (park === current) prepareAction?.();
               ctx.db.update(schema.users).set({ alertsEnabled: false }).where(eq(schema.users.discordId, uid)).run();
               return '🔕 Park alerts muted. Turn them back on with `/park alerts state:on`.';
             }
             if (park !== current) return;
-            const at = { ...(prepareAction?.(now) ?? ctx), now: () => now };
-            settleEscapes(at, uid, now);
-            const { amount } = collectIncome(at, uid);
+            // Keep the normal collection clock. Cash can cross a whole unit
+            // while progress opens, even on a still-valid older reminder.
+            const prepared = prepareAction?.() ?? ctx;
+            settleEscapes(prepared, uid);
+            const { amount } = collectIncome(prepared, uid);
             return amount > 0
               ? `💰 Collected **${amount.toLocaleString('en-US')}** cash.`
               : 'Nothing to collect yet — give your dinos time to earn.';
