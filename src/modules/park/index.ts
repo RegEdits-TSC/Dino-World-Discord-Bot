@@ -1235,6 +1235,9 @@ export const parkModule: ModuleManifest = {
             await i.reply(expired);
             return;
           }
+          // Acknowledge before a writer wait. Validate the live owner and
+          // park after Discord returns, under the same lock as the change.
+          await i.deferUpdate();
           const receipt = ctx.db.transaction(() => {
             const current = parkControlKey(ctx, uid);
             if (!current) return;
@@ -1257,8 +1260,8 @@ export const parkModule: ModuleManifest = {
               ? `💰 Collected **${amount.toLocaleString('en-US')}** cash.`
               : 'Nothing to collect yet — give your dinos time to earn.';
           }, { behavior: 'immediate' });
-          if (!receipt) await i.reply(expired);
-          else await i.update({ content: receipt, embeds: [], components: [], attachments: [] });
+          if (!receipt) await i.followUp(expired);
+          else await i.editReply({ content: receipt, embeds: [], components: [], attachments: [] });
           return;
         }
         // Keep channel reminders intact and give the owner a private receipt.

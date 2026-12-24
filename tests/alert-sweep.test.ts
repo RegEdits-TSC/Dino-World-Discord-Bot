@@ -93,11 +93,12 @@ describe('reminder account and park boundaries', () => {
     const original = user();
     const before = changes();
     const stale = await click(collect);
-    expect(stale.replyKinds).toEqual(['reply']);
+    expect(stale.deferOpts).toEqual([{ kind: 'update' }]);
+    expect(stale.replyKinds).toEqual(['followUp']);
     expect(stale.replies[0]).toMatchObject({ flags: MessageFlags.Ephemeral, content: expect.stringContaining('expired') });
     expect(changes()).toBe(before);
     expect(original.alertsEnabled).toBe(true);
-    expect((await click(mute)).replyKinds).toEqual(['update']);
+    expect((await click(mute)).replyKinds).toEqual(['editReply']);
     expect(user()).toEqual({ ...original, alertsEnabled: false });
     expect(ctx.db.select().from(schema.dailyQuests).all()).toHaveLength(0);
     expect(ctx.db.select().from(schema.seasonProgress).all()).toHaveLength(0);
@@ -167,15 +168,40 @@ describe('reminder account and park boundaries', () => {
     expect(i.replies[0]).toMatchObject({ content: expect.stringContaining('**5**') });
   });
 
+  it('acknowledges before writing and rechecks a reset during the acknowledgement', async () => {
+    const { ctx, collect, user, changes } = await reminder();
+    const i = fakeButton({ customId: collect, user: 'u1', createdTimestamp: ctx.now() });
+    const interaction = i.asInteraction() as ButtonInteraction;
+    const defer = interaction.deferUpdate.bind(interaction);
+    const before = changes();
+    let during: unknown;
+    let writerOpen: boolean | undefined;
+    vi.spyOn(interaction, 'deferUpdate').mockImplementationOnce(async () => {
+      during = changes();
+      writerOpen = ctx.db.$client.inTransaction;
+      adminReset(ctx, 'u1');
+      ctx.db.update(schema.users).set({ pendingParkCash: 325 }).run();
+      return defer();
+    });
+    await routeInteraction(ctx, testRegistry, interaction, dailyRouterHooks);
+    expect(during).toBe(before);
+    expect(writerOpen).toBe(false);
+    expect(i.replyKinds).toEqual(['followUp']);
+    expect(i.replies[0]).toMatchObject({ content: expect.stringContaining('expired') });
+    expect(user().pendingParkCash).toBe(325);
+  });
+
   it('keeps a committed payment when Discord cannot edit the DM and an immediate retry pays nothing', async () => {
     const { ctx, collect, user, click } = await reminder();
     const before = user().cash;
     const i = fakeButton({ customId: collect, user: 'u1', createdTimestamp: ctx.now() });
     const interaction = i.asInteraction() as ButtonInteraction;
-    vi.spyOn(interaction, 'update').mockRejectedValueOnce(new Error('fixture'));
+    vi.spyOn(interaction, 'editReply').mockRejectedValueOnce(new Error('fixture'));
     await routeInteraction(ctx, testRegistry, interaction, dailyRouterHooks);
     const paid = user().cash;
     expect(paid).toBeGreaterThan(before);
+    expect(i.deferOpts).toEqual([{ kind: 'update' }]);
+    expect(i.replyKinds).toEqual(['followUp']);
     expect(i.replies[0]).toMatchObject({ flags: MessageFlags.Ephemeral, content: expect.stringContaining('/park view') });
     expect((await click(collect)).replies[0]).toMatchObject({ content: expect.stringContaining('Nothing to collect') });
     expect(user().cash).toBe(paid);
@@ -192,7 +218,7 @@ describe('reminder account and park boundaries', () => {
     expect(ctx.db.select().from(schema.dinos).get()!.escapedAt).toBeNull();
     expect(ctx.db.select().from(schema.dailyQuests).all()).toHaveLength(0);
     ctx.db.$client.exec('DROP TRIGGER fail_alert');
-    expect((await click(collect)).replyKinds).toEqual(['update']);
+    expect((await click(collect)).replyKinds).toEqual(['editReply']);
     const paid = user().cash;
     expect(paid).toBeGreaterThan(before.cash);
     expect(ctx.db.select().from(schema.dinos).get()!.escapedAt).not.toBeNull();
