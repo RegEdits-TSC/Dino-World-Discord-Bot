@@ -1194,6 +1194,12 @@ fresh cap after a later collect) sends a fresh one. Whichever apply arrive
 together in a single combined DM, with buttons to act on the spot: 🍖 Feed
 all, 💰 Collect, and 🔕 Mute alerts.
 
+After a park reset, **Collect** on a previous reminder expires. **Mute alerts**
+still works because your alert preference stays with your account. Deleting
+your account expires both buttons, even if you open a new park. If you have
+an older reminder without these checks, use `/park view` to collect or
+`/park alerts state:off` to mute.
+
 Alerts are on by default. Turn them off with `/park alerts state:off`
 (back on with `state:on`), or press 🔕 Mute on an alert itself — both flip
 the same per-player switch. Muting alerts also silences the season deadline

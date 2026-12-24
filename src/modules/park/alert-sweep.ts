@@ -7,7 +7,7 @@ import { SuccessorUnavailable, type Timer } from '../../core/scheduler.js';
 import { type Sender, sendCareDm } from '../../core/notify.js';
 import { toClockDinos } from './service.js';
 import { escapeAlertsFor, incomeCapAlertFor, seasonEndAlertFor } from './alert-detect.js';
-import { alreadySent, reserveCareDm, finishCareDm, pruneAlertRecords, type CareAlertKey } from './alert-record.js';
+import { alertAccountKey, alreadySent, reserveCareDm, finishCareDm, pruneAlertRecords, type CareAlertKey } from './alert-record.js';
 import { parkControlKey } from './control-key.js';
 import { alertPayload } from './alert-embeds.js';
 import { hasNewerSeason } from '../daily/keeper.js';
@@ -86,7 +86,8 @@ function prepareCareMessage(ctx: Ctx, userId: string, includeSeason: boolean) {
     if (escapes.length === 0 && !income && !season) return null;
 
     const park = parkControlKey(ctx, userId)!;
-    const payload = alertPayload(userId, escapes, income, season, now, ctx.config.modules.hub, park);
+    const account = alertAccountKey(userId, user.parkInstance);
+    const payload = alertPayload(userId, escapes, income, season, now, ctx.config.modules.hub, park, account);
     if (!payload) return null;
 
     const keys: CareAlertKey[] = escapes.map(e => ({
