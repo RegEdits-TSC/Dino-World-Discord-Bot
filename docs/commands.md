@@ -63,7 +63,7 @@ When a server has a reminder channel, an egg-ready post can show your egg's rari
 | --- | --- | --- |
 | `/feed one` | Feed a single dino privately | Search by nickname, species or ID. Regular meals start at 95% fullness or lower. Choose a matching premium food for an earlier top-up without feeding credit |
 | `/feed all` | Privately feed housed dinosaurs at 95% fullness or lower, hungriest first | Open your park first. Choose `include_stored` to review the extra cost and confirm. Only you see any shortages. |
-| `/rescue` | Choose escaped dinosaurs privately, review their total fee and confirm once | With the optional `dino` argument, immediately rescue that one dinosaur. Its private reply carries a **🍖 Feed it** button — a recaptured dino comes back hungry. Feeding spends food rather than cash, so that button takes effect on the first click, the same as **Feed all** on `/park view` |
+| `/rescue` | Choose escaped dinosaurs privately, review their total fee and confirm once | With `dino`, check the dinosaur and fee, then choose **Confirm rescue** or **Cancel**. The private receipt carries a **🍖 Feed it** button — a recaptured dino comes back hungry. Feeding spends food rather than cash, so that button takes effect on the first click, the same as **Feed all** on `/park view` |
 
 ## 🧬 Gene Lab
 

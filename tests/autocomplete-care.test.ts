@@ -109,6 +109,6 @@ describe('/rescue autocomplete', () => {
     await cmd('rescue').autocomplete!(ctx, i.asAutocomplete());
     const rows = i.replies[0] as Array<{ name: string; value: number }>;
     expect(rows.map((r) => r.value)).toEqual([escaped.id, safe.id]);
-    expect(rows[0].name).toBe(`🦖 #${escaped.id} Triceratops — ESCAPED, rescue first`);
+    expect(rows[0].name).toBe(`🦖 #${escaped.id} Triceratops — ESCAPED · $240`);
   });
 });

@@ -538,7 +538,14 @@ const cases: Case[] = [
       return slash('battles', 'battle', { name: 'battle', sub: 'fight', user: P1, options: { stage: 'founders_park_boss', dino1: b1.id, dino2: b2.id, dino3: b3.id } });
     } },
   { title: 'park:collect — income embed (ephemeral in production)', run: () => button('park', 'park:collect', P1) },
-  { title: '/rescue — recapture embed', run: () => slash('care', 'rescue', { name: 'rescue', user: P1, options: { dino: escapedDino.id } }) },
+  { title: '/rescue — private preview and recapture embed', run: async () => {
+      const preview = await slash('care', 'rescue', { name: 'rescue', user: P1, options: { dino: escapedDino.id } });
+      const card = preview.replies[0] as { components: Array<{ toJSON(): { components: Array<{ custom_id: string }> } }> };
+      const customId = card.components[0].toJSON().components[0].custom_id;
+      const confirm = fakeButton({ customId, user: P1, ephemeral: true });
+      await compOf('care', 'rescuelist').execute(ctx as Ctx, confirm.asInteraction() as unknown as ButtonInteraction);
+      return { replies: [...preview.replies, ...confirm.replies] };
+    } },
   { title: '/breed start — confirm pairing', run: async () => {
       const preview = await slash('genelab', 'breed', { name: 'breed', sub: 'start', user: P1,
         options: { 'parent-a': dino.id, 'parent-b': mate.id } });
