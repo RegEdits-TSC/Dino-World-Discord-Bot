@@ -135,8 +135,8 @@ A return reminder can name the dig site and mention you in the server's configur
 
 | Command | What it does | Notes |
 | --- | --- | --- |
-| `/dex list` | Browse every species | Optional filters: rarity, diet, archetype, page. Paginated |
-| `/dex view` | One species in detail | Autocomplete: species |
+| `/dex list` | Browse species and your discovery progress privately | Filter by rarity, diet or archetype, or choose a page. Older public buttons continue in private. |
+| `/dex view` | Privately check species details and your first ownership date | Type a species name to search. |
 
 ## ⚔️ Duels
 
