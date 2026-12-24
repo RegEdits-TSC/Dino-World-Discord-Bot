@@ -61,16 +61,17 @@ export async function openRescueList(ctx: Ctx, i: ChatInputCommandInteraction) {
   const token = randomUUID();
   const timer = setTimeout(() => { if (lists.get(owner)?.token === token) forgetRescueList(owner); }, LIFETIME);
   timer.unref();
-  const list = { token, park, items, selected: new Set<number>(), page: 0, revision: randomUUID(), expiresAt: Date.now() + LIFETIME, timer };
+  const list = { token, park, items, selected: new Set<number>(), page: 0, revision: randomUUID(), expiresAt: ctx.now() + LIFETIME, timer };
   lists.set(owner, list);
   await i.reply({ ...render(list), flags: MessageFlags.Ephemeral });
 }
 
-export async function handleRescueList(ctx: Ctx, i: ButtonInteraction | StringSelectMenuInteraction) {
+export async function handleRescueList(ctx: Ctx, i: ButtonInteraction | StringSelectMenuInteraction,
+  prepareAction?: (at?: number) => Ctx) {
   const owner = i.user.id;
   const [, token, revision, action] = i.customId.split(':');
   const list = lists.get(owner);
-  if (!list || token !== list.token || Date.now() >= list.expiresAt || parkControlKey(ctx, owner) !== list.park) {
+  if (!list || token !== list.token || ctx.now() >= list.expiresAt || parkControlKey(ctx, owner) !== list.park) {
     await i.reply({ content: 'This rescue list expired. Open /rescue again.', flags: MessageFlags.Ephemeral });
     return;
   }
@@ -78,6 +79,15 @@ export async function handleRescueList(ctx: Ctx, i: ButtonInteraction | StringSe
     await i.reply({ content: 'The selection changed. Use the latest list or reopen /rescue.', flags: MessageFlags.Ephemeral });
     return;
   }
+  // A list edit is only effective after Discord accepts it. Recheck under
+  // the writer lock so progress and its post-dispatch key belong to this park.
+  const prepareNavigation = () => {
+    if (!prepareAction) return;
+    ctx.db.transaction(() => {
+      const now = ctx.now();
+      if (now < list.expiresAt && parkControlKey(ctx, owner) === list.park) prepareAction(now);
+    }, { behavior: 'immediate' });
+  };
   // Discord may display an edit and still report a transport failure. Never reuse that view's quote ID.
   const next = { ...list, selected: new Set(list.selected), revision: randomUUID() };
   if (action === 'pick' && i.isStringSelectMenu()) {
@@ -91,9 +101,9 @@ export async function handleRescueList(ctx: Ctx, i: ButtonInteraction | StringSe
       if (values.has(String(d.id))) next.selected.add(d.id);
       else next.selected.delete(d.id);
     }
-  } else if (action === 'all' && i.isButton()) {
+  } else if (action === 'all' && i.isButton() && list.selected.size < list.items.length) {
     for (const d of list.items) next.selected.add(d.id);
-  } else if (action === 'clear' && i.isButton()) {
+  } else if (action === 'clear' && i.isButton() && pageItems(list).some(d => list.selected.has(d.id))) {
     for (const d of pageItems(list)) next.selected.delete(d.id);
   } else if (action === 'next' && list.page + 1 < Math.ceil(list.items.length / PAGE_SIZE)) {
     next.page++;
@@ -108,19 +118,20 @@ export async function handleRescueList(ctx: Ctx, i: ButtonInteraction | StringSe
       if (i.deferred || i.replied) await i.followUp(receipt);
       else await i.reply(receipt);
     }
+    prepareNavigation();
     return;
   } else if (action === 'confirm' && list.selected.size && i.isButton()) {
     await i.deferUpdate();
     // Another click, a new list, or a park reset may complete during Discord's acknowledgement.
     if (lists.get(owner) !== list || list.editing || list.revision !== revision
-        || Date.now() >= list.expiresAt || parkControlKey(ctx, owner) !== list.park) {
+        || ctx.now() >= list.expiresAt || parkControlKey(ctx, owner) !== list.park) {
       await i.followUp({ content: 'The rescue list changed. Open /rescue again.', flags: MessageFlags.Ephemeral });
       return;
     }
     const items = list.items.filter(d => list.selected.has(d.id));
     let content: string;
     try {
-      const total = rescueSelected(ctx, owner, list.park, items);
+      const total = rescueSelected(ctx, owner, list.park, items, list.expiresAt, prepareAction);
       content = `Rescued **${items.length}** for **${money(total)}**. Check on them with /dino list.`;
     } catch (error) {
       if (error instanceof InsufficientFundsError) {
@@ -146,7 +157,10 @@ export async function handleRescueList(ctx: Ctx, i: ButtonInteraction | StringSe
   list.editing = true;
   try {
     await i.update(render(next));
-    if (lists.get(owner) === list) lists.set(owner, next);
+    if (lists.get(owner) === list && ctx.now() < list.expiresAt) {
+      lists.set(owner, next);
+      prepareNavigation();
+    }
   } finally {
     list.editing = false;
   }

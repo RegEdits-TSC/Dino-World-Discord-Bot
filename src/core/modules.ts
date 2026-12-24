@@ -32,7 +32,7 @@ export interface ComponentDef {
  */
 export interface SelectDef {
   prefix: string;
-  execute(ctx: Ctx, i: StringSelectMenuInteraction): Promise<void>;
+  execute(ctx: Ctx, i: StringSelectMenuInteraction, prepareAction?: (at?: number) => Ctx): Promise<void>;
 }
 export interface ModuleManifest {
   name: string; commands: CommandDef[]; components: ComponentDef[];
