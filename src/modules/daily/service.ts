@@ -427,7 +427,7 @@ type AchievementCard = Pick<QuestCard, 'customId' | 'prepareAction'>;
 // Pays every claimable tier across every track in ONE transaction with a single
 // summed economy.apply — never one apply per tier or per track, so 'quest:achievements'
 // tx_log stays exactly one row per claim-all regardless of how many tiers it covers.
-// An empty claim writes nothing: no economy.apply, no claim rows, no tx_log entry.
+// An empty claim writes no reward: no economy.apply, no claim rows, no tx_log entry.
 export function claimAchievements(ctx: Ctx, userId: string): AchievementClaim;
 export function claimAchievements(ctx: Ctx, userId: string, card: AchievementCard): AchievementClaim | null;
 export function claimAchievements(ctx: Ctx, userId: string, card?: AchievementCard): AchievementClaim | null {
@@ -441,8 +441,9 @@ export function claimAchievements(ctx: Ctx, userId: string, card?: AchievementCa
     }
     const claimed = achievementsView(ctx, userId)
       .flatMap((v) => v.claimable.map((tier) => ({ trackId: v.def.id, tier })));
-    if (!claimed.length) return { claimed: [], cash: 0, shards: 0 };
+    // A valid visit still opens today's quests and season, even with no payout.
     card?.prepareAction?.(now);
+    if (!claimed.length) return { claimed: [], cash: 0, shards: 0 };
 
     const cash = claimed.reduce((sum, c) => sum + TIER_REWARDS[c.tier].cash, 0);
     const shards = claimed.reduce((sum, c) => sum + TIER_REWARDS[c.tier].shards, 0);

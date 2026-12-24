@@ -9,6 +9,8 @@ import { parkControlKey } from '../src/modules/park/control-key.js';
 import { adminReset } from '../src/modules/admin/service.js';
 import { beginDeletion, resolveDeletion } from '../src/modules/account/service.js';
 import { hubView } from '../src/modules/hub/service.js';
+import { SEASON_DAYS, seasonIndexFor } from '../src/core/world.js';
+import { seasonView } from '../src/modules/daily/season.js';
 import { dailyModule } from '../src/modules/daily/index.js';
 import { getOrCreateUser } from '../src/modules/park/service.js';
 import { track } from '../src/core/stats.js';
@@ -283,18 +285,18 @@ describe('/achievements', () => {
 });
 
 describe('lifetime achievement controls', () => {
-  async function ready() {
+  async function ready(hatches = 10) {
     const ctx = makeCtx({ nowMs: 1_700_000_000_000 });
     const user = 'keeper';
     getOrCreateUser(ctx, user, 'Keeper');
-    track(ctx, user, 'eggs_hatched', 10);
+    if (hatches) track(ctx, user, 'eggs_hatched', hatches);
     const cmd = fakeCommand({ name: 'achievements', user, guild: 'g', createdTimestamp: ctx.now() });
     await routeInteraction(ctx, testRegistry, cmd.asInteraction(), dailyRouterHooks);
     const [pages, claims] = (cmd.replies[0] as PagedPayload).components;
     const next = pages.toJSON().components[1].custom_id;
     const id = claims.toJSON().components[0].custom_id;
     const hub = () => hubView(ctx, user).find(s => s.id === 'achievements-claimable')!.control!.customId;
-    expect(hub()).toBe(id);
+    if (hatches) expect(hub()).toBe(id);
     const changes = () => ctx.db.$client.prepare('SELECT total_changes()').pluck().get();
     const click = async (customId: string, ephemeral = true, actor = user) => {
       const i = fakeButton({ customId, user: actor, guild: 'g', ephemeral, createdTimestamp: ctx.now() });
@@ -305,8 +307,21 @@ describe('lifetime achievement controls', () => {
     return { ctx, user, next, id, hub, changes, click };
   }
 
-  it('includes later tiers across midnight and an empty retry writes nothing', async () => {
-    const { ctx, user, id, click, changes } = await ready();
+  it('opens a new day and season on a valid empty claim without paying any reward', async () => {
+    const { ctx, user, id, click } = await ready(0);
+    const cash = ctx.db.select().from(schema.users).get()!.cash;
+    ctx.setNow(ctx.now() + SEASON_DAYS * DAY_MS);
+    expect(rowsFor(ctx, user)).toHaveLength(0);
+    expect(await click(id)).toMatch(/nothing to claim/i);
+    expect(rowsFor(ctx, user).length).toBeGreaterThan(0);
+    expect(seasonView(ctx, user)?.index).toBe(seasonIndexFor(ctx.now()));
+    expect(ctx.db.select().from(schema.users).get()!.cash).toBe(cash);
+    expect(ctx.db.select().from(schema.achievementClaims).all()).toHaveLength(0);
+    expect(txRows(ctx, user, 'quest:achievements')).toHaveLength(0);
+  });
+
+  it('includes later tiers across midnight and pays nothing twice', async () => {
+    const { ctx, user, id, click } = await ready();
     ctx.setNow(ctx.now() + DAY_MS);
     track(ctx, user, 'eggs_hatched', 50);
     const before = ctx.db.select().from(schema.users).get()!.cash;
@@ -314,9 +329,9 @@ describe('lifetime achievement controls', () => {
     expect(ctx.db.select().from(schema.users).get()!.cash - before).toBe(1750);
     expect(ctx.db.select().from(schema.achievementClaims).all()).toHaveLength(2);
     expect(txRows(ctx, user, 'quest:achievements')).toHaveLength(1);
-    const paid = changes();
     expect(await click(id)).toMatch(/nothing to claim/i);
-    expect(changes()).toBe(paid);
+    expect(ctx.db.select().from(schema.users).get()!.cash - before).toBe(1750);
+    expect(txRows(ctx, user, 'quest:achievements')).toHaveLength(1);
   });
 
   it.each(['reset', 'delete'])('expires both entry points and paging on %s, even with identical progress', async action => {
