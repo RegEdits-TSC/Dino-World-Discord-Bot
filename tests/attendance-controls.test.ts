@@ -44,6 +44,29 @@ async function click(id: string, who = user) {
   return i;
 }
 
+it.each(['view', 'claim'])('keeps /guests %s private with and without earned milestones', async sub => {
+  for (const best of [0, 1800]) {
+    ctx.db.update(schema.users).set({ attendanceHighWater: best }).run();
+    const cmd = fakeCommand({ name: 'guests', sub, user, guild: 'g' });
+    await routeInteraction(ctx, testRegistry, cmd.asInteraction(), dailyRouterHooks);
+    expect(cmd.replies[0]).toMatchObject({ flags: MessageFlags.Ephemeral, embeds: [expect.anything()] });
+    for (const reply of cmd.replies) expect(reply).toMatchObject({ flags: MessageFlags.Ephemeral });
+  }
+});
+
+it('replies privately to a valid older public card without editing the channel', async () => {
+  const id = await issue('view');
+  const before = park().cash;
+  for (const who of ['other', user, user]) {
+    const btn = fakeButton({ user: who, customId: id, guild: 'g', ephemeral: false });
+    await routeInteraction(ctx, testRegistry, btn.asInteraction(), dailyRouterHooks);
+    expect(btn.replyKinds?.[0]).toBe('reply');
+    for (const reply of btn.replies) expect(reply).toMatchObject({ flags: MessageFlags.Ephemeral });
+    expect(park().cash).toBe(who === user ? before + 250_000 : before);
+  }
+  expect(ctx.db.select().from(schema.attendanceClaims).all()).toHaveLength(1);
+});
+
 it.each(['view', 'claim', 'prestige', 'hub'])('expires a %s card across reset even after the same threshold is reached', async source => {
   const id = await issue(source);
   expect(id.length).toBeLessThanOrEqual(100);
@@ -159,13 +182,14 @@ it('does not refresh a reset park while a claim receipt is being edited', async 
   expect(ctx.db.select().from(schema.seasonProgress).all()).toHaveLength(0);
 });
 
-it.each(['claim', 'hub'])('recovers a private receipt after a failed %s edit and pays only once', async source => {
+it.each(['claim', 'hub'])('recovers a private receipt after failed %s delivery and pays only once', async source => {
   const id = await issue(source);
   const before = park().cash;
   const btn = fakeButton({ customId: id, user, guild: 'g', ephemeral: source === 'hub' });
   const i = btn.asInteraction();
   if (!i.isButton()) throw new Error('Expected a button');
-  vi.spyOn(i, 'update').mockRejectedValueOnce(new Error('lost edit'));
+  if (source === 'hub') vi.spyOn(i, 'update').mockRejectedValueOnce(new Error('lost edit'));
+  else vi.spyOn(i, 'reply').mockRejectedValueOnce(new Error('lost private reply'));
   await routeInteraction(ctx, testRegistry, i, dailyRouterHooks);
   expect(btn.replies[0]).toMatchObject({ flags: MessageFlags.Ephemeral });
   expect(replyText(btn.replies[0])).toContain('Opening Day');
