@@ -364,9 +364,13 @@ export const parkModule: ModuleManifest = {
         }
         if (i.options.getSubcommand() === 'view') {
           const key = ctx.db.transaction(() => {
-            getOrCreateUser(ctx, i.user.id, i.user.displayName);
-            prepareAction?.();
-            return parkControlKey(ctx, i.user.id);
+            const existing = parkControlKey(ctx, i.user.id);
+            if (!existing) getOrCreateUser(ctx, i.user.id, i.user.displayName);
+            const prepared = prepareAction?.();
+            // The normal pre-hook tolerates read failures. Creation must
+            // establish both progress baselines or roll back starter items.
+            if (!existing) prepared?.preparePlayerProgress?.(prepared, i.user.id);
+            return existing ?? parkControlKey(ctx, i.user.id);
           }, { behavior: 'immediate' });
           await i.deferReply({ flags: MessageFlags.Ephemeral });
           const base = dashboardSnapshot(ctx, i.user.id, key, true);
@@ -941,7 +945,10 @@ export const parkModule: ModuleManifest = {
             // Client-supplied: validated against the real union, never cast. An
             // unrecognised name is absorbed silently rather than falling through to a
             // default screen, which would report success for a tab nobody implemented.
-            if (!isParkTab(tab)) { await i.deferUpdate(); return; }
+            if (!isParkTab(tab) || (tab === 'park' && (parts.length !== 4 || i.component?.disabled))) {
+              await i.deferUpdate();
+              return;
+            }
             await renderTab(ctx, i, i.user.id, tab, undefined, prepareAction);
             return;
           }

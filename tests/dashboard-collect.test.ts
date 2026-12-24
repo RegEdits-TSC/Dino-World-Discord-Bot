@@ -58,6 +58,30 @@ async function open(source: 'park' | 'tab' | 'hub') {
 }
 
 describe('private dashboard income', () => {
+  it('rolls back a first dashboard including starter inventory when the season cannot initialize', async () => {
+    const user = 'new-keeper';
+    ctx.db.$client.exec("CREATE TRIGGER fail_season BEFORE INSERT ON season_progress BEGIN SELECT RAISE(ABORT, 'fixture'); END");
+    const i = await run(fakeCommand({ name: 'park', sub: 'view', user, guild, createdTimestamp: ctx.now() }));
+    expect(ctx.db.select().from(schema.users).where(eq(schema.users.discordId, user)).get()).toBeUndefined();
+    expect(ctx.db.select().from(schema.foodInventory).where(eq(schema.foodInventory.userId, user)).all()).toHaveLength(0);
+    expect(ctx.db.select().from(schema.dailyQuests).where(eq(schema.dailyQuests.userId, user)).all()).toHaveLength(0);
+    expect(i.replies[0]).not.toHaveProperty('components');
+  });
+
+  it('skips all writes and hooks for a malformed Park tab, even before message validation', async () => {
+    const hooks = { preDispatch: vi.fn(), postDispatch: vi.fn() };
+    const customId = `park:tab:${owner}:park:extra`;
+    const before = changes();
+    for (const componentIds of [[], [customId]]) {
+      const b = fakeButton({ user: owner, guild, customId, componentIds, ephemeral: true, createdTimestamp: ctx.now() });
+      await routeInteraction(ctx, testRegistry, b.asInteraction(), hooks);
+      expect(changes()).toBe(before);
+      expect(b.replies).toHaveLength(0);
+      expect(hooks.preDispatch).not.toHaveBeenCalled();
+      expect(hooks.postDispatch).not.toHaveBeenCalled();
+    }
+  });
+
   it.each(['hub', 'park'] as const)('uses the park accepted inside the %s handler when reset precedes acceptance', async name => {
     const next = Date.UTC(2023, 10, 15);
     ctx.setNow(next - 1);

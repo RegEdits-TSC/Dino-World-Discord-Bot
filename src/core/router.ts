@@ -111,7 +111,7 @@ export async function routeInteraction(
   // the same park identity for the card and the delayed progress refresh.
   const dashboardVisit = isCommand
     ? interaction.commandName === 'hub' || (interaction.commandName === 'park' && interaction.options.getSubcommand(false) === 'view')
-    : isButton && (/^hub:(open|refresh)(:|$)/.test(interaction.customId) || /^park:tab:[^:]+:park$/.test(interaction.customId));
+    : isButton && (/^hub:(open|refresh)(:|$)/.test(interaction.customId) || /^park:tab:[^:]*:park(:|$)/.test(interaction.customId));
   const transactional = dashboardVisit || dashboardCollect || reminderAction || achievementAction || housingAnswer || parkPurchase || campaignFight || rankedResponse || sale || seasonAction || breeding || spliceAction || dailyClaim || guestClaim || guestPurchase || bulkFeed || eggPurchase || expeditionAction || eggAction;
   const logOperation = dashboardCollect ? 'park.collect' : reminderAction ? 'park.reminder' : achievementAction ? 'achievement' : housingAnswer ? 'park.housing' : rankedResponse ? 'duel.answer' : breeding ? 'genelab.breed' : spliceAction ? 'genelab.splice' : isButton && interaction.customId.startsWith('hatch:') ? 'hatchery' : expeditionAction ? 'expedition' : eggPurchase ? 'egg.buy'
     : bulkFeed ? 'care.feed' : guestClaim ? 'guests.claim' : guestPurchase ? 'guests.buy' : rescueAction ? 'care.rescue'
