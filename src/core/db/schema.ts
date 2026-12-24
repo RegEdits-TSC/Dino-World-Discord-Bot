@@ -176,6 +176,9 @@ export const dinos = sqliteTable('dinos', {
   lotId: integer('lot_id').references(() => lots.id),
   speciesId: text('species_id').notNull(),
   nickname: text('nickname'),
+  // Only the latest wrong-habitat warning may authorize a move. The animal owns its lifetime.
+  pendingAssignment: text('pending_assignment', { mode: 'json' })
+    .$type<{ token: string; lotId: number; kind: string; from: number | null; expiresAt: number }>(),
   hunger: integer('hunger').notNull().default(100),
   lastFedAt: integer('last_fed_at_ms').notNull(),
   storedHungerAgeMs: integer('stored_hunger_age_ms').notNull().default(0),

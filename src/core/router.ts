@@ -103,8 +103,9 @@ export async function routeInteraction(
     : isButton && interaction.customId.startsWith('battle:again:');
   // Purchase controls validate the original park and terms before preparing progress.
   const parkPurchase = buttonPrefix === 'replace' || (isButton && /^park:(landmark|construct|upgyes|buildyes|starteryes)(:|$)/.test(interaction.customId));
-  const transactional = parkPurchase || campaignFight || rankedResponse || sale || seasonAction || breeding || spliceAction || dailyClaim || guestClaim || guestPurchase || bulkFeed || eggPurchase || expeditionAction || eggAction;
-  const logOperation = rankedResponse ? 'duel.answer' : breeding ? 'genelab.breed' : spliceAction ? 'genelab.splice' : isButton && interaction.customId.startsWith('hatch:') ? 'hatchery' : expeditionAction ? 'expedition' : eggPurchase ? 'egg.buy'
+  const housingAnswer = isButton && /^park:(house|assignyes|assignno)(:|$)/.test(interaction.customId);
+  const transactional = housingAnswer || parkPurchase || campaignFight || rankedResponse || sale || seasonAction || breeding || spliceAction || dailyClaim || guestClaim || guestPurchase || bulkFeed || eggPurchase || expeditionAction || eggAction;
+  const logOperation = housingAnswer ? 'park.housing' : rankedResponse ? 'duel.answer' : breeding ? 'genelab.breed' : spliceAction ? 'genelab.splice' : isButton && interaction.customId.startsWith('hatch:') ? 'hatchery' : expeditionAction ? 'expedition' : eggPurchase ? 'egg.buy'
     : bulkFeed ? 'care.feed' : guestClaim ? 'guests.claim' : guestPurchase ? 'guests.buy' : rescueAction ? 'care.rescue'
     : isButton && interaction.customId.startsWith('care:') ? 'care.feed'
     : dailyClaim || (isButton && interaction.customId.startsWith('hubdaily:')) ? 'quest.claim'
@@ -312,6 +313,7 @@ export async function routeInteraction(
       : isClockTool ? 'Check the park before requesting another clock preview.'
       : breeding ? 'Check /breed status and /eggs before starting another pairing.'
       : splice ? 'Check your balance. Use the same Splice button to retry without paying twice.'
+      : housingAnswer ? 'Check /dino list before choosing a paddock again.'
       : guestClaim ? 'Reopen /guests claim to check your attendance rewards.'
       : guestPurchase ? 'Check /guests view and your balance before confirming another purchase.'
       : dailyClaim ? 'Reopen /daily to check your daily quest rewards.'
@@ -330,6 +332,6 @@ export async function routeInteraction(
     const payload: InteractionReplyOptions = { content, flags: MessageFlags.Ephemeral };
     if (i.deferred || i.replied) await i.followUp(payload).catch(() => {});
     else await i.reply(payload).catch(() => {});
-    logger.error(rankedResponse || breeding || spliceAction || rescueAction || guestClaim || guestPurchase || eggPurchase || expeditionAction || logOperation === 'hatchery' ? { operation: logOperation, stage: 'dispatch' } : privateOperation ? { operation: privateOperation } : { operation, stage: 'dispatch', ...deliveryErrorFields(err) }, 'interaction handling failed');
+    logger.error(housingAnswer || rankedResponse || breeding || spliceAction || rescueAction || guestClaim || guestPurchase || eggPurchase || expeditionAction || logOperation === 'hatchery' ? { operation: logOperation, stage: 'dispatch' } : privateOperation ? { operation: privateOperation } : { operation, stage: 'dispatch', ...deliveryErrorFields(err) }, 'interaction handling failed');
   }
 }

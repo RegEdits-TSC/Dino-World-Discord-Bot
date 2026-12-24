@@ -1,4 +1,4 @@
-import { SlashCommandBuilder, MessageFlags, EmbedBuilder, ActionRowBuilder, ButtonBuilder, ButtonStyle } from 'discord.js';
+import { escapeMarkdown, SlashCommandBuilder, MessageFlags, EmbedBuilder, ActionRowBuilder, ButtonBuilder, ButtonStyle } from 'discord.js';
 import { eq, and } from 'drizzle-orm';
 import type { ModuleManifest } from '../../core/modules.js';
 import { schema } from '../../core/db/index.js';
@@ -7,7 +7,7 @@ import { parkControlKey, retiredDashboardControl } from './control-key.js';
 import { incomeCapAt } from './income.js';
 import { EXPIRED_MEALS, feedFromCard, mealReceiptView } from '../care/service.js';
 import { settleEscapes } from './escapes.js';
-import { assignDino, unassignDino, decorateLot, listDinos, paddockCapacity, eligiblePaddocks, assignableDinosFor, PADDOCK_FULL, DINO_ESCAPED, AssignError, DietMismatchError, renameDino } from './dinos.js';
+import { AlreadyHousedError, answerAssignment, requestAssignment, STALE_HOUSING, assignDino, unassignDino, decorateLot, listDinos, paddockCapacity, eligiblePaddocks, assignableDinosFor, PADDOCK_FULL, DINO_ESCAPED, AssignError, DietMismatchError, renameDino } from './dinos.js';
 import { dashboardPayload, animalsPayload, lotsPayload, prestigePayload, confirmPayload, assignSelectRow, buildDinoRow, buildDinoSelectRow, landmarkPayload, isParkTab, type ParkTab } from './embeds.js';
 import { guestsPayload } from '../guests/embeds.js';
 import { openShowcase, postShowcase, SHOWCASE_UNAVAILABLE, nextInRing, setTourSharing } from './visit.js';
@@ -32,13 +32,13 @@ import { emojiTag, foodEmoji } from '../../core/emojis.js';
 import { traitDefs } from '../../data/traits.js';
 import type { Ctx } from '../../core/context.js';
 import { assetImage, attach } from '../../core/images.js';
-import { submittedValuesAreOnMessage } from '../../core/components.js';
+import { privateSource, submittedValuesAreOnMessage } from '../../core/components.js';
 import { attendanceOf } from './attendance.js';
 import { earnedTierCount } from '../daily/service.js';
 import { seasonBadges } from '../daily/season.js';
 import { liveRating, ratingAt } from './rating.js';
 import { formatParkRating, lotSlots, nextLotSlot } from '../../data/progression.js';
-import type { AttachmentBuilder, ButtonInteraction, MessageComponentInteraction } from 'discord.js';
+import type { AttachmentBuilder, ButtonInteraction, InteractionReplyOptions, MessageComponentInteraction } from 'discord.js';
 
 const kindChoices = [...Object.keys(PADDOCKS), ...Object.keys(FACILITIES)]
   .map((k) => ({ name: k.replaceAll('_', ' '), value: k }));
@@ -184,6 +184,10 @@ function assignRefusal(ctx: Ctx, userId: string, dinoId: number): string | null 
   return null;
 }
 
+function housingReceipt(id: number, result: ReturnType<typeof assignDino>) {
+  return `🦕 Assigned to lot #${result.lotId} · ${result.paddock} — **#${id} ${escapeMarkdown(result.name)}**.`;
+}
+
 /**
  * The one place a follow-through assign control turns a (dinoId, lotId) pair into an
  * assignment, shared by the park:assign button and the park:assignsel menu so the two
@@ -191,21 +195,16 @@ function assignRefusal(ctx: Ctx, userId: string, dinoId: number): string | null 
  *
  * assignDino IS THE AUTHORITY, and the catch below is the whole of this handler's contract
  * with it: PASS_THROUGH decides which of its refusals a player reads as written and which
- * collapse to staleness. Nothing is re-checked ahead of the call except the first-home rule,
- * which assignDino has no opinion about.
- *
- * No `await` sits between assignRefusal's read and assignDino's write, deliberately:
- * better-sqlite3 is synchronous and the absence of a suspension point is what makes that
- * pair atomic.
+ * collapse to staleness. First-home eligibility belongs under the assignment writer lock,
+ * since another connection can commit between a standalone read and the move.
  */
 async function assignFollowThrough(
   ctx: Ctx, i: MessageComponentInteraction, dinoId: number, lotId: number,
 ): Promise<void> {
   settleEscapes(ctx, i.user.id);
-  const refusal = assignRefusal(ctx, i.user.id, dinoId);
-  if (refusal !== null) { await i.reply({ content: refusal, flags: MessageFlags.Ephemeral }); return; }
+  let result;
   try {
-    assignDino(ctx, i.user.id, dinoId, lotId);
+    result = assignDino(ctx, i.user.id, dinoId, lotId, { firstHome: true });
   } catch (e) {
     // DietMismatchError is a SEPARATE class, not an AssignError subclass, so it needs its
     // own arm. It always means a forged id: the mint side never offers an off-diet paddock,
@@ -216,14 +215,14 @@ async function assignFollowThrough(
     }
     if (e instanceof AssignError) {
       await i.reply({
-        content: PASS_THROUGH.has(e.message) ? e.message : STALE_ASSIGN,
+        content: e instanceof AlreadyHousedError || PASS_THROUGH.has(e.message) ? e.message : STALE_ASSIGN,
         flags: MessageFlags.Ephemeral,
       });
       return;
     }
     throw e;
   }
-  await i.reply({ content: `🦕 Assigned to lot #${lotId}.`, flags: MessageFlags.Ephemeral });
+  await i.reply({ content: housingReceipt(dinoId, result), flags: MessageFlags.Ephemeral, allowedMentions: { parse: [] } });
 }
 
 // Read ownership, lot count, grants and the reset key in one SQLite snapshot.
@@ -558,17 +557,17 @@ export const parkModule: ModuleManifest = {
           } else if (sub === 'assign') {
             const dinoId = i.options.getInteger('dino', true);
             const lotId = i.options.getInteger('lot', true);
-            try {
-              assignDino(ctx, i.user.id, dinoId, lotId);
-              await i.reply({ content: '🦕 Assigned.' });
-            } catch (e) {
-              if (!(e instanceof DietMismatchError)) throw e;
+            const result = requestAssignment(ctx, i.user.id, dinoId, lotId);
+            if (result.assigned) {
+              await i.reply({ content: housingReceipt(dinoId, result), flags: MessageFlags.Ephemeral, allowedMentions: { parse: [] } });
+            } else {
+              const card = `park:house:${i.user.id}:${dinoId}:${result.token}`;
               const row = new ActionRowBuilder<ButtonBuilder>().addComponents(
-                new ButtonBuilder().setCustomId(`park:assignyes:${i.user.id}:${dinoId}:${lotId}`)
-                  .setLabel('Assign anyway').setStyle(ButtonStyle.Danger),
-                new ButtonBuilder().setCustomId(`park:assignno:${i.user.id}`)
-                  .setLabel('Cancel').setStyle(ButtonStyle.Secondary));
-              await i.reply({ content: `⚠️ ${e.message}`, components: [row], flags: MessageFlags.Ephemeral });
+                new ButtonBuilder().setCustomId(`${card}:yes`).setLabel('Assign anyway').setStyle(ButtonStyle.Danger),
+                new ButtonBuilder().setCustomId(`${card}:no`).setLabel('Cancel').setStyle(ButtonStyle.Secondary));
+              const content = `⚠️ Move **#${dinoId} ${escapeMarkdown(result.name)}** to lot #${lotId} · ${result.paddock}?\n`
+                + `This ${result.diet} would have half its usual comfort, earn less and escape sooner. Expires in 10 minutes.`;
+              await i.reply({ content, components: [row], flags: MessageFlags.Ephemeral, allowedMentions: { parse: [] } });
             }
           } else if (sub === 'rename') {
             const nickname = i.options.getString('nickname');
@@ -579,8 +578,10 @@ export const parkModule: ModuleManifest = {
             // reaches public battle embeds, where `[text](url)` renders as a masked link.
             await i.reply({ flags: MessageFlags.Ephemeral, content: cleared ? '🦕 Nickname cleared.' : `🦕 Renamed to **${defangLinks(nickname!.trim())}**.` });
           } else {
-            unassignDino(ctx, i.user.id, i.options.getInteger('dino', true));
-            await i.reply({ content: '🦕 Unassigned. Hunger pauses until this dinosaur is housed again.' });
+            const id = i.options.getInteger('dino', true);
+            const name = unassignDino(ctx, i.user.id, id);
+            await i.reply({ content: `🦕 Unassigned **#${id} ${escapeMarkdown(name)}**. Hunger pauses in storage until this dinosaur is housed again.`,
+              flags: MessageFlags.Ephemeral, allowedMentions: { parse: [] } });
           }
         } catch (e) { if (e instanceof AssignError) await i.reply({ content: e.message, flags: MessageFlags.Ephemeral }); else throw e; }
       },
@@ -792,16 +793,30 @@ export const parkModule: ModuleManifest = {
         // would be an oracle. Any future park action MUST be added as its own case.
         switch (action) {
           case 'assignyes':
-          case 'assignno': {
+          case 'assignno':
+          case 'house': {
             if (i.user.id !== uid) { await i.reply({ content: 'Not your assignment.', flags: MessageFlags.Ephemeral }); return; }
-            if (action === 'assignno') { await i.update({ content: 'Assignment cancelled.', components: [] }); return; }
-            settleEscapes(ctx, i.user.id);
+            const [, , , rawId, token, answer] = parts;
+            // Old confirmations have no durable decision to check. Never edit a public card with a name.
+            if (action !== 'house' || !privateSource(i) || parts.length !== 6 || !['yes', 'no'].includes(answer)) {
+              await i.reply({ content: STALE_HOUSING, flags: MessageFlags.Ephemeral });
+              return;
+            }
+            let content: string;
             try {
-              assignDino(ctx, i.user.id, Number(parts[3]), Number(parts[4]), { allowMismatch: true });
-              await i.update({ content: '🦕 Assigned — wrong habitat, comfort halved.', components: [] });
-            } catch (e) {
-              if (e instanceof AssignError) await i.update({ content: e.message, components: [] });
-              else throw e;
+              const result = answerAssignment(ctx, uid, Number(rawId), token, answer === 'yes', prepareAction);
+              content = result.moved ? housingReceipt(Number(rawId), result.moved) + ' Wrong habitat — comfort halved.' : result.message;
+            } catch (error) {
+              if (!(error instanceof AssignError)) throw error;
+              await i.reply({ content: error.message, flags: MessageFlags.Ephemeral });
+              return;
+            }
+            try {
+              await i.update({ content, components: [], allowedMentions: { parse: [] } });
+            } catch {
+              const receipt: InteractionReplyOptions = { content, flags: MessageFlags.Ephemeral, allowedMentions: { parse: [] } };
+              if (i.deferred || i.replied) await i.followUp(receipt);
+              else await i.reply(receipt);
             }
             return;
           }
