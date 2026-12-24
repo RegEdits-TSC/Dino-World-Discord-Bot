@@ -1,6 +1,6 @@
 import { SlashCommandBuilder, MessageFlags } from 'discord.js';
 import type { ModuleManifest } from '../../core/modules.js';
-import { retiredDashboardControl } from '../park/control-key.js';
+import { parkControlKey, retiredDashboardControl } from '../park/control-key.js';
 import { currentHubRequest, openParkFromHub, verifyHubOpening } from '../park/service.js';
 import { settleEscapes } from '../park/escapes.js';
 import { EXPIRED_MEALS, feedFromCard, mealReceiptView } from '../care/service.js';
@@ -15,18 +15,34 @@ import { hubCardPayload } from './embeds.js';
 
 const EXPIRED_OPEN = 'That Hub request has expired. Open `/hub` again.';
 
-function visitHub(ctx: Ctx, user: { id: string; displayName: string }, issuedAt: number, opening: boolean) {
+function visitHub(ctx: Ctx, user: { id: string; displayName: string }, issuedAt: number, opening: boolean, prepareAction?: () => Ctx) {
   const visit = ctx.db.transaction(() => {
     const valid = opening ? openParkFromHub(ctx, user.id, user.displayName, issuedAt) : currentHubRequest(ctx, user.id, issuedAt, false);
+    if (valid) prepareAction?.();
     const protectedDay = valid ? protectPausedHubVisit(ctx, user.id, issuedAt) : reconcileEarlierHubVisit(ctx, user.id, issuedAt);
-    return valid || protectedDay ? { protectedDay, valid } : null;
+    return valid || protectedDay ? { protectedDay, valid, park: parkControlKey(ctx, user.id) } : null;
   }, { behavior: 'immediate' });
   if (!visit) return null;
   const content = visit.protectedDay ? `Daily is paused. Your quest streak is protected for ${visit.protectedDay} (UTC).` : '';
+  if (!visit.park) return null;
   if (!visit.valid) return { content };
-  if (opening) verifyHubOpening(ctx, user.id);
-  settleEscapes(ctx, user.id);
-  return { ...hubCardPayload(hubView(ctx, user.id, issuedAt), user.id), content };
+  if (opening) verifyHubOpening(ctx, user.id, visit.park);
+  // Verification must follow commit. A reset in that gap retires this visit
+  // before settlement, card construction or a delayed progress refresh.
+  const settledAt = ctx.db.transaction(() => {
+    if (visit.park !== parkControlKey(ctx, user.id)) return;
+    const now = ctx.now();
+    settleEscapes(ctx, user.id, now);
+    return now;
+  }, { behavior: 'immediate' });
+  if (settledAt === undefined) return null;
+  // Let WAL writers proceed during the signal queries. The first read
+  // pins this snapshot and rejects any reset since settlement.
+  const signals = ctx.db.transaction(() => {
+    if (visit.park !== parkControlKey(ctx, user.id)) return;
+    return hubView({ ...ctx, now: () => settledAt }, user.id, issuedAt);
+  }, { behavior: 'deferred' });
+  return signals ? { ...hubCardPayload(signals, user.id), content } : null;
 }
 
 export const hubModule: ModuleManifest = {
@@ -35,9 +51,8 @@ export const hubModule: ModuleManifest = {
     {
       data: new SlashCommandBuilder().setName('hub')
         .setDescription('What to do now — what is ready, what needs you, what you can claim'),
-      canUpdatePlayer: (ctx, i) => currentHubRequest(ctx, i.user.id, i.createdTimestamp, true),
-      async execute(ctx, i) {
-        const card = visitHub(ctx, i.user, i.createdTimestamp, true);
+      async execute(ctx, i, prepareAction) {
+        const card = visitHub(ctx, i.user, i.createdTimestamp, true, prepareAction);
         if (!card) {
           await i.reply({ content: EXPIRED_OPEN, flags: MessageFlags.Ephemeral });
           return;
@@ -49,11 +64,7 @@ export const hubModule: ModuleManifest = {
   components: [
     {
       prefix: 'hub',
-      canUpdatePlayer(ctx, i) {
-        const [, action, owner] = i.customId.split(':');
-        return owner === i.user.id && ['open', 'refresh', 'feedall'].includes(action)
-          && currentHubRequest(ctx, owner, i.createdTimestamp, action === 'open');
-      },
+      canUpdatePlayer: () => false,
       async execute(ctx, i, prepareAction) {
         if (retiredDashboardControl(i)) {
           await i.reply({ content: 'Open /park view for a fresh private dashboard.', flags: MessageFlags.Ephemeral });
@@ -82,7 +93,7 @@ export const hubModule: ModuleManifest = {
           });
           return;
         }
-        const payload = visitHub(ctx, i.user, i.createdTimestamp, action === 'open');
+        const payload = visitHub(ctx, i.user, i.createdTimestamp, action === 'open', prepareAction);
         if (!payload) {
           if (i.deferred) await i.followUp({ content: EXPIRED_OPEN, flags: MessageFlags.Ephemeral });
           else await i.reply({ content: EXPIRED_OPEN, flags: MessageFlags.Ephemeral });

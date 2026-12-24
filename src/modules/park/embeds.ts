@@ -1,4 +1,5 @@
 import { EmbedBuilder, ActionRowBuilder, ButtonBuilder, ButtonStyle, AttachmentBuilder, StringSelectMenuBuilder, StringSelectMenuOptionBuilder } from 'discord.js';
+import { dashboardCollectId } from './control-key.js';
 import type { Lot, User } from './service.js';
 import { formatParkRating } from '../../data/progression.js';
 import { emojiTag } from '../../core/emojis.js';
@@ -35,8 +36,8 @@ export const PARK_HEADER_KEYS = ['income'] as const;
  */
 export function dashboardPayload(
   user: User, pending: number,
-  opts: { attention?: number; capped?: boolean; now?: number; motto?: string;
-          dinoCount?: number; visit?: boolean; hub?: boolean } = {},
+  opts: { attention?: number; capped?: boolean; now?: number; motto?: string; dinoCount?: number; hub?: boolean }
+    & ({ visit: true } | { visit?: false; park: string }),
 ) {
   const attention = opts.attention ?? 0;
   const dinoValue = attention > 0
@@ -62,7 +63,7 @@ export function dashboardPayload(
   // components[0].toJSON().components[0] positionally. Never reorder these two rows.
   if (!opts.visit) {
     components.push(new ActionRowBuilder<ButtonBuilder>().addComponents(
-      new ButtonBuilder().setCustomId('park:collect').setEmoji(emojiTag('dw_cash'))
+      new ButtonBuilder().setCustomId(dashboardCollectId(user.discordId, opts.park)).setEmoji(emojiTag('dw_cash'))
         .setLabel(`Collect ${pending.toLocaleString()}`).setStyle(ButtonStyle.Success),
     ));
     if (opts.hub) {

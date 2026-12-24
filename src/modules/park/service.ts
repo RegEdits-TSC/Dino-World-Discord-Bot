@@ -102,13 +102,14 @@ export function openParkFromHub(ctx: Ctx, userId: string, displayName: string, i
 
 // The Hub may be nested inside a visit transaction. Only a committed
 // opening proves that a later command was issued against this park.
-export function verifyHubOpening(ctx: Ctx, userId: string) {
+export function verifyHubOpening(ctx: Ctx, userId: string, expectedPark?: string) {
   if (ctx.db.$client.inTransaction) return;
   const u = schema.users;
   try {
     // A delayed reset can reuse the Hub interaction time. Prevent another
     // writer from replacing this opening between the read and the stamp.
     ctx.db.transaction(() => {
+      if (expectedPark !== undefined && expectedPark !== parkControlKey(ctx, userId)) return;
       const pending = ctx.db.select({ stamp: u.hubOpenedAt }).from(u)
         .where(and(eq(u.discordId, userId), isNull(u.hubVerifiedAt))).get();
       if (pending?.stamp == null) return;

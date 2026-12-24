@@ -1,3 +1,4 @@
+import { parkControlKey } from '../src/modules/park/control-key.js';
 import { confirmLot } from './lot-confirm.js';
 import { describe, it, expect, beforeEach } from 'vitest';
 import { eq } from 'drizzle-orm';
@@ -266,7 +267,7 @@ describe('/park subcommand dispatch', () => {
 describe('Collect button', () => {
   it('shows a plain numeric label with the coin as a real emoji, not text', () => {
     const user = getOrCreateUser(ctx, 'u1', 'Reg');
-    const p = dashboardPayload(user, 1234, {});
+    const p = dashboardPayload(user, 1234, { park: 'fixture' });
     const button = (p.components[0] as {
       toJSON(): { components: Array<{ label: string; emoji?: { name: string; animated: boolean } }> };
     }).toJSON().components[0];
@@ -280,13 +281,13 @@ describe('Collect button', () => {
 describe('dashboard warnings', () => {
   it('adds a capped field when capped', () => {
     const user = getOrCreateUser(ctx, 'u1', 'Reg');
-    const p = dashboardPayload(user, 480, { capped: true, dinoCount: 1 });
+    const p = dashboardPayload(user, 480, { park: 'fixture', capped: true, dinoCount: 1 });
     const names = p.embeds[0].toJSON().fields!.map((f) => f.name);
     expect(names).toContain('⛔ Income capped');
   });
   it('no capped field otherwise', () => {
     const user = getOrCreateUser(ctx, 'u1', 'Reg');
-    const p = dashboardPayload(user, 480, { dinoCount: 1 });
+    const p = dashboardPayload(user, 480, { park: 'fixture', dinoCount: 1 });
     const names = p.embeds[0].toJSON().fields!.map((f) => f.name);
     expect(names).not.toContain('⛔ Income capped');
   });
@@ -1278,7 +1279,7 @@ describe('dashboard showcase', () => {
 
   it('renders the motto under the world-event header, not instead of it', () => {
     const user = getOrCreateUser(ctx, 'u1', 'Reg');
-    const p = dashboardPayload(user, 0, { motto: 'Where the big ones live' });
+    const p = dashboardPayload(user, 0, { park: 'fixture', motto: 'Where the big ones live' });
     const desc = p.embeds[0].toJSON().description!;
     const lines = desc.split('\n');
     // Fixed values used verbatim (no `now`), so opts.now defaults to 0 (dashboardPayload's
@@ -1293,7 +1294,7 @@ describe('dashboard showcase', () => {
 
   it('omits the motto line entirely when there is none', () => {
     const user = getOrCreateUser(ctx, 'u1', 'Reg');
-    const p = dashboardPayload(user, 0, {});
+    const p = dashboardPayload(user, 0, { park: 'fixture' });
     const lines = p.embeds[0].toJSON().description!.split('\n');
     expect(lines).toHaveLength(1);
     // Not just length 1: a regression that drops the header on the no-motto path
@@ -1445,10 +1446,10 @@ describe('park component handler default arm', () => {
 
   it('still dispatches the actions it does know', async () => {
     getOrCreateUser(ctx, 'u1', 'Reg');
-    const b = fakeButton({ customId: 'park:collect', user: 'u1' });
+    const b = fakeButton({ customId: `park:collect:u1:${parkControlKey(ctx, 'u1')}`, user: 'u1' });
     const comp = parkModule.components.find((c) => c.prefix === 'park')!;
     await comp.execute(ctx, b.asInteraction() as never);
     expect(b.replies).toHaveLength(1);
-    expect(b.deferOpts).toEqual([]);
+    expect(b.deferOpts).toEqual([{ kind: 'reply', flags: MessageFlags.Ephemeral }]);
   });
 });

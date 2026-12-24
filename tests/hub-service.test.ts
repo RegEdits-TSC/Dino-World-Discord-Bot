@@ -494,7 +494,7 @@ describe('hubView — the CLAIM section', () => {
     expect(row!.control!.customId).toBe(milestoneClaimId('u1', parkControlKey(ctx, 'u1')!, first));
   });
 
-  it('uncollected income yields income-pending, with park:collect carrying no uid', () => {
+  it('uncollected income yields income-pending, with Collect bound to the owner and current park', () => {
     const lot = paddockLot('herbivore_paddock', 'Herbivore Paddock');
     const before = toClockDinos(ctx, 'u1');
     ctx.db.insert(schema.dinos).values({
@@ -504,9 +504,7 @@ describe('hubView — the CLAIM section', () => {
     ctx.setNow(before.user.lastCollectAt + 3_600_000);   // 1h — well under the 8h fallback cap
     const row = hubView(ctx, 'u1').find((s) => s.id === 'income-pending');
     expect(row, 'no income-pending row').toBeTruthy();
-    // Exactly 'park:collect' — no uid segment appended. A clicker collects their OWN
-    // income, which is correct on an owner-only ephemeral and is why this needs no proxy.
-    expect(row!.control!.customId).toBe('park:collect');
+    expect(row!.control!.customId).toBe(`park:collect:u1:${parkControlKey(ctx, 'u1')}`);
   });
 
   it('writes nothing to daily_quests, season_progress or achievement_claims — a local rehearsal of the no-write gate', () => {
@@ -816,7 +814,7 @@ describe('hubView — the capped-income deadline rides on the row with the butto
     // rankSignals drops every row without a control BEFORE it sorts, so a deadline sitting
     // on income-capped alone can never influence the ranking at all.
     expect(capped.control, 'income-capped grew a control').toBeUndefined();
-    expect(pending.control!.customId).toBe('park:collect');
+    expect(pending.control!.customId).toBe(`park:collect:u1:${parkControlKey(ctx, 'u1')}`);
     expect(pending.lossAtMs, 'the row carrying Collect must carry the deadline too')
       .toBe(capped.lossAtMs);
     expect(pending.lossAtMs!, 'the cap is already behind us').toBeLessThanOrEqual(ctx.now());
