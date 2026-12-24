@@ -66,7 +66,8 @@ export async function openRescueList(ctx: Ctx, i: ChatInputCommandInteraction) {
   await i.reply({ ...render(list), flags: MessageFlags.Ephemeral });
 }
 
-export async function handleRescueList(ctx: Ctx, i: ButtonInteraction | StringSelectMenuInteraction) {
+export async function handleRescueList(ctx: Ctx, i: ButtonInteraction | StringSelectMenuInteraction,
+  prepareAction?: (at?: number) => Ctx) {
   const owner = i.user.id;
   const [, token, revision, action] = i.customId.split(':');
   const list = lists.get(owner);
@@ -100,6 +101,7 @@ export async function handleRescueList(ctx: Ctx, i: ButtonInteraction | StringSe
   } else if (action === 'prev' && list.page > 0) {
     next.page--;
   } else if (action === 'cancel') {
+    prepareAction?.();
     forgetRescueList(owner);
     try {
       await i.update({ content: 'Rescue cancelled.', components: [] });
@@ -120,7 +122,7 @@ export async function handleRescueList(ctx: Ctx, i: ButtonInteraction | StringSe
     const items = list.items.filter(d => list.selected.has(d.id));
     let content: string;
     try {
-      const total = rescueSelected(ctx, owner, list.park, items);
+      const total = rescueSelected(ctx, owner, list.park, items, prepareAction);
       content = `Rescued **${items.length}** for **${money(total)}**. Check on them with /dino list.`;
     } catch (error) {
       if (error instanceof InsufficientFundsError) {
@@ -143,6 +145,7 @@ export async function handleRescueList(ctx: Ctx, i: ButtonInteraction | StringSe
     await i.deferUpdate();
     return;
   }
+  prepareAction?.();
   list.editing = true;
   try {
     await i.update(render(next));

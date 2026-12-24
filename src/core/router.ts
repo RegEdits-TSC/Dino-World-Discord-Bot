@@ -114,6 +114,8 @@ export async function routeInteraction(
     const cmd = isCommand ? registry.findCommand(interaction.commandName) : undefined;
     const comp = isButton ? registry.findComponent(interaction.customId) : undefined;
     const sel = isSelect ? registry.findSelect(interaction.customId) : undefined;
+    // Rescue menus and buttons share one owner-bound selection and revision.
+    const prepareInHandler = transactional || (sel ?? comp)?.prefix === 'rescuelist';
     if (!cmd && !comp && !sel) {
       // Old command registrations and messages may survive a flag change.
       // Never refresh a player or a quest board for an unavailable action.
@@ -154,7 +156,7 @@ export async function routeInteraction(
     const tourInteraction = parkSub === 'tour' || parkSub === 'showcase' || (visitTarget && visitTarget.id !== interaction.user.id)
       || (isButton && /^(park:(tour|tourtab|directtab|vtab)|top:(local|global|visit)):/.test(interaction.customId));
     const retired = (isButton || isSelect) && retiredDashboardControl(interaction);
-    let updatePlayer = !privateOperation && !tourInteraction && !retired && !transactional && canUpdatePlayer();
+    let updatePlayer = !privateOperation && !tourInteraction && !retired && !prepareInHandler && canUpdatePlayer();
     const preparePlayer = () => {
       ctx.db.update(schema.users).set({ displayName: interaction.user.displayName })
         .where(eq(schema.users.discordId, interaction.user.id)).run();
@@ -239,7 +241,8 @@ export async function routeInteraction(
           await s.deferUpdate();
           return;
         }
-        await sel.execute(ctx, s);
+        if (prepareInHandler) await sel.execute(ctx, s, prepareAction);
+        else await sel.execute(ctx, s);
       }
     } else {
       if (comp) {
@@ -284,14 +287,14 @@ export async function routeInteraction(
           // hintedRung stamps for a message nobody asked for.
           return;
         }
-        if (transactional) await comp.execute(ctx, b, prepareAction);
+        if (prepareInHandler) await comp.execute(ctx, b, prepareAction);
         else await waitForReply(comp.execute(ctx, b));
       }
     }
     if (!updatePlayer) return;
     if (boardClock) ctx = { ...ctx, now: boardClock };
     try {
-      if ((bindPost || transactional) && (!postPark || postPark !== parkControlKey(ctx, interaction.user.id))) return;
+      if ((bindPost || prepareInHandler) && (!postPark || postPark !== parkControlKey(ctx, interaction.user.id))) return;
       const source = isCommand
         ? { command: (interaction as ChatInputCommandInteraction).commandName }
         : { prefix: (interaction as ButtonInteraction | StringSelectMenuInteraction).customId.split(':')[0] };

@@ -2,6 +2,8 @@ import { describe, expect, it, vi } from 'vitest';
 import { eq } from 'drizzle-orm';
 import { MessageFlags } from 'discord.js';
 import { fakeButton, fakeCommand, fakeSelect, makeCtx, testRegistry, type FakeInteraction } from './harness.js';
+import { adminReset } from '../src/modules/admin/service.js';
+import { dailyRouterHooks } from '../src/modules/daily/hooks.js';
 import { routeInteraction } from '../src/core/router.js';
 import { logger } from '../src/core/logger.js';
 import { schema } from '../src/core/db/index.js';
@@ -33,6 +35,104 @@ function control(view: unknown, action: string): string {
 }
 
 describe('private rescue list', () => {
+  it.each(['pick', 'all', 'confirm'])('ignores an expired %s before preparing the replacement park', async action => {
+    const { ctx, open, pick, wallet } = setup(1);
+    const view = await pick(await open(), ['1']);
+    const customId = control(view, action);
+    const i = action === 'pick' ? fakeSelect({ user: 'u', customId, values: ['1'], ephemeral: true })
+      : fakeButton({ user: 'u', customId, ephemeral: true });
+    adminReset(ctx, 'u');
+    const writes = () => ctx.db.$client.prepare('SELECT total_changes()').pluck().get();
+    const before = writes();
+    await routeInteraction(ctx, testRegistry, i.asInteraction(), dailyRouterHooks);
+    expect(i.replies[0]).toMatchObject({ flags: MessageFlags.Ephemeral, content: expect.stringContaining('expired') });
+    expect(writes()).toBe(before);
+    expect(wallet()).toBe(500);
+  });
+
+  it('skips progress on stale selections, invalid values, repeated confirms and a changed escape', async () => {
+    const { ctx, open, pick, wallet } = setup(1);
+    const first = await open();
+    const selected = await pick(first, ['1']);
+    const preDispatch = vi.fn();
+    const postDispatch = vi.fn();
+    const hooks = { preDispatch, postDispatch };
+    const press = async (view: unknown, action: string) => {
+      const i = fakeButton({ user: 'u', customId: control(view, action), ephemeral: true });
+      await routeInteraction(ctx, testRegistry, i.asInteraction(), hooks);
+    };
+    await press(first, 'all');
+    const bad = fakeSelect({ user: 'u', customId: control(selected, 'pick'), values: ['99'], options: ['1'] });
+    await routeInteraction(ctx, testRegistry, bad.asInteraction(), hooks);
+    ctx.db.update(schema.dinos).set({ escapedAt: 13 }).run();
+    await press(selected, 'confirm');
+    await press(selected, 'confirm');
+    expect(preDispatch).not.toHaveBeenCalled();
+    expect(postDispatch).not.toHaveBeenCalled();
+    expect(wallet()).toBe(500);
+  });
+
+  it('binds selection and successful payment to the original park, even across a delayed receipt', async () => {
+    const { ctx, open } = setup(1);
+    const preDispatch = vi.fn(dailyRouterHooks.preDispatch!);
+    const postDispatch = vi.fn(dailyRouterHooks.postDispatch!);
+    const hooks = { preDispatch, postDispatch };
+    const pick = fakeSelect({ user: 'u', customId: control(await open(), 'pick'), values: ['1'], ephemeral: true });
+    await routeInteraction(ctx, testRegistry, pick.asInteraction(), hooks);
+    expect(postDispatch).toHaveBeenCalledTimes(1);
+    expect(postDispatch.mock.calls[0][2].park).toBe(parkControlKey(ctx, 'u'));
+    const i = fakeButton({ user: 'u', customId: control(pick.replies[0], 'confirm'), ephemeral: true }).asInteraction();
+    if (!i.isButton()) throw new Error('expected button');
+    let charged = false;
+    vi.spyOn(i, 'editReply').mockImplementationOnce(async () => {
+      charged = readStat(ctx, 'u', 'dinos_rescued') === 1;
+      adminReset(ctx, 'u');
+      return {} as never;
+    });
+    await routeInteraction(ctx, testRegistry, i, hooks);
+    expect(charged).toBe(true);
+    expect(preDispatch).toHaveBeenCalledTimes(2);
+    expect(postDispatch).toHaveBeenCalledTimes(1);
+    expect(ctx.db.select().from(schema.dailyQuests).all()).toHaveLength(0);
+  });
+
+  it('uses the payment time for every rescue when the daily hook crosses midnight', () => {
+    const { ctx, wallet } = setup(2);
+    const at = 86_400_000 - 1;
+    ctx.setNow(at);
+    const observed: number[] = [];
+    const park = parkControlKey(ctx, 'u')!;
+    rescueSelected(ctx, 'u', park, escapedRoster(ctx, 'u'), () => {
+      ctx.setNow(at + 1);
+      return { ...ctx, preparePlayerProgress: op => { observed.push(op.now()); } };
+    });
+    expect(observed).toEqual([at, at]);
+    expect(wallet()).toBe(20);
+  });
+
+  it('rolls back daily preparation and both fees after a second rescue fails, then permits one retry', async () => {
+    const { ctx, wallet, open, click } = setup(2);
+    const chosen = await click(await open(), 'all');
+    const id = control(chosen, 'confirm');
+    const postDispatch = vi.fn(dailyRouterHooks.postDispatch!);
+    const press = () => routeInteraction(ctx, testRegistry,
+      fakeButton({ user: 'u', customId: id, ephemeral: true }).asInteraction(), { ...dailyRouterHooks, postDispatch });
+    ctx.db.$client.exec(`CREATE TEMP TRIGGER fail_later_rescue BEFORE UPDATE OF escaped_at_ms ON dinos
+      WHEN OLD.id = 2 BEGIN SELECT RAISE(ABORT, 'synthetic second rescue failure'); END;`);
+    await press();
+    expect(postDispatch).not.toHaveBeenCalled();
+    expect(ctx.db.select().from(schema.dailyQuests).all()).toHaveLength(0);
+    expect(ctx.db.select().from(schema.txLog).all()).toHaveLength(0);
+    expect(escapedRoster(ctx, 'u')).toHaveLength(2);
+    expect(wallet()).toBe(500);
+    ctx.db.$client.exec('DROP TRIGGER fail_later_rescue');
+    await press();
+    await press();
+    expect(postDispatch).toHaveBeenCalledTimes(1);
+    expect(readStat(ctx, 'u', 'dinos_rescued')).toBe(2);
+    expect(wallet()).toBe(20);
+  });
+
   it('selects across pages, quotes the exact total and commits just once', async () => {
     const { ctx, open, pick, click, wallet } = setup(21);
     const first = await open();
