@@ -361,6 +361,17 @@ export const parkModule: ModuleManifest = {
             : { content: 'That request expired. Reopen `/park landmark`.', flags: MessageFlags.Ephemeral });
           return;
         }
+        if (i.options.getSubcommand() === 'view') {
+          const key = ctx.db.transaction(() => {
+            getOrCreateUser(ctx, i.user.id, i.user.displayName);
+            return parkControlKey(ctx, i.user.id);
+          }, { behavior: 'immediate' });
+          await i.deferReply({ flags: MessageFlags.Ephemeral });
+          const base = dashboardSnapshot(ctx, i.user.id, key, true);
+          if (!base) { await i.editReply({ content: 'Your park changed. Open /park view again.' }); return; }
+          await i.editReply(await renderOwnerMap(base.grounds, base.card));
+          return;
+        }
         const user = getOrCreateUser(ctx, i.user.id, i.user.displayName);
         // A real switch, not a chain of equality checks with the view path as the
         // fallthrough: /park previously reported success for any subcommand nobody had
@@ -434,17 +445,10 @@ export const parkModule: ModuleManifest = {
             }
             return;
           }
-          case 'view':
-            break;
           default:
             await i.reply({ content: 'Unknown /park subcommand.', flags: MessageFlags.Ephemeral });
             return;
         }
-        const key = parkControlKey(ctx, i.user.id);
-        await i.deferReply({ flags: MessageFlags.Ephemeral });
-        const base = dashboardSnapshot(ctx, i.user.id, key, true);
-        if (!base) { await i.editReply({ content: 'Your park changed. Open /park view again.' }); return; }
-        await i.editReply(await renderOwnerMap(base.grounds, base.card));
       },
       async autocomplete(ctx, i) {
         // /park's only autocompleting option, on `feature`. Provider contract: i.respond

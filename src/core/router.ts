@@ -175,14 +175,11 @@ export async function routeInteraction(
     // before execute returns its promise. First-use previews prepare progress
     // during park creation and have no prior park to refresh afterward.
     const parkPreview = isCommand
-      ? parkSub === 'landmark' || interaction.commandName === 'build' || interaction.commandName === 'upgrade'
+      ? parkSub === 'landmark' || parkSub === 'view' || interaction.commandName === 'build' || interaction.commandName === 'upgrade'
       : isSelect ? /^(replace|park:(build|upgrade)):/.test(interaction.customId)
-        : /^park:(goto:landmark|buildno|upgno):/.test(interaction.customId);
-    // The map renderer can finish after a reset. Pin an existing dashboard
-    // now, or bind the first /park view as soon as it creates its park.
-    const dashboardView = parkSub === 'view' || (isButton && /^park:tab:[^:]+:park$/.test(interaction.customId));
-    const bindPost = updatePlayer && hooks?.postDispatch && (parkPreview || dashboardView || cmd?.canUpdatePlayer || comp?.canUpdatePlayer);
-    let postPark = bindPost && (parkPreview || dashboardView) ? parkControlKey(ctx, interaction.user.id) : undefined;
+        : /^park:(goto:landmark|buildno|upgno):/.test(interaction.customId) || /^park:tab:[^:]+:park$/.test(interaction.customId);
+    const bindPost = updatePlayer && hooks?.postDispatch && (parkPreview || cmd?.canUpdatePlayer || comp?.canUpdatePlayer);
+    let postPark = bindPost && parkPreview ? parkControlKey(ctx, interaction.user.id) : undefined;
     const prepareAction = (at?: number) => {
       const liveClock = ctx.now;
       if (at !== undefined) ctx = { ...ctx, now: () => at };

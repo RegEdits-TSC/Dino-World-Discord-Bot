@@ -2,7 +2,7 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { MessageFlags, type ButtonInteraction } from 'discord.js';
+import { MessageFlags, type ButtonInteraction, type ChatInputCommandInteraction } from 'discord.js';
 import { eq } from 'drizzle-orm';
 import { fakeButton, fakeCommand, makeCtx, testRegistry, type FakeInteraction } from './harness.js';
 import { createDb, schema } from '../src/core/db/index.js';
@@ -57,6 +57,34 @@ async function open(source: 'park' | 'tab' | 'hub') {
 }
 
 describe('private dashboard income', () => {
+  it.each([false, true])('opens a first dashboard without refreshing a replacement park (reset: %s)', async reset => {
+    const user = 'new-keeper';
+    const i = fakeCommand({ user, guild, name: 'park', sub: 'view', createdTimestamp: ctx.now() });
+    const interaction = i.asInteraction() as ChatInputCommandInteraction;
+    const defer = interaction.deferReply.bind(interaction);
+    let afterReset: unknown;
+    vi.spyOn(interaction, 'deferReply').mockImplementationOnce(async () => {
+      if (reset) {
+        adminReset(ctx, user);
+        afterReset = changes();
+      }
+      return defer({ flags: MessageFlags.Ephemeral });
+    });
+    await run(i);
+    const quests = ctx.db.select().from(schema.dailyQuests).where(eq(schema.dailyQuests.userId, user)).all();
+    const season = ctx.db.select().from(schema.seasonProgress).where(eq(schema.seasonProgress.userId, user)).get();
+    if (reset) {
+      expect(i.replies[0]).toMatchObject({ content: expect.stringContaining('park changed') });
+      expect(changes()).toBe(afterReset);
+      expect(quests).toHaveLength(0);
+      expect(season).toBeUndefined();
+    } else {
+      expect(i.replies[0]).toMatchObject({ embeds: expect.any(Array), components: expect.any(Array) });
+      expect(quests.length).toBeGreaterThan(0);
+      expect(season).toBeDefined();
+    }
+  });
+
   it.each(['park', 'tab'] as const)('captures %s grounds with the card and releases the writer before rendering', async source => {
     const capture = snapshots.buildParkSnapshot;
     let capturedUnderLock = false;
