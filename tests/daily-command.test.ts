@@ -5,6 +5,10 @@ import { makeDailyCtx as makeCtx, fakeCommand, fakeButton, replyText, testRegist
 import { routeInteraction } from '../src/core/router.js';
 import { dailyRouterHooks } from '../src/modules/daily/hooks.js';
 import { schema } from '../src/core/db/index.js';
+import { parkControlKey } from '../src/modules/park/control-key.js';
+import { adminReset } from '../src/modules/admin/service.js';
+import { beginDeletion, resolveDeletion } from '../src/modules/account/service.js';
+import { hubView } from '../src/modules/hub/service.js';
 import { dailyModule } from '../src/modules/daily/index.js';
 import { getOrCreateUser } from '../src/modules/park/service.js';
 import { track } from '../src/core/stats.js';
@@ -47,7 +51,7 @@ describe('progress board visibility', () => {
   it.each([false, true])('pages a guild achievement card with ephemeral=%s', async ephemeral => {
     const ctx = makeCtx();
     getOrCreateUser(ctx, 'owner', 'Owner');
-    const page = fakeButton({ user: 'owner', guild: 'g', ephemeral, customId: 'ach:page:owner:2' });
+    const page = fakeButton({ user: 'owner', guild: 'g', ephemeral, customId: `ach:browse:owner:${parkControlKey(ctx, 'owner')}:2` });
     await routeInteraction(ctx, testRegistry, page.asInteraction(), dailyRouterHooks);
     expect(page.replyKinds).toEqual([ephemeral ? 'update' : 'reply']);
     const p = page.replies[0] as PagedPayload;
@@ -255,10 +259,10 @@ describe('/achievements', () => {
     expect(fields[0].value).toBe(`▰▰▰▰▱ 45/${eggsDef.tiers[1]}`);
 
     const pageButtons = payload.components[0].toJSON().components;
-    expect(pageButtons[0].custom_id).toBe('ach:page:u1:0');
-    expect(pageButtons[1].custom_id).toBe('ach:page:u1:2');
+    expect(pageButtons[0].custom_id).toBe(`ach:browse:u1:${parkControlKey(ctx, 'u1')}:0`);
+    expect(pageButtons[1].custom_id).toBe(`ach:browse:u1:${parkControlKey(ctx, 'u1')}:2`);
     const claimRow = payload.components[1].toJSON().components;
-    expect(claimRow[0].custom_id).toBe('ach:claimall:u1');
+    expect(claimRow[0].custom_id).toBe(`ach:redeem:u1:${parkControlKey(ctx, 'u1')}`);
     expect(payload.files).toHaveLength(1);
     expect(payload.files![0].name).toBe('achievements.webp');
   });
@@ -267,7 +271,7 @@ describe('/achievements', () => {
     const ctx = makeCtx({ nowMs: 0 });
     getOrCreateUser(ctx, 'u1', 'u1');
     track(ctx, 'u1', 'stages_first_cleared', explorerDef.tiers[3]);
-    const claimBtn = fakeButton({ customId: 'ach:claimall:u1', user: 'u1' });
+    const claimBtn = fakeButton({ customId: `ach:redeem:u1:${parkControlKey(ctx, 'u1')}`, user: 'u1' });
     await achBtn.execute(ctx, claimBtn.asChatInput() as never);
 
     const i = fakeCommand({ name: 'achievements', user: 'u1' });
@@ -278,12 +282,93 @@ describe('/achievements', () => {
   });
 });
 
-describe('ach:page button', () => {
+describe('lifetime achievement controls', () => {
+  async function ready() {
+    const ctx = makeCtx({ nowMs: 1_700_000_000_000 });
+    const user = 'keeper';
+    getOrCreateUser(ctx, user, 'Keeper');
+    track(ctx, user, 'eggs_hatched', 10);
+    const cmd = fakeCommand({ name: 'achievements', user, guild: 'g', createdTimestamp: ctx.now() });
+    await routeInteraction(ctx, testRegistry, cmd.asInteraction(), dailyRouterHooks);
+    const [pages, claims] = (cmd.replies[0] as PagedPayload).components;
+    const next = pages.toJSON().components[1].custom_id;
+    const id = claims.toJSON().components[0].custom_id;
+    const hub = () => hubView(ctx, user).find(s => s.id === 'achievements-claimable')!.control!.customId;
+    expect(hub()).toBe(id);
+    const changes = () => ctx.db.$client.prepare('SELECT total_changes()').pluck().get();
+    const click = async (customId: string, ephemeral = true, actor = user) => {
+      const i = fakeButton({ customId, user: actor, guild: 'g', ephemeral, createdTimestamp: ctx.now() });
+      await routeInteraction(ctx, testRegistry, i.asInteraction(), dailyRouterHooks);
+      expect(i.replies[0]).toMatchObject({ flags: MessageFlags.Ephemeral });
+      return replyText(i.replies[0]);
+    };
+    return { ctx, user, next, id, hub, changes, click };
+  }
+
+  it('includes later tiers across midnight and an empty retry writes nothing', async () => {
+    const { ctx, user, id, click, changes } = await ready();
+    ctx.setNow(ctx.now() + DAY_MS);
+    track(ctx, user, 'eggs_hatched', 50);
+    const before = ctx.db.select().from(schema.users).get()!.cash;
+    await click(id);
+    expect(ctx.db.select().from(schema.users).get()!.cash - before).toBe(1750);
+    expect(ctx.db.select().from(schema.achievementClaims).all()).toHaveLength(2);
+    expect(txRows(ctx, user, 'quest:achievements')).toHaveLength(1);
+    const paid = changes();
+    expect(await click(id)).toMatch(/nothing to claim/i);
+    expect(changes()).toBe(paid);
+  });
+
+  it.each(['reset', 'delete'])('expires both entry points and paging on %s, even with identical progress', async action => {
+    const { ctx, user, id, next, hub, changes, click } = await ready();
+    if (action === 'reset') adminReset(ctx, user);
+    else expect(resolveDeletion(ctx, user, beginDeletion(ctx, user)!, true)).toBe('deleted');
+    const after = changes();
+    expect(await click(id)).toContain('/achievements');
+    expect(changes()).toBe(after);
+    getOrCreateUser(ctx, user, 'Replacement');
+    track(ctx, user, 'eggs_hatched', 10);
+    const before = changes();
+    for (const stale of [id, next]) expect(await click(stale)).toContain('/achievements');
+    expect(changes()).toBe(before);
+    expect(hub()).not.toBe(id);
+    await click(hub());
+    expect(txRows(ctx, user, 'quest:achievements')).toHaveLength(1);
+  });
+
+  it('rejects public claims, bystanders, legacy and malformed buttons before any write', async () => {
+    const { ctx, id, next, changes, click } = await ready();
+    getOrCreateUser(ctx, 'other', 'Other');
+    const before = changes();
+    for (const stale of ['ach:page:keeper:2', 'ach:claimall:keeper', id + ':1', next + ':1', next + 'x']) {
+      expect(await click(stale)).toContain('/achievements');
+    }
+    expect(await click(id, false)).toContain('/achievements');
+    for (const key of [id, next]) expect(await click(key, true, 'other')).toMatch(/not your/i);
+    expect(changes()).toBe(before);
+  });
+
+  it('rolls back the reward, daily refresh and ledger together on a failed claim', async () => {
+    const { ctx, user, id, click } = await ready();
+    ctx.setNow(ctx.now() + DAY_MS);
+    const before = ctx.db.select().from(schema.users).get();
+    ctx.db.$client.exec("CREATE TRIGGER fail_claim BEFORE INSERT ON achievement_claims BEGIN SELECT RAISE(ABORT,'fixture'); END;");
+    expect(await click(id)).toContain('/achievements');
+    expect(ctx.db.select().from(schema.users).get()).toEqual(before);
+    expect(rowsFor(ctx, user)).toHaveLength(0);
+    expect(txRows(ctx, user, 'quest:achievements')).toHaveLength(0);
+    ctx.db.$client.exec('DROP TRIGGER fail_claim');
+    await click(id);
+    expect(txRows(ctx, user, 'quest:achievements')).toHaveLength(1);
+  });
+});
+
+describe('ach:browse button', () => {
   it('rebuilds the requested page for the owner, with attachments cleared', async () => {
     const ctx = makeCtx({ nowMs: 0 });
     await achievementsCmd.execute(ctx, fakeCommand({ name: 'achievements', user: 'u1' }).asChatInput());
 
-    const btn = fakeButton({ customId: 'ach:page:u1:2', user: 'u1' });
+    const btn = fakeButton({ customId: `ach:browse:u1:${parkControlKey(ctx, 'u1')}:2`, user: 'u1' });
     await achBtn.execute(ctx, btn.asChatInput() as never);
     const payload = btn.replies[0] as PagedPayload;
     const fields = payload.embeds[0].toJSON().fields!;
@@ -297,7 +382,8 @@ describe('ach:page button', () => {
 
   it('clamps an out-of-range page back into range', async () => {
     const ctx = makeCtx({ nowMs: 0 });
-    const btn = fakeButton({ customId: 'ach:page:u1:99', user: 'u1' });
+    getOrCreateUser(ctx, 'u1', 'u1');
+    const btn = fakeButton({ customId: `ach:browse:u1:${parkControlKey(ctx, 'u1')}:99`, user: 'u1' });
     await achBtn.execute(ctx, btn.asChatInput() as never);
     const fields = (btn.replies[0] as EmbedPayload).embeds[0].toJSON().fields!;
     expect(fields).toHaveLength(2); // clamped to the last real page (2 of 2)
@@ -305,19 +391,19 @@ describe('ach:page button', () => {
 
   it('rejects another user\'s click, ephemeral, with no reply carrying page data', async () => {
     const ctx = makeCtx({ nowMs: 0 });
-    const btn = fakeButton({ customId: 'ach:page:u1:2', user: 'u2' });
+    const btn = fakeButton({ customId: `ach:browse:u1:${parkControlKey(ctx, 'u1')}:2`, user: 'u2' });
     await achBtn.execute(ctx, btn.asChatInput() as never);
     expect(replyText(btn.replies[0])).toMatch(/not your/i);
     expect((btn.replies[0] as { flags?: number }).flags).toBeDefined();
   });
 });
 
-describe('ach:claimall button', () => {
+describe('ach:redeem button', () => {
   it('rejects another user\'s click, ephemeral, with no writes', async () => {
     const ctx = makeCtx({ nowMs: 0 });
     getOrCreateUser(ctx, 'u1', 'u1');
     track(ctx, 'u1', 'stages_first_cleared', explorerDef.tiers[3]);
-    const btn = fakeButton({ customId: 'ach:claimall:u1', user: 'u2' });
+    const btn = fakeButton({ customId: `ach:redeem:u1:${parkControlKey(ctx, 'u1')}`, user: 'u2' });
     await achBtn.execute(ctx, btn.asChatInput() as never);
     expect(replyText(btn.replies[0])).toMatch(/not your/i);
     expect((btn.replies[0] as { flags?: number }).flags).toBeDefined();
@@ -327,7 +413,8 @@ describe('ach:claimall button', () => {
 
   it('replies "Nothing to claim yet." ephemeral when nothing is claimable', async () => {
     const ctx = makeCtx({ nowMs: 0 });
-    const btn = fakeButton({ customId: 'ach:claimall:u1', user: 'u1' });
+    getOrCreateUser(ctx, 'u1', 'u1');
+    const btn = fakeButton({ customId: `ach:redeem:u1:${parkControlKey(ctx, 'u1')}`, user: 'u1' });
     await achBtn.execute(ctx, btn.asChatInput() as never);
     expect(replyText(btn.replies[0])).toBe('Nothing to claim yet.');
     expect((btn.replies[0] as { flags?: number }).flags).toBeDefined();
@@ -337,7 +424,7 @@ describe('ach:claimall button', () => {
     const ctx = makeCtx({ nowMs: 0 });
     getOrCreateUser(ctx, 'u1', 'u1');
     track(ctx, 'u1', 'stages_first_cleared', explorerDef.tiers[3]);
-    const btn = fakeButton({ customId: 'ach:claimall:u1', user: 'u1' });
+    const btn = fakeButton({ customId: `ach:redeem:u1:${parkControlKey(ctx, 'u1')}`, user: 'u1' });
     await achBtn.execute(ctx, btn.asChatInput() as never);
     const payload = btn.replies[0] as EmbedPayload;
     expect(payload.flags).toBeDefined();
@@ -367,7 +454,7 @@ describe('ach:claimall button', () => {
     const ctx = makeCtx({ nowMs: 0 });
     getOrCreateUser(ctx, 'u1', 'u1');
     track(ctx, 'u1', 'stages_first_cleared', explorerDef.tiers[3]);
-    const btn = fakeButton({ customId: 'ach:claimall:u1', user: 'u1' });
+    const btn = fakeButton({ customId: `ach:redeem:u1:${parkControlKey(ctx, 'u1')}`, user: 'u1' });
     await achBtn.execute(ctx, btn.asChatInput() as never);
     const payload = btn.replies[0] as EmbedPayload;
     expect(payload.files).toHaveLength(1);

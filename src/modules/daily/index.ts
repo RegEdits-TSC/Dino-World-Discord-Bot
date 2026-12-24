@@ -30,9 +30,15 @@ export const dailyModule: ModuleManifest = {
     },
     {
       data: new SlashCommandBuilder().setName('achievements').setDescription('Your lifetime achievement tracks'),
-      async execute(ctx, i) {
-        getOrCreateUser(ctx, i.user.id, i.user.displayName);
-        await i.reply({ ...achievementsPayload(ctx, i.user.id, 1), flags: MessageFlags.Ephemeral });
+      async execute(ctx, i, prepareAction) {
+        const page = ctx.db.transaction(() => {
+          const now = ctx.now();
+          const at = { ...ctx, now: () => now };
+          getOrCreateUser(at, i.user.id, i.user.displayName);
+          prepareAction?.(now);
+          return achievementsPayload(at, i.user.id, 1);
+        }, { behavior: 'immediate' });
+        await i.reply({ ...page, flags: MessageFlags.Ephemeral });
       },
     },
     {
@@ -83,24 +89,29 @@ export const dailyModule: ModuleManifest = {
     },
     {
       prefix: 'ach',
-      canUpdatePlayer: (_ctx, i) => {
-        const [, action, uid] = i.customId.split(':');
-        return uid === i.user.id && (action === 'page' || action === 'claimall');
-      },
-      async execute(ctx, i) {
-        // Same owner-lock discipline as the 'daily' prefix above: the customId's uid
-        // segment is checked against the clicker before any read or write, and an
-        // unrecognized action degrades to deferUpdate rather than erroring.
-        const [, action, uid, pageStr] = i.customId.split(':');
-        if (action !== 'page' && action !== 'claimall') { await i.deferUpdate(); return; }
+      canUpdatePlayer: () => false,
+      async execute(ctx, i, prepareAction) {
+        const [, action, uid, key, pageStr, extra] = i.customId.split(':');
+        if (!['page', 'claimall', 'browse', 'redeem'].includes(action)) { await i.deferUpdate(); return; }
         if (i.user.id !== uid) { await i.reply({ content: 'Not your achievements.', flags: MessageFlags.Ephemeral }); return; }
-        if (action === 'page') {
-          const page = achievementsPayload(ctx, i.user.id, Number(pageStr));
-          if (privateSource(i)) await i.update({ ...page, attachments: [] });
+        const expired = { content: 'This achievement card expired. Reopen /achievements.', flags: MessageFlags.Ephemeral } as const;
+        // Unkeyed legacy pages cannot issue fresh controls for a replacement park.
+        if (action === 'browse') {
+          const number = Number(pageStr);
+          const page = ctx.db.transaction(() => {
+            if (!key || extra !== undefined || !Number.isSafeInteger(number) || number < 1
+              || String(number) !== pageStr || key !== parkControlKey(ctx, uid)) return;
+            prepareAction?.(ctx.now());
+            return achievementsPayload(ctx, uid, number);
+          }, { behavior: 'immediate' });
+          if (!page) await i.reply(expired);
+          else if (privateSource(i)) await i.update({ ...page, attachments: [] });
           else await i.reply({ ...page, flags: MessageFlags.Ephemeral });
           return;
         }
-        const result = claimAchievements(ctx, i.user.id);
+        const result = action === 'redeem' && privateSource(i)
+          ? claimAchievements(ctx, uid, { customId: i.customId, prepareAction }) : null;
+        if (!result) { await i.reply(expired); return; }
         if (!result.claimed.length) {
           await i.reply({ content: 'Nothing to claim yet.', flags: MessageFlags.Ephemeral });
           return;

@@ -1,3 +1,4 @@
+import { parkControlKey } from '../src/modules/park/control-key.js';
 import { describe, it, expect } from 'vitest';
 import { eq } from 'drizzle-orm';
 import { makeCtx } from './harness.js';
@@ -144,7 +145,7 @@ describe('Park Architect Platinum', () => {
       expect(award().control).toBeUndefined();
       ctx.config.modules.daily = true;
       expect(award().text).toContain('1 achievement tier ready');
-      expect(award().control?.customId).toBe('ach:claimall:owner');
+      expect(award().control?.customId).toBe(`ach:redeem:owner:${parkControlKey(ctx, 'owner')}`);
       const before = txRows(ctx, 'owner', 'quest:achievements').length;
       const wallet = () => ctx.db.select({ cash: schema.users.cash, shards: schema.users.shards }).from(schema.users)
         .where(eq(schema.users.discordId, 'owner')).get()!;

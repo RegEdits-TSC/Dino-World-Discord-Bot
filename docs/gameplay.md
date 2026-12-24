@@ -1462,7 +1462,7 @@ setup, nothing to opt into.
 
 ### Quests
 
-Only you see the boards opened by `/daily`, `/achievements` and `/season`. Opening another page from an older public achievement card sends the page privately.
+Only you see the boards opened by `/daily`, `/achievements` and `/season`. Reopen `/achievements` if an older card has expired.
 
 The first daily draw gives your park up to three quests from its available activities. The board stays fixed until UTC midnight, even if you gain a dinosaur or another activity opens later that day. Progress starts at the draw. If you get an empty board, open `/daily` that UTC day to protect a current quest streak. The empty day gives no payout, adds no streak day and cannot earn a chest. Your next paid quest continues the streak if every intervening empty day was protected. An ordinary missed day still breaks the streak. If the bot owner pauses a feature, unfinished quests that require it show their saved progress and can resume before UTC midnight. Completed quests can still be claimed. When only the Hub can serve meals for an issued feeding quest, its private Feed all button appears as soon as it can feed hungry housed dinosaurs. Opening `/daily` while every quest is paused protects an active streak under the same rule as opening an empty board. If Daily itself is paused, open or refresh your private `/hub` on each UTC day you want to protect. The Hub confirms the protected date. When the bot receives two first-time Hub visits out of order at midnight, it can credit both dates. A park reset or account deletion anywhere in between can expire the older request under the shared reset safeguard. The visit gives no payout or chest credit. If Daily reopens later that day, you can still draw and complete your normal quests. During the pause, unfinished daily quests keep their progress. If you already completed a quest, choose **Claim dailies** in your private Hub before UTC midnight to receive its usual payout and paid-day credit.
 
@@ -1580,7 +1580,9 @@ achievement shards, like quest and chest shards, are never subject to
 crosses its threshold, whether or not you've opened `/achievements` since;
 the page shows a medal for every tier you've already claimed and a progress
 bar toward the next one you haven't. **Claim all** pays every claimable tier
-across every track in one reply.
+across every track when you click, including tiers earned since opening the
+Hub or achievement board. A new UTC day keeps the button valid. A reset or
+account deletion expires the old park's buttons.
 
 ## 18. The season track
 
