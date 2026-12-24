@@ -9,6 +9,7 @@ import { createDb, schema } from '../src/core/db/index.js';
 import { routeInteraction } from '../src/core/router.js';
 import * as renderer from '../src/core/render/client.js';
 import * as snapshots from '../src/modules/park/snapshot.js';
+import * as hubService from '../src/modules/hub/service.js';
 import { hubView } from '../src/modules/hub/service.js';
 import { adminReset } from '../src/modules/admin/service.js';
 import { beginDeletion, resolveDeletion } from '../src/modules/account/service.js';
@@ -196,7 +197,7 @@ describe('private dashboard income', () => {
     expect(park()!.pendingParkCash).toBe(325);
   });
 
-  it('reads the Hub amount and control from one snapshot during a concurrent reset', () => {
+  it('reads the Hub amount and control from one snapshot without blocking a concurrent reset', async () => {
     const dir = mkdtempSync(join(tmpdir(), 'dw-hub-collect-'));
     const path = join(dir, 'test.db');
     const reader = makeCtx({ db: createDb(path), nowMs: start });
@@ -221,6 +222,25 @@ describe('private dashboard income', () => {
       expect(next.text).toContain('325');
       expect(next.control!.customId).not.toBe(previous.control!.customId);
       expect(during).toEqual(previous);
+
+      // The routed visit must also let a WAL writer commit during the signal
+      // queries. The old snapshot remains consistent and its controls expire.
+      reader.setNow(start + 10);
+      writer.db.$client.pragma('busy_timeout = 0');
+      let committed = false;
+      const read = hubService.hubView;
+      vi.spyOn(hubService, 'hubView').mockImplementationOnce((...args) => {
+        adminReset(writer, owner);
+        writer.db.update(schema.users).set({ pendingParkCash: 425 }).run();
+        committed = true;
+        return read(...args);
+      });
+      const visit = fakeCommand({ name: 'hub', user: owner, guild, createdTimestamp: reader.now() });
+      await routeInteraction(reader, testRegistry, visit.asInteraction(), dailyRouterHooks);
+      expect(committed).toBe(true);
+      expect(JSON.stringify(visit.replies[0])).toContain(next.control!.customId);
+      expect(row().text).toContain('425');
+      expect(row().control!.customId).not.toBe(next.control!.customId);
     } finally {
       writer.db.$client.close();
       reader.db.$client.close();

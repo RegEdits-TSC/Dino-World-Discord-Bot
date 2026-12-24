@@ -29,12 +29,19 @@ function visitHub(ctx: Ctx, user: { id: string; displayName: string }, issuedAt:
   if (opening) verifyHubOpening(ctx, user.id, visit.park);
   // Verification must follow commit. A reset in that gap retires this visit
   // before settlement, card construction or a delayed progress refresh.
-  const signals = ctx.db.transaction(() => {
+  const settledAt = ctx.db.transaction(() => {
     if (visit.park !== parkControlKey(ctx, user.id)) return;
     const now = ctx.now();
     settleEscapes(ctx, user.id, now);
-    return hubView({ ...ctx, now: () => now }, user.id, issuedAt);
+    return now;
   }, { behavior: 'immediate' });
+  if (settledAt === undefined) return null;
+  // Let WAL writers proceed during the signal queries. The first read
+  // pins this snapshot and rejects any reset since settlement.
+  const signals = ctx.db.transaction(() => {
+    if (visit.park !== parkControlKey(ctx, user.id)) return;
+    return hubView({ ...ctx, now: () => settledAt }, user.id, issuedAt);
+  }, { behavior: 'deferred' });
   return signals ? { ...hubCardPayload(signals, user.id), content } : null;
 }
 
