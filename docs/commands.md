@@ -151,9 +151,9 @@ A return reminder can name the dig site and mention you in the server's configur
 
 | Command | What it does | Notes |
 | --- | --- | --- |
-| `/guests view` | Your attendance, its three terms (species variety, attraction draw, Visitor Center level), the attractions you own, and any milestone ready to claim | Attendance is derived fresh every time, never stored. Also reachable from the Prestige tab of `/park view` |
+| `/guests view` | Privately check your attendance, its three terms (species variety, attraction draw, Visitor Center level), the attractions you own, and any milestone ready to claim | Attendance is derived fresh every time, never stored. Also reachable from the Prestige tab of `/park view` |
 | `/guests build` | Build a new attraction, or upgrade one you already own to its next level | Review the attraction, target level and cash price privately. Confirm to pay once. Each of six kinds unlocks at its own attendance high-water threshold |
-| `/guests claim` | Claim any attendance milestone your high-water has crossed | Each milestone pays once per park. If a button expires, reopen `/guests claim` for any outstanding cash, food, shards or eggs. |
+| `/guests claim` | Privately check and claim milestones earned from your best attendance | Each milestone pays once per park. Results are private even when you click an older public button. If a button expires, reopen `/guests claim` for any outstanding cash, food, shards or eggs. |
 
 ## 🏆 Progress
 

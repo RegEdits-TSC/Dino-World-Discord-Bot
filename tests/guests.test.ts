@@ -344,7 +344,7 @@ describe('/guests', () => {
   it('a successful claim pays the reward, records the claim and re-renders the message', async () => {
     rich(ATTENDANCE_MILESTONES[0].at);
     const before = ctx.db.select().from(schema.users).all()[0].cash;
-    const i = fakeButton({ customId: claimId(), user: 'u1' });
+    const i = fakeButton({ customId: claimId(), user: 'u1', ephemeral: true });
     await comp().execute(ctx, i.asInteraction() as unknown as ButtonInteraction);
 
     const claims = ctx.db.select().from(schema.attendanceClaims).all();
@@ -352,7 +352,7 @@ describe('/guests', () => {
     expect(claims[0].milestone).toBe(ATTENDANCE_MILESTONES[0].at);
     expect(ctx.db.select().from(schema.users).all()[0].cash)
       .toBe(before + (ATTENDANCE_MILESTONES[0].reward.cash ?? 0));
-    // i.update, not i.reply — the message the button was on advances in place.
+    expect(i.replyKinds).toEqual(['update']);
     expect(i.replies).toHaveLength(1);
     const embed = (i.replies[0] as { embeds: EmbedBuilder[] }).embeds[0].toJSON();
     expect(JSON.stringify(embed)).toMatch(/attendance/i);
@@ -454,8 +454,9 @@ describe('/guests', () => {
   // this module shipped no art before and nothing asserted files/attachments on this path.
   it('the claim re-render carries the banner again rather than blanking the message art', async () => {
     rich(ATTENDANCE_MILESTONES[0].at);
-    const i = fakeButton({ customId: claimId(), user: 'u1' });
+    const i = fakeButton({ customId: claimId(), user: 'u1', ephemeral: true });
     await comp().execute(ctx, i.asInteraction() as unknown as ButtonInteraction);
+    expect(i.replyKinds).toEqual(['update']);
     const update = i.replies[0] as { embeds: EmbedBuilder[]; files?: Array<{ name?: string | null }> };
     expect(update.embeds[0].toJSON().image?.url).toBe('attachment://guests.webp');
     expect(update.files!.map((f) => f.name)).toEqual(['guests.webp']);
