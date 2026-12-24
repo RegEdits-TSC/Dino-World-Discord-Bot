@@ -53,7 +53,7 @@ describe('Park tab', () => {
   it('carries only the headline numbers, not the full card', () => {
     const ctx = makeCtx();
     const user = getOrCreateUser(ctx, 'u1', 'Reg');
-    const p = dashboardPayload(user, 0, { dinoCount: 3 });
+    const p = dashboardPayload(user, 0, { park: 'fixture', dinoCount: 3 });
     const names = fieldsOf(p).map((f) => f.name);
     expect(names.some((n) => n.includes('Cash'))).toBe(true);
     expect(names.some((n) => n.includes('Rating'))).toBe(true);
@@ -67,9 +67,9 @@ describe('Park tab', () => {
   it('shows a compact attention marker so an escape is never hidden behind a click', () => {
     const ctx = makeCtx();
     const user = getOrCreateUser(ctx, 'u1', 'Reg');
-    const calm = dashboardPayload(user, 0, { dinoCount: 5 });
+    const calm = dashboardPayload(user, 0, { park: 'fixture', dinoCount: 5 });
     expect(fieldsOf(calm).find((f) => f.name.includes('Dinos'))!.value).toBe('5');
-    const alarmed = dashboardPayload(user, 0, { dinoCount: 5, attention: 2 });
+    const alarmed = dashboardPayload(user, 0, { park: 'fixture', dinoCount: 5, attention: 2 });
     expect(fieldsOf(alarmed).find((f) => f.name.includes('Dinos'))!.value)
       .toBe('5 · ⚠️ 2 need attention');
   });
@@ -77,9 +77,9 @@ describe('Park tab', () => {
   it('puts Collect first in the first row and the tab row second', () => {
     const ctx = makeCtx();
     const user = getOrCreateUser(ctx, 'u1', 'Reg');
-    const p = dashboardPayload(user, 1234, {});
+    const p = dashboardPayload(user, 1234, { park: 'fixture' });
     const row0 = p.components[0].toJSON().components;
-    expect((row0[0] as { custom_id: string }).custom_id).toBe('park:collect');
+    expect((row0[0] as { custom_id: string }).custom_id).toBe('park:collect:u1:fixture');
     expect(p.components[1].toJSON().components).toHaveLength(4);
   });
 
@@ -101,9 +101,9 @@ describe('the hub button', () => {
       config: { token: 't', clientId: 'c', databasePath: ':memory:', ownerId: 'owner', modules: { hub: true } },
     });
     const user = getOrCreateUser(ctx, 'u1', 'Reg');
-    const p = dashboardPayload(user, 1234, { hub: ctx.config.modules.hub });
+    const p = dashboardPayload(user, 1234, { park: 'fixture', hub: ctx.config.modules.hub });
     const row0 = p.components[0].toJSON().components;
-    expect((row0[0] as { custom_id: string }).custom_id).toBe('park:collect');
+    expect((row0[0] as { custom_id: string }).custom_id).toBe('park:collect:u1:fixture');
     expect((row0[1] as { custom_id: string }).custom_id).toBe('hub:open:u1');
     expect(row0).toHaveLength(2);
   });
@@ -113,9 +113,9 @@ describe('the hub button', () => {
       config: { token: 't', clientId: 'c', databasePath: ':memory:', ownerId: 'owner', modules: { hub: false } },
     });
     const user = getOrCreateUser(ctx, 'u1', 'Reg');
-    const p = dashboardPayload(user, 1234, { hub: ctx.config.modules.hub });
+    const p = dashboardPayload(user, 1234, { park: 'fixture', hub: ctx.config.modules.hub });
     const row0 = p.components[0].toJSON().components;
-    expect((row0[0] as { custom_id: string }).custom_id).toBe('park:collect');
+    expect((row0[0] as { custom_id: string }).custom_id).toBe('park:collect:u1:fixture');
     expect(row0).toHaveLength(1);
   });
 

@@ -5,6 +5,10 @@ import { schema } from '../../core/db/index.js';
 import { eq } from 'drizzle-orm';
 import type { Ctx } from '../../core/context.js';
 
+export function dashboardCollectId(owner: string, park: string): string {
+  return `park:collect:${owner}:${park}`;
+}
+
 // Old public dashboards and their Lots confirmations can survive a deployment.
 export function retiredDashboardControl(i: MessageComponentInteraction): boolean {
   if (i.message?.flags?.has(MessageFlags.Ephemeral)) return false;
@@ -12,7 +16,7 @@ export function retiredDashboardControl(i: MessageComponentInteraction): boolean
   // The same Hub shortcut is also on care alerts. Only the dashboard pairs it with Collect.
   if (i.customId.startsWith('hub:open:')) {
     return i.message.components.some(row => row.type === ComponentType.ActionRow
-      && row.components.some(button => 'customId' in button && button.customId === 'park:collect'));
+      && row.components.some(button => 'customId' in button && /^park:collect(:|$)/.test(button.customId ?? '')));
   }
   return /^park:(dinos|tab|feedall|collect|build|upgrade|construct|landmark|upgyes|buildno|upgno|goto:(roster|landmark|guests))(:|$)/.test(i.customId);
 }

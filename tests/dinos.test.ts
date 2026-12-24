@@ -1,3 +1,4 @@
+import { parkControlKey } from '../src/modules/park/control-key.js';
 import { shareId } from './leaderboard-guild.js';
 import Database from 'better-sqlite3';
 import { drizzle } from 'drizzle-orm/better-sqlite3';
@@ -214,10 +215,7 @@ describe('park visits', () => {
     await parkCmd.execute(ctx, i.asChatInput());
     const payload = i.replies[0] as { embeds: unknown[]; components?: unknown[] };
     expect(payload.embeds).toHaveLength(1);
-    // Was `expect(payload.components).toBeUndefined()`. A Next park button now lives here
-    // (same reasoning as tests/park-view-image.test.ts), so the assertion moves to the
-    // property it was actually protecting: this message must never carry park:collect,
-    // which has no user id in its customId.
+    // A visit can navigate to another showcase, but cannot collect income.
     expect(JSON.stringify(payload)).not.toContain('park:collect');
   });
 });
@@ -481,7 +479,7 @@ describe('/dino unassign and park:collect execute', () => {
     ctx.db.update(schema.users).set({ lastCollectAt: 0 }).run();
     ctx.setNow(2 * 3_600_000);
     const comp = parkModule.components.find((c) => c.prefix === 'park')!;
-    const b1 = fakeButton({ customId: 'park:collect', user: 'u1' });
+    const b1 = fakeButton({ customId: `park:collect:u1:${parkControlKey(ctx, 'u1')}`, user: 'u1' });
     await comp.execute(ctx, b1.asInteraction() as unknown as ButtonInteraction);
     const first = b1.replies[0] as CollectPayload;
     expect(first.embeds[0].toJSON().description).toContain('Collected');
@@ -491,8 +489,8 @@ describe('/dino unassign and park:collect execute', () => {
     // below clicks as a different player, where the face does move.
     expect(first.embeds[0].toJSON().image?.url).toBe('attachment://collect.webp');
     expect(first.files!.map((f) => f.name)).toEqual(['collect.webp']);
-    expect(first.flags).toBe(MessageFlags.Ephemeral);   // stays private
-    const b2 = fakeButton({ customId: 'park:collect', user: 'u1' });
+    expect(b1.deferOpts).toEqual([{ kind: 'reply', flags: MessageFlags.Ephemeral }]);
+    const b2 = fakeButton({ customId: `park:collect:u1:${parkControlKey(ctx, 'u1')}`, user: 'u1' });
     await comp.execute(ctx, b2.asInteraction() as unknown as ButtonInteraction);
     const second = b2.replies[0] as CollectPayload;
     expect(second.embeds[0].toJSON().description).toContain('Nothing to collect');
@@ -502,33 +500,23 @@ describe('/dino unassign and park:collect execute', () => {
   it('park:collect picks the banner face from the clicker, not a constant', async () => {
     // Guards the seed at collectPayload's own call site: every other collect pin in this
     // file uses a user id that resolves to the base file, so deleting the seed argument
-    // would leave all of them green. 'u2' is one that actually moves. No park setup at
-    // all — collectPayload attaches the banner on the nothing-to-collect branch too, and
-    // the handler mints the users row itself.
+    // would leave all of them green. Use a second owner's empty park.
     const ctx = makeCtx();
+    getOrCreateUser(ctx, 'u2', 'Owner');
     const comp = parkModule.components.find((c) => c.prefix === 'park')!;
-    const b = fakeButton({ customId: 'park:collect', user: 'u2' });
+    const b = fakeButton({ customId: `park:collect:u2:${parkControlKey(ctx, 'u2')}`, user: 'u2' });
     await comp.execute(ctx, b.asInteraction() as unknown as ButtonInteraction);
     const p = b.replies[0] as CollectPayload;
     expect(p.embeds[0].toJSON().image?.url).toBe('attachment://collect-v3.webp');
     expect(p.files!.map((f) => f.name)).toEqual(['collect-v3.webp']);
   });
 
-  // S2 finding: park:collect is the only customId with no owner segment, so the
-  // handler never owner-checks it and, unlike every other component handler, never
-  // calls getOrCreateUser either. A clicker who has never run any command holds no
-  // users row at all, and collectIncome -> pendingIncome -> toClockDinos asserted one
-  // existed with a false `.get()!` non-null assertion. Pre-fix this threw
-  // "TypeError: Cannot read properties of undefined (reading 'lastCollectAt')" from
-  // inside toClockDinos, which the router's generic catch turned into a repeatable,
-  // misleading "Something went wrong — nothing was charged" for every click.
-  it('a clicker with no users row at all collects cleanly instead of crashing', async () => {
-    const ctx = makeCtx();   // nobody has ever run a command — no users row for 'stranger'
+  it('expires an old button without opening a park for a missing account', async () => {
+    const ctx = makeCtx();
     const comp = parkModule.components.find((c) => c.prefix === 'park')!;
     const b = fakeButton({ customId: 'park:collect', user: 'stranger' });
     await comp.execute(ctx, b.asInteraction() as unknown as ButtonInteraction);
-    const reply = b.replies[0] as CollectPayload;
-    expect(reply.embeds[0].toJSON().description).toContain('Nothing to collect');
-    expect(ctx.db.select().from(schema.users).where(eq(schema.users.discordId, 'stranger')).get()).toBeDefined();
+    expect(b.replies[0]).toMatchObject({ flags: MessageFlags.Ephemeral, content: expect.stringContaining('/park view') });
+    expect(ctx.db.select().from(schema.users).all()).toHaveLength(0);
   });
 });

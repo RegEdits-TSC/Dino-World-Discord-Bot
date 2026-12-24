@@ -5,13 +5,19 @@ import { buildParkSnapshot, describeGrounds, type ParkSnapshot } from './snapsho
 import { withParkImage } from './embeds.js';
 
 // Used by the private dashboard and park help. Visitors use the separate showcase snapshot.
-export async function withOwnerMap<T extends { embeds: EmbedBuilder[]; files?: AttachmentBuilder[] }>(
-  ctx: Ctx, ownerId: string, payload: T,
-) {
-  let snapshot: ParkSnapshot;
-  try { snapshot = buildParkSnapshot(ctx, ownerId); }
-  catch { return payload; } // Help also works for readers without a park.
+export function captureOwnerMap(ctx: Ctx, ownerId: string): ParkSnapshot | undefined {
+  try { return buildParkSnapshot(ctx, ownerId); }
+  catch { return undefined; } // Help also works for readers without a park.
+}
 
+type OwnerPayload = { embeds: EmbedBuilder[]; files?: AttachmentBuilder[] };
+
+export function withOwnerMap<T extends OwnerPayload>(ctx: Ctx, ownerId: string, payload: T) {
+  return renderOwnerMap(captureOwnerMap(ctx, ownerId), payload);
+}
+
+export async function renderOwnerMap<T extends OwnerPayload>(snapshot: ParkSnapshot | undefined, payload: T) {
+  if (!snapshot) return payload;
   let png: Buffer;
   try { png = await renderPark(snapshot); }
   catch {

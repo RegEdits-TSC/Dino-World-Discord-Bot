@@ -293,6 +293,11 @@ out, not a higher payout.
 
 The income window lasts eight hours by default. Upgrading the Visitor Center can extend it. Collect pays whole cash, keeps the fraction toward your next payout and starts a fresh window. The Park tab shows when the window reaches its cap.
 
+**Collect** in your private park or Hub pays the available amount when you
+click, even if the card shows an earlier balance. A reset or account deletion
+expires the old buttons. Older cards without a park identifier expire too.
+Open `/park view` for a fresh card. An expired button cannot start a park.
+
 Feeding, moving, selling or trading a dinosaur preserves what it already earned. A dinosaur starts earning in a paddock when you assign it. A facility upgrade affects future earnings. If the old window has expired with less than one cash waiting, an action that turns a non-earning park into an earning park starts a fresh window automatically. It preserves the fraction and earns no collection points.
 
 ## 5. Eggs and hatching

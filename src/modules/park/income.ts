@@ -57,8 +57,9 @@ export function incomeOpportunities(park: IncomePark, now: number, until: number
   return { total, twice: payments >= 2 || (initial === 0 && total >= 2) };
 }
 
-export function pendingIncome(ctx: Ctx, userId: string): number {
-  return collectibleIncome(toClockDinos(ctx, userId), ctx.now());
+// A dashboard already holds the roster and balance for its snapshot.
+export function pendingIncome(ctx: Ctx, source: string | IncomePark): number {
+  return collectibleIncome(typeof source === 'string' ? toClockDinos(ctx, source) : source, ctx.now());
 }
 
 function settlementTime(park: IncomePark, now: number): number {
