@@ -494,8 +494,9 @@ average behind your rating. It can, however, still be sold.
 
 Open `/rescue` for a private list of escaped dinosaurs. Choose individual dinosaurs or use **Select all** to include every dinosaur on the list.
 You can change the selection on any page. Review the total, then press **Confirm rescue**. If any selected rescue has changed or the
-park can no longer afford the total, the whole selection stays uncharged. A list expires
-after ten minutes. You can still use `/rescue dino` to recapture one dinosaur immediately. Only you see the result, including its nickname and species.
+park can no longer afford the total, the whole selection stays uncharged. For one animal, use `/rescue dino` to see its ID, name, species and exact fee before you pay.
+Choose **Confirm rescue** to pay or **Cancel** to leave it escaped. The private receipt lets you **🍖 Feed it**.
+Only the latest rescue preview works. It expires after ten minutes or when the bot restarts.
 
 Each rescue costs four hours of that dinosaur's normal income:
 

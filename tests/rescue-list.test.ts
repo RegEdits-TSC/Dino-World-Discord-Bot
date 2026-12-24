@@ -7,6 +7,7 @@ import { dailyRouterHooks } from '../src/modules/daily/hooks.js';
 import { routeInteraction } from '../src/core/router.js';
 import { logger } from '../src/core/logger.js';
 import { schema } from '../src/core/db/index.js';
+import { RARITY } from '../src/data/rarity.js';
 import { readStat } from '../src/core/stats.js';
 import { getOrCreateUser } from '../src/modules/park/service.js';
 import { parkControlKey } from '../src/modules/park/control-key.js';
@@ -25,14 +26,80 @@ function setup(count: number) {
   };
   const open = () => run(fakeCommand({ user: 'u', name: 'rescue' }));
   const pick = (view: unknown, ids: string[]) => run(fakeSelect({ user: 'u', customId: control(view, 'pick'), values: ids }));
-  const click = (view: unknown, action: string, user = 'u') => run(fakeButton({ user, customId: control(view, action) }));
-  return { ctx, wallet, open, pick, click };
+  const click = (view: unknown, action: string, user = 'u') => run(fakeButton({ user, ephemeral: true, customId: control(view, action) }));
+  const single = (dino = 1) => run(fakeCommand({ user: 'u', guild: 'g', name: 'rescue', options: { dino } }));
+  return { ctx, wallet, open, single, pick, click };
 }
 function control(view: unknown, action: string): string {
   const id = JSON.stringify(view).match(new RegExp('rescuelist:[a-z0-9-]+:[a-z0-9-]+:' + action + '"'))?.[0];
   if (!id) throw new Error('No ' + action + ' control: ' + JSON.stringify(view));
   return id.slice(0, -1);
 }
+
+describe('private individual rescue', () => {
+  it('quotes only the selected animal and charges once when the owner confirms', async () => {
+    const { ctx, single, wallet, click } = setup(2);
+    ctx.db.update(schema.dinos).set({ nickname: 'Willow' }).where(eq(schema.dinos.id, 2)).run();
+    const ledger = () => ctx.db.select().from(schema.txLog).all().length;
+    const before = ledger();
+    const preview = await single(2);
+    expect(preview).toMatchObject({ flags: MessageFlags.Ephemeral, content: expect.stringContaining('#2 Willow (Triceratops)') });
+    expect(JSON.stringify(preview)).toContain('$240');
+    expect(JSON.stringify(preview)).not.toContain('care:feed');
+    await click(preview, 'confirm', 'other');
+    const publicClick = fakeButton({ user: 'u', customId: control(preview, 'confirm'), guild: 'g', ephemeral: false });
+    await routeInteraction(ctx, testRegistry, publicClick.asInteraction());
+    expect(publicClick.replies[0]).toMatchObject({ flags: MessageFlags.Ephemeral });
+    expect(ledger()).toBe(before);
+    expect(wallet()).toBe(500);
+    expect(escapedRoster(ctx, 'u')).toHaveLength(2);
+    const receipts = await Promise.all([click(preview, 'confirm'), click(preview, 'confirm')]);
+    expect(receipts.filter(r => JSON.stringify(r).includes('care:feed:u:2'))).toHaveLength(1);
+    expect(wallet()).toBe(260);
+    expect(ledger()).toBe(before + 1);
+    expect(escapedRoster(ctx, 'u').map(d => d.id)).toEqual([1]);
+  });
+
+  it.each(['cancel', 'replace', 'expire', 'reset', 'escape', 'rename', 'price', 'balance'])(
+    'rejects a stale or unaffordable individual confirmation (%s)', async change => {
+      const { ctx, single, click, open, wallet } = setup(1);
+      const preview = await single();
+      const original = RARITY.common.incomePerHr;
+      try {
+        if (change === 'cancel') await click(preview, 'cancel');
+        if (change === 'replace') await open();
+        if (change === 'expire') ctx.setNow(ctx.now() + 600_000);
+        if (change === 'reset') adminReset(ctx, 'u');
+        if (change === 'escape') ctx.db.update(schema.dinos).set({ escapedAt: 13 }).run();
+        if (change === 'rename') ctx.db.update(schema.dinos).set({ nickname: 'Ivy' }).run();
+        if (change === 'price') RARITY.common.incomePerHr++;
+        if (change === 'balance') ctx.db.update(schema.users).set({ cash: 239 }).run();
+        const before = wallet();
+        const reply = await click(preview, 'confirm');
+        expect(JSON.stringify(reply)).not.toContain('care:feed');
+        expect(wallet()).toBe(before);
+        expect(escapedRoster(ctx, 'u')).toHaveLength(change === 'reset' ? 0 : 1);
+      } finally {
+        RARITY.common.incomePerHr = original;
+      }
+    });
+
+  it('keeps the receipt and Feed it private after a failed edit and blocks a replay', async () => {
+    const { ctx, single, click, wallet } = setup(1);
+    const view = await single();
+    const button = fakeButton({ user: 'u', customId: control(view, 'confirm'), ephemeral: true });
+    const i = button.asInteraction();
+    if (!i.isButton()) throw new Error('expected button');
+    vi.spyOn(i, 'editReply').mockRejectedValue(new Error('lost edit'));
+    await routeInteraction(ctx, testRegistry, i);
+    expect(button.replies[0]).toMatchObject({ flags: MessageFlags.Ephemeral });
+    expect(JSON.stringify(button.replies[0])).toContain('care:feed:u:1');
+    expect(button.replies[0]).toMatchObject({ content: 'Recaptured your Triceratops for 240 cash.' });
+    expect(button.replies[0]).not.toHaveProperty('files');
+    expect(await click(view, 'confirm')).toMatchObject({ content: expect.stringContaining('expired') });
+    expect(wallet()).toBe(260);
+  });
+});
 
 describe('private rescue list', () => {
   it.each(['pick', 'all', 'confirm'])('ignores an expired %s before preparing the replacement park', async action => {

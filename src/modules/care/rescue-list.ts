@@ -1,16 +1,19 @@
 import { randomUUID } from 'node:crypto';
-import { ActionRowBuilder, ButtonBuilder, ButtonStyle, MessageFlags, StringSelectMenuBuilder,
+import { ActionRowBuilder, ButtonBuilder, ButtonStyle, EmbedBuilder, escapeMarkdown, MessageFlags, StringSelectMenuBuilder,
+  type AttachmentBuilder,
   type ButtonInteraction, type ChatInputCommandInteraction, type StringSelectMenuInteraction } from 'discord.js';
+import { privateSource } from '../../core/components.js';
+import { assetImage, attach } from '../../core/images.js';
 import type { Ctx } from '../../core/context.js';
 import { InsufficientFundsError, shortfallLine } from '../../core/economy.js';
 import { parkControlKey } from '../park/control-key.js';
-import { CareError, escapedRoster, rescueSelected, type RescueItem } from './service.js';
+import { CareError, escapedRoster, quoteRescue, rescueSelected, type RescueItem } from './service.js';
 
 const PAGE_SIZE = 20;
 const LIFETIME = 10 * 60_000;
 interface RescueList {
   token: string; park: string; page: number; revision: string; items: RescueItem[]; selected: Set<number>;
-  editing?: boolean; expiresAt: number; timer: ReturnType<typeof setTimeout>;
+  single: boolean; editing?: boolean; expiresAt: number; timer: ReturnType<typeof setTimeout>;
 }
 const lists = new Map<string, RescueList>();
 const money = (n: number) => '$' + n.toLocaleString('en-US');
@@ -25,35 +28,58 @@ function pageItems(list: RescueList) {
   return list.items.slice(list.page * PAGE_SIZE, (list.page + 1) * PAGE_SIZE);
 }
 
+function rescuePayload(item: RescueItem, userId: string) {
+  const embed = new EmbedBuilder().setTitle('🪝 Rescue').setColor(0x3ba55c)
+    .setDescription(`Recaptured your ${escapeMarkdown(item.name)} for ${item.fee.toLocaleString('en-US')} cash.`);
+  // A named local that is PUSHED onto, never an array assigned wholesale: the next task to
+  // add a row to this reply must be able to join it rather than rewrite this expression.
+  const rows: ActionRowBuilder<ButtonBuilder>[] = [];
+  rows.push(new ActionRowBuilder<ButtonBuilder>().addComponents(
+    new ButtonBuilder().setCustomId(`care:feed:${userId}:${item.id}`)
+      .setLabel('🍖 Feed it').setStyle(ButtonStyle.Success)));
+  const payload: {
+    embeds: EmbedBuilder[];
+    components: ActionRowBuilder<ButtonBuilder>[];
+    files?: AttachmentBuilder[];
+  } = { embeds: [embed], components: rows };
+  attach(embed, payload, 'image', assetImage('banners', 'rescue'));
+  return payload;
+}
+
 function render(list: RescueList) {
   const page = pageItems(list);
   const pages = Math.ceil(list.items.length / PAGE_SIZE);
   const id = (action: string) => `rescuelist:${list.token}:${list.revision}:${action}`;
+  const total = list.items.reduce((sum, d) => sum + (list.selected.has(d.id) ? d.fee : 0), 0);
+  const button = (action: string, label: string, disabled = false, style = ButtonStyle.Secondary) =>
+    new ButtonBuilder().setCustomId(id(action)).setLabel(label).setDisabled(disabled).setStyle(style);
+  const actions = new ActionRowBuilder<ButtonBuilder>().addComponents(
+    button('confirm', 'Confirm rescue', !list.selected.size, ButtonStyle.Primary), button('cancel', 'Cancel'),
+  );
+  if (list.single) {
+    const d = list.items[0];
+    return { content: `Rescue **#${d.id} ${escapeMarkdown(d.name)}** for **${money(d.fee)}**?\nThis fee is charged only when you confirm. Expires in 10 minutes.`,
+      components: [actions], allowedMentions: { parse: [] } };
+  }
   const menu = new StringSelectMenuBuilder().setCustomId(id('pick')).setPlaceholder('Choose dinosaurs on this page')
     .setMinValues(1).setMaxValues(page.length).addOptions(page.map(d => ({
       value: String(d.id), label: `#${d.id} ${d.name} · ${money(d.fee)}`.slice(0, 100), default: list.selected.has(d.id),
     })));
-  const total = list.items.reduce((sum, d) => sum + (list.selected.has(d.id) ? d.fee : 0), 0);
-  const button = (action: string, label: string, disabled = false, style = ButtonStyle.Secondary) =>
-    new ButtonBuilder().setCustomId(id(action)).setLabel(label).setDisabled(disabled).setStyle(style);
   const controls = new ActionRowBuilder<ButtonBuilder>();
   if (pages > 1) controls.addComponents(button('prev', 'Previous', list.page === 0), button('next', 'Next', list.page + 1 === pages));
   controls.addComponents(
     button('all', `Select all ${list.items.length.toLocaleString('en-US')}`, list.selected.size === list.items.length),
     button('clear', 'Clear page', !page.some(d => list.selected.has(d.id))),
   );
-  const actions = new ActionRowBuilder<ButtonBuilder>().addComponents(
-    button('confirm', 'Confirm rescue', !list.selected.size, ButtonStyle.Primary), button('cancel', 'Cancel'),
-  );
   return { content: `**Rescue dinosaurs** · Page ${list.page + 1} of ${pages}\nSelected across all pages: **${list.selected.size}** · Total: **${money(total)}**`,
     components: [new ActionRowBuilder<StringSelectMenuBuilder>().addComponents(menu), controls, actions] };
 }
 
-export async function openRescueList(ctx: Ctx, i: ChatInputCommandInteraction) {
+export async function openRescueList(ctx: Ctx, i: ChatInputCommandInteraction, dinoId: number | null = null) {
   const owner = i.user.id;
-  forgetRescueList(owner);
   const park = parkControlKey(ctx, owner);
-  const items = escapedRoster(ctx, owner);
+  const items = dinoId === null ? escapedRoster(ctx, owner) : [quoteRescue(ctx, owner, dinoId)];
+  forgetRescueList(owner);
   if (!park || !items.length) {
     await i.reply({ content: 'All your dinosaurs are accounted for.', flags: MessageFlags.Ephemeral });
     return;
@@ -61,7 +87,8 @@ export async function openRescueList(ctx: Ctx, i: ChatInputCommandInteraction) {
   const token = randomUUID();
   const timer = setTimeout(() => { if (lists.get(owner)?.token === token) forgetRescueList(owner); }, LIFETIME);
   timer.unref();
-  const list = { token, park, items, selected: new Set<number>(), page: 0, revision: randomUUID(), expiresAt: ctx.now() + LIFETIME, timer };
+  const list = { token, park, items, single: dinoId !== null, selected: new Set(dinoId === null ? [] : [dinoId]),
+    page: 0, revision: randomUUID(), expiresAt: ctx.now() + LIFETIME, timer };
   lists.set(owner, list);
   await i.reply({ ...render(list), flags: MessageFlags.Ephemeral });
 }
@@ -73,6 +100,10 @@ export async function handleRescueList(ctx: Ctx, i: ButtonInteraction | StringSe
   const list = lists.get(owner);
   if (!list || token !== list.token || ctx.now() >= list.expiresAt || parkControlKey(ctx, owner) !== list.park) {
     await i.reply({ content: 'This rescue list expired. Open /rescue again.', flags: MessageFlags.Ephemeral });
+    return;
+  }
+  if (list.single && (!privateSource(i) || !i.isButton() || !['confirm', 'cancel'].includes(action))) {
+    await i.reply({ content: 'Use the private confirmation from /rescue.', flags: MessageFlags.Ephemeral });
     return;
   }
   if (list.editing || list.revision !== revision) {
@@ -129,25 +160,28 @@ export async function handleRescueList(ctx: Ctx, i: ButtonInteraction | StringSe
       return;
     }
     const items = list.items.filter(d => list.selected.has(d.id));
-    let content: string;
+    // Build the banner before committing. An attachment failure on edit can fall back to plain text.
+    const banner = list.single ? rescuePayload(items[0], owner) : undefined;
+    let receipt: ReturnType<typeof rescuePayload> | { content: string; components: [] };
     try {
       const total = rescueSelected(ctx, owner, list.park, items, list.expiresAt, prepareAction);
-      content = `Rescued **${items.length}** for **${money(total)}**. Check on them with /dino list.`;
+      receipt = banner ?? { content: `Rescued **${items.length}** for **${money(total)}**. Check on them with /dino list.`, components: [] };
     } catch (error) {
       if (error instanceof InsufficientFundsError) {
-        await i.followUp({ content: `This selection ${shortfallLine(error)}. Choose fewer dinosaurs or collect income.`, flags: MessageFlags.Ephemeral });
+        const advice = list.single ? 'Collect income before confirming.' : 'Choose fewer dinosaurs or collect income.';
+        await i.followUp({ content: `This selection ${shortfallLine(error)}. ${advice}`, flags: MessageFlags.Ephemeral });
         return;
       }
       if (!(error instanceof CareError)) throw error;
-      content = `The rescue did not go through. ${error.message} Open /rescue for a fresh list.`;
+      receipt = { content: `The rescue did not go through. ${error.message} Open /rescue for a fresh list.`, components: [] };
     }
     forgetRescueList(owner);
     try {
-      await i.editReply({ content, components: [] });
+      await i.editReply({ content: '', ...receipt });
     } catch {
       // The database outcome is already known. A failed message edit cannot undo it.
-      const receipt = { content, flags: MessageFlags.Ephemeral } as const;
-      await i.followUp(receipt);
+      const content = 'embeds' in receipt ? receipt.embeds[0].data.description : receipt.content;
+      await i.followUp({ content, components: receipt.components, flags: MessageFlags.Ephemeral, allowedMentions: { parse: [] } });
     }
     return;
   } else {

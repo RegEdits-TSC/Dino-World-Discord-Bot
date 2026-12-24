@@ -8,6 +8,7 @@ import {
   makeCtx, fakeCommand, fakeButton, fakeSelect, replyText, testRegistry,
   type FakeInteraction,
 } from './harness.js';
+import { confirmRescue } from './rescue-confirm.js';
 import { routeInteraction } from '../src/core/router.js';
 import { schema } from '../src/core/db/index.js';
 import { getOrCreateUser, buildLot, openParkFromHub } from '../src/modules/park/service.js';
@@ -645,14 +646,15 @@ const GRAPH: GraphRow[] = [
       }).returning().get();
       const cmd = fakeCommand({ name: 'rescue', user: OWNER, options: { dino: dino.id } });
       await routeInteraction(ctx, testRegistry, cmd.asInteraction());
-      // The dino MUST be in a matching paddock: rescueDino sets hunger to
+      const receipt = await confirmRescue(ctx, OWNER, cmd.replies[0]);
+      // The dino MUST be in a matching paddock: recapture sets hunger to
       // round(50 / paddockFit), and the lotId-less fallback fit of 0.5 would put it back at
       // 100 — full — so the Feed it click would legitimately spend nothing and this row
       // would assert against a no-op. A herbivore in an undecorated herbivore paddock is
       // fit 0.75, so it comes back hungry.
       const fernsBefore = ctx.economy.getFoodInventory(OWNER).ferns ?? 0;
       return {
-        payload: cmd.replies[0],
+        payload: receipt,
         required: [`care:feed:${OWNER}:${dino.id}`],
         exactly: [`care:feed:${OWNER}:${dino.id}`],
         follow: `care:feed:${OWNER}:${dino.id}`,

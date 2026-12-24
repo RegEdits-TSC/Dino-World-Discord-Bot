@@ -261,7 +261,7 @@ export function feedSkipReport(ctx: Ctx, userId: string, skipped: FeedSkip[]): s
 
 export interface RescueItem { id: number; escapedAt: number; fee: number; name: string }
 
-function rescueFee(species: Species): number {
+export function rescueFee(species: Species): number {
   return RECAPTURE_FEE_HOURS * RARITY[species.rarity].incomePerHr;
 }
 
@@ -284,10 +284,18 @@ function rescueTerms(ctx: Ctx, userId: string, dinoId: number, quote?: RescueIte
   // An owner can unassign a dinosaur after it escapes. Keep its usual rescue fee.
   const fit = lot && lot.type === 'paddock' ? paddockFit(species, PADDOCKS[lot.kind], lot.decor) : 0.5;
   const fee = rescueFee(species);
-  if (quote && (quote.escapedAt !== dino.escapedAt || quote.fee !== fee))
+  const name = individualName(dino.nickname, species.name);
+  if (quote && (quote.escapedAt !== dino.escapedAt || quote.fee !== fee || quote.name !== name))
     throw new CareError('A selected rescue changed.');
   const newHunger = Math.min(100, Math.round(50 / fit));   // comfort re-evaluates to ~0.5 (spec §3.4)
-  return { dinoId, fee, species, newHunger, name: individualName(dino.nickname, species.name) };
+  return { dinoId, fee, species, newHunger, name, escapedAt: dino.escapedAt };
+}
+
+export function quoteRescue(ctx: Ctx, userId: string, id: number): RescueItem {
+  const { fee, name, escapedAt } = rescueTerms(ctx, userId, id);
+  const wallet = ctx.db.select({ cash: schema.users.cash }).from(schema.users).where(eq(schema.users.discordId, userId)).get()!;
+  if (wallet.cash < fee) throw new InsufficientFundsError('cash', fee, wallet.cash);
+  return { id, fee, name, escapedAt };
 }
 
 function recapture(ctx: Ctx, userId: string, terms: ReturnType<typeof rescueTerms>, now: number) {

@@ -2,6 +2,7 @@ import { describe, it, expect, beforeEach } from 'vitest';
 import { eq } from 'drizzle-orm';
 import { MessageFlags } from 'discord.js';
 import { makeCtx, fakeCommand, fakeButton, replyText, testRegistry } from './harness.js';
+import { confirmRescue } from './rescue-confirm.js';
 import { routeInteraction } from '../src/core/router.js';
 import { getOrCreateUser, buildLot } from '../src/modules/park/service.js';
 import { assignDino } from '../src/modules/park/dinos.js';
@@ -57,7 +58,7 @@ describe('/rescue offers the next step as a control', () => {
     await rescueCmd().execute(ctx, i.asChatInput());
     // The WHOLE id: a reply that merely carried something starting with 'care:feed' would
     // still pass with the dino segment dropped, and the button would then feed nothing.
-    expect(idsOf(i.replies[0])).toContain(`care:feed:u1:${d.id}`);
+    expect(idsOf(await confirmRescue(ctx, 'u1', i.replies[0]))).toContain(`care:feed:u1:${d.id}`);
   });
 });
 
@@ -69,10 +70,21 @@ describe('care:feed — the care module\'s first component', () => {
   };
   const rescued = async () => {
     const d = escapedDino();
-    await rescueCmd().execute(ctx,
-      fakeCommand({ name: 'rescue', user: 'u1', options: { dino: d.id } }).asChatInput());
+    const i = fakeCommand({ name: 'rescue', user: 'u1', options: { dino: d.id } });
+    await rescueCmd().execute(ctx, i.asChatInput());
+    await confirmRescue(ctx, 'u1', i.replies[0]);
     return d;
   };
+
+  it('keeps Feed it usable on a one-to-one bot DM that lacks an ephemeral flag', async () => {
+    const d = await rescued();
+    const before = fernsHeld();
+    const customId = `care:feed:u1:${d.id}`;
+    const b = fakeButton({ customId, user: 'u1', componentIds: [customId], ephemeral: false });
+    await routeInteraction(ctx, testRegistry, b.asInteraction());
+    expect(b.replyKinds).toEqual(['update']);
+    expect(fernsHeld()).toBe(before - 5);
+  });
 
   it('routes through the real registry and feeds the dino on one click', async () => {
     const d = await rescued();

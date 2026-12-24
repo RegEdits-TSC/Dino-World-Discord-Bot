@@ -1,3 +1,4 @@
+import { privateSource } from '../../core/components.js';
 import { individualName } from '../../core/text.js';
 import { escapeMarkdown, SlashCommandBuilder, MessageFlags, EmbedBuilder, ActionRowBuilder, ButtonBuilder, ButtonStyle, type AttachmentBuilder } from 'discord.js';
 import { and, eq } from 'drizzle-orm';
@@ -8,7 +9,7 @@ import { handleRescueList, openRescueList } from './rescue-list.js';
 import { parkControlKey } from '../park/control-key.js';
 import { getOrCreateUser, toClockDinos } from '../park/service.js';
 import { settleEscapes } from '../park/escapes.js';
-import { feedDino, feedAll, feedFromCard, mealRequestState, EXPIRED_MEALS, previewStoredMeals, feedSkipReport, rescueDino, feedCostFor, CareError } from './service.js';
+import { feedDino, feedAll, feedFromCard, mealRequestState, EXPIRED_MEALS, previewStoredMeals, feedSkipReport, rescueFee, feedCostFor, CareError } from './service.js';
 import { InsufficientFundsError, shortfallLine } from '../../core/economy.js';
 import { REGULAR_MEAL_MAX } from '../../data/care.js';
 import { currentHunger, escapeMoment, hungerAgeMs } from '../../core/clock.js';
@@ -40,35 +41,6 @@ function carePayload(ctx: Ctx, userId: string, description: string, neglected = 
   const embed = new EmbedBuilder().setTitle(`${emojiTag('dw_food')} Care`).setColor(0x3ba55c).setDescription(description);
   const payload: { embeds: EmbedBuilder[]; files?: AttachmentBuilder[] } = { embeds: [embed] };
   attach(embed, payload, 'image', assetImage('banners', neglected ? 'care_neglect' : 'care', userId));
-  return payload;
-}
-
-// /rescue success carries the rescue banner; the two failure branches stay
-// content-only ephemerals (care.test.ts pins them via replyText).
-//
-// A rescued dino comes back at roughly half comfort and drains from there, so feeding is the
-// next move and it ships as a control. ONE CLICK, NO CONFIRM: the park:feedall button on
-// /park view (src/modules/park/embeds.ts) has consumed food on a single click since it
-// shipped, and it is safe there because feedAll skips a dino already at 100. The handler on
-// the care component below reproduces that skip before it spends anything, which is what
-// makes the two genuinely equivalent — the confirm rule in this feature is scoped to CASH.
-//
-// Keep the owner and animal bound even on a private reply.
-function rescuePayload(speciesName: string, fee: number, userId: string, dinoId: number) {
-  const embed = new EmbedBuilder().setTitle('🪝 Rescue').setColor(0x3ba55c)
-    .setDescription(`Recaptured your ${speciesName} for ${fee.toLocaleString()} cash.`);
-  // A named local that is PUSHED onto, never an array assigned wholesale: the next task to
-  // add a row to this reply must be able to join it rather than rewrite this expression.
-  const rows: ActionRowBuilder<ButtonBuilder>[] = [];
-  rows.push(new ActionRowBuilder<ButtonBuilder>().addComponents(
-    new ButtonBuilder().setCustomId(`care:feed:${userId}:${dinoId}`)
-      .setLabel('🍖 Feed it').setStyle(ButtonStyle.Success)));
-  const payload: {
-    embeds: EmbedBuilder[];
-    components: ActionRowBuilder<ButtonBuilder>[];
-    files?: AttachmentBuilder[];
-  } = { embeds: [embed], components: rows };
-  attach(embed, payload, 'image', assetImage('banners', 'rescue'));
   return payload;
 }
 
@@ -215,16 +187,13 @@ export const careModule: ModuleManifest = {
             return { value: d.id, label: `${cost} food · ${label}`, valid: true };
           }));
       } },
-    { data: new SlashCommandBuilder().setName('rescue').setDescription('Open your private rescue list or recapture one dinosaur')
-        .addIntegerOption((o) => o.setName('dino').setDescription('Recapture this dinosaur immediately').setAutocomplete(true)),
+    { data: new SlashCommandBuilder().setName('rescue').setDescription('Review rescue fees privately and confirm before paying')
+        .addIntegerOption((o) => o.setName('dino').setDescription('Review the fee for this dinosaur before confirming').setAutocomplete(true)),
       async execute(ctx, i) {
         getOrCreateUser(ctx, i.user.id, i.user.displayName);
         settleEscapes(ctx, i.user.id);
         try {
-          const dinoId = i.options.getInteger('dino');
-          if (dinoId === null) { await openRescueList(ctx, i); return; }
-          const { name, fee } = rescueDino(ctx, i.user.id, dinoId);
-          await i.reply({ ...rescuePayload(escapeMarkdown(name), fee, i.user.id, dinoId), flags: MessageFlags.Ephemeral });
+          await openRescueList(ctx, i, i.options.getInteger('dino'));
         } catch (e) {
           if (e instanceof CareError) await i.reply({ content: e.message, flags: MessageFlags.Ephemeral });
           else if (e instanceof InsufficientFundsError) await i.reply({ content: `Not enough cash — that recapture ${shortfallLine(e)}.`, flags: MessageFlags.Ephemeral });
@@ -239,7 +208,13 @@ export const careModule: ModuleManifest = {
         await respondRanked(i, dinos
           .map((d) => ({ d, species: getSpecies(d.speciesId) }))
           .filter(({ d, species }) => matches(q, d.id, d.nickname, species.name, species.rarity))
-          .map(({ d, species }) => ({ value: d.id, label: dinoLabel(d, species, now, individualName(d.nickname, species.name)), valid: d.escapedAt !== null })));
+          .map(({ d, species }) => {
+            const name = individualName(d.nickname, species.name);
+            const valid = d.escapedAt !== null;
+            const label = valid ? `🦖 #${d.id} ${name} — ESCAPED · $${rescueFee(species).toLocaleString('en-US')}`
+              : dinoLabel(d, species, now, name);
+            return { value: d.id, label, valid };
+          }));
       } },
   ],
   selects: [{ prefix: 'rescuelist', execute: handleRescueList }],
@@ -252,15 +227,15 @@ export const careModule: ModuleManifest = {
       prefix: 'care',
       canUpdatePlayer(_ctx, i) {
         const [, action, owner] = i.customId.split(':');
-        return owner === i.user.id && (action === 'feed' || action === 'bulk')
-          && i.message.flags?.has(MessageFlags.Ephemeral) === true;
+        return owner === i.user.id && (action === 'feed' ? privateSource(i)
+          : action === 'bulk' && i.message.flags?.has(MessageFlags.Ephemeral) === true);
       },
       async execute(ctx, i, prepareAction) {
         const [, action, uid, dinoIdRaw] = i.customId.split(':');
         // deferUpdate, never a bare return — a bare return paints "This interaction failed"
         // after three seconds, and a stale id from an older deploy lands right here.
         // Old public rescue messages must never be updated with a name or food cost.
-        if ((action === 'feed' || action === 'bulk') && !i.message.flags?.has(MessageFlags.Ephemeral)) {
+        if ((action === 'feed' && !privateSource(i)) || (action === 'bulk' && !i.message.flags?.has(MessageFlags.Ephemeral))) {
           await i.reply({ content: 'Open /feed for a fresh private meal.', flags: MessageFlags.Ephemeral });
           return;
         }

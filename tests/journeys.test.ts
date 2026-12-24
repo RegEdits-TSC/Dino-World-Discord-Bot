@@ -4,6 +4,7 @@ import { describe, it, expect } from 'vitest';
 import { eq } from 'drizzle-orm';
 import type { ButtonInteraction } from 'discord.js';
 import { makeCtx, fakeCommand, fakeButton, replyText } from './harness.js';
+import { confirmRescue } from './rescue-confirm.js';
 import { schema } from '../src/core/db/index.js';
 import { getOrCreateUser, toClockDinos } from '../src/modules/park/service.js';
 import { parkModule } from '../src/modules/park/index.js';
@@ -177,7 +178,7 @@ describe('journeys', () => {
     const rescue = await dispatch(ctx, careModule, 'rescue', {
       name: 'rescue', user: 'p1', options: { dino: dino.id },
     });
-    expect(embedText(rescue.replies[0])).toContain('Recaptured');
+    expect(embedText(await confirmRescue(ctx, 'p1', rescue.replies[0]))).toContain('Recaptured');
     const feedOk = await dispatch(ctx, careModule, 'feed', {
       name: 'feed', sub: 'one', user: 'p1', options: { dino: dino.id },
     });

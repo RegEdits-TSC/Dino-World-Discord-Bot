@@ -7,6 +7,7 @@ import { MessageFlags } from 'discord.js';
 import { routeInteraction } from '../src/core/router.js';
 import { dailyRouterHooks } from '../src/modules/daily/hooks.js';
 import { makeCtx, fakeCommand, fakeButton, fakeAutocomplete, testRegistry, replyText } from './harness.js';
+import { confirmRescue } from './rescue-confirm.js';
 import { getOrCreateUser, buildLot } from '../src/modules/park/service.js';
 import { decorateLot } from '../src/modules/park/dinos.js';
 import { feedDino, feedAll, previewStoredMeals, rescueDino, feedCostFor, CareError } from '../src/modules/care/service.js';
@@ -645,6 +646,7 @@ describe('care module', () => {
       await routeInteraction(ctx, testRegistry, i.asInteraction());
       expect(i.replies[0]).toMatchObject({ flags: MessageFlags.Ephemeral });
       expect(JSON.stringify(i.replies[0])).toContain('Willow (Triceratops)');
+      if (name === 'rescue') expect(JSON.stringify(await confirmRescue(ctx, 'u1', i.replies[0]))).toContain('Willow (Triceratops)');
     };
     for (const name of ['sell', 'rescue', 'feed']) {
       const ac = fakeAutocomplete({ name, sub: name === 'feed' ? 'one' : undefined, user: 'u1',
@@ -770,7 +772,7 @@ describe('/rescue execute', () => {
     const dino = ctx.db.select().from(schema.dinos).all()[0];
     const i = fakeCommand({ name: 'rescue', user: 'u1', options: { dino: dino.id } });
     await rescueCmd.execute(ctx, i.asChatInput());
-    const payload = i.replies[0] as CarePayload;
+    const payload = await confirmRescue(ctx, 'u1', i.replies[0]) as CarePayload;
     expect(payload.embeds[0].toJSON().description).toContain('Recaptured');
     expect(payload.embeds[0].toJSON().image?.url).toBe('attachment://rescue.webp');
     expect(payload.files!.map((f) => f.name)).toEqual(['rescue.webp']);
