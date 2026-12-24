@@ -43,7 +43,7 @@ export const guestsModule: ModuleManifest = {
           // Views must leave recorded scores and historical unlocks untouched.
           // Trading checks current comfort independently of visits to this screen.
           case 'view':
-            await i.reply(guestsPayload(ctx, i.user.id));
+            await i.reply({ ...guestsPayload(ctx, i.user.id), flags: MessageFlags.Ephemeral });
             return;
           case 'build': {
             const kind = i.options.getString('attraction', true);
@@ -61,7 +61,7 @@ export const guestsModule: ModuleManifest = {
             // pre-migration account would be offered nothing until some other command
             // stamped it. This arm leads straight to a payout, so the write belongs here.
             recomputeRating(ctx, i.user.id);
-            await i.reply(milestonePayload(ctx, i.user.id));
+            await i.reply({ ...milestonePayload(ctx, i.user.id), flags: MessageFlags.Ephemeral });
             return;
           default:
             await i.reply({ content: 'Unknown /guests subcommand.', flags: MessageFlags.Ephemeral });
@@ -106,7 +106,13 @@ export const guestsModule: ModuleManifest = {
           return;
         }
         await deliverReceipt(i, `Claimed **${milestone.name}**. Reopen /guests claim for remaining rewards.`,
-          () => i.update(guestsPayload(ctx, uid)));
+          () => {
+            // An edit inherits its source audience. Older channel cards need a separate private reply.
+            const dashboard = guestsPayload(ctx, uid);
+            return i.message.flags?.has(MessageFlags.Ephemeral)
+              ? i.update(dashboard)
+              : i.reply({ ...dashboard, flags: MessageFlags.Ephemeral });
+          });
       },
     },
   ],
