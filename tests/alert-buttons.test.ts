@@ -1,4 +1,4 @@
-import { parkControlKey } from '../src/modules/park/control-key.js';
+import { alertAccountKey, parkControlKey } from '../src/modules/park/control-key.js';
 import { describe, it, expect } from 'vitest';
 import { eq } from 'drizzle-orm';
 import type { ButtonInteraction } from 'discord.js';
@@ -30,7 +30,7 @@ describe('alert buttons', () => {
 
   it('mute sets the flag off and updates the alert in place', async () => {
     const ctx = makeCtx(); seed(ctx);
-    const b = fakeButton({ customId: 'alert:mute:u1', user: 'u1' });
+    const b = fakeButton({ customId: `alert:silence:u1:${parkControlKey(ctx, 'u1')}:${alertAccountKey('u1', null)}`, user: 'u1' });
     await alertComp().execute(ctx, b.asInteraction() as unknown as ButtonInteraction);
     expect(ctx.db.select().from(schema.users).where(eq(schema.users.discordId, 'u1')).get()!.alertsEnabled).toBe(false);
     const p = b.replies[0] as { components?: unknown[]; attachments?: unknown[] };
@@ -40,7 +40,7 @@ describe('alert buttons', () => {
 
   it('collect on an empty park reports nothing to collect rather than throwing', async () => {
     const ctx = makeCtx(); seed(ctx);
-    const b = fakeButton({ customId: 'alert:collect:u1', user: 'u1' });
+    const b = fakeButton({ customId: `alert:bank:u1:${parkControlKey(ctx, 'u1')}`, user: 'u1' });
     await alertComp().execute(ctx, b.asInteraction() as unknown as ButtonInteraction);
     expect(JSON.stringify(b.replies[0]).toLowerCase()).toContain('nothing to collect');
     const p = b.replies[0] as { attachments?: unknown[] };

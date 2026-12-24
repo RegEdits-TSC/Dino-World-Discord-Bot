@@ -4,7 +4,7 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { and, eq, isNull } from 'drizzle-orm';
-import { makeCtx as makeTestCtx, fakeCommand, testRegistry } from './harness.js';
+import { makeCtx as makeTestCtx, fakeButton, fakeCommand, testRegistry } from './harness.js';
 import { routeInteraction } from '../src/core/router.js';
 import { logger } from '../src/core/logger.js';
 import { clientSender } from '../src/core/notify.js';
@@ -13,6 +13,10 @@ import type { NotifyPayload, Sender } from '../src/core/notify.js';
 import { armAlertSweep, registerCareSweep, alertSweepHandler, ALERT_TIMER, SWEEP_MS } from '../src/modules/park/alert-sweep.js';
 import { ESCAPE_WARN_MS, GRACE_MS, HUNGER_DRAIN_MS } from '../src/core/clock.js';
 import { claimSeason, rollSeason, trackSeasonAction } from '../src/modules/daily/season.js';
+import { MessageFlags } from 'discord.js';
+import { dailyRouterHooks } from '../src/modules/daily/hooks.js';
+import { getOrCreateUser } from '../src/modules/park/service.js';
+import { beginDeletion, resolveDeletion } from '../src/modules/account/service.js';
 import { adminReset } from '../src/modules/admin/service.js';
 import { reserveCareDm } from '../src/modules/park/alert-record.js';
 import { track } from '../src/core/stats.js';
@@ -54,6 +58,101 @@ function seedAtRiskPlayer(ctx: ReturnType<typeof makeCtx>, id = 'u1') {
 // the bug rather than the fix.
 const timer = (firesAt: number) =>
   ({ id: 999, kind: ALERT_TIMER, userId: '0', refId: 0, originGuildId: null, firesAt, handledAt: null });
+
+describe('reminder account and park boundaries', () => {
+  async function reminder(legacy = false) {
+    const ctx = makeCtx({ nowMs: ESCAPE_AT - ESCAPE_WARN_MS });
+    ctx.config.modules.daily = true;
+    seedAtRiskPlayer(ctx);
+    if (!legacy) ctx.db.update(schema.users).set({ parkInstance: 'original-account' }).run();
+    const { dms, sender } = capture();
+    await alertSweepHandler(sender, ctx)(timer(ctx.now()));
+    const payload = dms[0].payload;
+    if (typeof payload === 'string') throw new Error('missing alert controls');
+    const ids = payload.components![0].toJSON().components.flatMap(c => 'custom_id' in c ? [c.custom_id] : []);
+    expect(ids.join(' ')).not.toContain('original-account');
+    const collect = ids.find(id => id.startsWith('alert:bank:'))!;
+    const mute = ids.find(id => id.startsWith('alert:silence:'))!;
+    expect(collect).toBeDefined();
+    expect(mute).toBeDefined();
+    const changes = () => ctx.db.$client.prepare('SELECT total_changes()').pluck().get();
+    const user = () => ctx.db.select().from(schema.users).get()!;
+    const click = async (customId: string, actor = 'u1', guild?: string) => {
+      const i = fakeButton({ customId, user: actor, guild, createdTimestamp: ctx.now() });
+      await routeInteraction(ctx, testRegistry, i.asInteraction(), dailyRouterHooks);
+      return i;
+    };
+    ctx.setNow(ctx.now() + 1);
+    return { ctx, collect, mute, changes, user, click };
+  }
+
+  it.each([false, true])('expires Collect after reset and keeps Mute on the same DM (legacy=%s)', async legacy => {
+    const { ctx, collect, mute, changes, user, click } = await reminder(legacy);
+    adminReset(ctx, 'u1');
+    ctx.db.update(schema.users).set({ pendingParkCash: 325, displayName: 'Replacement' }).run();
+    const original = user();
+    const before = changes();
+    const stale = await click(collect);
+    expect(stale.replyKinds).toEqual(['reply']);
+    expect(stale.replies[0]).toMatchObject({ flags: MessageFlags.Ephemeral, content: expect.stringContaining('expired') });
+    expect(changes()).toBe(before);
+    expect(original.alertsEnabled).toBe(true);
+    expect((await click(mute)).replyKinds).toEqual(['update']);
+    expect(user()).toEqual({ ...original, alertsEnabled: false });
+    expect(ctx.db.select().from(schema.dailyQuests).all()).toHaveLength(0);
+    expect(ctx.db.select().from(schema.seasonProgress).all()).toHaveLength(0);
+  });
+
+  it.each([false, true])('expires both controls after deletion and same-instant recreation (legacy=%s)', async legacy => {
+    const { ctx, collect, mute, changes, click, user } = await reminder(legacy);
+    expect(resolveDeletion(ctx, 'u1', beginDeletion(ctx, 'u1')!, true)).toBe('deleted');
+    for (const reopen of [false, true]) {
+      if (reopen) {
+        getOrCreateUser(ctx, 'u1', 'Replacement');
+        ctx.db.update(schema.users).set({ pendingParkCash: 325 }).run();
+      }
+      const before = changes();
+      for (const id of [collect, mute]) {
+        expect((await click(id)).replies[0]).toMatchObject({ content: expect.stringContaining('expired') });
+      }
+      expect(changes()).toBe(before);
+    }
+    expect(user()).toMatchObject({ pendingParkCash: 325, alertsEnabled: true });
+  });
+
+  it('rejects old formats, malformed IDs, other users and channel copies without writes', async () => {
+    const { collect, mute, changes, click } = await reminder();
+    const before = changes();
+    for (const id of ['alert:collect:u1', 'alert:mute:u1', collect + ':', mute + ':x', mute.split(':').slice(0, 4).join(':')]) {
+      expect((await click(id)).replies[0]).toMatchObject({ content: expect.stringContaining('expired') });
+    }
+    for (const id of [collect, mute]) {
+      expect((await click(id, 'other')).replies[0]).toMatchObject({ content: expect.stringContaining('not your park') });
+      expect((await click(id, 'u1', 'g')).replies[0]).toMatchObject({ flags: MessageFlags.Ephemeral });
+    }
+    expect(changes()).toBe(before);
+  });
+
+  it('rolls back payment, escape and progress on failure and pays once on retry', async () => {
+    const { ctx, collect, user, click } = await reminder();
+    ctx.setNow(ESCAPE_AT + 1000);
+    const before = user();
+    ctx.db.$client.exec("CREATE TRIGGER fail_alert BEFORE INSERT ON tx_log BEGIN SELECT RAISE(ABORT,'fixture'); END;");
+    expect((await click(collect)).replies[0]).toMatchObject({ flags: MessageFlags.Ephemeral });
+    expect(user()).toEqual(before);
+    expect(ctx.db.select().from(schema.dinos).get()!.escapedAt).toBeNull();
+    expect(ctx.db.select().from(schema.dailyQuests).all()).toHaveLength(0);
+    ctx.db.$client.exec('DROP TRIGGER fail_alert');
+    expect((await click(collect)).replyKinds).toEqual(['update']);
+    const paid = user().cash;
+    expect(paid).toBeGreaterThan(before.cash);
+    expect(ctx.db.select().from(schema.dinos).get()!.escapedAt).not.toBeNull();
+    expect(ctx.db.select().from(schema.dailyQuests).all().length).toBeGreaterThan(0);
+    await click(collect);
+    expect(user().cash).toBe(paid);
+    expect(ctx.db.select().from(schema.txLog).where(eq(schema.txLog.reason, 'collect')).all()).toHaveLength(1);
+  });
+});
 
 describe('alert sweep', () => {
   it('warns once during a stuck care DM and reports recovery without sending twice', async () => {

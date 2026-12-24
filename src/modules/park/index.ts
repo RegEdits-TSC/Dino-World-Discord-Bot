@@ -3,7 +3,7 @@ import { eq, and } from 'drizzle-orm';
 import type { ModuleManifest } from '../../core/modules.js';
 import { schema } from '../../core/db/index.js';
 import { getOrCreateUser, buildLot, finalSlotAlternative, upgradeLot, upgradeCostFor, maxLevelFor, collectIncome, pendingIncome, LotLimitError, BuildQuoteError, UnknownKindError, DuplicateFacilityError, StaleLevelError, toClockDinos, needsAttentionCount, type User, type Lot } from './service.js';
-import { parkControlKey, retiredDashboardControl } from './control-key.js';
+import { alertAccountKey, parkControlKey, retiredDashboardControl } from './control-key.js';
 import { incomeCapAt } from './income.js';
 import { EXPIRED_MEALS, feedFromCard, mealReceiptView } from '../care/service.js';
 import { settleEscapes } from './escapes.js';
@@ -1212,43 +1212,51 @@ export const parkModule: ModuleManifest = {
     },
     {
       prefix: 'alert',
-      canUpdatePlayer(_ctx, i) {
-        const [, action, owner] = i.customId.split(':');
-        return owner === i.user.id && ['feedall', 'collect', 'mute'].includes(action);
-      },
+      canUpdatePlayer: () => false,
       async execute(ctx, i, prepareAction) {
-        const [, action, uid, park] = i.customId.split(':');
-        // deferUpdate BEFORE the owner check, copying daily/ach: a customId shape from an
-        // older deploy must be absorbed rather than shown as "This interaction failed".
-        if (action !== 'feedall' && action !== 'collect' && action !== 'mute') {
+        const [, action, uid, park, account, extra] = i.customId.split(':');
+        if (!['feedall', 'collect', 'mute', 'bank', 'silence'].includes(action)) {
           await i.deferUpdate();
           return;
         }
-        // Every alert button acts on the ALERTED user, so ownership is checked here — the
-        // park:assignyes pattern, not the self-serve park:collect one.
         if (i.user.id !== uid) {
           await i.reply({ content: 'That is not your park.', flags: MessageFlags.Ephemeral });
           return;
         }
-        if (action === 'mute') {
-          ctx.db.update(schema.users).set({ alertsEnabled: false })
-            .where(eq(schema.users.discordId, i.user.id)).run();
-          // attachments: [] sheds the alert's banner upload — this update carries no files.
-          await i.update({
-            content: '🔕 Park alerts muted. Turn them back on with `/park alerts state:on`.',
-            embeds: [], components: [], attachments: [],
-          });
-          return;
-        }
-        if (action === 'collect') {
-          settleEscapes(ctx, i.user.id);
-          const { amount } = collectIncome(ctx, i.user.id);
-          await i.update({
-            content: amount > 0
+        if (action !== 'feedall') {
+          // Reply beside expired controls. A reset can retire Collect while
+          // leaving Mute usable on this very same DM.
+          const expired = { content: 'This reminder button expired. Open /park view or use /park alerts state:off.',
+            flags: MessageFlags.Ephemeral } as const;
+          if (i.guildId !== null || !privateSource(i) || i.component?.disabled
+            || (action !== 'bank' && action !== 'silence') || !/^[\w-]{22}$/.test(park)
+            || extra !== undefined || (action === 'bank' && account !== undefined)) {
+            await i.reply(expired);
+            return;
+          }
+          const receipt = ctx.db.transaction(() => {
+            const current = parkControlKey(ctx, uid);
+            if (!current) return;
+            const now = ctx.now();
+            if (action === 'silence') {
+              const owner = ctx.db.select({ instance: schema.users.parkInstance }).from(schema.users)
+                .where(eq(schema.users.discordId, uid)).get();
+              if (!owner || account !== alertAccountKey(uid, owner.instance)) return;
+              // A pre-reset opt-out changes only consent in the replacement park.
+              if (park === current) prepareAction?.(now);
+              ctx.db.update(schema.users).set({ alertsEnabled: false }).where(eq(schema.users.discordId, uid)).run();
+              return '🔕 Park alerts muted. Turn them back on with `/park alerts state:on`.';
+            }
+            if (park !== current) return;
+            const at = { ...(prepareAction?.(now) ?? ctx), now: () => now };
+            settleEscapes(at, uid, now);
+            const { amount } = collectIncome(at, uid);
+            return amount > 0
               ? `💰 Collected **${amount.toLocaleString('en-US')}** cash.`
-              : 'Nothing to collect yet — give your dinos time to earn.',
-            embeds: [], components: [], attachments: [],
-          });
+              : 'Nothing to collect yet — give your dinos time to earn.';
+          }, { behavior: 'immediate' });
+          if (!receipt) await i.reply(expired);
+          else await i.update({ content: receipt, embeds: [], components: [], attachments: [] });
           return;
         }
         // Keep channel reminders intact and give the owner a private receipt.
