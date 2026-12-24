@@ -13,7 +13,7 @@ import type { NotifyPayload, Sender } from '../src/core/notify.js';
 import { armAlertSweep, registerCareSweep, alertSweepHandler, ALERT_TIMER, SWEEP_MS } from '../src/modules/park/alert-sweep.js';
 import { ESCAPE_WARN_MS, GRACE_MS, HUNGER_DRAIN_MS } from '../src/core/clock.js';
 import { claimSeason, rollSeason, trackSeasonAction } from '../src/modules/daily/season.js';
-import { MessageFlags } from 'discord.js';
+import { InteractionContextType, MessageFlags, type ButtonInteraction } from 'discord.js';
 import { dailyRouterHooks } from '../src/modules/daily/hooks.js';
 import { getOrCreateUser } from '../src/modules/park/service.js';
 import { beginDeletion, resolveDeletion } from '../src/modules/account/service.js';
@@ -131,6 +131,34 @@ describe('reminder account and park boundaries', () => {
       expect((await click(id, 'u1', 'g')).replies[0]).toMatchObject({ flags: MessageFlags.Ephemeral });
     }
     expect(changes()).toBe(before);
+  });
+
+  it('rejects a guildless ephemeral private-channel message outside the bot DM', async () => {
+    const { ctx, collect, mute, changes } = await reminder();
+    const before = changes();
+    for (const customId of [collect, mute]) {
+      const i = fakeButton({ customId, user: 'u1', ephemeral: true, createdTimestamp: ctx.now() });
+      const interaction = i.asInteraction();
+      Object.assign(interaction, { context: InteractionContextType.PrivateChannel });
+      await routeInteraction(ctx, testRegistry, interaction, dailyRouterHooks);
+      expect(i.replies[0]).toMatchObject({ flags: MessageFlags.Ephemeral, content: expect.stringContaining('expired') });
+    }
+    expect(changes()).toBe(before);
+  });
+
+  it('keeps a committed payment when Discord cannot edit the DM and an immediate retry pays nothing', async () => {
+    const { ctx, collect, user, click } = await reminder();
+    const before = user().cash;
+    const i = fakeButton({ customId: collect, user: 'u1', createdTimestamp: ctx.now() });
+    const interaction = i.asInteraction() as ButtonInteraction;
+    vi.spyOn(interaction, 'update').mockRejectedValueOnce(new Error('fixture'));
+    await routeInteraction(ctx, testRegistry, interaction, dailyRouterHooks);
+    const paid = user().cash;
+    expect(paid).toBeGreaterThan(before);
+    expect(i.replies[0]).toMatchObject({ flags: MessageFlags.Ephemeral, content: expect.stringContaining('/park view') });
+    expect((await click(collect)).replies[0]).toMatchObject({ content: expect.stringContaining('Nothing to collect') });
+    expect(user().cash).toBe(paid);
+    expect(ctx.db.select().from(schema.txLog).where(eq(schema.txLog.reason, 'collect')).all()).toHaveLength(1);
   });
 
   it('rolls back payment, escape and progress on failure and pays once on retry', async () => {

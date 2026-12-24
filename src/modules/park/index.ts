@@ -1,9 +1,9 @@
-import { escapeMarkdown, SlashCommandBuilder, MessageFlags, EmbedBuilder, ActionRowBuilder, ButtonBuilder, ButtonStyle } from 'discord.js';
+import { InteractionContextType, escapeMarkdown, SlashCommandBuilder, MessageFlags, EmbedBuilder, ActionRowBuilder, ButtonBuilder, ButtonStyle } from 'discord.js';
 import { eq, and } from 'drizzle-orm';
 import type { ModuleManifest } from '../../core/modules.js';
 import { schema } from '../../core/db/index.js';
 import { getOrCreateUser, buildLot, finalSlotAlternative, upgradeLot, upgradeCostFor, maxLevelFor, collectIncome, pendingIncome, LotLimitError, BuildQuoteError, UnknownKindError, DuplicateFacilityError, StaleLevelError, toClockDinos, needsAttentionCount, type User, type Lot } from './service.js';
-import { alertAccountKey, parkControlKey, retiredDashboardControl } from './control-key.js';
+import { parkControlKey, retiredDashboardControl } from './control-key.js';
 import { incomeCapAt } from './income.js';
 import { EXPIRED_MEALS, feedFromCard, mealReceiptView } from '../care/service.js';
 import { settleEscapes } from './escapes.js';
@@ -33,6 +33,7 @@ import { traitDefs } from '../../data/traits.js';
 import type { Ctx } from '../../core/context.js';
 import { assetImage, attach } from '../../core/images.js';
 import { privateSource, submittedValuesAreOnMessage } from '../../core/components.js';
+import { alertAccountKey } from './alert-record.js';
 import { attendanceOf } from './attendance.js';
 import { earnedTierCount } from '../daily/service.js';
 import { seasonBadges } from '../daily/season.js';
@@ -1228,7 +1229,7 @@ export const parkModule: ModuleManifest = {
           // leaving Mute usable on this very same DM.
           const expired = { content: 'This reminder button expired. Open /park view or use /park alerts state:off.',
             flags: MessageFlags.Ephemeral } as const;
-          if (i.guildId !== null || !privateSource(i) || i.component?.disabled
+          if (i.guildId !== null || i.context !== InteractionContextType.BotDM || i.component?.disabled
             || (action !== 'bank' && action !== 'silence') || !/^[\w-]{22}$/.test(park)
             || extra !== undefined || (action === 'bank' && account !== undefined)) {
             await i.reply(expired);

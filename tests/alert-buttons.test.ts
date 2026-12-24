@@ -1,4 +1,5 @@
-import { alertAccountKey, parkControlKey } from '../src/modules/park/control-key.js';
+import { alertAccountKey } from '../src/modules/park/alert-record.js';
+import { parkControlKey } from '../src/modules/park/control-key.js';
 import { describe, it, expect } from 'vitest';
 import { eq } from 'drizzle-orm';
 import type { ButtonInteraction } from 'discord.js';

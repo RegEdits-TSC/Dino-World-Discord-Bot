@@ -66,13 +66,6 @@ export function parkRequestState(ctx: Ctx, owner: string, issuedAt: number, allo
   return allowHub ? 'review' : 'expired';
 }
 
-// Alert consent follows the account, including through admin progress resets.
-// A migrated account may have a null instance. Reopening after deletion always
-// creates a new UUID, even if the same Discord user returns in the same instant.
-export function alertAccountKey(userId: string, instance: string | null): string {
-  return createHash('sha256').update(JSON.stringify([userId, instance])).digest('base64url').slice(0, 22);
-}
-
 // A compact key for a player's current park and reset period fits alongside the quote in a Discord button.
 export function parkControlKey(ctx: Ctx, userId: string): string | undefined {
   const park = ctx.db.$client.prepare<[string, string], { instance: string | null; reset: number | null }>(
