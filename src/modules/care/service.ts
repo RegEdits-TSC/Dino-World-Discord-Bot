@@ -273,7 +273,7 @@ export function escapedRoster(ctx: Ctx, userId: string): RescueItem[] {
     });
 }
 
-function recapture(ctx: Ctx, userId: string, dinoId: number, now: number, quote?: RescueItem) {
+function rescueTerms(ctx: Ctx, userId: string, dinoId: number, quote?: RescueItem) {
   const dino = ctx.db.select().from(schema.dinos)
     .where(and(eq(schema.dinos.id, dinoId), eq(schema.dinos.userId, userId))).get();
   if (!dino) throw new CareError('You do not own that dino.');
@@ -287,31 +287,42 @@ function recapture(ctx: Ctx, userId: string, dinoId: number, now: number, quote?
   if (quote && (quote.escapedAt !== dino.escapedAt || quote.fee !== fee))
     throw new CareError('A selected rescue changed.');
   const newHunger = Math.min(100, Math.round(50 / fit));   // comfort re-evaluates to ~0.5 (spec §3.4)
-  ctx.economy.apply(userId, { cash: -fee }, `rescue:${species.id}`, ctx.now());
+  return { dinoId, fee, species, newHunger, name: individualName(dino.nickname, species.name) };
+}
+
+function recapture(ctx: Ctx, userId: string, terms: ReturnType<typeof rescueTerms>, now: number) {
+  const { dinoId, fee, species, newHunger, name } = terms;
+  ctx.economy.apply(userId, { cash: -fee }, `rescue:${species.id}`, now);
   ctx.db.update(schema.dinos).set({ hunger: newHunger, lastFedAt: now, storedHungerAgeMs: 0, hungerHistory: [], habitatClock: null, escapedAt: null })
     .where(eq(schema.dinos.id, dinoId)).run();
   track(ctx, userId, 'dinos_rescued', 1);
-  return { fee, species, name: individualName(dino.nickname, species.name) };
+  return { fee, species, name };
 }
 
 export function rescueDino(context: Ctx, userId: string, dinoId: number): { fee: number; species: Species; name: string } {
   return withIncomeChange(context, [userId], now => {
     const ctx = { ...context, now: () => now };
-    const result = recapture(ctx, userId, dinoId, now);
+    const result = recapture(ctx, userId, rescueTerms(ctx, userId, dinoId), now);
     recomputeRating(ctx, userId);
     return result;
   });
 }
 
-export function rescueSelected(context: Ctx, userId: string, parkKey: string, items: RescueItem[]): number {
+export function rescueSelected(context: Ctx, userId: string, parkKey: string, items: RescueItem[], expiresAt: number,
+  prepareAction?: (at: number) => Ctx): number {
   return withIncomeChange(context, [userId], now => {
     const ctx = { ...context, now: () => now };
-    if (!items.length || new Set(items.map(d => d.id)).size !== items.length || parkControlKey(ctx, userId) !== parkKey)
+    // Lock acquisition can outlast a quote even after a timely Discord acknowledgement.
+    if (now >= expiresAt || !items.length || new Set(items.map(d => d.id)).size !== items.length
+        || parkControlKey(ctx, userId) !== parkKey)
       throw new CareError('This rescue list expired. Open /rescue again.');
     const total = items.reduce((sum, item) => sum + item.fee, 0);
     const wallet = ctx.db.select({ cash: schema.users.cash }).from(schema.users).where(eq(schema.users.discordId, userId)).get()!;
     if (wallet.cash < total) throw new InsufficientFundsError('cash', total, wallet.cash);
-    for (const item of items) recapture(ctx, userId, item.id, now, item);
+    // Verify every quoted escape and fee under the write lock before preparing daily progress.
+    const terms = items.map(item => rescueTerms(ctx, userId, item.id, item));
+    const prepared = { ...(prepareAction?.(now) ?? ctx), now: ctx.now };
+    for (const term of terms) recapture(prepared, userId, term, now);
     recomputeRating(ctx, userId);
     return total;
   });
