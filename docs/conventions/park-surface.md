@@ -18,7 +18,7 @@ suites that cover them (`tests/park.test.ts`, `tests/park-tabs.test.ts`,
 - `park:goto:landmark` and `park:goto:guests` reply EPHEMERALLY and never `i.update`: those handlers re-render their own message with no tab row, so updating in place strands the player one click from losing navigation. §goto-surfaces-reply-ephemerally
 - Tabs are a UI win, not a performance win: a tab switch re-pays the whole render's `SELECT`s, and about half of them are exact duplicates from `toClockDinos` running four times — any dedup must preserve the settle-escapes-once ordering. §park-view-select-cost-and-dupes
 - `withParkImage` APPENDS to `files` rather than assigning: it is the one sanctioned hand-touch of that key in `src/`, so `park.png` stacks onto whatever a payload already carries without clobbering it. §withparkimage-appends
-- `dashboardPayload` calls no `attach()` of its own at any of its three call sites; giving it art would break the tab switch's attachment accounting. §dashboardpayload-ships-no-art-of-its-own
+- Keep `dashboardPayload` free of attachments. `dashboardSnapshot` builds the card for both `/park view` and the Park tab. Add the map after rendering so a failed render can clear old tab uploads. §dashboardpayload-ships-no-art-of-its-own
 - `animalsPayload` seeds the private Animals banner on the park owner’s `user.discordId`. Old visitor tabs direct players to a fresh showcase. §animals-tab-seeds-on-owner
 - `visitPayload` builds its own components. A showcase can offer **Next park**. Keep all owner controls private. §visitpayload-reuses-dashboard-components
 - `visit: true` suppresses Collect at the source. The private dashboard and Hub use `park:collect:<owner>:<park>` for the original park only. §visit-suppresses-park-collect
