@@ -20,7 +20,7 @@ function fmtRemaining(ms: number): string {
  */
 export function alertPayload(
   userId: string, escapes: EscapeAlert[], income: IncomeCapAlert | null,
-  season: (SeasonEndAlert & { claimCommand?: '/season' | '/hub' }) | null, now: number, hub: boolean, park: string,
+  season: (SeasonEndAlert & { claimCommand?: '/season' | '/hub' }) | null, now: number, hub: boolean, park: string, account: string,
 ): (Exclude<NotifyPayload, string> & { embeds: EmbedBuilder[]; components: ActionRowBuilder<ButtonBuilder>[] }) | null {
   // An alert with no conditions is not an empty alert, it is no alert. Returning null here
   // means no caller can coerce this function into building `setDescription('')`, which
@@ -89,7 +89,7 @@ export function alertPayload(
       .setLabel('🍖 Feed all').setStyle(ButtonStyle.Primary));
   }
   if (income) {
-    row.addComponents(new ButtonBuilder().setCustomId(`alert:collect:${userId}`)
+    row.addComponents(new ButtonBuilder().setCustomId(`alert:bank:${userId}:${park}`)
       .setLabel('💰 Collect').setStyle(ButtonStyle.Success));
   }
   if (hub) {
@@ -100,7 +100,7 @@ export function alertPayload(
     row.addComponents(new ButtonBuilder().setCustomId(`hub:open:${userId}`)
       .setLabel('🧭 What now?').setStyle(ButtonStyle.Secondary));
   }
-  row.addComponents(new ButtonBuilder().setCustomId(`alert:mute:${userId}`)
+  row.addComponents(new ButtonBuilder().setCustomId(`alert:silence:${userId}:${park}:${account}`)
     .setLabel('🔕 Mute alerts').setStyle(ButtonStyle.Secondary));
   payload.components.push(row);
 

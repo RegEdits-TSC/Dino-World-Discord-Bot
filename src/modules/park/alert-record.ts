@@ -1,9 +1,17 @@
+import { createHash } from 'node:crypto';
 import { and, eq, lt, ne } from 'drizzle-orm';
 import { schema } from '../../core/db/index.js';
 import type { CareDeliveryOutcome } from '../../core/notify.js';
 import type { Ctx } from '../../core/context.js';
 import { parkControlKey } from './control-key.js';
 import { ESCAPE_WARN_MS } from '../../core/clock.js';
+
+// Alert consent follows the account, including through admin progress resets.
+// A migrated account may have a null instance. Reopening after deletion always
+// creates a new UUID, even if the same Discord user returns in the same instant.
+export function alertAccountKey(userId: string, instance: string | null): string {
+  return createHash('sha256').update(JSON.stringify([userId, instance])).digest('base64url').slice(0, 22);
+}
 
 export type AlertKind = 'escape' | 'income_cap' | 'season_end';
 export type EscapeTier = 'heads_up' | 'last_call';
