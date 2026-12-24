@@ -29,6 +29,20 @@ function execFile(db: InstanceType<typeof Database>, file: string): void {
   }
 }
 
+it('0059 preserves existing animals without authorizing a pending move', () => {
+  const sql = new Database(':memory:');
+  try {
+    for (const file of sqlFiles.filter(f => f < '0059')) execFile(sql, file);
+    sql.exec(`INSERT INTO users(discord_id, created_at_ms, last_collect_at_ms) VALUES ('p', 1, 1);
+      INSERT INTO dinos(user_id,species_id,nickname,hunger,last_fed_at_ms,hatched_at_ms)
+        VALUES ('p','triceratops','Willow',75,3,1);`);
+    const before = sql.prepare('SELECT * FROM dinos').get() as object;
+    execFile(sql, '0059_housing_confirmation.sql');
+    expect(sql.prepare('SELECT * FROM dinos').get()).toEqual({ ...before, pending_assignment: null });
+    expect(sql.pragma('foreign_key_check')).toEqual([]);
+  } finally { sql.close(); }
+});
+
 it('0058 narrows park checks to resets and eligible receipts without changing the latest boundary', () => {
   const db = createDb(':memory:');
   const sql = db.$client;

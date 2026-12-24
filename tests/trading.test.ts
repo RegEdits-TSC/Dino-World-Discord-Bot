@@ -206,9 +206,11 @@ describe('nicknames at ownership transfer', () => {
   });
 
   it('shows the species after a gift even when the giver deletes their park', () => {
-    const dino = addDino('a', 'triceratops', { nickname: 'Test Fern' });
+    const dino = addDino('a', 'triceratops', { nickname: 'Test Fern',
+      pendingAssignment: { token: 'warning', lotId: 2, from: null, kind: 'carnivore_paddock', expiresAt: 600_000 } });
     const trade = createTrade(ctx, 'a', 'b', side(dino.id), empty);
     acceptTrade(ctx, 'b', trade.id);
+    expect(read(dino.id).pendingAssignment).toBeNull();
     setFeaturedDino(ctx, 'b', dino.id);
     const name = () => featuredFor(ctx, getOrCreateUser(ctx, 'b', 'B'))?.name;
     expect(name()).toBe('Triceratops');

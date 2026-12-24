@@ -1,0 +1,1 @@
+ALTER TABLE `dinos` ADD `pending_assignment` text;

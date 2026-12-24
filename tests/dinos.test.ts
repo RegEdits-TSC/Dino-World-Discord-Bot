@@ -1,9 +1,17 @@
 import { shareId } from './leaderboard-guild.js';
-import { describe, it, expect, beforeEach } from 'vitest';
+import Database from 'better-sqlite3';
+import { drizzle } from 'drizzle-orm/better-sqlite3';
+import { routeInteraction } from '../src/core/router.js';
+import { settleEscapes } from '../src/modules/park/escapes.js';
+import { rescueDino } from '../src/modules/care/service.js';
+import { adminReset } from '../src/modules/admin/service.js';
+import { dailyRouterHooks } from '../src/modules/daily/hooks.js';
+import { describe, it, expect, beforeEach, vi } from 'vitest';
 import { MessageFlags, type ButtonInteraction } from 'discord.js';
-import { makeCtx, fakeCommand, fakeButton, replyText } from './harness.js';
-import { getOrCreateUser, buildLot } from '../src/modules/park/service.js';
-import { assignDino, unassignDino, decorateLot, paddockCapacity, listDinos, AssignError, DietMismatchError } from '../src/modules/park/dinos.js';
+import { makeCtx, fakeCommand, fakeButton, replyText, testRegistry } from './harness.js';
+import { escapeAt } from '../src/core/clock.js';
+import { getOrCreateUser, buildLot, toClockDinos } from '../src/modules/park/service.js';
+import { renameDino, assignDino, unassignDino, decorateLot, paddockCapacity, listDinos, AssignError, DietMismatchError } from '../src/modules/park/dinos.js';
 import { parkModule } from '../src/modules/park/index.js';
 import { schema } from '../src/core/db/index.js';
 import { eq } from 'drizzle-orm';
@@ -113,7 +121,11 @@ describe('park dino commands', () => {
     const d = ctx.db.insert(schema.dinos).values({ userId: 'u1', speciesId: 'triceratops', hunger: 100, lastFedAt: 0, hatchedAt: 0 }).returning().get();
     const dinoCmd = parkModule.commands.find((c) => c.data.name === 'dino')!;
     const i = fakeCommand({ name: 'dino', sub: 'assign', user: 'u1', options: { dino: d.id, lot: lot.id } });
+    renameDino(ctx, 'u1', d.id, 'Willow');
     await dinoCmd.execute(ctx, i.asChatInput());
+    expect(i.replies[0]).toMatchObject({ flags: MessageFlags.Ephemeral });
+    expect(replyText(i.replies[0])).toContain('Willow (Triceratops)');
+    expect(replyText(i.replies[0])).toContain(`lot #${lot.id} · Herbivore Paddock`);
     expect(ctx.db.select().from(schema.dinos).where(eq(schema.dinos.id, d.id)).get()!.lotId).toBe(lot.id);
   });
 
@@ -229,31 +241,215 @@ describe('diet mismatch confirm', () => {
     const row = listDinos(ctx, 'u1').find((x) => x.dino.id === d.id)!;
     expect(row.mismatch).toBe(true);
   });
-  it('/dino assign replies with Confirm/Cancel buttons on mismatch, and the yes button assigns', async () => {
+  async function warning(id: number, lot: number) {
+    const cmd = fakeCommand({ name: 'dino', sub: 'assign', user: 'u1', guild: 'g', options: { dino: id, lot } });
+    await routeInteraction(ctx, testRegistry, cmd.asInteraction());
+    expect(cmd.replies[0]).toMatchObject({ flags: MessageFlags.Ephemeral });
+    const card = JSON.parse(JSON.stringify(cmd.replies[0]));
+    expect(card.content).toContain('herbivore');
+    expect(card.content).toContain(`lot #${lot} · Carnivore Paddock`);
+    const [yes, no] = card.components[0].components.map((b: { custom_id: string }) => b.custom_id);
+    return { yes, no, content: card.content };
+  }
+  const read = (id: number) => ctx.db.select().from(schema.dinos).where(eq(schema.dinos.id, id)).get();
+  const writes = () => ctx.db.$client.prepare('SELECT total_changes()').pluck().get();
+  async function answer(customId: string, user = 'u1', ephemeral = true, fail = false) {
+    const button = fakeButton({ customId, user, guild: 'g', ephemeral });
+    const interaction = button.asInteraction();
+    if (!interaction.isButton()) throw new Error('expected button');
+    if (fail) vi.spyOn(interaction, 'update').mockRejectedValue(new Error('lost update'));
+    await routeInteraction(ctx, testRegistry, interaction, dailyRouterHooks);
+    return button;
+  }
+
+  it('shows names privately and restores an outstanding warning after a restart', async () => {
     const lot = buildLot(ctx, 'u1', 'carnivore_paddock');
     const d = addDino();
-    const dinoCmd = parkModule.commands.find((c) => c.data.name === 'dino')!;
-    const i = fakeCommand({ name: 'dino', sub: 'assign', user: 'u1', options: { dino: d.id, lot: lot.id } });
-    await dinoCmd.execute(ctx, i.asChatInput());
-    expect(ctx.db.select().from(schema.dinos).where(eq(schema.dinos.id, d.id)).get()!.lotId).toBeNull();
-    const payload = i.replies[0] as { content: string; components: unknown[] };
-    expect(payload.content).toContain('herbivore');
-    expect(payload.components).toHaveLength(1);
-    const b = fakeButton({ customId: `park:assignyes:u1:${d.id}:${lot.id}`, user: 'u1' });
-    await parkModule.components[0].execute(ctx, b.asInteraction() as never);
-    expect(ctx.db.select().from(schema.dinos).where(eq(schema.dinos.id, d.id)).get()!.lotId).toBe(lot.id);
+    renameDino(ctx, 'u1', d.id, 'Fern');
+    const { yes, no, content } = await warning(d.id, lot.id);
+    expect(content).toContain('Fern (Triceratops)');
+    expect(read(d.id)?.lotId).toBeNull();
+    const copy = ctx.db.$client.serialize();
+    ctx.db.$client.close();
+    ctx = makeCtx({ db: drizzle(new Database(copy), { schema }) });
+    const b = await answer(yes);
+    expect(b.replyKinds).toEqual(['update']);
+    expect(replyText(b.replies[0])).toContain('Fern (Triceratops)');
+    expect(replyText(b.replies[0])).toContain('comfort halved');
+    expect(read(d.id)).toMatchObject({ lotId: lot.id, pendingAssignment: null });
+    const before = writes();
+    for (const stale of [yes, no]) expect(replyText((await answer(stale)).replies[0])).toContain('/dino assign');
+    expect(writes()).toBe(before);
   });
-  it('rejects another user\'s confirm click', async () => {
-    const b = fakeButton({ customId: 'park:assignyes:u1:1:1', user: 'u2' });
-    await parkModule.components[0].execute(ctx, b.asInteraction() as never);
-    expect((b.replies[0] as { content: string }).content).toContain('Not your');
-  });
-  it('cancel button leaves the dino unassigned and reports cancellation', async () => {
+
+  it('keeps a cancellation final when delivery fails and the other answer arrives late', async () => {
+    const lot = buildLot(ctx, 'u1', 'carnivore_paddock');
     const d = addDino();
-    const b = fakeButton({ customId: 'park:assignno:u1', user: 'u1' });
-    await parkModule.components[0].execute(ctx, b.asInteraction() as never);
-    expect(ctx.db.select().from(schema.dinos).where(eq(schema.dinos.id, d.id)).get()!.lotId).toBeNull();
-    expect((b.replies[0] as { content: string }).content).toContain('cancelled');
+    const { yes, no } = await warning(d.id, lot.id);
+    const [cancelled, delayed] = await Promise.all([answer(no, 'u1', true, true), answer(yes)]);
+    expect(cancelled.replies[0]).toMatchObject({ flags: MessageFlags.Ephemeral, content: 'Assignment cancelled.' });
+    expect(replyText(delayed.replies[0])).toContain('/dino assign');
+    expect(read(d.id)).toMatchObject({ lotId: null, pendingAssignment: null });
+  });
+
+  it('refuses foreign, public and legacy confirmations without touching progress or invalidating the owner', async () => {
+    const lot = buildLot(ctx, 'u1', 'carnivore_paddock');
+    const d = addDino();
+    const { yes } = await warning(d.id, lot.id);
+    getOrCreateUser(ctx, 'u2', 'Other');
+    ctx.config.modules.daily = true;
+    const before = writes();
+    for (const b of [await answer(yes, 'u2'), await answer(yes, 'u1', false),
+      await answer(`park:assignyes:u1:${d.id}:${lot.id}`), await answer('park:assignno:u1')]) {
+      expect(b.replies[0]).toMatchObject({ flags: MessageFlags.Ephemeral });
+      expect(JSON.stringify(b.replies)).not.toContain('Triceratops');
+    }
+    expect(writes()).toBe(before);
+    const b = await answer(yes, 'u1', true, true);
+    expect(b.replies[0]).toMatchObject({ flags: MessageFlags.Ephemeral, content: expect.stringContaining('Triceratops') });
+    expect(read(d.id)?.lotId).toBe(lot.id);
+  });
+
+  it.each(['new warning', 'move', 'round trip', 'rename', 'expiry', 'reset'])(
+    'rejects a warning after %s even when the current lot looks the same', async change => {
+      const good = buildLot(ctx, 'u1', 'herbivore_paddock');
+      const bad = buildLot(ctx, 'u1', 'carnivore_paddock');
+      const d = addDino();
+      const { yes, no } = await warning(d.id, bad.id);
+      if (change === 'move' || change === 'round trip') assignDino(ctx, 'u1', d.id, good.id);
+      if (change === 'round trip') unassignDino(ctx, 'u1', d.id);
+      if (change === 'rename') renameDino(ctx, 'u1', d.id, 'Maple');
+      if (change === 'expiry') ctx.setNow(600_000);
+      if (change === 'reset') adminReset(ctx, 'u1');
+      const fresh = change === 'new warning' ? await warning(d.id, bad.id) : undefined;
+      ctx.config.modules.daily = true;
+      const before = writes();
+      for (const id of [no, yes]) expect(replyText((await answer(id)).replies[0])).toContain('/dino assign');
+      expect(writes()).toBe(before);
+      if (fresh) {
+        await answer(fresh.yes);
+        expect(read(d.id)?.lotId).toBe(bad.id);
+      }
+    });
+
+  it('keeps a newly elapsed escape when confirmation reaches its exact instant', async () => {
+    const good = buildLot(ctx, 'u1', 'herbivore_paddock');
+    const bad = buildLot(ctx, 'u1', 'carnivore_paddock');
+    const d = addDino();
+    assignDino(ctx, 'u1', d.id, good.id);
+    const at = escapeAt(toClockDinos(ctx, 'u1').clockDinos[0])!;
+    ctx.setNow(at - 1);
+    const { yes } = await warning(d.id, bad.id);
+    ctx.setNow(at);
+    expect(replyText((await answer(yes)).replies[0])).toContain('escaped');
+    expect(read(d.id)).toMatchObject({ escapedAt: at, lotId: good.id, pendingAssignment: null });
+  });
+
+  it('checks storage under the writer even if a newer move committed after first-home settlement', async () => {
+    const first = buildLot(ctx, 'u1', 'herbivore_paddock');
+    const newer = buildLot(ctx, 'u1', 'herbivore_paddock');
+    const d = addDino();
+    const transaction = ctx.db.transaction.bind(ctx.db);
+    vi.spyOn(ctx.db, 'transaction').mockImplementationOnce(transaction).mockImplementationOnce((callback, options) => {
+      assignDino(ctx, 'u1', d.id, newer.id);
+      return transaction(callback, options);
+    });
+    const button = fakeButton({ customId: `park:assign:u1:${d.id}:${first.id}`, user: 'u1' });
+    await parkModule.components[0].execute(ctx, button.asInteraction() as ButtonInteraction);
+    expect(replyText(button.replies[0])).toBe(`Already assigned to lot #${newer.id}.`);
+    expect(read(d.id)?.lotId).toBe(newer.id);
+  });
+
+  it.each(['transient', 'persistent'])('prepares Daily before a move after a %s preparation failure', async failure => {
+    const bad = buildLot(ctx, 'u1', 'carnivore_paddock');
+    const d = addDino();
+    const { yes } = await warning(d.id, bad.id);
+    ctx.config.modules.daily = true;
+    ctx.setNow(10);
+    const observed: unknown[] = [];
+    ctx.db.$client.function('observe_lot', (lot: unknown) => {
+      observed.push(lot);
+      return failure === 'persistent' || observed.length === 1 ? 1 : 0;
+    });
+    ctx.db.$client.exec(`CREATE TRIGGER check_before_move BEFORE INSERT ON daily_quests
+      WHEN observe_lot((SELECT lot_id FROM dinos WHERE id = ${d.id})) = 1
+      BEGIN SELECT RAISE(ABORT, 'synthetic preparation failure'); END`);
+    await answer(yes);
+    expect(observed.slice(0, 2)).toEqual([null, null]);
+    if (failure === 'persistent') {
+      expect(read(d.id)?.lotId).toBeNull();
+      expect(read(d.id)?.pendingAssignment).not.toBeNull();
+      expect(ctx.db.select().from(schema.dailyQuests).all()).toHaveLength(0);
+      ctx.db.$client.exec('DROP TRIGGER check_before_move');
+      await answer(yes);
+    }
+    expect(read(d.id)).toMatchObject({ lotId: bad.id, pendingAssignment: null });
+    expect(ctx.db.select().from(schema.dailyQuests).all().length).toBeGreaterThan(0);
+  });
+
+  it('prepares the successful answer on its action day and never refreshes a reset park', async () => {
+    const bad = buildLot(ctx, 'u1', 'carnivore_paddock');
+    const d = addDino();
+    ctx.setNow(86_399_999);
+    const { yes } = await warning(d.id, bad.id);
+    ctx.setNow(86_400_000);
+    const button = fakeButton({ customId: yes, user: 'u1', ephemeral: true, createdTimestamp: ctx.now() });
+    const i = button.asInteraction();
+    if (!i.isButton()) throw new Error('expected button');
+    const update = i.update.bind(i);
+    let observed: number | null | undefined;
+    vi.spyOn(i, 'update').mockImplementation(async payload => {
+      observed = read(d.id)?.lotId;
+      adminReset(ctx, 'u1');
+      return update(payload);
+    });
+    const preDispatch = vi.fn(dailyRouterHooks.preDispatch!);
+    const postDispatch = vi.fn(dailyRouterHooks.postDispatch!);
+    await routeInteraction(ctx, testRegistry, i, { preDispatch, postDispatch });
+    expect(preDispatch).toHaveBeenCalledOnce();
+    expect(preDispatch.mock.calls[0][0].now()).toBe(86_400_000);
+    expect(observed).toBe(bad.id);
+    expect(postDispatch).not.toHaveBeenCalled();
+    expect(read(d.id)).toBeUndefined();
+  });
+
+  it('cannot use a warning from before an escape and rescue', async () => {
+    const good = buildLot(ctx, 'u1', 'herbivore_paddock');
+    const bad = buildLot(ctx, 'u1', 'carnivore_paddock');
+    const d = addDino();
+    assignDino(ctx, 'u1', d.id, good.id);
+    const { yes } = await warning(d.id, bad.id);
+    ctx.setNow(ctx.now() + 1);
+    ctx.db.update(schema.dinos).set({ lastFedAt: -100 * 3_600_000 }).where(eq(schema.dinos.id, d.id)).run();
+    expect(settleEscapes(ctx, 'u1')).toContain(d.id);
+    rescueDino(ctx, 'u1', d.id);
+    expect(replyText((await answer(yes)).replies[0])).toContain('/dino assign');
+    expect(read(d.id)?.lotId).toBe(good.id);
+  });
+
+  it('consumes a refused move if the destination filled before confirmation', async () => {
+    const lot = buildLot(ctx, 'u1', 'carnivore_paddock');
+    const d = addDino();
+    const { yes } = await warning(d.id, lot.id);
+    const other = addDino();
+    for (const id of [other.id, addDino().id]) assignDino(ctx, 'u1', id, lot.id, { allowMismatch: true });
+    expect(replyText((await answer(yes)).replies[0])).toContain('full');
+    unassignDino(ctx, 'u1', other.id);
+    expect(replyText((await answer(yes)).replies[0])).toContain('/dino assign');
+    expect(read(d.id)?.lotId).toBeNull();
+  });
+
+  it('rolls back consumption with a failed housing write so a retry can succeed', async () => {
+    const lot = buildLot(ctx, 'u1', 'carnivore_paddock');
+    const d = addDino();
+    const { yes } = await warning(d.id, lot.id);
+    ctx.db.$client.exec("CREATE TRIGGER reject_move BEFORE UPDATE OF lot_id ON dinos BEGIN SELECT RAISE(ABORT, 'synthetic'); END");
+    await answer(yes);
+    expect(read(d.id)?.lotId).toBeNull();
+    expect(read(d.id)?.pendingAssignment).not.toBeNull();
+    ctx.db.$client.exec('DROP TRIGGER reject_move');
+    await answer(yes);
+    expect(read(d.id)?.lotId).toBe(lot.id);
   });
 });
 
@@ -269,7 +465,10 @@ describe('/dino unassign and park:collect execute', () => {
     const cmd = parkModule.commands.find((c) => c.data.name === 'dino')!;
     const i = fakeCommand({ name: 'dino', sub: 'unassign', user: 'u1', options: { dino: dino.id } });
     await cmd.execute(ctx, i.asChatInput());
+    expect(i.replies[0]).toMatchObject({ flags: MessageFlags.Ephemeral });
     expect(replyText(i.replies[0])).toContain('Unassigned');
+    expect(replyText(i.replies[0])).toContain('Triceratops');
+    expect(replyText(i.replies[0])).toContain('storage');
     expect(ctx.db.select().from(schema.dinos).all()[0].lotId).toBeNull();
   });
   it('park:collect button replies with the collect banner embed, then the empty branch', async () => {

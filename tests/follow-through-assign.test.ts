@@ -154,7 +154,7 @@ describe('park:assign — the one-eligible follow-through button', () => {
     const b = fakeButton({ customId: `park:assign:u1:${d.id}:${lot.id}`, user: 'u1' });
     await routeInteraction(ctx, testRegistry, b.asInteraction());
     expect(b.deferOpts).toHaveLength(0);         // dispatched, not absorbed by the default arm
-    expect(replyText(b.replies[0])).toBe(`🦕 Assigned to lot #${lot.id}.`);
+    expect(replyText(b.replies[0])).toBe(`🦕 Assigned to lot #${lot.id} · Herbivore Paddock — **#${d.id} Triceratops**.`);
     expect((b.replies[0] as { flags?: number }).flags).toBe(MessageFlags.Ephemeral);
     expect(lotOf(d.id)).toBe(lot.id);
   });
@@ -236,7 +236,7 @@ describe('park:assign — the one-eligible follow-through button', () => {
     const customId = `park:assign:u1:${d.id}:${a.id}`;
     const first = fakeButton({ customId, user: 'u1' });
     await routeInteraction(ctx, testRegistry, first.asInteraction());
-    expect(replyText(first.replies[0])).toBe(`🦕 Assigned to lot #${a.id}.`);
+    expect(replyText(first.replies[0])).toBe(`🦕 Assigned to lot #${a.id} · Herbivore Paddock — **#${d.id} Triceratops**.`);
     // The player then moves the dino with /dino assign. The reveal card is durable and is
     // never repainted, so it still holds the old button — this is stale SAME-MESSAGE
     // replay, which the router guard does not and cannot see.
@@ -303,7 +303,7 @@ describe('park:assignpick and park:assignsel', () => {
       values: [String(b2.id)], options: [String(a.id), String(b2.id)],
     });
     await routeInteraction(ctx, testRegistry, s.asInteraction());
-    expect(replyText(s.replies[0])).toBe(`🦕 Assigned to lot #${b2.id}.`);
+    expect(replyText(s.replies[0])).toBe(`🦕 Assigned to lot #${b2.id} · Herbivore Paddock — **#${d.id} Triceratops**.`);
     expect(lotOf(d.id)).toBe(b2.id);
   });
 
