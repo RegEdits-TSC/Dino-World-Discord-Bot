@@ -308,6 +308,28 @@ describe('lifetime achievement controls', () => {
     return { ctx, user, next, id, hub, changes, click, hooks };
   }
 
+  it.each(['daily_quests', 'season_progress'])('rolls back the first park when %s cannot open', async table => {
+    const ctx = makeCtx({ nowMs: 1_700_000_000_000 });
+    const open = async () => {
+      const cmd = fakeCommand({ name: 'achievements', user: 'first', guild: 'g', createdTimestamp: ctx.now() });
+      await routeInteraction(ctx, testRegistry, cmd.asInteraction(), dailyRouterHooks);
+      return cmd.replies[0];
+    };
+    ctx.db.$client.exec(`CREATE TRIGGER unavailable BEFORE INSERT ON ${table} BEGIN SELECT RAISE(ABORT,'fixture'); END;`);
+    expect(await open()).toMatchObject({ flags: MessageFlags.Ephemeral, content: expect.stringContaining('/achievements') });
+    expect(ctx.db.select().from(schema.users).all()).toHaveLength(0);
+    expect(ctx.db.select().from(schema.foodInventory).all()).toHaveLength(0);
+    expect(ctx.db.select().from(schema.dailyQuests).all()).toHaveLength(0);
+    expect(ctx.db.select().from(schema.seasonProgress).all()).toHaveLength(0);
+    ctx.db.$client.exec('DROP TRIGGER unavailable');
+    ctx.setNow(ctx.now() + 1);
+    expect(await open()).toMatchObject({ flags: MessageFlags.Ephemeral, embeds: expect.any(Array) });
+    expect(ctx.db.select().from(schema.users).all()).toHaveLength(1);
+    expect(ctx.db.select().from(schema.foodInventory).all().length).toBeGreaterThan(0);
+    expect(rowsFor(ctx, 'first').length).toBeGreaterThan(0);
+    expect(seasonView(ctx, 'first')?.index).toBe(seasonIndexFor(ctx.now()));
+  });
+
   it('opens a new day and season on a valid empty claim without paying any reward', async () => {
     const { ctx, user, id, click, hooks } = await ready(0);
     const cash = ctx.db.select().from(schema.users).get()!.cash;
@@ -352,6 +374,19 @@ describe('lifetime achievement controls', () => {
     expect(hub()).not.toBe(id);
     await click(hub());
     expect(txRows(ctx, user, 'quest:achievements')).toHaveLength(1);
+  });
+
+  it('rejects disabled metadata even on an otherwise valid in-range target', async () => {
+    const { ctx, user, next, changes, hooks } = await ready();
+    const button = fakeButton({ customId: next, user, guild: 'g', ephemeral: true, createdTimestamp: ctx.now() });
+    const interaction = button.asInteraction();
+    Object.defineProperty(interaction, 'component', { value: { disabled: true } });
+    const before = changes();
+    await routeInteraction(ctx, testRegistry, interaction, hooks);
+    expect(replyText(button.replies[0])).toContain('/achievements');
+    expect(changes()).toBe(before);
+    expect(hooks.preDispatch).not.toHaveBeenCalled();
+    expect(hooks.postDispatch).not.toHaveBeenCalled();
   });
 
   it('rejects the disabled Next target from the last page before refreshing progress', async () => {

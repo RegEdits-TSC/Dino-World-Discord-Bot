@@ -36,8 +36,12 @@ export const dailyModule: ModuleManifest = {
         const page = ctx.db.transaction(() => {
           const now = ctx.now();
           const at = { ...ctx, now: () => now };
+          const opening = !parkControlKey(at, i.user.id);
           getOrCreateUser(at, i.user.id, i.user.displayName);
-          prepareAction?.(now);
+          const prepared = prepareAction?.(now);
+          // A read-only refresh may tolerate unavailable progress. On first
+          // use, require both baselines or roll back the park and starter food.
+          if (opening && prepared) prepared.preparePlayerProgress?.({ ...prepared, now: () => now }, i.user.id);
           return achievementsPayload(at, i.user.id, 1);
         }, { behavior: 'immediate' });
         await i.reply({ ...page, flags: MessageFlags.Ephemeral });
