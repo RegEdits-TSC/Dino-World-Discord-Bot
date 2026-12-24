@@ -107,7 +107,12 @@ export async function routeInteraction(
   // Purchase controls validate the original park and terms before preparing progress.
   const parkPurchase = buttonPrefix === 'replace' || (isButton && /^park:(landmark|construct|upgyes|buildyes|starteryes)(:|$)/.test(interaction.customId));
   const housingAnswer = isButton && /^park:(house|assignyes|assignno)(:|$)/.test(interaction.customId);
-  const transactional = dashboardCollect || reminderAction || achievementAction || housingAnswer || parkPurchase || campaignFight || rankedResponse || sale || seasonAction || breeding || spliceAction || dailyClaim || guestClaim || guestPurchase || bulkFeed || eggPurchase || expeditionAction || eggAction;
+  // Only accepted visits prepare progress. Their writer transaction supplies
+  // the same park identity for the card and the delayed progress refresh.
+  const dashboardVisit = isCommand
+    ? interaction.commandName === 'hub' || (interaction.commandName === 'park' && interaction.options.getSubcommand(false) === 'view')
+    : isButton && (/^hub:(open|refresh)(:|$)/.test(interaction.customId) || /^park:tab:[^:]+:park$/.test(interaction.customId));
+  const transactional = dashboardVisit || dashboardCollect || reminderAction || achievementAction || housingAnswer || parkPurchase || campaignFight || rankedResponse || sale || seasonAction || breeding || spliceAction || dailyClaim || guestClaim || guestPurchase || bulkFeed || eggPurchase || expeditionAction || eggAction;
   const logOperation = dashboardCollect ? 'park.collect' : reminderAction ? 'park.reminder' : achievementAction ? 'achievement' : housingAnswer ? 'park.housing' : rankedResponse ? 'duel.answer' : breeding ? 'genelab.breed' : spliceAction ? 'genelab.splice' : isButton && interaction.customId.startsWith('hatch:') ? 'hatchery' : expeditionAction ? 'expedition' : eggPurchase ? 'egg.buy'
     : bulkFeed ? 'care.feed' : guestClaim ? 'guests.claim' : guestPurchase ? 'guests.buy' : rescueAction ? 'care.rescue'
     : isButton && interaction.customId.startsWith('care:') ? 'care.feed'
@@ -172,15 +177,14 @@ export async function routeInteraction(
     };
     if (updatePlayer) preparePlayer();
     // Pin previews before invoking the handler. Discord may start an edit
-    // before execute returns its promise. First-use previews can supply the
-    // park key captured at creation, never a lookup after starting delivery.
+    // before execute returns its promise. First-use previews prepare progress
+    // during park creation and have no prior park to refresh afterward.
     const parkPreview = isCommand
-      ? parkSub === 'landmark' || parkSub === 'view' || interaction.commandName === 'build' || interaction.commandName === 'upgrade'
+      ? parkSub === 'landmark' || interaction.commandName === 'build' || interaction.commandName === 'upgrade'
       : isSelect ? /^(replace|park:(build|upgrade)):/.test(interaction.customId)
-        : /^park:(goto:landmark|buildno|upgno):/.test(interaction.customId) || /^park:tab:[^:]+:park$/.test(interaction.customId);
+        : /^park:(goto:landmark|buildno|upgno):/.test(interaction.customId);
     const bindPost = updatePlayer && hooks?.postDispatch && (parkPreview || cmd?.canUpdatePlayer || comp?.canUpdatePlayer);
     let postPark = bindPost && parkPreview ? parkControlKey(ctx, interaction.user.id) : undefined;
-    if (bindPost) ctx = { ...ctx, bindProgressPark: key => { postPark ??= key; } };
     const prepareAction = (at?: number) => {
       const liveClock = ctx.now;
       if (at !== undefined) ctx = { ...ctx, now: () => at };
@@ -192,7 +196,7 @@ export async function routeInteraction(
       return ctx;
     };
     const waitForReply = (response: Promise<void>) => {
-      if (bindPost && !parkPreview && !postPark) {
+      if (bindPost && !parkPreview) {
         try {
           postPark = parkControlKey(ctx, interaction.user.id);
         } catch {

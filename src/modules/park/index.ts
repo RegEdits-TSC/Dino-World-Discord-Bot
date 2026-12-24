@@ -226,9 +226,10 @@ const EXPIRED_COLLECT = 'This Collect button expired. Open /park view for your c
 
 // Build the balance, income preview and button from one park snapshot.
 // The initial and tab views both wait for Discord before building the card.
-function dashboardSnapshot(ctx: Ctx, owner: string, expected: string | undefined, initial: boolean) {
+function dashboardSnapshot(ctx: Ctx, owner: string, expected: string | undefined, initial: boolean, prepareAction?: () => Ctx) {
   return ctx.db.transaction(() => {
     if (!expected || expected !== parkControlKey(ctx, owner)) return;
+    prepareAction?.();
     const now = ctx.now();
     settleEscapes(ctx, owner, now);
     const state = toClockDinos(ctx, owner);
@@ -320,7 +321,7 @@ export const parkModule: ModuleManifest = {
           .addStringOption((o) => o.setName('text').setDescription('Up to 80 characters — leave blank to clear').setRequired(false).setMaxLength(80)))
         .addSubcommand((s) => s.setName('feature').setDescription('Feature one dino on your park card')
           .addIntegerOption((o) => o.setName('dino').setDescription('Dino — type to search; leave blank to clear').setRequired(false).setAutocomplete(true))),
-      async execute(ctx, i) {
+      async execute(ctx, i, prepareAction) {
         if (i.options.getSubcommand() === 'showcase') {
           await postShowcase(ctx, i);
           return;
@@ -364,9 +365,9 @@ export const parkModule: ModuleManifest = {
         if (i.options.getSubcommand() === 'view') {
           const key = ctx.db.transaction(() => {
             getOrCreateUser(ctx, i.user.id, i.user.displayName);
+            prepareAction?.();
             return parkControlKey(ctx, i.user.id);
           }, { behavior: 'immediate' });
-          if (key) ctx.bindProgressPark?.(key);
           await i.deferReply({ flags: MessageFlags.Ephemeral });
           const base = dashboardSnapshot(ctx, i.user.id, key, true);
           if (!base) { await i.editReply({ content: 'Your park changed. Open /park view again.' }); return; }
@@ -941,7 +942,7 @@ export const parkModule: ModuleManifest = {
             // unrecognised name is absorbed silently rather than falling through to a
             // default screen, which would report success for a tab nobody implemented.
             if (!isParkTab(tab)) { await i.deferUpdate(); return; }
-            await renderTab(ctx, i, i.user.id, tab);
+            await renderTab(ctx, i, i.user.id, tab, undefined, prepareAction);
             return;
           }
           case 'feedall': {
@@ -1355,13 +1356,13 @@ function lotsTab(user: User, lots: Lot[]) {
  *
  */
 async function renderTab(
-  ctx: Ctx, i: ButtonInteraction, ownerId: string, tab: ParkTab, content?: string,
+  ctx: Ctx, i: ButtonInteraction, ownerId: string, tab: ParkTab, content?: string, prepareAction?: () => Ctx,
 ): Promise<void> {
   const receipt = i.customId.startsWith('park:feedall:');
   if (tab === 'park') {
     const key = parkControlKey(ctx, ownerId);
     await i.deferUpdate();
-    const base = dashboardSnapshot(ctx, ownerId, key, false);
+    const base = dashboardSnapshot(ctx, ownerId, key, false, prepareAction);
     if (!base) {
       await i.followUp({ content: 'Your park changed. Open /park view again.', flags: MessageFlags.Ephemeral });
       return;

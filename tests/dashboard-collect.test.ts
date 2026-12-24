@@ -58,6 +58,35 @@ async function open(source: 'park' | 'tab' | 'hub') {
 }
 
 describe('private dashboard income', () => {
+  it.each(['hub', 'park'] as const)('uses the park accepted inside the %s handler when reset precedes acceptance', async name => {
+    const next = Date.UTC(2023, 10, 15);
+    ctx.setNow(next - 1);
+    const command = testRegistry.findCommand(name)!;
+    const execute = command.execute;
+    let afterReset: unknown;
+    vi.spyOn(command, 'execute').mockImplementationOnce((...args) => {
+      adminReset(ctx, owner);
+      afterReset = changes();
+      return execute(...args);
+    });
+    vi.mocked(renderer.renderPark).mockImplementationOnce(async () => {
+      ctx.setNow(next);
+      return Buffer.from([1, 2, 3]);
+    });
+    const i = await run(fakeCommand({ name, user: owner, guild, sub: name === 'park' ? 'view' : undefined, createdTimestamp: ctx.now() }));
+    expect(afterReset).toBeDefined();
+    const q = schema.dailyQuests;
+    const days = ctx.db.select().from(q).where(eq(q.userId, owner)).all().map(row => row.dayKey);
+    if (name === 'hub') {
+      expect(i.replies[0]).toMatchObject({ content: expect.stringContaining('expired') });
+      expect(changes()).toBe(afterReset);
+      expect(days).toHaveLength(0);
+    } else {
+      expect(i.replies[0]).toMatchObject({ components: expect.any(Array) });
+      expect(days).toContain('2023-11-15');
+    }
+  });
+
   it('refreshes a first dashboard that stays in the same park across UTC midnight', async () => {
     const user = 'midnight';
     const next = Date.UTC(2023, 10, 15);

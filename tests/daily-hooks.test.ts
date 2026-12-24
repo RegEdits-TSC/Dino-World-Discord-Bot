@@ -99,7 +99,10 @@ const dailySyntheticCmd: CommandDef = {
 // exemption keys off the dispatched command's name, not off which module owns it.
 const hubSyntheticCmd: CommandDef = {
   data: sc('hub'),
-  async execute(ctx, i) { track(ctx, i.user.id, 'eggs_hatched', 1); await i.reply('ok'); },
+  async execute(ctx, i, prepareAction) {
+    ctx.db.transaction(() => track(prepareAction!(), i.user.id, 'eggs_hatched', 1), { behavior: 'immediate' });
+    await i.reply('ok');
+  },
 };
 
 describe('dailyRouterHooks', () => {
@@ -487,7 +490,10 @@ describe('dailyRouterHooks', () => {
     const seeded = seedRow(ctx, uid, 0, 'hatch_1', 0, 1);
     const hubComponent: ComponentDef = {
       prefix: 'hub',
-      async execute(ctx2, i) { track(ctx2, i.user.id, 'eggs_hatched', 1); await i.update({ content: 'x' }); },
+      async execute(ctx2, i, prepareAction) {
+        ctx2.db.transaction(() => track(prepareAction!(), i.user.id, 'eggs_hatched', 1), { behavior: 'immediate' });
+        await i.update({ content: 'x' });
+      },
     };
     const registry = regWith([], [hubComponent]);
 
@@ -600,11 +606,15 @@ describe('dailyRouterHooks', () => {
     ctx.db.insert(schema.users).values({ discordId: uid, lastCollectAt: 0, createdAt: 0 }).run();
     const hubCapstoneCmd: CommandDef = {
       data: sc('hub'),
-      async execute(ctx2, i) {
-        track(ctx2, i.user.id, 'expeditions_claimed', 50);   // 250
-        track(ctx2, i.user.id, 'battles_fought', 1000);      // +250 = 500
-        track(ctx2, i.user.id, 'eggs_hatched', 75);           // +225 = 725
-        track(ctx2, i.user.id, 'dinos_fed', 360);             // +120 = 845 >= 800
+      async execute(ctx2, i, prepareAction) {
+        // Like a real accepted visit, bind progress before advancing counters.
+        ctx2.db.transaction(() => {
+          const accepted = prepareAction!();
+          track(accepted, i.user.id, 'expeditions_claimed', 50);   // 250
+          track(accepted, i.user.id, 'battles_fought', 1000);      // +250 = 500
+          track(accepted, i.user.id, 'eggs_hatched', 75);           // +225 = 725
+          track(accepted, i.user.id, 'dinos_fed', 360);             // +120 = 845 >= 800
+        }, { behavior: 'immediate' });
         await i.reply('ok');
       },
     };

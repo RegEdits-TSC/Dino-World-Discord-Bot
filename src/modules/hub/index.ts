@@ -15,16 +15,16 @@ import { hubCardPayload } from './embeds.js';
 
 const EXPIRED_OPEN = 'That Hub request has expired. Open `/hub` again.';
 
-function visitHub(ctx: Ctx, user: { id: string; displayName: string }, issuedAt: number, opening: boolean) {
+function visitHub(ctx: Ctx, user: { id: string; displayName: string }, issuedAt: number, opening: boolean, prepareAction?: () => Ctx) {
   const visit = ctx.db.transaction(() => {
     const valid = opening ? openParkFromHub(ctx, user.id, user.displayName, issuedAt) : currentHubRequest(ctx, user.id, issuedAt, false);
+    if (valid) prepareAction?.();
     const protectedDay = valid ? protectPausedHubVisit(ctx, user.id, issuedAt) : reconcileEarlierHubVisit(ctx, user.id, issuedAt);
     return valid || protectedDay ? { protectedDay, valid, park: parkControlKey(ctx, user.id) } : null;
   }, { behavior: 'immediate' });
   if (!visit) return null;
   const content = visit.protectedDay ? `Daily is paused. Your quest streak is protected for ${visit.protectedDay} (UTC).` : '';
   if (!visit.park) return null;
-  ctx.bindProgressPark?.(visit.park);
   if (!visit.valid) return { content };
   if (opening) verifyHubOpening(ctx, user.id, visit.park);
   // Verification must follow commit. A reset in that gap retires this visit
@@ -44,9 +44,8 @@ export const hubModule: ModuleManifest = {
     {
       data: new SlashCommandBuilder().setName('hub')
         .setDescription('What to do now — what is ready, what needs you, what you can claim'),
-      canUpdatePlayer: (ctx, i) => currentHubRequest(ctx, i.user.id, i.createdTimestamp, true),
-      async execute(ctx, i) {
-        const card = visitHub(ctx, i.user, i.createdTimestamp, true);
+      async execute(ctx, i, prepareAction) {
+        const card = visitHub(ctx, i.user, i.createdTimestamp, true, prepareAction);
         if (!card) {
           await i.reply({ content: EXPIRED_OPEN, flags: MessageFlags.Ephemeral });
           return;
@@ -58,11 +57,7 @@ export const hubModule: ModuleManifest = {
   components: [
     {
       prefix: 'hub',
-      canUpdatePlayer(ctx, i) {
-        const [, action, owner] = i.customId.split(':');
-        return owner === i.user.id && ['open', 'refresh', 'feedall'].includes(action)
-          && currentHubRequest(ctx, owner, i.createdTimestamp, action === 'open');
-      },
+      canUpdatePlayer: () => false,
       async execute(ctx, i, prepareAction) {
         if (retiredDashboardControl(i)) {
           await i.reply({ content: 'Open /park view for a fresh private dashboard.', flags: MessageFlags.Ephemeral });
@@ -91,7 +86,7 @@ export const hubModule: ModuleManifest = {
           });
           return;
         }
-        const payload = visitHub(ctx, i.user, i.createdTimestamp, action === 'open');
+        const payload = visitHub(ctx, i.user, i.createdTimestamp, action === 'open', prepareAction);
         if (!payload) {
           if (i.deferred) await i.followUp({ content: EXPIRED_OPEN, flags: MessageFlags.Ephemeral });
           else await i.reply({ content: EXPIRED_OPEN, flags: MessageFlags.Ephemeral });
