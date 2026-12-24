@@ -13,6 +13,7 @@ import { hubView } from '../src/modules/hub/service.js';
 import { adminReset } from '../src/modules/admin/service.js';
 import { beginDeletion, resolveDeletion } from '../src/modules/account/service.js';
 import { dailyRouterHooks } from '../src/modules/daily/hooks.js';
+import * as parkService from '../src/modules/park/service.js';
 import { getOrCreateUser } from '../src/modules/park/service.js';
 
 const owner = 'keeper';
@@ -57,6 +58,38 @@ async function open(source: 'park' | 'tab' | 'hub') {
 }
 
 describe('private dashboard income', () => {
+  it('refreshes a first dashboard that stays in the same park across UTC midnight', async () => {
+    const user = 'midnight';
+    const next = Date.UTC(2023, 10, 15);
+    ctx.setNow(next - 1);
+    vi.mocked(renderer.renderPark).mockImplementationOnce(async () => {
+      ctx.setNow(next);
+      return Buffer.from([1, 2, 3]);
+    });
+    await run(fakeCommand({ user, guild, name: 'park', sub: 'view', createdTimestamp: ctx.now() }));
+    const q = schema.dailyQuests;
+    const days = ctx.db.select().from(q).where(eq(q.userId, user)).all().map(row => row.dayKey);
+    expect(days).toContain('2023-11-15');
+  });
+
+  it('expires a Hub visit reset between acceptance and capture, before any replacement writes', async () => {
+    const verify = parkService.verifyHubOpening;
+    let afterReset: unknown;
+    vi.spyOn(parkService, 'verifyHubOpening').mockImplementationOnce((...args) => {
+      expect(ctx.db.$client.inTransaction).toBe(false);
+      adminReset(ctx, owner);
+      pending(325);
+      afterReset = changes();
+      verify(...args);
+    });
+    const i = await run(fakeCommand({ user: owner, guild, name: 'hub', createdTimestamp: ctx.now() }));
+    expect(afterReset).toBeDefined();
+    expect(i.replies[0]).toMatchObject({ content: expect.stringContaining('expired') });
+    expect(i.replies[0]).not.toHaveProperty('components');
+    expect(changes()).toBe(afterReset);
+    expect(park()!.pendingParkCash).toBe(325);
+  });
+
   it.each([false, true])('opens a first dashboard without refreshing a replacement park (reset: %s)', async reset => {
     const user = 'new-keeper';
     const i = fakeCommand({ user, guild, name: 'park', sub: 'view', createdTimestamp: ctx.now() });

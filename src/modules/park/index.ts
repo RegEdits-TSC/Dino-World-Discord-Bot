@@ -366,6 +366,7 @@ export const parkModule: ModuleManifest = {
             getOrCreateUser(ctx, i.user.id, i.user.displayName);
             return parkControlKey(ctx, i.user.id);
           }, { behavior: 'immediate' });
+          if (key) ctx.bindProgressPark?.(key);
           await i.deferReply({ flags: MessageFlags.Ephemeral });
           const base = dashboardSnapshot(ctx, i.user.id, key, true);
           if (!base) { await i.editReply({ content: 'Your park changed. Open /park view again.' }); return; }

@@ -172,14 +172,15 @@ export async function routeInteraction(
     };
     if (updatePlayer) preparePlayer();
     // Pin previews before invoking the handler. Discord may start an edit
-    // before execute returns its promise. First-use previews prepare progress
-    // during park creation and have no prior park to refresh afterward.
+    // before execute returns its promise. First-use previews can supply the
+    // park key captured at creation, never a lookup after starting delivery.
     const parkPreview = isCommand
       ? parkSub === 'landmark' || parkSub === 'view' || interaction.commandName === 'build' || interaction.commandName === 'upgrade'
       : isSelect ? /^(replace|park:(build|upgrade)):/.test(interaction.customId)
         : /^park:(goto:landmark|buildno|upgno):/.test(interaction.customId) || /^park:tab:[^:]+:park$/.test(interaction.customId);
     const bindPost = updatePlayer && hooks?.postDispatch && (parkPreview || cmd?.canUpdatePlayer || comp?.canUpdatePlayer);
     let postPark = bindPost && parkPreview ? parkControlKey(ctx, interaction.user.id) : undefined;
+    if (bindPost) ctx = { ...ctx, bindProgressPark: key => { postPark ??= key; } };
     const prepareAction = (at?: number) => {
       const liveClock = ctx.now;
       if (at !== undefined) ctx = { ...ctx, now: () => at };

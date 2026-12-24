@@ -1,6 +1,6 @@
 import { SlashCommandBuilder, MessageFlags } from 'discord.js';
 import type { ModuleManifest } from '../../core/modules.js';
-import { retiredDashboardControl } from '../park/control-key.js';
+import { parkControlKey, retiredDashboardControl } from '../park/control-key.js';
 import { currentHubRequest, openParkFromHub, verifyHubOpening } from '../park/service.js';
 import { settleEscapes } from '../park/escapes.js';
 import { EXPIRED_MEALS, feedFromCard, mealReceiptView } from '../care/service.js';
@@ -19,14 +19,23 @@ function visitHub(ctx: Ctx, user: { id: string; displayName: string }, issuedAt:
   const visit = ctx.db.transaction(() => {
     const valid = opening ? openParkFromHub(ctx, user.id, user.displayName, issuedAt) : currentHubRequest(ctx, user.id, issuedAt, false);
     const protectedDay = valid ? protectPausedHubVisit(ctx, user.id, issuedAt) : reconcileEarlierHubVisit(ctx, user.id, issuedAt);
-    return valid || protectedDay ? { protectedDay, valid } : null;
+    return valid || protectedDay ? { protectedDay, valid, park: parkControlKey(ctx, user.id) } : null;
   }, { behavior: 'immediate' });
   if (!visit) return null;
   const content = visit.protectedDay ? `Daily is paused. Your quest streak is protected for ${visit.protectedDay} (UTC).` : '';
+  if (!visit.park) return null;
+  ctx.bindProgressPark?.(visit.park);
   if (!visit.valid) return { content };
-  if (opening) verifyHubOpening(ctx, user.id);
-  settleEscapes(ctx, user.id);
-  return { ...hubCardPayload(hubView(ctx, user.id, issuedAt), user.id), content };
+  if (opening) verifyHubOpening(ctx, user.id, visit.park);
+  // Verification must follow commit. A reset in that gap retires this visit
+  // before settlement, card construction or a delayed progress refresh.
+  const signals = ctx.db.transaction(() => {
+    if (visit.park !== parkControlKey(ctx, user.id)) return;
+    const now = ctx.now();
+    settleEscapes(ctx, user.id, now);
+    return hubView({ ...ctx, now: () => now }, user.id, issuedAt);
+  }, { behavior: 'immediate' });
+  return signals ? { ...hubCardPayload(signals, user.id), content } : null;
 }
 
 export const hubModule: ModuleManifest = {
