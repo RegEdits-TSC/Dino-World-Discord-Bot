@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import { and, eq, ne } from 'drizzle-orm';
 import { schema } from '../../core/db/index.js';
 import type { Ctx } from '../../core/context.js';
@@ -6,7 +7,7 @@ import { DECOR } from '../../data/decor.js';
 import { PADDOCKS } from '../../data/paddocks.js';
 import type { Diet } from '../../data/types.js';
 import { comfortAt, escapeAt, enrichmentAt, hungerAgeMs } from '../../core/clock.js';
-import { defangLinks } from '../../core/text.js';
+import { defangLinks, individualName } from '../../core/text.js';
 import { toClockDinos, type Lot } from './service.js';
 import { settleEscapes } from './escapes.js';
 import { habitatChange } from './clock-state.js';
@@ -74,8 +75,10 @@ function ownedPaddock(ctx: Ctx, userId: string, lotId: number): Lot {
   return lot;
 }
 
-export function assignDino(ctx: Ctx, userId: string, dinoId: number, lotId: number, opts: { allowMismatch?: boolean } = {}): void {
-  withIncomeChange(ctx, [userId], now => {
+export function assignDino(ctx: Ctx, userId: string, dinoId: number, lotId: number, opts: {
+  allowMismatch?: boolean; prepareAction?: (at: number) => Ctx;
+} = {}) {
+  return withIncomeChange(ctx, [userId], now => {
     settleEscapes(ctx, userId, now);
     const dino = ctx.db.select().from(schema.dinos)
       .where(and(eq(schema.dinos.id, dinoId), eq(schema.dinos.userId, userId))).get();
@@ -91,9 +94,61 @@ export function assignDino(ctx: Ctx, userId: string, dinoId: number, lotId: numb
       throw new DietMismatchError(species.name, species.diet, paddock.name);
     const clock = dino.lotId === null ? { lastFedAt: now - dino.storedHungerAgeMs, storedHungerAgeMs: 0 } : {};
     const habitatClock = dino.lotId === lotId ? dino.habitatClock : habitatChange(ctx, dino, now);
-    ctx.db.update(schema.dinos).set({ lotId, ...clock, habitatClock }).where(eq(schema.dinos.id, dinoId)).run();
-    recomputeRating(ctx, userId);
+    const prepared = opts.prepareAction?.(now) ?? ctx;
+    ctx.db.update(schema.dinos).set({ lotId, ...clock, habitatClock, pendingAssignment: null })
+      .where(eq(schema.dinos.id, dinoId)).run();
+    recomputeRating({ ...prepared, now: () => now }, userId);
+    return { name: individualName(dino.nickname, species.name), lotId, paddock: paddock.name };
   });
+}
+
+// Keep one durable decision per dinosaur. The inner assignment savepoint rolls back
+// on mismatch, so previewing another habitat cannot move the animal or settle income.
+export function requestAssignment(ctx: Ctx, userId: string, dinoId: number, lotId: number) {
+  return ctx.db.transaction(() => {
+    try {
+      return { assigned: true as const, ...assignDino(ctx, userId, dinoId, lotId) };
+    } catch (error) {
+      if (!(error instanceof DietMismatchError)) throw error;
+      const dino = ctx.db.select().from(schema.dinos)
+        .where(and(eq(schema.dinos.id, dinoId), eq(schema.dinos.userId, userId))).get()!;
+      const target = ownedPaddock(ctx, userId, lotId);
+      const token = randomUUID();
+      ctx.db.update(schema.dinos).set({ pendingAssignment: {
+        token, lotId, kind: target.kind, from: dino.lotId, expiresAt: ctx.now() + 10 * 60_000,
+      } }).where(eq(schema.dinos.id, dinoId)).run();
+      return { assigned: false as const, token, name: individualName(dino.nickname, error.speciesName),
+        diet: error.dinoDiet, paddock: error.paddockName };
+    }
+  }, { behavior: 'immediate' });
+}
+
+export const STALE_HOUSING = 'This assignment is no longer current. Open /dino assign to choose a paddock.';
+
+export function answerAssignment(ctx: Ctx, userId: string, dinoId: number, token: string, confirm: boolean,
+  prepareAction?: (at: number) => Ctx) {
+  return ctx.db.transaction(() => {
+    const now = ctx.now();
+    const dino = ctx.db.select().from(schema.dinos)
+      .where(and(eq(schema.dinos.id, dinoId), eq(schema.dinos.userId, userId))).get();
+    const offer = dino?.pendingAssignment;
+    if (!dino || !offer || offer.token !== token || offer.from !== dino.lotId || now >= offer.expiresAt)
+      throw new AssignError(STALE_HOUSING);
+    // The first valid answer consumes this warning even if Discord loses the update.
+    ctx.db.update(schema.dinos).set({ pendingAssignment: null }).where(eq(schema.dinos.id, dinoId)).run();
+    if (!confirm) return { message: 'Assignment cancelled.' };
+    try {
+      const target = ownedPaddock(ctx, userId, offer.lotId);
+      if (target.kind !== offer.kind || PADDOCKS[target.kind].diet === getSpecies(dino.speciesId).diet)
+        return { message: STALE_HOUSING };
+      return { moved: assignDino({ ...ctx, now: () => now }, userId, dinoId, offer.lotId,
+        { allowMismatch: true, prepareAction }) };
+    } catch (error) {
+      // A full or removed destination needs a new decision. A database failure rolls back the answer.
+      if (error instanceof AssignError) return { message: error.message };
+      throw error;
+    }
+  }, { behavior: 'immediate' });
 }
 
 /**
@@ -124,14 +179,15 @@ export function eligiblePaddocks(ctx: Ctx, userId: string, dinoId: number): Lot[
     l, diet, owned.filter((d) => d.lotId === l.id && d.id !== dinoId).length));
 }
 
-export function unassignDino(ctx: Ctx, userId: string, dinoId: number): void {
-  withIncomeChange(ctx, [userId], now => {
+export function unassignDino(ctx: Ctx, userId: string, dinoId: number) {
+  return withIncomeChange(ctx, [userId], now => {
     settleEscapes(ctx, userId, now);
     const dino = ctx.db.select().from(schema.dinos)
       .where(and(eq(schema.dinos.id, dinoId), eq(schema.dinos.userId, userId))).get();
     if (!dino) throw new AssignError('You do not own that dino.');
-    ctx.db.update(schema.dinos).set({ lotId: null, storedHungerAgeMs: hungerAgeMs(dino, now), habitatClock: habitatChange(ctx, dino, now) }).where(eq(schema.dinos.id, dinoId)).run();
+    ctx.db.update(schema.dinos).set({ lotId: null, pendingAssignment: null, storedHungerAgeMs: hungerAgeMs(dino, now), habitatClock: habitatChange(ctx, dino, now) }).where(eq(schema.dinos.id, dinoId)).run();
     recomputeRating(ctx, userId);
+    return individualName(dino.nickname, getSpecies(dino.speciesId).name);
   });
 }
 
@@ -164,7 +220,7 @@ export function renameDino(ctx: Ctx, userId: string, dinoId: number, nickname: s
   const trimmed = defangLinks(nickname?.trim() ?? '');
   if (trimmed.length > MAX_NICKNAME) throw new AssignError(`Nicknames are at most ${MAX_NICKNAME} characters.`);
   // A trade can transfer the same ID. Check ownership in the write itself.
-  const renamed = ctx.db.update(schema.dinos).set({ nickname: trimmed === '' ? null : trimmed })
+  const renamed = ctx.db.update(schema.dinos).set({ nickname: trimmed === '' ? null : trimmed, pendingAssignment: null })
     .where(and(eq(schema.dinos.id, dinoId), eq(schema.dinos.userId, userId))).run();
   if (!renamed.changes) throw new AssignError('You do not own that dino.');
 }

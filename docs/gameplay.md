@@ -335,6 +335,12 @@ If one hour of escape grace remains, a move preserves that hour. A comfortable h
 its countdown until comfort falls again. A meal starts a fresh care clock.
 You can still spend food to feed a hungry dinosaur in storage.
 
+`/dino assign` and `/dino unassign` give you a private receipt with the animal and its destination.
+For a habitat that halves comfort, check the animal and paddock before pressing **Assign anyway**.
+Only the latest warning for that animal works. It expires after ten minutes and survives normal restarts
+within that time. **Cancel**, moving or renaming the animal, a transfer or an escape closes the warning.
+If an older button expires, open `/dino assign` again.
+
 ## 6. The roster
 
 Dino World has 52 species split across six rarities: 13 Common, 10 Uncommon,

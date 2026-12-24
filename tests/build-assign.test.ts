@@ -217,7 +217,7 @@ describe('park:builddinosel — the pick', () => {
     const d = addDino('triceratops');
     const s = await pickDino(lot.id, d.id, 'u1');
     expect(s.deferOpts).toHaveLength(0);
-    expect(replyText(s.replies[0])).toBe(`🦕 Assigned to lot #${lot.id}.`);
+    expect(replyText(s.replies[0])).toBe(`🦕 Assigned to lot #${lot.id} · Herbivore Paddock — **#${d.id} Triceratops**.`);
     expect((s.replies[0] as { flags?: number }).flags).toBe(MessageFlags.Ephemeral);
     expect(dinoOf(d.id).lotId).toBe(lot.id);
   });

@@ -15,7 +15,7 @@ export function settleEscapes(ctx: Ctx, userId: string, at?: number): number[] {
       if (esc !== null) {
         // Stamp the actual escape instant, NOT ctx.now(): accruedIncome trusts a set escapedAt
         // directly, so stamping a later settlement time would let income accrue past the real escape.
-        ctx.db.update(schema.dinos).set({ escapedAt: esc })
+        ctx.db.update(schema.dinos).set({ escapedAt: esc, pendingAssignment: null })
           .where(eq(schema.dinos.id, dinos[i].id)).run();
         stamped.push(dinos[i].id);
       }

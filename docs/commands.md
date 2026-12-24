@@ -38,8 +38,8 @@ New roster replies and confirmations for changing a name, motto or featured dino
 | `/upgrade` | Privately review a lot’s next level and price before you confirm | Pick a lot with autocomplete or the Lots tab. Request a fresh quote if the park, level or price changes. |
 | `/decorate` | Add decor to a paddock | Choose the lot first to see the cost and rating limit. Up to five kinds per paddock count. Duplicates cost nothing and are skipped. Extra kinds can still improve habitat fit |
 | `/dino list` | List every dino you own, with nickname and trait line | Paginated, 10 per page |
-| `/dino assign` | Put a dino in a paddock so it starts earning | Autocomplete: dino, lot. The hatch reveal and `/build` offer this as a button instead. This command is still how you MOVE a dino that already has a paddock, and the only way to put a dino in a paddock that halves its comfort — it asks you to confirm first |
-| `/dino unassign` | Take a dino out of its paddock | Autocomplete: dino |
+| `/dino assign` | Put a dino in a paddock and see a private receipt with the animal and destination | Autocomplete: dino, lot. The hatch reveal and `/build` offer this as a button instead. This command is still how you MOVE a dino that already has a paddock, and the only way to put a dino in a paddock that halves its comfort — it asks you to confirm privately first. Only the latest warning for that animal works, for up to ten minutes |
+| `/dino unassign` | Move a dinosaur into storage and see a private receipt | Autocomplete: dino. Hunger pauses in storage |
 | `/dino rename` | Give a dino a nickname | Autocomplete: dino. Up to 32 characters; leave the nickname blank to clear it |
 
 If expeditions, hatching or breeding is paused, you can check its status in your private Hub if the Hub is enabled. Work already started keeps its finish time. Your result stays saved until the feature reopens, and its reminders stop during the pause.
