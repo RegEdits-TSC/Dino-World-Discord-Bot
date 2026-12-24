@@ -210,13 +210,65 @@ describe('private rescue list', () => {
     expect(readStat(ctx, 'u', 'dinos_rescued')).toBe(0);
   });
 
+  it('expires a quote at ten minutes even if Discord is still acknowledging Confirm', async () => {
+    const { ctx, wallet, open, click } = setup(1);
+    const chosen = await click(await open(), 'all');
+    const i = fakeButton({ user: 'u', customId: control(chosen, 'confirm'), ephemeral: true }).asInteraction();
+    if (!i.isButton()) throw new Error('expected button');
+    const defer = i.deferUpdate.bind(i);
+    vi.spyOn(i, 'deferUpdate').mockImplementationOnce(async () => {
+      const result = await defer();
+      ctx.setNow(ctx.now() + 10 * 60_000);
+      return result;
+    });
+    const preDispatch = vi.fn(dailyRouterHooks.preDispatch!);
+    await routeInteraction(ctx, testRegistry, i, { preDispatch });
+    expect(preDispatch).not.toHaveBeenCalled();
+    expect(wallet()).toBe(500);
+    expect(escapedRoster(ctx, 'u')).toHaveLength(1);
+  });
+
+  it.each(['all', 'clear'])('ignores a disabled %s button before preparing player state', async action => {
+    const { ctx, open, click } = setup(1);
+    const first = await open();
+    const view = action === 'all' ? await click(first, 'all') : first;
+    const button = fakeButton({ user: 'u', customId: control(view, action), ephemeral: true });
+    const writes = () => ctx.db.$client.prepare('SELECT total_changes()').pluck().get();
+    const before = writes();
+    await routeInteraction(ctx, testRegistry, button.asInteraction(), dailyRouterHooks);
+    expect(writes()).toBe(before);
+    expect(button.deferOpts).toHaveLength(1);
+  });
+
+  it.each(['next', 'cancel'])('skips preparation when the park is reset during %s delivery', async action => {
+    const { ctx, open } = setup(21);
+    const i = fakeButton({ user: 'u', customId: control(await open(), action), ephemeral: true }).asInteraction();
+    if (!i.isButton()) throw new Error('expected button');
+    const update = i.update.bind(i);
+    vi.spyOn(i, 'update').mockImplementationOnce(async payload => {
+      const result = await update(payload);
+      adminReset(ctx, 'u');
+      return result;
+    });
+    const preDispatch = vi.fn(dailyRouterHooks.preDispatch!);
+    const postDispatch = vi.fn(dailyRouterHooks.postDispatch!);
+    await routeInteraction(ctx, testRegistry, i, { preDispatch, postDispatch });
+    expect(i.update).toHaveBeenCalledTimes(1);
+    expect(preDispatch).not.toHaveBeenCalled();
+    expect(postDispatch).not.toHaveBeenCalled();
+    expect(ctx.db.select().from(schema.dailyQuests).all()).toHaveLength(0);
+  });
+
   it('retains the previous selection when Discord rejects a page edit', async () => {
     const { ctx, open, pick, click, wallet } = setup(21);
     const chosen = await pick(await open(), ['1']);
     const i = fakeButton({ user: 'u', customId: control(chosen, 'next') }).asInteraction();
     if (!i.isButton()) throw new Error('expected button');
     vi.spyOn(i, 'update').mockRejectedValue(new Error('edit rejected'));
-    await routeInteraction(ctx, testRegistry, i);
+    const writes = () => ctx.db.$client.prepare('SELECT total_changes()').pluck().get();
+    const before = writes();
+    await routeInteraction(ctx, testRegistry, i, dailyRouterHooks);
+    expect(writes()).toBe(before);
     await click(chosen, 'confirm');
     expect(wallet()).toBe(260);
   });
