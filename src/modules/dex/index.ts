@@ -1,4 +1,5 @@
 import { SlashCommandBuilder, MessageFlags } from 'discord.js';
+import { privateSource } from '../../core/components.js';
 import type { ModuleManifest } from '../../core/modules.js';
 import { getOrCreateUser } from '../park/service.js';
 import { matches, respondRanked, capitalize } from '../../core/autocomplete.js';
@@ -32,7 +33,7 @@ export const dexModule: ModuleManifest = {
             await i.reply({ content: 'No such species.', flags: MessageFlags.Ephemeral });
             return;
           }
-          await i.reply(dexViewPayload(ctx, i.user.id, id));
+          await i.reply({ ...dexViewPayload(ctx, i.user.id, id), flags: MessageFlags.Ephemeral });
           return;
         }
         if (sub === 'list') {
@@ -43,7 +44,8 @@ export const dexModule: ModuleManifest = {
             i.options.getString('diet') ?? undefined,
             i.options.getString('archetype') ?? undefined,
           );
-          await i.reply(dexListPayload(ctx, i.user.id, filters, i.options.getInteger('page') ?? 1));
+          const page = i.options.getInteger('page') ?? 1;
+          await i.reply({ ...dexListPayload(ctx, i.user.id, filters, page), flags: MessageFlags.Ephemeral });
           return;
         }
         // Deliberately not the /park dispatch trap: an unrecognised subcommand
@@ -82,10 +84,13 @@ export const dexModule: ModuleManifest = {
         // the rest, but NaN would render "Page NaN" and an empty list).
         const page = Number(pageStr);
         const filters = parseDexFilters(rarity, diet, archetype);
-        await i.update({
-          ...dexListPayload(ctx, i.user.id, filters, Number.isFinite(page) ? page : 1),
-          attachments: [],
-        });
+        const payload = dexListPayload(ctx, i.user.id, filters, Number.isFinite(page) ? page : 1);
+        // Older channel messages must never be refreshed with current collection records.
+        if (privateSource(i)) {
+          await i.update({ ...payload, attachments: [] });
+        } else {
+          await i.reply({ ...payload, flags: MessageFlags.Ephemeral });
+        }
       },
     },
   ],
