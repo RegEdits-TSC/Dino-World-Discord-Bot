@@ -102,7 +102,7 @@ describe('private rescue list', () => {
     ctx.setNow(at);
     const observed: number[] = [];
     const park = parkControlKey(ctx, 'u')!;
-    rescueSelected(ctx, 'u', park, escapedRoster(ctx, 'u'), () => {
+    rescueSelected(ctx, 'u', park, escapedRoster(ctx, 'u'), at + 60_000, () => {
       ctx.setNow(at + 1);
       return { ...ctx, preparePlayerProgress: op => { observed.push(op.now()); } };
     });
@@ -208,6 +208,24 @@ describe('private rescue list', () => {
     expect(wallet()).toBe(500);
     expect(escapedRoster(ctx, 'u')).toHaveLength(1);
     expect(readStat(ctx, 'u', 'dinos_rescued')).toBe(0);
+  });
+
+  it.each([-1, 0])('checks the deadline after acquiring the writer at expiry offset %i ms', async offset => {
+    const { ctx, open, click, wallet } = setup(1);
+    const expiresAt = ctx.now() + 10 * 60_000;
+    const chosen = await click(await open(), 'all');
+    const press = fakeButton({ user: 'u', customId: control(chosen, 'confirm'), ephemeral: true });
+    // Discord has answered in time. Simulate the wait for the immediate transaction.
+    const atPayment = { ...ctx, now: () => expiresAt + (ctx.db.$client.inTransaction ? offset : -1) };
+    const preDispatch = vi.fn(dailyRouterHooks.preDispatch!);
+    await routeInteraction(atPayment, testRegistry, press.asInteraction(), { preDispatch });
+    expect(wallet()).toBe(offset < 0 ? 260 : 500);
+    expect(preDispatch).toHaveBeenCalledTimes(offset < 0 ? 1 : 0);
+    expect(escapedRoster(ctx, 'u')).toHaveLength(offset < 0 ? 0 : 1);
+    if (offset === 0) {
+      expect(press.replies[0]).toMatchObject({ content: expect.stringContaining('expired') });
+      expect(ctx.db.select().from(schema.txLog).all()).toHaveLength(0);
+    }
   });
 
   it('expires a quote at ten minutes even if Discord is still acknowledging Confirm', async () => {
@@ -345,12 +363,12 @@ describe('private rescue list', () => {
     const ledger = () => ctx.db.select().from(schema.txLog).all().length;
     const before = ledger();
     ctx.db.update(schema.dinos).set({ escapedAt: 13 }).where(eq(schema.dinos.id, items[1].id)).run();
-    expect(() => rescueSelected(ctx, 'u', key, items)).toThrow('changed');
+    expect(() => rescueSelected(ctx, 'u', key, items, ctx.now() + 60_000)).toThrow('changed');
     expect(wallet()).toBe(500);
     expect(ledger()).toBe(before);
     expect(readStat(ctx, 'u', 'dinos_rescued')).toBe(0);
     expect(escapedRoster(ctx, 'u')).toHaveLength(2);
-    expect(() => rescueSelected(ctx, 'u', key, [{ ...items[0], fee: 1 }])).toThrow('changed');
+    expect(() => rescueSelected(ctx, 'u', key, [{ ...items[0], fee: 1 }], ctx.now() + 60_000)).toThrow('changed');
   });
 
   it('rejects a replaced list and controls issued to an earlier park', async () => {

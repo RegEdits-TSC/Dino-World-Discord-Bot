@@ -84,7 +84,8 @@ export async function handleRescueList(ctx: Ctx, i: ButtonInteraction | StringSe
   const prepareNavigation = () => {
     if (!prepareAction) return;
     ctx.db.transaction(() => {
-      if (parkControlKey(ctx, owner) === list.park) prepareAction();
+      const now = ctx.now();
+      if (now < list.expiresAt && parkControlKey(ctx, owner) === list.park) prepareAction(now);
     }, { behavior: 'immediate' });
   };
   // Discord may display an edit and still report a transport failure. Never reuse that view's quote ID.
@@ -130,7 +131,7 @@ export async function handleRescueList(ctx: Ctx, i: ButtonInteraction | StringSe
     const items = list.items.filter(d => list.selected.has(d.id));
     let content: string;
     try {
-      const total = rescueSelected(ctx, owner, list.park, items, prepareAction);
+      const total = rescueSelected(ctx, owner, list.park, items, list.expiresAt, prepareAction);
       content = `Rescued **${items.length}** for **${money(total)}**. Check on them with /dino list.`;
     } catch (error) {
       if (error instanceof InsufficientFundsError) {

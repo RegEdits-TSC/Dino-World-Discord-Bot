@@ -308,11 +308,13 @@ export function rescueDino(context: Ctx, userId: string, dinoId: number): { fee:
   });
 }
 
-export function rescueSelected(context: Ctx, userId: string, parkKey: string, items: RescueItem[],
+export function rescueSelected(context: Ctx, userId: string, parkKey: string, items: RescueItem[], expiresAt: number,
   prepareAction?: (at: number) => Ctx): number {
   return withIncomeChange(context, [userId], now => {
     const ctx = { ...context, now: () => now };
-    if (!items.length || new Set(items.map(d => d.id)).size !== items.length || parkControlKey(ctx, userId) !== parkKey)
+    // Lock acquisition can outlast a quote even after a timely Discord acknowledgement.
+    if (now >= expiresAt || !items.length || new Set(items.map(d => d.id)).size !== items.length
+        || parkControlKey(ctx, userId) !== parkKey)
       throw new CareError('This rescue list expired. Open /rescue again.');
     const total = items.reduce((sum, item) => sum + item.fee, 0);
     const wallet = ctx.db.select({ cash: schema.users.cash }).from(schema.users).where(eq(schema.users.discordId, userId)).get()!;
