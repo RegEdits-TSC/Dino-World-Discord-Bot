@@ -1,4 +1,5 @@
 import { SlashCommandBuilder, MessageFlags } from 'discord.js';
+import { privateSource } from '../../core/components.js';
 import type { ModuleManifest } from '../../core/modules.js';
 import { getOrCreateUser } from '../park/service.js';
 import { matches, respondRanked, capitalize } from '../../core/autocomplete.js';
@@ -85,7 +86,7 @@ export const dexModule: ModuleManifest = {
         const filters = parseDexFilters(rarity, diet, archetype);
         const payload = dexListPayload(ctx, i.user.id, filters, Number.isFinite(page) ? page : 1);
         // Older channel messages must never be refreshed with current collection records.
-        if (i.message.flags?.has(MessageFlags.Ephemeral)) {
+        if (privateSource(i)) {
           await i.update({ ...payload, attachments: [] });
         } else {
           await i.reply({ ...payload, flags: MessageFlags.Ephemeral });

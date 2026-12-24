@@ -162,6 +162,14 @@ describe('dex module', () => {
     for (const reply of i.replies) expect(reply).toMatchObject({ flags: MessageFlags.Ephemeral });
   });
 
+  it('refreshes a non-ephemeral one-to-one bot DM in place', async () => {
+    Object.assign(ctx.config.modules, { dex: true, daily: true });
+    const btn = fakeButton({ customId: 'dex:page:u1:2:-:-:-', user: 'u1', ephemeral: false });
+    await routeInteraction(ctx, testRegistry, btn.asInteraction(), dailyRouterHooks);
+    expect(btn.replyKinds?.[0]).toBe('update');
+    expect(JSON.stringify(btn.replies[0])).toContain('Page 2/6');
+  });
+
   it('continues an old public Dex in private, then refreshes that private page in place', async () => {
     Object.assign(ctx.config.modules, { dex: true, daily: true });
     const first = dexListPayload(ctx, 'u1', { diet: 'herbivore' }, 1);
