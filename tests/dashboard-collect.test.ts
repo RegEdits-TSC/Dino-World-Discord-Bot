@@ -1,10 +1,14 @@
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { MessageFlags, type ButtonInteraction } from 'discord.js';
 import { eq } from 'drizzle-orm';
 import { fakeButton, fakeCommand, makeCtx, testRegistry, type FakeInteraction } from './harness.js';
-import { schema } from '../src/core/db/index.js';
+import { createDb, schema } from '../src/core/db/index.js';
 import { routeInteraction } from '../src/core/router.js';
 import * as renderer from '../src/core/render/client.js';
+import { hubView } from '../src/modules/hub/service.js';
 import { adminReset } from '../src/modules/admin/service.js';
 import { beginDeletion, resolveDeletion } from '../src/modules/account/service.js';
 import { dailyRouterHooks } from '../src/modules/daily/hooks.js';
@@ -52,6 +56,38 @@ async function open(source: 'park' | 'tab' | 'hub') {
 }
 
 describe('private dashboard income', () => {
+  it('reads the Hub amount and control from one snapshot during a concurrent reset', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'dw-hub-collect-'));
+    const path = join(dir, 'test.db');
+    const reader = makeCtx({ db: createDb(path), nowMs: start });
+    const writer = makeCtx({ db: createDb(path), nowMs: start });
+    try {
+      reader.config.modules.park = true;
+      getOrCreateUser(reader, owner, 'Keeper');
+      reader.db.update(schema.users).set({ pendingParkCash: 100 }).run();
+      const row = () => hubView(reader, owner).find(r => r.id === 'income-pending')!;
+      const previous = row();
+      expect(previous.text).toContain('100');
+      // Inject a real WAL commit between the key read and the income query.
+      const now = reader.now;
+      reader.now = () => {
+        reader.now = now;
+        adminReset(writer, owner);
+        writer.db.update(schema.users).set({ pendingParkCash: 325 }).run();
+        return now();
+      };
+      const during = row();
+      const next = row();
+      expect(next.text).toContain('325');
+      expect(next.control!.customId).not.toBe(previous.control!.customId);
+      expect(during).toEqual(previous);
+    } finally {
+      writer.db.$client.close();
+      reader.db.$client.close();
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
   it('uses one control across the three surfaces, pays the live balance and leaves the original card intact', async () => {
     const id = await open('park');
     expect(await open('tab')).toBe(id);
@@ -82,6 +118,12 @@ describe('private dashboard income', () => {
     expect(park()!.pendingParkCash).toBe(325);
     const afterReset = await open('park');
     expect(afterReset).not.toBe(id);
+    adminReset(ctx, owner);
+    pending(340);
+    const repeated = changes();
+    await run(click(afterReset));
+    expect(changes()).toBe(repeated);
+    expect(park()!.pendingParkCash).toBe(340);
     expect(resolveDeletion(ctx, owner, beginDeletion(ctx, owner)!, true)).toBe('deleted');
     await assertExpired();
     await run(click(afterReset));

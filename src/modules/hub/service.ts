@@ -51,6 +51,12 @@ import type { HubSignal } from './types.js';
  * own ids and need no gate.
  */
 export function hubView(ctx: Ctx, userId: string, issuedAt?: number): HubSignal[] {
+  // A concurrent reset must not put new earnings behind the old park's key.
+  // Take a read snapshot only. Rendering and Discord delivery stay outside it.
+  return ctx.db.transaction(() => readHubSnapshot(ctx, userId, issuedAt), { behavior: 'deferred' });
+}
+
+function readHubSnapshot(ctx: Ctx, userId: string, issuedAt?: number): HubSignal[] {
   const park = parkControlKey(ctx, userId);
   const now = ctx.now();
   const locks = locksFor(ctx, userId);

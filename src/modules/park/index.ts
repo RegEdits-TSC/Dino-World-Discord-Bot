@@ -2,9 +2,9 @@ import { InteractionContextType, escapeMarkdown, SlashCommandBuilder, MessageFla
 import { eq, and } from 'drizzle-orm';
 import type { ModuleManifest } from '../../core/modules.js';
 import { schema } from '../../core/db/index.js';
-import { getOrCreateUser, buildLot, finalSlotAlternative, upgradeLot, upgradeCostFor, maxLevelFor, collectIncome, LotLimitError, BuildQuoteError, UnknownKindError, DuplicateFacilityError, StaleLevelError, toClockDinos, needsAttentionCount, type User, type Lot } from './service.js';
+import { getOrCreateUser, buildLot, finalSlotAlternative, upgradeLot, upgradeCostFor, maxLevelFor, collectIncome, pendingIncome, LotLimitError, BuildQuoteError, UnknownKindError, DuplicateFacilityError, StaleLevelError, toClockDinos, needsAttentionCount, type User, type Lot } from './service.js';
 import { parkControlKey, retiredDashboardControl } from './control-key.js';
-import { collectibleIncome, incomeCapAt } from './income.js';
+import { incomeCapAt } from './income.js';
 import { EXPIRED_MEALS, feedFromCard, mealReceiptView } from '../care/service.js';
 import { settleEscapes } from './escapes.js';
 import { AlreadyHousedError, answerAssignment, requestAssignment, STALE_HOUSING, assignDino, unassignDino, decorateLot, listDinos, paddockCapacity, eligiblePaddocks, assignableDinosFor, PADDOCK_FULL, DINO_ESCAPED, AssignError, DietMismatchError, renameDino } from './dinos.js';
@@ -233,7 +233,7 @@ function dashboardSnapshot(ctx: Ctx, owner: string, expected: string | undefined
     settleEscapes(ctx, owner, now);
     const state = toClockDinos(ctx, owner);
     const { user, clockDinos, lots, dinos } = state;
-    const pending = collectibleIncome(state, now);
+    const pending = pendingIncome({ ...ctx, now: () => now }, state);
     const escaped = dinos.filter(d => d.escapedAt !== null).length;
     if (initial) bumpLegacyBest(ctx, owner);
     return dashboardPayload({ ...user, parkRating: ratingAt(lots, clockDinos, now) }, pending, {
