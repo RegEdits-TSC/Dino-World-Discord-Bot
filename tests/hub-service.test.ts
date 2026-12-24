@@ -454,7 +454,7 @@ describe('hubView — the CLAIM section', () => {
     track(ctx, 'u1', 'eggs_hatched', 60);   // crosses tiers 0 and 1 on one track
     const row = hubView(ctx, 'u1').find((s) => s.id === 'achievements-claimable');
     expect(row, 'no achievements-claimable row').toBeTruthy();
-    expect(row!.control!.customId).toBe('ach:claimall:u1');
+    expect(row!.control!.customId).toBe(`ach:redeem:u1:${parkControlKey(ctx, 'u1')}`);
   });
 
   it("an unlocked, unclaimed season rung yields season-claimable, keyed by the VIEW's own index", () => {

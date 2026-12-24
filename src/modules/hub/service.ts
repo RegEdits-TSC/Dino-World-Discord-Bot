@@ -18,7 +18,7 @@ import { wildHatchBonus } from '../world/embeds.js';
 import { eventMods, seasonIndexFor, SEASON_DAYS } from '../../core/world.js';
 import { TRADE_EXPIRY_MS } from '../../data/trade.js';
 import { previewStoredMeals } from '../care/service.js';
-import { questClaimId, questClockBehind, questProgress, achievementsView } from '../daily/service.js';
+import { achievementClaimId, questClaimId, questClockBehind, questProgress, achievementsView } from '../daily/service.js';
 import { parkControlKey } from '../park/control-key.js';
 import { hasNewerSeason } from '../daily/keeper.js';
 import { seasonView } from '../daily/season.js';
@@ -325,7 +325,7 @@ export function hubView(ctx: Ctx, userId: string, issuedAt?: number): HubSignal[
   }
 
   // CLAIM. Every control below is reused verbatim from its owning command, never proxied.
-  // daily:claim, ach:claimall, season:claim and park:collect all reply ephemerally, so
+  // daily:claim, ach:redeem, season:claim and park:collect all reply ephemerally, so
   // clicking any of them leaves the hub card standing — with a now-stale label, which is
   // what the Refresh button is for. The guests:reward handler calls
   // i.update with a fresh guestsPayload, so clicking it replaces the hub card with the
@@ -365,11 +365,11 @@ export function hubView(ctx: Ctx, userId: string, issuedAt?: number): HubSignal[
       text: `🏆 ${claimableTiers.length} achievement tier${claimableTiers.length === 1 ? '' : 's'}`
         + (ctx.config.modules.daily ? ' ready' : ' · Achievement claims paused.'),
       lossAtMs: null,
-      // ach:claimall is registered under the `ach` prefix by the DAILY module, not one of
+      // ach:redeem is registered under the `ach` prefix by the DAILY module, not one of
       // its own — the prefix and the owner do not have to match, and the flag follows the
       // owner.
-      ...(ctx.config.modules.daily
-        ? { control: { customId: `ach:claimall:${userId}`, label: '🏆 Claim all', style: ButtonStyle.Success } }
+      ...(park && ctx.config.modules.daily
+        ? { control: { customId: achievementClaimId(userId, park), label: '🏆 Claim all', style: ButtonStyle.Success } }
         : {}),
     });
   }
