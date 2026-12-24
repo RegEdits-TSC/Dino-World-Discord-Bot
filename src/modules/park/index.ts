@@ -2,9 +2,9 @@ import { InteractionContextType, escapeMarkdown, SlashCommandBuilder, MessageFla
 import { eq, and } from 'drizzle-orm';
 import type { ModuleManifest } from '../../core/modules.js';
 import { schema } from '../../core/db/index.js';
-import { getOrCreateUser, buildLot, finalSlotAlternative, upgradeLot, upgradeCostFor, maxLevelFor, collectIncome, pendingIncome, LotLimitError, BuildQuoteError, UnknownKindError, DuplicateFacilityError, StaleLevelError, toClockDinos, needsAttentionCount, type User, type Lot } from './service.js';
+import { getOrCreateUser, buildLot, finalSlotAlternative, upgradeLot, upgradeCostFor, maxLevelFor, collectIncome, LotLimitError, BuildQuoteError, UnknownKindError, DuplicateFacilityError, StaleLevelError, toClockDinos, needsAttentionCount, type User, type Lot } from './service.js';
 import { parkControlKey, retiredDashboardControl } from './control-key.js';
-import { incomeCapAt } from './income.js';
+import { collectibleIncome, incomeCapAt } from './income.js';
 import { EXPIRED_MEALS, feedFromCard, mealReceiptView } from '../care/service.js';
 import { settleEscapes } from './escapes.js';
 import { AlreadyHousedError, answerAssignment, requestAssignment, STALE_HOUSING, assignDino, unassignDino, decorateLot, listDinos, paddockCapacity, eligiblePaddocks, assignableDinosFor, PADDOCK_FULL, DINO_ESCAPED, AssignError, DietMismatchError, renameDino } from './dinos.js';
@@ -47,18 +47,14 @@ const kindChoices = [...Object.keys(PADDOCKS), ...Object.keys(FACILITIES)]
 // emojiTag is resolved per call, never at module scope — the app-emoji map only
 // loads after client ready.
 //
-// userId is a seed, not a lookup key: a banner has no object to key on, so it keys on
-// who is looking and each player gets one stable face of this surface. It is NOT the
-// card owner — park:collect deliberately carries no owner segment and always collects
-// the CLICKER's own income, so the clicker is the viewer here.
+// The owner gets a stable banner variant on both paid and empty receipts.
 function collectPayload(amount: number, userId: string) {
   const embed = new EmbedBuilder().setColor(0x3ba55c)
     .setTitle(`${emojiTag('dw_cash')} Park income`)
     .setDescription(amount > 0
       ? `Collected **${amount.toLocaleString()}** cash.`
       : 'Nothing to collect yet — give your dinos time to earn.');
-  const payload: { embeds: EmbedBuilder[]; files?: AttachmentBuilder[]; flags: MessageFlags.Ephemeral } =
-    { embeds: [embed], flags: MessageFlags.Ephemeral };
+  const payload: { embeds: EmbedBuilder[]; files?: AttachmentBuilder[] } = { embeds: [embed] };
   attach(embed, payload, 'image', assetImage('banners', 'collect', userId));
   return payload;
 }
@@ -224,6 +220,28 @@ async function assignFollowThrough(
     throw e;
   }
   await i.reply({ content: housingReceipt(dinoId, result), flags: MessageFlags.Ephemeral, allowedMentions: { parse: [] } });
+}
+
+const EXPIRED_COLLECT = 'This Collect button expired. Open /park view for your current park.';
+
+// Build the balance, income preview and button from one park snapshot.
+// The initial and tab views both wait for Discord before building the card.
+function dashboardSnapshot(ctx: Ctx, owner: string, expected: string | undefined, initial: boolean) {
+  return ctx.db.transaction(() => {
+    if (!expected || expected !== parkControlKey(ctx, owner)) return;
+    const now = ctx.now();
+    settleEscapes(ctx, owner, now);
+    const state = toClockDinos(ctx, owner);
+    const { user, clockDinos, lots, dinos } = state;
+    const pending = collectibleIncome(state, now);
+    const escaped = dinos.filter(d => d.escapedAt !== null).length;
+    if (initial) bumpLegacyBest(ctx, owner);
+    return dashboardPayload({ ...user, parkRating: ratingAt(lots, clockDinos, now) }, pending, {
+      park: expected, attention: escaped + needsAttentionCount(clockDinos, now),
+      capped: pending > 0 && now >= incomeCapAt(user, lots), now,
+      motto: user.motto, dinoCount: dinos.length, hub: ctx.config.modules.hub,
+    });
+  }, { behavior: 'immediate' });
 }
 
 // Read ownership, lot count, grants and the reset key in one SQLite snapshot.
@@ -420,35 +438,10 @@ export const parkModule: ModuleManifest = {
             await i.reply({ content: 'Unknown /park subcommand.', flags: MessageFlags.Ephemeral });
             return;
         }
+        const key = parkControlKey(ctx, i.user.id);
         await i.deferReply({ flags: MessageFlags.Ephemeral });
-        settleEscapes(ctx, i.user.id);
-        const lots = ctx.db.select().from(schema.lots).where(eq(schema.lots.userId, i.user.id)).all();
-        const dinos = ctx.db.select().from(schema.dinos).where(eq(schema.dinos.userId, i.user.id)).all();
-        const escapedCount = dinos.filter((d) => d.escapedAt !== null).length;
-        const { clockDinos } = toClockDinos(ctx, i.user.id);
-        const nowMs = ctx.now();
-        const pending = pendingIncome(ctx, i.user.id);
-        const capped = pending > 0 && ctx.now() >= incomeCapAt(user, lots);
-        // needsAttentionCount (service.ts) is the single shared definition — DISTINCT dinos,
-        // not distinct problems: at-risk and mismatch are independent predicates over the
-        // same non-escaped dinos, so one dino can trip both (an off-diet paddock is
-        // paddockFit 0.5, which is exactly what drives comfort down and pulls escapeAt into
-        // the warning window — mismatched dinos are disproportionately the at-risk ones).
-        // Summing three separate counts here would double-count that dino, which could
-        // render more "need attention" than the park actually holds. renderTab's Park tab
-        // uses the same count as the initial dashboard. The Animals tab's itemised breakdown is unaffected by any of this — it
-        // lists issues, not dinos, so summing there is correct.
-        //
-        // bumpLegacyBest stays on this path even though its result is no longer displayed
-        // here: the Park tab is the first thing every /park view renders, so the legacy
-        // high-water still latches on every view. The Legacy display itself moves to the
-        // Prestige tab.
-        bumpLegacyBest(ctx, i.user.id);
-        const attention = escapedCount + needsAttentionCount(clockDinos, nowMs);
-        const base = dashboardPayload({ ...user, parkRating: ratingAt(lots, clockDinos, nowMs) }, pending, {
-          attention, capped, now: nowMs, motto: user.motto, dinoCount: dinos.length,
-          hub: ctx.config.modules.hub,
-        });
+        const base = dashboardSnapshot(ctx, i.user.id, key, true);
+        if (!base) { await i.editReply({ content: 'Your park changed. Open /park view again.' }); return; }
         await i.editReply(await withOwnerMap(ctx, i.user.id, base));
       },
       async autocomplete(ctx, i) {
@@ -768,21 +761,6 @@ export const parkModule: ModuleManifest = {
           await i.reply({ content: `Open ${command} for a fresh private dashboard.`, flags: MessageFlags.Ephemeral });
           return;
         }
-        if (i.customId === 'park:collect') {
-          // This customId carries no owner segment by design — a viewer clicking it on
-          // someone else's park card collects their OWN income, not the card owner's —
-          // so there is no id to owner-check, and unlike every other component handler
-          // this one never called getOrCreateUser either. A clicker who has never run
-          // any command holds no users row at all, and collectIncome's toClockDinos
-          // assumed one existed, crashing with a TypeError instead of replying.
-          // getOrCreateUser mints the row first, same as mythic:confirm, so a
-          // first-time clicker collects a clean $0 rather than crashing.
-          getOrCreateUser(ctx, i.user.id, i.user.displayName);
-          settleEscapes(ctx, i.user.id);
-          const { amount } = collectIncome(ctx, i.user.id);
-          await i.reply(collectPayload(amount, i.user.id));
-          return;
-        }
         const parts = i.customId.split(':');
         const [, action, uid, pageStr] = parts;
         // A real switch with a default arm, not a chain of equality checks that falls off
@@ -793,6 +771,25 @@ export const parkModule: ModuleManifest = {
         // ack is correct where a bare return is visibly broken, and a distinct text reply
         // would be an oracle. Any future park action MUST be added as its own case.
         switch (action) {
+          case 'collect': {
+            const key = parts[3];
+            if (parts.length !== 4 || uid !== i.user.id || !key || i.component?.disabled
+              || !i.message.flags.has(MessageFlags.Ephemeral)) {
+              await i.reply({ content: EXPIRED_COLLECT, flags: MessageFlags.Ephemeral });
+              return;
+            }
+            await i.deferReply({ flags: MessageFlags.Ephemeral });
+            const result = ctx.db.transaction(() => {
+              // Recheck after the acknowledgement. A button can never open a
+              // park or collect from an account created since the card was shown.
+              if (key !== parkControlKey(ctx, uid)) return;
+              const prepared = prepareAction?.() ?? ctx;
+              settleEscapes(prepared, uid);
+              return collectIncome(prepared, uid);
+            }, { behavior: 'immediate' });
+            await i.editReply(result ? collectPayload(result.amount, uid) : { content: EXPIRED_COLLECT });
+            return;
+          }
           case 'assignyes':
           case 'assignno':
           case 'house': {
@@ -941,8 +938,7 @@ export const parkModule: ModuleManifest = {
             return;
           }
           case 'feedall': {
-            // park:feedall:<uid> acts on the alerted user's park — same shape as the
-            // alert:feedall handler, not the tour/collect self-serve pattern.
+            // The dashboard and alert DM both bind meals to the owner and park.
             if (i.user.id !== uid) {
               await i.reply({ content: 'Not your park.', flags: MessageFlags.Ephemeral });
               return;
@@ -1355,6 +1351,18 @@ async function renderTab(
   ctx: Ctx, i: ButtonInteraction, ownerId: string, tab: ParkTab, content?: string,
 ): Promise<void> {
   const receipt = i.customId.startsWith('park:feedall:');
+  if (tab === 'park') {
+    const key = parkControlKey(ctx, ownerId);
+    await i.deferUpdate();
+    const base = dashboardSnapshot(ctx, ownerId, key, false);
+    if (!base) {
+      await i.followUp({ content: 'Your park changed. Open /park view again.', flags: MessageFlags.Ephemeral });
+      return;
+    }
+    const park = await withOwnerMap(ctx, ownerId, base);
+    await i.editReply({ content: content ?? '', ...park, attachments: [] });
+    return;
+  }
   if (!receipt) settleEscapes(ctx, ownerId);
   if (tab === 'animals') {
     const render = () => {
@@ -1386,22 +1394,6 @@ async function renderTab(
   const user = ctx.db.select().from(schema.users)
     .where(eq(schema.users.discordId, ownerId)).get()!;
   const lots = ctx.db.select().from(schema.lots).where(eq(schema.lots.userId, ownerId)).all();
-  const dinos = ctx.db.select().from(schema.dinos).where(eq(schema.dinos.userId, ownerId)).all();
-  if (tab === 'park') {
-    await i.deferUpdate();
-    const { clockDinos } = toClockDinos(ctx, ownerId);
-    const nowMs = ctx.now();
-    const escaped = dinos.filter((d) => d.escapedAt !== null).length;
-    const pending = pendingIncome(ctx, ownerId);
-    const capped = pending > 0 && ctx.now() >= incomeCapAt(user, lots);
-    const base = dashboardPayload({ ...user, parkRating: ratingAt(lots, clockDinos, nowMs) }, pending, {
-      attention: escaped + needsAttentionCount(clockDinos, nowMs), capped, now: nowMs,
-      motto: user.motto, dinoCount: dinos.length, hub: ctx.config.modules.hub,
-    });
-    const park = await withOwnerMap(ctx, ownerId, base);
-    await i.editReply({ content: content ?? '', ...park, attachments: [] });
-    return;
-  }
   if (tab === 'lots') {
     const built = lotsTab(user, lots);
     await i.update({ content: content ?? '', ...built, attachments: [] });

@@ -1,3 +1,4 @@
+import { parkControlKey } from '../src/modules/park/control-key.js';
 import { confirmLot } from './lot-confirm.js';
 import { seedTradeParks } from './trade-park.js';
 import { describe, it, expect } from 'vitest';
@@ -96,7 +97,7 @@ describe('journeys', () => {
     expect(replyText(assign.replies[0])).toContain('Assigned');
     const collectFrom = ctx.db.select().from(schema.users).all().find((u) => u.discordId === 'p1')!.cash;
     ctx.setNow(ctx.now() + 2 * H);
-    const collect = await click(ctx, parkModule, 'park:collect', 'p1');
+    const collect = await click(ctx, parkModule, `park:collect:p1:${parkControlKey(ctx, 'p1')}`, 'p1');
     expect(embedText(collect.replies[0])).toContain('Collected');
     expect(ctx.db.select().from(schema.users).all().find((u) => u.discordId === 'p1')!.cash)
       .toBeGreaterThan(collectFrom);
@@ -114,7 +115,7 @@ describe('journeys', () => {
     const lot = ctx.db.select().from(schema.lots).all()[0];
     await dispatch(ctx, parkModule, 'dino', { name: 'dino', sub: 'assign', user: 'p1', options: { dino: dino.id, lot: lot.id } });
     ctx.setNow(28 * H);
-    await click(ctx, parkModule, 'park:collect', 'p1');
+    await click(ctx, parkModule, `park:collect:p1:${parkControlKey(ctx, 'p1')}`, 'p1');
     const opening = toClockDinos(ctx, 'p1');
     const preFeed = opening.user.pendingParkCash + incomeBetween(opening.clockDinos, 0, 28 * H, 30 * H);
     ctx.setNow(30 * H);
@@ -134,7 +135,7 @@ describe('journeys', () => {
     const expected = Math.floor(preFeed + incomeBetween([clockDino], 0, 30 * H, ctx.now()));
     expect(expected).not.toBe(accruedIncome([clockDino], 0, 8, 28 * H, ctx.now()));
     const before = user.cash;
-    const collect = await click(ctx, parkModule, 'park:collect', 'p1');
+    const collect = await click(ctx, parkModule, `park:collect:p1:${parkControlKey(ctx, 'p1')}`, 'p1');
     expect(embedText(collect.replies[0])).toContain('Collected');
     const after = ctx.db.select().from(schema.users).all().find((u) => u.discordId === 'p1')!.cash;
     expect(after - before).toBe(expected);
@@ -184,7 +185,7 @@ describe('journeys', () => {
     expect(embedText(feedOk.replies[0])).toContain('Fed');
     ctx.db.update(schema.users).set({ lastCollectAt: ctx.now() }).where(eq(schema.users.discordId, 'p1')).run();
     ctx.setNow(62 * H);
-    const collect = await click(ctx, parkModule, 'park:collect', 'p1');
+    const collect = await click(ctx, parkModule, `park:collect:p1:${parkControlKey(ctx, 'p1')}`, 'p1');
     expect(embedText(collect.replies[0])).toContain('Collected');
   });
 

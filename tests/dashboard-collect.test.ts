@@ -1,0 +1,167 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { MessageFlags, type ButtonInteraction } from 'discord.js';
+import { eq } from 'drizzle-orm';
+import { fakeButton, fakeCommand, makeCtx, testRegistry, type FakeInteraction } from './harness.js';
+import { schema } from '../src/core/db/index.js';
+import { routeInteraction } from '../src/core/router.js';
+import * as renderer from '../src/core/render/client.js';
+import { adminReset } from '../src/modules/admin/service.js';
+import { beginDeletion, resolveDeletion } from '../src/modules/account/service.js';
+import { dailyRouterHooks } from '../src/modules/daily/hooks.js';
+import { getOrCreateUser } from '../src/modules/park/service.js';
+
+const owner = 'keeper';
+const guild = 'g';
+const start = 1_700_000_000_000;
+let ctx: ReturnType<typeof makeCtx>;
+beforeEach(() => {
+  ctx = makeCtx({ nowMs: start });
+  Object.assign(ctx.config.modules, { park: true, hub: true, daily: true });
+  vi.spyOn(renderer, 'renderPark').mockResolvedValue(Buffer.from([1, 2, 3]));
+  getOrCreateUser(ctx, owner, 'Keeper');
+  pending(100);
+  ctx.setNow(start + 1);
+});
+afterEach(() => {
+  vi.restoreAllMocks();
+  ctx.db.$client.close();
+});
+
+function pending(amount: number) {
+  ctx.db.update(schema.users).set({ pendingParkCash: amount }).where(eq(schema.users.discordId, owner)).run();
+}
+const park = () => ctx.db.select().from(schema.users).where(eq(schema.users.discordId, owner)).get();
+const ledger = () => ctx.db.select().from(schema.txLog).where(eq(schema.txLog.reason, 'collect')).all();
+const changes = () => ctx.db.$client.prepare('SELECT total_changes()').pluck().get();
+const click = (customId: string, user = owner, ephemeral = true) =>
+  fakeButton({ user, guild, customId, ephemeral, createdTimestamp: ctx.now() });
+async function run(i: FakeInteraction) {
+  await routeInteraction(ctx, testRegistry, i.asInteraction(), dailyRouterHooks);
+  return i;
+}
+async function open(source: 'park' | 'tab' | 'hub') {
+  const who = { user: owner, guild, createdTimestamp: ctx.now() };
+  const i = await run(source === 'tab' ? click(`park:tab:${owner}:park`)
+    : source === 'hub' ? fakeCommand({ ...who, name: 'hub' })
+      : fakeCommand({ ...who, name: 'park', sub: 'view' }));
+  type Row = { toJSON(): { components: Array<{ custom_id?: string; label?: string }> } };
+  const rows = (i.replies[0] as { components: Row[] }).components;
+  const button = rows.flatMap(row => row.toJSON().components).find(b => b.custom_id?.startsWith('park:collect:'));
+  expect(button?.custom_id).toBeDefined();
+  return button!.custom_id!;
+}
+
+describe('private dashboard income', () => {
+  it('uses one control across the three surfaces, pays the live balance and leaves the original card intact', async () => {
+    const id = await open('park');
+    expect(await open('tab')).toBe(id);
+    expect(await open('hub')).toBe(id);
+    pending(225);
+    const cash = park()!.cash;
+    const paid = await run(click(id));
+    expect(paid.deferOpts).toEqual([{ kind: 'reply', flags: MessageFlags.Ephemeral }]);
+    expect(paid.replyKinds).toEqual(['editReply']);
+    expect(park()!.cash).toBe(cash + 225);
+    await run(click(id));
+    expect(ledger()).toHaveLength(1);
+    expect(park()!.cash).toBe(cash + 225);
+  });
+
+  it.each(['park', 'hub', 'tab'] as const)('expires %s after reset, deletion and immediate recreation', async source => {
+    const id = await open(source);
+    const assertExpired = async () => {
+      const before = changes();
+      const stale = await run(click(id));
+      expect(stale.replies[0]).toMatchObject({ content: expect.stringContaining('/park view') });
+      expect(changes()).toBe(before);
+    };
+    ctx.setNow(start + 10);
+    adminReset(ctx, owner);
+    pending(325);
+    await assertExpired();
+    expect(park()!.pendingParkCash).toBe(325);
+    const afterReset = await open('park');
+    expect(afterReset).not.toBe(id);
+    expect(resolveDeletion(ctx, owner, beginDeletion(ctx, owner)!, true)).toBe('deleted');
+    await assertExpired();
+    await run(click(afterReset));
+    expect(park()).toBeUndefined();
+    getOrCreateUser(ctx, owner, 'Replacement');
+    pending(425);
+    await assertExpired();
+    const before = changes();
+    await run(click(afterReset));
+    expect(changes()).toBe(before);
+    ctx.setNow(start + 20);
+    const cash = park()!.cash;
+    await run(click(await open('hub')));
+    expect(park()!.cash).toBe(cash + 425);
+  });
+
+  it('refuses legacy, malformed, disabled, public, foreign and missing controls without writing', async () => {
+    const id = await open('park');
+    getOrCreateUser(ctx, 'other', 'Other');
+    const disabled = click(id);
+    Object.defineProperty(disabled.asInteraction(), 'component', { value: { disabled: true } });
+    const missing = fakeButton({ user: owner, guild, customId: id, ephemeral: true, componentIds: [] });
+    const before = changes();
+    for (const i of [click('park:collect'), click(id + ':'), click(id + 'x'), click(id, 'other'),
+      click(id, owner, false), disabled, missing]) {
+      await run(i);
+      expect(changes()).toBe(before);
+    }
+  });
+
+  it('rechecks identity after Discord acknowledges the click', async () => {
+    const i = click(await open('park'));
+    const interaction = i.asInteraction() as ButtonInteraction;
+    const defer = interaction.deferReply.bind(interaction);
+    const before = changes();
+    let during: unknown;
+    vi.spyOn(interaction, 'deferReply').mockImplementationOnce(async () => {
+      during = changes();
+      adminReset(ctx, owner);
+      pending(325);
+      return defer({ flags: MessageFlags.Ephemeral });
+    });
+    await run(i);
+    expect(during).toBe(before);
+    expect(i.replies[0]).toMatchObject({ content: expect.stringContaining('expired') });
+    expect(park()!.pendingParkCash).toBe(325);
+    expect(ledger()).toHaveLength(0);
+  });
+
+  it('skips post-dispatch progress if the park changes while the receipt is sent', async () => {
+    const i = click(await open('hub'));
+    const interaction = i.asInteraction() as ButtonInteraction;
+    const edit = interaction.editReply.bind(interaction);
+    let after: unknown;
+    vi.spyOn(interaction, 'editReply').mockImplementationOnce(async payload => {
+      const result = await edit(payload);
+      adminReset(ctx, owner);
+      after = changes();
+      return result;
+    });
+    await run(i);
+    expect(changes()).toBe(after);
+    expect(ctx.db.select().from(schema.dailyQuests).all()).toHaveLength(0);
+  });
+
+  it('rolls back on a ledger failure and preserves a successful credit if the receipt fails', async () => {
+    const id = await open('hub');
+    const original = park()!;
+    ctx.setNow(ctx.now() + 86_400_000);
+    ctx.db.$client.exec("CREATE TRIGGER fail_collect BEFORE INSERT ON tx_log BEGIN SELECT RAISE(ABORT,'fixture'); END;");
+    await run(click(id));
+    expect(park()).toEqual(original);
+    expect(ledger()).toHaveLength(0);
+    ctx.db.$client.exec('DROP TRIGGER fail_collect');
+    const paid = click(id);
+    vi.spyOn(paid.asInteraction() as ButtonInteraction, 'editReply').mockRejectedValueOnce(new Error('fixture'));
+    await run(paid);
+    expect(paid.replies[0]).toMatchObject({ flags: MessageFlags.Ephemeral, content: expect.stringContaining('/park view') });
+    await run(click(id));
+    expect(park()!.cash).toBe(original.cash + 100);
+    expect(ledger()).toHaveLength(1);
+  });
+});

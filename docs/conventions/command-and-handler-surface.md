@@ -30,7 +30,7 @@ contract, autocomplete and settings test files that gate them.
 - A follow-through control on a PUBLIC reply carries the owner's id and its handler rejects a mismatch BEFORE the service call — but only for `claimExpedition` and `startExpedition` is that check the write barrier, because both resolve the CALLER's own dig and take no id. For `incubateEgg`, `assignDino` and `feedDino` the service already filters on the caller, so the check buys the right SENTENCE on a public card and nothing more; never describe it as the protection. §follow-through-control-carries-the-owner-uid
 - `hubView` (`src/modules/hub/service.ts`) reads across the game's subsystems onto one card and must never roll a quest board, roll a season, stamp a season hint or badge, recompute rating, bump the legacy high-water, expire a trade, record an alert, or claim anything — each is a write the rest of the codebase only ever reaches from a real command, and `tests/hub-nowrite.test.ts` is the gate that proves `hubView`/`hubCardPayload` touch none of them. §hub-is-a-read
 - `hub:open` is minted as a raw string by the park dashboard and by the park alert DM, never imported from the hub module, so the hub stays a leaf and park never grows the other half of an import cycle; the mint is gated on `ctx.config.modules.hub`, and a renamed hub prefix or action breaks both entry points with no compiler or typecheck signal at all. §hub-open-is-minted-by-other-modules
-- No control the hub renders may spend cash. Its reused controls split three ways on click — one self-heals its own card (`hatch:inc`), several replace the hub card outright with their owning module's own card (`hatch:crack`, `exp:claim`, `breed:claim`, `guests:claim`), and the rest leave the hub card standing with a now-stale label (`daily:claim`, `ach:claimall`, `season:claim`, `park:collect`) — `hub:refresh` exists for that last group alone; its own `hub:feedall` re-renders the card in place and is the only control on the card that consumes anything, and what it consumes is food. The trade holds only as long as nothing behind any of them charges. §hub-controls-never-spend
+- No control the hub renders may spend cash. Its reused controls split three ways on click — one self-heals its own card (`hatch:inc`), several replace the hub card outright with their owning module's own card (`hatch:crack`, `exp:claim`, `breed:claim`, `guests:claim`), and the rest leave the hub card standing with a now-stale label (`daily:claim`, `ach:redeem`, `season:claim`, `park:collect`) — `hub:refresh` exists for that last group alone; its own `hub:feedall` re-renders the card in place and is the only control on the card that consumes anything, and what it consumes is food. The trade holds only as long as nothing behind any of them charges. §hub-controls-never-spend
 - Every control the hub mints for another module is gated on that module's own flag (`ctx.config.modules.<owner>`), because `ModuleRegistry.findComponent` searches only ENABLED modules and `routeInteraction` falls through in silence when it misses. The gate withholds the CONTROL and never the row: the sentence stays true with the module off, and suppressing rows would have to reach the countdown and goal rows too, which carry no control to gate. §hub-gates-every-cross-module-control
 - An egg escrowed in a pending trade appears in NO hub section at all: the `!locks.eggs.has(e.id)` filter sits on both READY egg arms and on neither WAITING one, so a locked egg that is ready to hatch and a locked egg that was never incubated both vanish, while a locked egg mid-incubation still shows its countdown. The player who loses the row is the OFFERER, and the hub lists only INCOMING offers, so nothing else on their card accounts for it. A gap in the section table of spec 4.2, recorded here rather than by amending the spec — §specs-are-dated-records, `docs/conventions/prose-and-specs.md`. §hub-escrowed-eggs-fall-through
 - `dinos-unassigned` ships with no control either, a third row beside the two spec 5.5 names. It is a SHAPE mismatch, not an oversight: `assignRow` (`src/modules/park/embeds.ts`) returns an `ActionRowBuilder<ButtonBuilder>` picked from `eligiblePaddocks`, while `HubSignal.control` is a flat `{customId,label,style}` descriptor, so nothing can be shared and the hub would need its own frozen copy of that three-way chooser; the row points at `/dino assign` instead. §hub-unassigned-row-has-no-control
@@ -321,7 +321,7 @@ than once per subsystem's own screen, and each is a distinct, unrecoverable loss
   close another player's offer as a side effect of being looked at."
 - Recording an alert (the `alertsSent` insert) marks a warning as sent; a read that recorded one
   would silently suppress the real alert sweep's own DM later.
-- Claiming anything — the service calls behind `daily:claim`, `ach:claimall`, `season:claim`,
+- Claiming anything — the service calls behind `daily:claim`, `ach:redeem`, `season:claim`,
   `guests:claim` — hands out cash, shards, food or an egg. The CLAIM section renders these as
   buttons precisely so `hubView` itself never touches a reward path; the button's own handler, not
   `hubView`, is what may claim.
@@ -362,11 +362,11 @@ flag of the module that OWNS its handler, read straight off `ctx.config.modules`
 | `hatch:crack` · `hatch:inc` | `hatchery` |
 | `exp:claim` | `expeditions` |
 | `breed:claim` | `genelab` |
-| `daily:claim` · `ach:claimall` · `season:claim` | `daily` |
+| `daily:claim` · `ach:redeem` · `season:claim` | `daily` |
 | `guests:claim` | `guests` |
 | `park:collect` | `park` |
 
-The prefix is not the owner. `ach:claimall` and `season:claim` are registered by the DAILY module
+The prefix is not the owner. `ach:redeem` and `season:claim` are registered by the DAILY module
 under prefixes of their own, so a gate written off the customId's first segment would be reading a
 flag that does not exist. `hub:feedall` and `hub:refresh` are the hub's own ids and take no gate —
 the same reasoning `src/modules/hatchery/index.ts` gives for its un-gated `hatch:inc` mint, where
@@ -473,7 +473,7 @@ prefix there too, or the sweep silently tolerates exactly the defect it exists t
 ## hub-controls-never-spend
 
 The hub renders its READY and CLAIM rows by minting other modules' own customIds verbatim —
-`hatch:crack`, `hatch:inc`, `exp:claim`, `breed:claim`, `daily:claim`, `ach:claimall`,
+`hatch:crack`, `hatch:inc`, `exp:claim`, `breed:claim`, `daily:claim`, `ach:redeem`,
 `season:claim`, `guests:claim`, `park:collect` — rather than growing proxy handlers of its own.
 Alongside them, in that same ranked button row, sits `hub:feedall` — the hub's own proxy rather
 than a reuse, and the closing paragraph below is where it is accounted for. (`hub:refresh` is the
@@ -491,12 +491,10 @@ does to the HUB CARD once clicked is not one shape but three, and only one of th
   an expedition claim card, a breeding claim card, the guests view — new embed, new components, no
   reference back to the hub at all. The hub card is gone, not stale; there is nothing left standing
   to refresh.
-- **Leaves the hub card standing, now stale.** `daily:claim`, `ach:claimall` and `season:claim`
-  (`src/modules/daily/index.ts`) and `park:collect` (`src/modules/park/index.ts`) each answer with
-  a brand-new EPHEMERAL `i.reply` of their own — a separate message — rather than touching the
-  message the button was clicked from. The hub card the player opened `/hub` on is left exactly as
-  it rendered, still naming a quest, an achievement tier, a season rung or pending income as ready,
-  even though it no longer is.
+- **Leaves the hub card standing, now stale.** `daily:claim`, `ach:redeem` and `season:claim`
+  (`src/modules/daily/index.ts`) and `park:collect` (`src/modules/park/index.ts`) send a separate
+  ephemeral receipt. Collect defers the private reply before checking the park under the writer lock.
+  The original Hub may still show a reward or pending income after the player has collected it.
 
 `hub:refresh:<userId>` (`hubCardPayload`, `ButtonStyle.Secondary`, alone on its own row) exists for
 the last group alone: it is the only one where the card outlives an action that changed what the

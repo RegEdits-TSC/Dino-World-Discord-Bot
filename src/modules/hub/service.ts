@@ -19,7 +19,7 @@ import { eventMods, seasonIndexFor, SEASON_DAYS } from '../../core/world.js';
 import { TRADE_EXPIRY_MS } from '../../data/trade.js';
 import { previewStoredMeals } from '../care/service.js';
 import { achievementClaimId, questClaimId, questClockBehind, questProgress, achievementsView } from '../daily/service.js';
-import { parkControlKey } from '../park/control-key.js';
+import { dashboardCollectId, parkControlKey } from '../park/control-key.js';
 import { hasNewerSeason } from '../daily/keeper.js';
 import { seasonView } from '../daily/season.js';
 import { claimableMilestones, milestoneClaimId, nextMilestone } from '../guests/service.js';
@@ -439,12 +439,10 @@ export function hubView(ctx: Ctx, userId: string, issuedAt?: number): HubSignal[
       // buttons competed. Until the cap is reached there is no deadline: idle earnings
       // accrue and wait.
       lossAtMs: capped ? cappedAtMs : null,
-      // park:collect carries NO owner segment by design — a clicker collects their OWN
-      // income. On an owner-only ephemeral that is exactly right, which is why this row
-      // needs no hub proxy. Its label goes stale after the click; Refresh is the answer,
-      // not a proxy handler.
-      ...(ctx.config.modules.park
-        ? { control: { customId: 'park:collect', label: '💰 Collect', style: ButtonStyle.Success } }
+      // Use the same owner and park as the private dashboard. Earnings
+      // continue to accrue after this preview.
+      ...(park && ctx.config.modules.park
+        ? { control: { customId: dashboardCollectId(userId, park), label: '💰 Collect', style: ButtonStyle.Success } }
         : {}),
     });
   }

@@ -1,3 +1,4 @@
+import { parkControlKey } from '../src/modules/park/control-key.js';
 import { eq } from 'drizzle-orm';
 import { describe, expect, it } from 'vitest';
 import { fakeButton, fakeCommand, makeCtx, testRegistry } from './harness.js';
@@ -50,7 +51,7 @@ describe('feeding and collection before a retained quest date', () => {
     expect(board()).toEqual(initial);
     ctx.setNow(midnight - 1);
     const who = { user: owner, guild: 'g', createdTimestamp: ctx.now() };
-    const collect = fakeButton({ ...who, customId: 'park:collect', ephemeral: true });
+    const collect = fakeButton({ ...who, customId: `park:collect:${owner}:${parkControlKey(ctx, owner)}`, ephemeral: true });
     const feed = fakeCommand({ ...who, name: 'feed', sub: 'one', options: { dino, food: 'ferns' } });
     for (const i of [collect, feed]) await routeInteraction(ctx, testRegistry, i.asInteraction(), dailyRouterHooks);
     expect(park().cash).toBe(before + 500);
@@ -173,7 +174,7 @@ describe('feeding and collection before a retained quest date', () => {
     ctx.config.modules.daily = true;
     ctx.setNow(midnight - 1);
     const who = { user: owner, guild: 'g', createdTimestamp: ctx.now() };
-    const collect = fakeButton({ ...who, customId: 'park:collect', ephemeral: true });
+    const collect = fakeButton({ ...who, customId: `park:collect:${owner}:${parkControlKey(ctx, owner)}`, ephemeral: true });
     const feed = fakeCommand({ ...who, name: 'feed', sub: 'one', options: { dino, food: 'ferns' } });
     for (const i of [collect, feed]) {
       await routeInteraction(ctx, testRegistry, i.asInteraction(), dailyRouterHooks);

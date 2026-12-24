@@ -720,7 +720,7 @@ describe('router component guard — every live component surface still routes',
     const topRows = (top.replies[0] as { components: Array<{ toJSON(): unknown }> }).components;
 
     const surfaces: Array<[string, Array<{ custom_id: string; type?: number; options?: Array<{ value: string }> }>]> = [
-      ['/park view dashboard', componentsOf(dashboardPayload(user, 1234, { now: ctx.now(), hub: true }).components)],
+      ['/park view dashboard', componentsOf(dashboardPayload(user, 1234, { park: 'fixture', now: ctx.now(), hub: true }).components)],
       ['/park view Animals tab', componentsOf(animalsPayload(user, 3, {}).components)],
       ['/park view Lots tab', componentsOf(lotsPayload(user, [], 3, {
         buildable: [{ kind: 'carnivore_paddock', name: 'Carnivore Paddock', cost: 1000 }],
