@@ -360,6 +360,33 @@ describe('diet mismatch confirm', () => {
     expect(read(d.id)?.lotId).toBe(newer.id);
   });
 
+  it.each(['transient', 'persistent'])('prepares Daily before a move after a %s preparation failure', async failure => {
+    const bad = buildLot(ctx, 'u1', 'carnivore_paddock');
+    const d = addDino();
+    const { yes } = await warning(d.id, bad.id);
+    ctx.config.modules.daily = true;
+    ctx.setNow(10);
+    const observed: unknown[] = [];
+    ctx.db.$client.function('observe_lot', (lot: unknown) => {
+      observed.push(lot);
+      return failure === 'persistent' || observed.length === 1 ? 1 : 0;
+    });
+    ctx.db.$client.exec(`CREATE TRIGGER check_before_move BEFORE INSERT ON daily_quests
+      WHEN observe_lot((SELECT lot_id FROM dinos WHERE id = ${d.id})) = 1
+      BEGIN SELECT RAISE(ABORT, 'synthetic preparation failure'); END`);
+    await answer(yes);
+    expect(observed.slice(0, 2)).toEqual([null, null]);
+    if (failure === 'persistent') {
+      expect(read(d.id)?.lotId).toBeNull();
+      expect(read(d.id)?.pendingAssignment).not.toBeNull();
+      expect(ctx.db.select().from(schema.dailyQuests).all()).toHaveLength(0);
+      ctx.db.$client.exec('DROP TRIGGER check_before_move');
+      await answer(yes);
+    }
+    expect(read(d.id)).toMatchObject({ lotId: bad.id, pendingAssignment: null });
+    expect(ctx.db.select().from(schema.dailyQuests).all().length).toBeGreaterThan(0);
+  });
+
   it('prepares the successful answer on its action day and never refreshes a reset park', async () => {
     const bad = buildLot(ctx, 'u1', 'carnivore_paddock');
     const d = addDino();

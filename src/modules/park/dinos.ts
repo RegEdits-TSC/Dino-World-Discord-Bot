@@ -96,10 +96,13 @@ export function assignDino(ctx: Ctx, userId: string, dinoId: number, lotId: numb
       throw new DietMismatchError(species.name, species.diet, paddock.name);
     const clock = dino.lotId === null ? { lastFedAt: now - dino.storedHungerAgeMs, storedHungerAgeMs: 0 } : {};
     const habitatClock = dino.lotId === lotId ? dino.habitatClock : habitatChange(ctx, dino, now);
-    const prepared = opts.prepareAction?.(now) ?? ctx;
+    // A read-only pre-dispatch attempt may have failed. Housing changes the daily
+    // income target, so establish the baseline before moving the animal.
+    const prepared = { ...(opts.prepareAction?.(now) ?? ctx), now: () => now };
+    prepared.preparePlayerProgress?.(prepared, userId);
     ctx.db.update(schema.dinos).set({ lotId, ...clock, habitatClock, pendingAssignment: null })
       .where(eq(schema.dinos.id, dinoId)).run();
-    recomputeRating({ ...prepared, now: () => now }, userId);
+    recomputeRating(prepared, userId);
     return { name: individualName(dino.nickname, species.name), lotId, paddock: paddock.name };
   });
 }
@@ -189,6 +192,7 @@ export function unassignDino(ctx: Ctx, userId: string, dinoId: number) {
     const dino = ctx.db.select().from(schema.dinos)
       .where(and(eq(schema.dinos.id, dinoId), eq(schema.dinos.userId, userId))).get();
     if (!dino) throw new AssignError('You do not own that dino.');
+    ctx.preparePlayerProgress?.({ ...ctx, now: () => now }, userId);
     ctx.db.update(schema.dinos).set({ lotId: null, pendingAssignment: null, storedHungerAgeMs: hungerAgeMs(dino, now), habitatClock: habitatChange(ctx, dino, now) }).where(eq(schema.dinos.id, dinoId)).run();
     recomputeRating(ctx, userId);
     return individualName(dino.nickname, getSpecies(dino.speciesId).name);
