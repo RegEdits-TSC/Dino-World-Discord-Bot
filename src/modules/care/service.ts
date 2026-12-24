@@ -72,7 +72,8 @@ function stockPhrase(stock: { food: FoodDef; qty: number }, diet: Diet): string 
 // every surface able to print only a count.
 export interface FeedSkip { id: number; name: string; diet: Diet; cost: number }
 
-export function feedDino(context: Ctx, userId: string, dinoId: number, foodId?: string):
+export function feedDino(context: Ctx, userId: string, dinoId: number, foodId?: string,
+  prepareAction?: (at: number) => Ctx):
     { species: Species; food: FoodDef; cost: number; name: string; topUp: boolean } {
   return withIncomeChange(context, [userId], now => {
     const ctx = { ...context, now: () => now };
@@ -118,15 +119,35 @@ export function feedDino(context: Ctx, userId: string, dinoId: number, foodId?: 
       throw new CareError(`Your ${species.name} is already at least ${food.fillTo}% full. No ${food.name} spent.`);
     }
     if (topUp && food.tier === 1) throw new CareError(wait);
-    ctx.economy.apply(userId, { foods: { [food.id]: -cost } }, `feed:${species.id}`, ctx.now());
+    const prepared = prepareAction ? { ...prepareAction(now), now: ctx.now } : ctx;
+    prepared.economy.apply(userId, { foods: { [food.id]: -cost } }, `feed:${species.id}`, now);
     ctx.db.update(schema.dinos).set({ hunger: food.fillTo, lastFedAt: now, storedHungerAgeMs: 0, hungerHistory: [], habitatClock: null })
       .where(eq(schema.dinos.id, dinoId)).run();
     // A premium top-up can improve the rating even though it earns no meal credit.
-    if (topUp) preserveIssuedSeason(ctx, userId, now);
-    else trackSeasonAction(ctx, userId, 'dinos_fed', 1, dino.lotId !== null ? 'feed' : undefined);
+    if (topUp) preserveIssuedSeason(prepared, userId, now);
+    else trackSeasonAction(prepared, userId, 'dinos_fed', 1, dino.lotId !== null ? 'feed' : undefined);
     recomputeRating(ctx, userId);
     return { species, food, cost, topUp, name: individualName(dino.nickname, species.name) };
   });
+}
+
+// The receipt carries the original, non-reused animal ID. A missing animal must not
+// settle escapes, refresh a profile or prepare a board in the player's replacement park.
+export function feedRescuedDino(ctx: Ctx, userId: string, dinoId: number, prepareAction?: (at: number) => Ctx) {
+  return ctx.db.transaction(() => {
+    const now = ctx.now();
+    const dino = ctx.db.select().from(schema.dinos)
+      .where(and(eq(schema.dinos.id, dinoId), eq(schema.dinos.userId, userId))).get();
+    if (!dino) throw new CareError('You do not own that dino.');
+    if (dino.escapedAt !== null || settleEscapes(ctx, userId, now).includes(dinoId)) {
+      return { error: 'That dino has escaped — rescue it first.' };
+    }
+    const fullness = currentHunger(dino, now);
+    if (fullness > REGULAR_MEAL_MAX) {
+      return { fullness, name: individualName(dino.nickname, getSpecies(dino.speciesId).name) };
+    }
+    return feedDino({ ...ctx, now: () => now }, userId, dinoId, undefined, prepareAction);
+  }, { behavior: 'immediate' });
 }
 
 function planBulkFeed(ctx: Ctx, userId: string, includeStored: boolean, now: number) {

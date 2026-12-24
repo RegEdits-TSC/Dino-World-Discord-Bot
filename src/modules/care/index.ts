@@ -9,7 +9,7 @@ import { handleRescueList, openRescueList } from './rescue-list.js';
 import { parkControlKey } from '../park/control-key.js';
 import { getOrCreateUser, toClockDinos } from '../park/service.js';
 import { settleEscapes } from '../park/escapes.js';
-import { feedDino, feedAll, feedFromCard, mealRequestState, EXPIRED_MEALS, previewStoredMeals, feedSkipReport, rescueFee, feedCostFor, CareError } from './service.js';
+import { feedDino, feedAll, feedRescuedDino, feedFromCard, mealRequestState, EXPIRED_MEALS, previewStoredMeals, feedSkipReport, rescueFee, feedCostFor, CareError } from './service.js';
 import { InsufficientFundsError, shortfallLine } from '../../core/economy.js';
 import { REGULAR_MEAL_MAX } from '../../data/care.js';
 import { currentHunger, escapeMoment, hungerAgeMs } from '../../core/clock.js';
@@ -225,10 +225,9 @@ export const careModule: ModuleManifest = {
       // so 'care:feed' here would match nothing and this button would be dead in production
       // while every direct-execute test still passed.
       prefix: 'care',
-      canUpdatePlayer(_ctx, i) {
-        const [, action, owner] = i.customId.split(':');
-        return owner === i.user.id && (action === 'feed' ? privateSource(i)
-          : action === 'bulk' && i.message.flags?.has(MessageFlags.Ephemeral) === true);
+      canUpdatePlayer() {
+        // Both valid meal routes prepare inside the handler. Never prepare unknown care IDs.
+        return false;
       },
       async execute(ctx, i, prepareAction) {
         const [, action, uid, dinoIdRaw] = i.customId.split(':');
@@ -259,42 +258,19 @@ export const careModule: ModuleManifest = {
         }
         if (action !== 'feed') { await i.deferUpdate(); return; }
         if (i.user.id !== uid) { await i.reply({ content: 'Not your dino.', flags: MessageFlags.Ephemeral }); return; }
-        // No integer guard on the dino segment: Number('nonsense') is NaN, better-sqlite3
-        // binds NaN as a legal no-match, and both reads below therefore land on the same
-        // not-found arm that answers every other unowned id.
-        const dinoId = Number(dinoIdRaw);
-        // No getOrCreateUser: the uid was checked against the clicker and the id came off that
-        // player's own /rescue reply, so the row exists. settleEscapes matches what /feed one
-        // does, and it only ever stamps an escape — it never clears one.
-        settleEscapes(ctx, i.user.id);
-        // The rescue shortcut uses the same regular meal threshold as Feed all. An explicit
-        // premium meal in /feed one can still improve fullness above that threshold.
-        const dino = ctx.db.select().from(schema.dinos)
-          .where(and(eq(schema.dinos.id, dinoId), eq(schema.dinos.userId, i.user.id))).get();
-        const fullness = dino && currentHunger(dino, ctx.now());
-        if (dino && dino.escapedAt === null && fullness !== undefined && fullness > REGULAR_MEAL_MAX) {
-          const name = escapeMarkdown(individualName(dino.nickname, getSpecies(dino.speciesId).name));
-          await i.update({
-            ...carePayload(ctx, i.user.id, fullness >= 100 ? `Your ${name} is already full.`
-              : `Your ${name} is above ${REGULAR_MEAL_MAX}% fullness. No food spent.`),
-            content: '', components: [], attachments: [],
-          });
-          return;
-        }
         try {
-          // No food id, so feedDino auto-picks the cheapest affordable stack and, when there is
-          // none, throws a CareError that already names the cost and what is held.
-          const { name, food, cost } = feedDino(ctx, i.user.id, dinoId);
-          await i.update({
-            ...carePayload(ctx, i.user.id, `Fed your ${escapeMarkdown(name)} (−${cost} ${food.name}).`),
-            // content: '' because discord.js drops an OMITTED content key and Discord then
-            // leaves the message's existing content in place. components: [] strips the spent
-            // one-shot button — neither router guard reads `disabled`, so a disabled button is
-            // not a lock. attachments: [] because this update replaces a message already
-            // carrying rescue.webp, which would otherwise strand as an orphan attachment card
-            // beside the care banner.
-            content: '', components: [], attachments: [],
-          });
+          const meal = feedRescuedDino(ctx, uid, Number(dinoIdRaw), prepareAction);
+          if ('error' in meal) {
+            await i.reply({ content: meal.error, flags: MessageFlags.Ephemeral });
+            return;
+          }
+          const name = escapeMarkdown(meal.name);
+          const description = 'food' in meal
+            ? `Fed your ${name} (−${meal.cost} ${meal.food.name}).`
+            : meal.fullness >= 100 ? `Your ${name} is already full.`
+              : `Your ${name} is above ${REGULAR_MEAL_MAX}% fullness. No food spent.`;
+          // Clear the quote, consumed button and rescue banner, including any plain-text fallback.
+          await i.update({ ...carePayload(ctx, uid, description), content: '', components: [], attachments: [] });
         } catch (e) {
           if (e instanceof CareError) await i.reply({ content: e.message, flags: MessageFlags.Ephemeral });
           else if (e instanceof InsufficientFundsError) {

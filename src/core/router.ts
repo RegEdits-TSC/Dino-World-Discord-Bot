@@ -115,7 +115,9 @@ export async function routeInteraction(
     const comp = isButton ? registry.findComponent(interaction.customId) : undefined;
     const sel = isSelect ? registry.findSelect(interaction.customId) : undefined;
     // Rescue menus and buttons share one owner-bound selection and revision.
-    const prepareInHandler = transactional || (sel ?? comp)?.prefix === 'rescuelist';
+    // A rescue receipt may outlive the animal or the whole park. Check ownership before daily hooks.
+    const prepareInHandler = transactional || (sel ?? comp)?.prefix === 'rescuelist'
+      || (isButton && interaction.customId.startsWith('care:feed:'));
     if (!cmd && !comp && !sel) {
       // Old command registrations and messages may survive a flag change.
       // Never refresh a player or a quest board for an unavailable action.

@@ -3,6 +3,8 @@ import { eq } from 'drizzle-orm';
 import { MessageFlags } from 'discord.js';
 import { makeCtx, fakeCommand, fakeButton, replyText, testRegistry } from './harness.js';
 import { confirmRescue } from './rescue-confirm.js';
+import { adminReset } from '../src/modules/admin/service.js';
+import { dailyRouterHooks } from '../src/modules/daily/hooks.js';
 import { routeInteraction } from '../src/core/router.js';
 import { getOrCreateUser, buildLot } from '../src/modules/park/service.js';
 import { assignDino } from '../src/modules/park/dinos.js';
@@ -75,6 +77,29 @@ describe('care:feed — the care module\'s first component', () => {
     await confirmRescue(ctx, 'u1', i.replies[0]);
     return d;
   };
+
+  it('does not touch a replacement park when an old Feed it receipt is clicked', async () => {
+    const d = await rescued();
+    ctx.config.modules.daily = true;
+    adminReset(ctx, 'u1');
+    const writes = () => ctx.db.$client.prepare('SELECT total_changes()').pluck().get();
+    const before = writes();
+    const b = fakeButton({ customId: `care:feed:u1:${d.id}`, user: 'u1', ephemeral: true });
+    await routeInteraction(ctx, testRegistry, b.asInteraction(), dailyRouterHooks);
+    expect(replyText(b.replies[0])).toBe('You do not own that dino.');
+    expect(writes()).toBe(before);
+  });
+
+  it('prepares a valid meal once and skips hooks on a full dinosaur', async () => {
+    const d = await rescued();
+    const calls: string[] = [];
+    const hooks = { preDispatch: () => { calls.push('pre'); }, postDispatch: async () => { calls.push('post'); } };
+    for (let i = 0; i < 2; i++) {
+      const b = fakeButton({ customId: `care:feed:u1:${d.id}`, user: 'u1', ephemeral: true });
+      await routeInteraction(ctx, testRegistry, b.asInteraction(), hooks);
+    }
+    expect(calls).toEqual(['pre', 'post']);
+  });
 
   it('keeps Feed it usable on a one-to-one bot DM that lacks an ephemeral flag', async () => {
     const d = await rescued();
