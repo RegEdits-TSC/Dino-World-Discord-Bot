@@ -1,4 +1,6 @@
 import { SlashCommandBuilder, MessageFlags } from 'discord.js';
+import { PAGE_SIZE } from '../../core/paginate.js';
+import { ACHIEVEMENTS } from '../../data/achievements.js';
 import { privateSource } from '../../core/components.js';
 import type { ModuleManifest } from '../../core/modules.js';
 import { getOrCreateUser } from '../park/service.js';
@@ -95,12 +97,14 @@ export const dailyModule: ModuleManifest = {
         if (!['page', 'claimall', 'browse', 'redeem'].includes(action)) { await i.deferUpdate(); return; }
         if (i.user.id !== uid) { await i.reply({ content: 'Not your achievements.', flags: MessageFlags.Ephemeral }); return; }
         const expired = { content: 'This achievement card expired. Reopen /achievements.', flags: MessageFlags.Ephemeral } as const;
+        if (i.component?.disabled) { await i.reply(expired); return; }
         // Unkeyed legacy pages cannot issue fresh controls for a replacement park.
         if (action === 'browse') {
           const number = Number(pageStr);
           const page = ctx.db.transaction(() => {
             if (!key || extra !== undefined || !Number.isSafeInteger(number) || number < 1
-              || String(number) !== pageStr || key !== parkControlKey(ctx, uid)) return;
+              || number > Math.ceil(ACHIEVEMENTS.length / PAGE_SIZE) || String(number) !== pageStr
+              || key !== parkControlKey(ctx, uid)) return;
             prepareAction?.(ctx.now());
             return achievementsPayload(ctx, uid, number);
           }, { behavior: 'immediate' });

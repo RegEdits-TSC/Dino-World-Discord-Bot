@@ -1,4 +1,4 @@
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, vi } from 'vitest';
 import { eq, and } from 'drizzle-orm';
 import { MessageFlags } from 'discord.js';
 import { makeDailyCtx as makeCtx, fakeCommand, fakeButton, replyText, testRegistry } from './harness.js';
@@ -298,21 +298,24 @@ describe('lifetime achievement controls', () => {
     const hub = () => hubView(ctx, user).find(s => s.id === 'achievements-claimable')!.control!.customId;
     if (hatches) expect(hub()).toBe(id);
     const changes = () => ctx.db.$client.prepare('SELECT total_changes()').pluck().get();
+    const hooks = { preDispatch: vi.fn(dailyRouterHooks.preDispatch!), postDispatch: vi.fn(dailyRouterHooks.postDispatch!) };
     const click = async (customId: string, ephemeral = true, actor = user) => {
       const i = fakeButton({ customId, user: actor, guild: 'g', ephemeral, createdTimestamp: ctx.now() });
-      await routeInteraction(ctx, testRegistry, i.asInteraction(), dailyRouterHooks);
+      await routeInteraction(ctx, testRegistry, i.asInteraction(), hooks);
       expect(i.replies[0]).toMatchObject({ flags: MessageFlags.Ephemeral });
       return replyText(i.replies[0]);
     };
-    return { ctx, user, next, id, hub, changes, click };
+    return { ctx, user, next, id, hub, changes, click, hooks };
   }
 
   it('opens a new day and season on a valid empty claim without paying any reward', async () => {
-    const { ctx, user, id, click } = await ready(0);
+    const { ctx, user, id, click, hooks } = await ready(0);
     const cash = ctx.db.select().from(schema.users).get()!.cash;
     ctx.setNow(ctx.now() + SEASON_DAYS * DAY_MS);
     expect(rowsFor(ctx, user)).toHaveLength(0);
     expect(await click(id)).toMatch(/nothing to claim/i);
+    expect(hooks.preDispatch).toHaveBeenCalledTimes(1);
+    expect(hooks.postDispatch).toHaveBeenCalledTimes(1);
     expect(rowsFor(ctx, user).length).toBeGreaterThan(0);
     expect(seasonView(ctx, user)?.index).toBe(seasonIndexFor(ctx.now()));
     expect(ctx.db.select().from(schema.users).get()!.cash).toBe(cash);
@@ -349,6 +352,20 @@ describe('lifetime achievement controls', () => {
     expect(hub()).not.toBe(id);
     await click(hub());
     expect(txRows(ctx, user, 'quest:achievements')).toHaveLength(1);
+  });
+
+  it('rejects the disabled Next target from the last page before refreshing progress', async () => {
+    const { ctx, user, next, click, changes, hooks } = await ready();
+    const page = fakeButton({ customId: next, user, guild: 'g', ephemeral: true, createdTimestamp: ctx.now() });
+    await routeInteraction(ctx, testRegistry, page.asInteraction(), dailyRouterHooks);
+    const last = (page.replies[0] as PagedPayload).components[0].toJSON().components[1];
+    expect(last).toMatchObject({ disabled: true });
+    ctx.setNow(ctx.now() + DAY_MS);
+    const before = changes();
+    expect(await click(last.custom_id)).toContain('/achievements');
+    expect(changes()).toBe(before);
+    expect(hooks.preDispatch).not.toHaveBeenCalled();
+    expect(hooks.postDispatch).not.toHaveBeenCalled();
   });
 
   it('rejects public claims, bystanders, legacy and malformed buttons before any write', async () => {
@@ -395,13 +412,12 @@ describe('ach:browse button', () => {
     expect(payload.attachments).toEqual([]);
   });
 
-  it('clamps an out-of-range page back into range', async () => {
+  it('expires an out-of-range page', async () => {
     const ctx = makeCtx({ nowMs: 0 });
     getOrCreateUser(ctx, 'u1', 'u1');
     const btn = fakeButton({ customId: `ach:browse:u1:${parkControlKey(ctx, 'u1')}:99`, user: 'u1' });
     await achBtn.execute(ctx, btn.asChatInput() as never);
-    const fields = (btn.replies[0] as EmbedPayload).embeds[0].toJSON().fields!;
-    expect(fields).toHaveLength(2); // clamped to the last real page (2 of 2)
+    expect(replyText(btn.replies[0])).toContain('/achievements');
   });
 
   it('rejects another user\'s click, ephemeral, with no reply carrying page data', async () => {
