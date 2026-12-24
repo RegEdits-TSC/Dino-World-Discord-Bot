@@ -8,6 +8,7 @@ import { fakeButton, fakeCommand, makeCtx, testRegistry, type FakeInteraction } 
 import { createDb, schema } from '../src/core/db/index.js';
 import { routeInteraction } from '../src/core/router.js';
 import * as renderer from '../src/core/render/client.js';
+import * as snapshots from '../src/modules/park/snapshot.js';
 import { hubView } from '../src/modules/hub/service.js';
 import { adminReset } from '../src/modules/admin/service.js';
 import { beginDeletion, resolveDeletion } from '../src/modules/account/service.js';
@@ -56,6 +57,31 @@ async function open(source: 'park' | 'tab' | 'hub') {
 }
 
 describe('private dashboard income', () => {
+  it.each(['park', 'tab'] as const)('captures %s grounds with the card and releases the writer before rendering', async source => {
+    const capture = snapshots.buildParkSnapshot;
+    let capturedUnderLock = false;
+    let renderingUnderLock = true;
+    let afterReset: unknown;
+    vi.spyOn(snapshots, 'buildParkSnapshot').mockImplementationOnce((op, user, audience) => {
+      capturedUnderLock = op.db.$client.inTransaction;
+      return capture(op, user, audience);
+    });
+    vi.mocked(renderer.renderPark).mockImplementationOnce(async () => {
+      renderingUnderLock = ctx.db.$client.inTransaction;
+      adminReset(ctx, owner);
+      pending(325);
+      afterReset = changes();
+      return Buffer.from([1, 2, 3]);
+    });
+    const id = await open(source);
+    expect(capturedUnderLock).toBe(true);
+    expect(renderingUnderLock).toBe(false);
+    expect(changes()).toBe(afterReset);
+    await run(click(id));
+    expect(changes()).toBe(afterReset);
+    expect(park()!.pendingParkCash).toBe(325);
+  });
+
   it('reads the Hub amount and control from one snapshot during a concurrent reset', () => {
     const dir = mkdtempSync(join(tmpdir(), 'dw-hub-collect-'));
     const path = join(dir, 'test.db');

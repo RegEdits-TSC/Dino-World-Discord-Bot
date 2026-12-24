@@ -12,7 +12,7 @@ import { dashboardPayload, animalsPayload, lotsPayload, prestigePayload, confirm
 import { guestsPayload } from '../guests/embeds.js';
 import { openShowcase, postShowcase, SHOWCASE_UNAVAILABLE, nextInRing, setTourSharing } from './visit.js';
 import { bumpLegacyBest, legacyRank } from './ranks.js';
-import { withOwnerMap } from './owner-map.js';
+import { captureOwnerMap, renderOwnerMap } from './owner-map.js';
 import { deliverReceipt } from '../shop/receipt.js';
 import { InsufficientFundsError, shortfallLine } from '../../core/economy.js';
 import { buyLandmark, landmarkTierOf, LandmarkMaxedError, LandmarkQuoteError } from './landmarks.js';
@@ -233,14 +233,16 @@ function dashboardSnapshot(ctx: Ctx, owner: string, expected: string | undefined
     settleEscapes(ctx, owner, now);
     const state = toClockDinos(ctx, owner);
     const { user, clockDinos, lots, dinos } = state;
-    const pending = pendingIncome({ ...ctx, now: () => now }, state);
+    const at = { ...ctx, now: () => now };
+    const pending = pendingIncome(at, state);
     const escaped = dinos.filter(d => d.escapedAt !== null).length;
     if (initial) bumpLegacyBest(ctx, owner);
-    return dashboardPayload({ ...user, parkRating: ratingAt(lots, clockDinos, now) }, pending, {
+    const card = dashboardPayload({ ...user, parkRating: ratingAt(lots, clockDinos, now) }, pending, {
       park: expected, attention: escaped + needsAttentionCount(clockDinos, now),
       capped: pending > 0 && now >= incomeCapAt(user, lots), now,
       motto: user.motto, dinoCount: dinos.length, hub: ctx.config.modules.hub,
     });
+    return { card, grounds: captureOwnerMap(at, owner) };
   }, { behavior: 'immediate' });
 }
 
@@ -442,7 +444,7 @@ export const parkModule: ModuleManifest = {
         await i.deferReply({ flags: MessageFlags.Ephemeral });
         const base = dashboardSnapshot(ctx, i.user.id, key, true);
         if (!base) { await i.editReply({ content: 'Your park changed. Open /park view again.' }); return; }
-        await i.editReply(await withOwnerMap(ctx, i.user.id, base));
+        await i.editReply(await renderOwnerMap(base.grounds, base.card));
       },
       async autocomplete(ctx, i) {
         // /park's only autocompleting option, on `feature`. Provider contract: i.respond
@@ -1359,7 +1361,7 @@ async function renderTab(
       await i.followUp({ content: 'Your park changed. Open /park view again.', flags: MessageFlags.Ephemeral });
       return;
     }
-    const park = await withOwnerMap(ctx, ownerId, base);
+    const park = await renderOwnerMap(base.grounds, base.card);
     await i.editReply({ content: content ?? '', ...park, attachments: [] });
     return;
   }

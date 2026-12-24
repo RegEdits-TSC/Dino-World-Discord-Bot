@@ -178,8 +178,11 @@ export async function routeInteraction(
       ? parkSub === 'landmark' || interaction.commandName === 'build' || interaction.commandName === 'upgrade'
       : isSelect ? /^(replace|park:(build|upgrade)):/.test(interaction.customId)
         : /^park:(goto:landmark|buildno|upgno):/.test(interaction.customId);
-    const bindPost = updatePlayer && hooks?.postDispatch && (parkPreview || cmd?.canUpdatePlayer || comp?.canUpdatePlayer);
-    let postPark = bindPost && parkPreview ? parkControlKey(ctx, interaction.user.id) : undefined;
+    // The map renderer can finish after a reset. Pin an existing dashboard
+    // now, or bind the first /park view as soon as it creates its park.
+    const dashboardView = parkSub === 'view' || (isButton && /^park:tab:[^:]+:park$/.test(interaction.customId));
+    const bindPost = updatePlayer && hooks?.postDispatch && (parkPreview || dashboardView || cmd?.canUpdatePlayer || comp?.canUpdatePlayer);
+    let postPark = bindPost && (parkPreview || dashboardView) ? parkControlKey(ctx, interaction.user.id) : undefined;
     const prepareAction = (at?: number) => {
       const liveClock = ctx.now;
       if (at !== undefined) ctx = { ...ctx, now: () => at };
@@ -191,7 +194,7 @@ export async function routeInteraction(
       return ctx;
     };
     const waitForReply = (response: Promise<void>) => {
-      if (bindPost && !parkPreview) {
+      if (bindPost && !parkPreview && !postPark) {
         try {
           postPark = parkControlKey(ctx, interaction.user.id);
         } catch {
