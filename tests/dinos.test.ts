@@ -9,7 +9,8 @@ import { dailyRouterHooks } from '../src/modules/daily/hooks.js';
 import { describe, it, expect, beforeEach, vi } from 'vitest';
 import { MessageFlags, type ButtonInteraction } from 'discord.js';
 import { makeCtx, fakeCommand, fakeButton, replyText, testRegistry } from './harness.js';
-import { getOrCreateUser, buildLot } from '../src/modules/park/service.js';
+import { escapeAt } from '../src/core/clock.js';
+import { getOrCreateUser, buildLot, toClockDinos } from '../src/modules/park/service.js';
 import { renameDino, assignDino, unassignDino, decorateLot, paddockCapacity, listDinos, AssignError, DietMismatchError } from '../src/modules/park/dinos.js';
 import { parkModule } from '../src/modules/park/index.js';
 import { schema } from '../src/core/db/index.js';
@@ -330,6 +331,60 @@ describe('diet mismatch confirm', () => {
         expect(read(d.id)?.lotId).toBe(bad.id);
       }
     });
+
+  it('keeps a newly elapsed escape when confirmation reaches its exact instant', async () => {
+    const good = buildLot(ctx, 'u1', 'herbivore_paddock');
+    const bad = buildLot(ctx, 'u1', 'carnivore_paddock');
+    const d = addDino();
+    assignDino(ctx, 'u1', d.id, good.id);
+    const at = escapeAt(toClockDinos(ctx, 'u1').clockDinos[0])!;
+    ctx.setNow(at - 1);
+    const { yes } = await warning(d.id, bad.id);
+    ctx.setNow(at);
+    expect(replyText((await answer(yes)).replies[0])).toContain('escaped');
+    expect(read(d.id)).toMatchObject({ escapedAt: at, lotId: good.id, pendingAssignment: null });
+  });
+
+  it('checks storage under the writer even if a newer move committed after first-home settlement', async () => {
+    const first = buildLot(ctx, 'u1', 'herbivore_paddock');
+    const newer = buildLot(ctx, 'u1', 'herbivore_paddock');
+    const d = addDino();
+    const transaction = ctx.db.transaction.bind(ctx.db);
+    vi.spyOn(ctx.db, 'transaction').mockImplementationOnce(transaction).mockImplementationOnce((callback, options) => {
+      assignDino(ctx, 'u1', d.id, newer.id);
+      return transaction(callback, options);
+    });
+    const button = fakeButton({ customId: `park:assign:u1:${d.id}:${first.id}`, user: 'u1' });
+    await parkModule.components[0].execute(ctx, button.asInteraction() as ButtonInteraction);
+    expect(replyText(button.replies[0])).toBe(`Already assigned to lot #${newer.id}.`);
+    expect(read(d.id)?.lotId).toBe(newer.id);
+  });
+
+  it('prepares the successful answer on its action day and never refreshes a reset park', async () => {
+    const bad = buildLot(ctx, 'u1', 'carnivore_paddock');
+    const d = addDino();
+    ctx.setNow(86_399_999);
+    const { yes } = await warning(d.id, bad.id);
+    ctx.setNow(86_400_000);
+    const button = fakeButton({ customId: yes, user: 'u1', ephemeral: true, createdTimestamp: ctx.now() });
+    const i = button.asInteraction();
+    if (!i.isButton()) throw new Error('expected button');
+    const update = i.update.bind(i);
+    let observed: number | null | undefined;
+    vi.spyOn(i, 'update').mockImplementation(async payload => {
+      observed = read(d.id)?.lotId;
+      adminReset(ctx, 'u1');
+      return update(payload);
+    });
+    const preDispatch = vi.fn(dailyRouterHooks.preDispatch!);
+    const postDispatch = vi.fn(dailyRouterHooks.postDispatch!);
+    await routeInteraction(ctx, testRegistry, i, { preDispatch, postDispatch });
+    expect(preDispatch).toHaveBeenCalledOnce();
+    expect(preDispatch.mock.calls[0][0].now()).toBe(86_400_000);
+    expect(observed).toBe(bad.id);
+    expect(postDispatch).not.toHaveBeenCalled();
+    expect(read(d.id)).toBeUndefined();
+  });
 
   it('cannot use a warning from before an escape and rescue', async () => {
     const good = buildLot(ctx, 'u1', 'herbivore_paddock');

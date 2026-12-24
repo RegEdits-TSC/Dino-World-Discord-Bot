@@ -15,6 +15,7 @@ import { withIncomeChange } from './income.js';
 import { recomputeRating } from './rating.js';
 
 export class AssignError extends Error {}
+export class AlreadyHousedError extends AssignError {}
 export class DietMismatchError extends Error {
   constructor(public speciesName: string, public dinoDiet: Diet, public paddockName: string) {
     super(`${speciesName} is a ${dinoDiet} — ${paddockName} halves its comfort: it earns less and escapes sooner.`);
@@ -76,13 +77,14 @@ function ownedPaddock(ctx: Ctx, userId: string, lotId: number): Lot {
 }
 
 export function assignDino(ctx: Ctx, userId: string, dinoId: number, lotId: number, opts: {
-  allowMismatch?: boolean; prepareAction?: (at: number) => Ctx;
+  allowMismatch?: boolean; firstHome?: boolean; prepareAction?: (at: number) => Ctx;
 } = {}) {
   return withIncomeChange(ctx, [userId], now => {
     settleEscapes(ctx, userId, now);
     const dino = ctx.db.select().from(schema.dinos)
       .where(and(eq(schema.dinos.id, dinoId), eq(schema.dinos.userId, userId))).get();
     if (!dino) throw new AssignError('You do not own that dino.');
+    if (opts.firstHome && dino.lotId !== null) throw new AlreadyHousedError(`Already assigned to lot #${dino.lotId}.`);
     if (dino.escapedAt !== null) throw new AssignError(DINO_ESCAPED);
     const lot = ownedPaddock(ctx, userId, lotId);
     const occupants = ctx.db.select().from(schema.dinos)
@@ -137,6 +139,8 @@ export function answerAssignment(ctx: Ctx, userId: string, dinoId: number, token
     // The first valid answer consumes this warning even if Discord loses the update.
     ctx.db.update(schema.dinos).set({ pendingAssignment: null }).where(eq(schema.dinos.id, dinoId)).run();
     if (!confirm) return { message: 'Assignment cancelled.' };
+    // Keep elapsed escapes when the nested move savepoint refuses this animal or destination.
+    if (settleEscapes(ctx, userId, now).includes(dinoId)) return { message: DINO_ESCAPED };
     try {
       const target = ownedPaddock(ctx, userId, offer.lotId);
       if (target.kind !== offer.kind || PADDOCKS[target.kind].diet === getSpecies(dino.speciesId).diet)

@@ -7,7 +7,7 @@ import { parkControlKey, retiredDashboardControl } from './control-key.js';
 import { incomeCapAt } from './income.js';
 import { EXPIRED_MEALS, feedFromCard, mealReceiptView } from '../care/service.js';
 import { settleEscapes } from './escapes.js';
-import { answerAssignment, requestAssignment, STALE_HOUSING, assignDino, unassignDino, decorateLot, listDinos, paddockCapacity, eligiblePaddocks, assignableDinosFor, PADDOCK_FULL, DINO_ESCAPED, AssignError, DietMismatchError, renameDino } from './dinos.js';
+import { AlreadyHousedError, answerAssignment, requestAssignment, STALE_HOUSING, assignDino, unassignDino, decorateLot, listDinos, paddockCapacity, eligiblePaddocks, assignableDinosFor, PADDOCK_FULL, DINO_ESCAPED, AssignError, DietMismatchError, renameDino } from './dinos.js';
 import { dashboardPayload, animalsPayload, lotsPayload, prestigePayload, confirmPayload, assignSelectRow, buildDinoRow, buildDinoSelectRow, landmarkPayload, isParkTab, type ParkTab } from './embeds.js';
 import { guestsPayload } from '../guests/embeds.js';
 import { openShowcase, postShowcase, SHOWCASE_UNAVAILABLE, nextInRing, setTourSharing } from './visit.js';
@@ -195,22 +195,16 @@ function housingReceipt(id: number, result: ReturnType<typeof assignDino>) {
  *
  * assignDino IS THE AUTHORITY, and the catch below is the whole of this handler's contract
  * with it: PASS_THROUGH decides which of its refusals a player reads as written and which
- * collapse to staleness. Nothing is re-checked ahead of the call except the first-home rule,
- * which assignDino has no opinion about.
- *
- * No `await` sits between assignRefusal's read and assignDino's write, deliberately:
- * better-sqlite3 is synchronous and the absence of a suspension point is what makes that
- * pair atomic.
+ * collapse to staleness. First-home eligibility belongs under the assignment writer lock,
+ * since another connection can commit between a standalone read and the move.
  */
 async function assignFollowThrough(
   ctx: Ctx, i: MessageComponentInteraction, dinoId: number, lotId: number,
 ): Promise<void> {
   settleEscapes(ctx, i.user.id);
-  const refusal = assignRefusal(ctx, i.user.id, dinoId);
-  if (refusal !== null) { await i.reply({ content: refusal, flags: MessageFlags.Ephemeral }); return; }
   let result;
   try {
-    result = assignDino(ctx, i.user.id, dinoId, lotId);
+    result = assignDino(ctx, i.user.id, dinoId, lotId, { firstHome: true });
   } catch (e) {
     // DietMismatchError is a SEPARATE class, not an AssignError subclass, so it needs its
     // own arm. It always means a forged id: the mint side never offers an off-diet paddock,
@@ -221,7 +215,7 @@ async function assignFollowThrough(
     }
     if (e instanceof AssignError) {
       await i.reply({
-        content: PASS_THROUGH.has(e.message) ? e.message : STALE_ASSIGN,
+        content: e instanceof AlreadyHousedError || PASS_THROUGH.has(e.message) ? e.message : STALE_ASSIGN,
         flags: MessageFlags.Ephemeral,
       });
       return;
