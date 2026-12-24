@@ -789,7 +789,7 @@ describe('/rescue execute', () => {
     expect(replyText(i.replies[0])).toContain('not escaped');
     expect((i.replies[0] as { flags?: number }).flags).toBe(MessageFlags.Ephemeral);
   });
-  it('maps InsufficientFundsError to a priced recapture message', async () => {
+  it('keeps the individual quote usable after collecting the shortfall', async () => {
     const ctx = makeCtx(); getOrCreateUser(ctx, 'u1', 'u1');
     ctx.db.update(schema.users).set({ cash: 90 }).run();
     ctx.db.insert(schema.dinos).values({
@@ -802,8 +802,11 @@ describe('/rescue execute', () => {
     // fee is deliberately NOT event-modified — eventMods is imported in care/service.ts only
     // for feedCostFor — so this literal holds on every day, unlike the shop's two-multiplier
     // prices in Task 3 (G1-C).
-    expect(replyText(i.replies[0]))
-      .toBe('Not enough cash — that recapture costs 240, you have 90 (150 short).');
+    expect(replyText(i.replies[0])).toContain('#1 Triceratops');
+    expect(replyText(i.replies[0])).toContain('Not enough cash — that recapture costs 240, you have 90 (150 short).');
+    ctx.economy.apply('u1', { cash: 150 }, 'test', 0);
+    expect(JSON.stringify(await confirmRescue(ctx, 'u1', i.replies[0]))).toContain('Recaptured');
+    expect(ctx.db.select().from(schema.users).get()!.cash).toBe(0);
   });
 });
 

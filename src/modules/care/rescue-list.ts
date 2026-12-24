@@ -28,14 +28,14 @@ function pageItems(list: RescueList) {
   return list.items.slice(list.page * PAGE_SIZE, (list.page + 1) * PAGE_SIZE);
 }
 
-function rescuePayload(item: RescueItem, userId: string) {
+function rescuePayload(item: RescueItem, userId: string, key: string) {
   const embed = new EmbedBuilder().setTitle('🪝 Rescue').setColor(0x3ba55c)
     .setDescription(`Recaptured your ${escapeMarkdown(item.name)} for ${item.fee.toLocaleString('en-US')} cash.`);
   // A named local that is PUSHED onto, never an array assigned wholesale: the next task to
   // add a row to this reply must be able to join it rather than rewrite this expression.
   const rows: ActionRowBuilder<ButtonBuilder>[] = [];
   rows.push(new ActionRowBuilder<ButtonBuilder>().addComponents(
-    new ButtonBuilder().setCustomId(`care:feed:${userId}:${item.id}`)
+    new ButtonBuilder().setCustomId(`care:feed:${userId}:${item.id}:${key}`)
       .setLabel('🍖 Feed it').setStyle(ButtonStyle.Success)));
   const payload: {
     embeds: EmbedBuilder[];
@@ -78,7 +78,8 @@ function render(list: RescueList) {
 export async function openRescueList(ctx: Ctx, i: ChatInputCommandInteraction, dinoId: number | null = null) {
   const owner = i.user.id;
   const park = parkControlKey(ctx, owner);
-  const items = dinoId === null ? escapedRoster(ctx, owner) : [quoteRescue(ctx, owner, dinoId)];
+  const quote = dinoId === null ? undefined : quoteRescue(ctx, owner, dinoId);
+  const items = quote ? [quote.item] : escapedRoster(ctx, owner);
   forgetRescueList(owner);
   if (!park || !items.length) {
     await i.reply({ content: 'All your dinosaurs are accounted for.', flags: MessageFlags.Ephemeral });
@@ -90,7 +91,9 @@ export async function openRescueList(ctx: Ctx, i: ChatInputCommandInteraction, d
   const list = { token, park, items, single: dinoId !== null, selected: new Set(dinoId === null ? [] : [dinoId]),
     page: 0, revision: randomUUID(), expiresAt: ctx.now() + LIFETIME, timer };
   lists.set(owner, list);
-  await i.reply({ ...render(list), flags: MessageFlags.Ephemeral });
+  const preview = render(list);
+  if (quote?.shortfall) preview.content += `\nNot enough cash — that recapture ${shortfallLine(quote.shortfall)}. Collect income before confirming.`;
+  await i.reply({ ...preview, flags: MessageFlags.Ephemeral });
 }
 
 export async function handleRescueList(ctx: Ctx, i: ButtonInteraction | StringSelectMenuInteraction,
@@ -149,7 +152,7 @@ export async function handleRescueList(ctx: Ctx, i: ButtonInteraction | StringSe
       if (i.deferred || i.replied) await i.followUp(receipt);
       else await i.reply(receipt);
     }
-    prepareNavigation();
+    if (!list.single) prepareNavigation();
     return;
   } else if (action === 'confirm' && list.selected.size && i.isButton()) {
     await i.deferUpdate();
@@ -160,12 +163,11 @@ export async function handleRescueList(ctx: Ctx, i: ButtonInteraction | StringSe
       return;
     }
     const items = list.items.filter(d => list.selected.has(d.id));
-    // Build the banner before committing. An attachment failure on edit can fall back to plain text.
-    const banner = list.single ? rescuePayload(items[0], owner) : undefined;
     let receipt: ReturnType<typeof rescuePayload> | { content: string; components: [] };
     try {
-      const total = rescueSelected(ctx, owner, list.park, items, list.expiresAt, prepareAction);
-      receipt = banner ?? { content: `Rescued **${items.length}** for **${money(total)}**. Check on them with /dino list.`, components: [] };
+      const { total, mealKey } = rescueSelected(ctx, owner, list.park, items, list.expiresAt, prepareAction);
+      receipt = list.single && mealKey ? rescuePayload(items[0], owner, mealKey)
+        : { content: `Rescued **${items.length}** for **${money(total)}**. Check on them with /dino list.`, components: [] };
     } catch (error) {
       if (error instanceof InsufficientFundsError) {
         const advice = list.single ? 'Collect income before confirming.' : 'Choose fewer dinosaurs or collect income.';

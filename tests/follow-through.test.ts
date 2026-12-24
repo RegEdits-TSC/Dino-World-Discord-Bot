@@ -647,6 +647,8 @@ const GRAPH: GraphRow[] = [
       const cmd = fakeCommand({ name: 'rescue', user: OWNER, options: { dino: dino.id } });
       await routeInteraction(ctx, testRegistry, cmd.asInteraction());
       const receipt = await confirmRescue(ctx, OWNER, cmd.replies[0]);
+      const feedId = controlsOf(receipt, 'rescue receipt')[0].custom_id;
+      expect(feedId).toMatch(new RegExp(`^care:feed:${OWNER}:${dino.id}:[A-Za-z0-9_-]{22}$`));
       // The dino MUST be in a matching paddock: recapture sets hunger to
       // round(50 / paddockFit), and the lotId-less fallback fit of 0.5 would put it back at
       // 100 — full — so the Feed it click would legitimately spend nothing and this row
@@ -655,9 +657,9 @@ const GRAPH: GraphRow[] = [
       const fernsBefore = ctx.economy.getFoodInventory(OWNER).ferns ?? 0;
       return {
         payload: receipt,
-        required: [`care:feed:${OWNER}:${dino.id}`],
-        exactly: [`care:feed:${OWNER}:${dino.id}`],
-        follow: `care:feed:${OWNER}:${dino.id}`,
+        required: [feedId],
+        exactly: [feedId],
+        follow: feedId,
         async effect() {
           // Ferns is the tier-1 herbivore food and the pantry holds far more than one meal,
           // so feedDino's auto-pick lands on it. Feeding is a food spend, never cash, which

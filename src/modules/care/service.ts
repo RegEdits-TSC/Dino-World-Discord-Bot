@@ -131,14 +131,24 @@ export function feedDino(context: Ctx, userId: string, dinoId: number, foodId?: 
   });
 }
 
+// Both delivery attempts share the same meal. Feeding changes the recorded time
+// or fill even if the first meal happens at the exact instant of rescue.
+function rescueMealKey(park: string, id: number, lastFedAt: number, hunger: number) {
+  return createHash('sha256').update(JSON.stringify([park, id, lastFedAt, hunger])).digest('base64url').slice(0, 22);
+}
+
 // The receipt carries the original, non-reused animal ID. A missing animal must not
 // settle escapes, refresh a profile or prepare a board in the player's replacement park.
-export function feedRescuedDino(ctx: Ctx, userId: string, dinoId: number, prepareAction?: (at: number) => Ctx) {
+export function feedRescuedDino(ctx: Ctx, userId: string, dinoId: number, key?: string, prepareAction?: (at: number) => Ctx) {
   return ctx.db.transaction(() => {
     const now = ctx.now();
     const dino = ctx.db.select().from(schema.dinos)
       .where(and(eq(schema.dinos.id, dinoId), eq(schema.dinos.userId, userId))).get();
     if (!dino) throw new CareError('You do not own that dino.');
+    // Older private receipts predate state keys. The router verifies the exact ID on the source message.
+    if (key !== undefined && key !== rescueMealKey(parkControlKey(ctx, userId)!, dinoId, dino.lastFedAt, dino.hunger)) {
+      throw new CareError('This meal has changed or was already served. Open /feed one to check again.');
+    }
     if (dino.escapedAt !== null || settleEscapes(ctx, userId, now).includes(dinoId)) {
       return { error: 'That dino has escaped — rescue it first.' };
     }
@@ -146,7 +156,13 @@ export function feedRescuedDino(ctx: Ctx, userId: string, dinoId: number, prepar
     if (fullness > REGULAR_MEAL_MAX) {
       return { fullness, name: individualName(dino.nickname, getSpecies(dino.speciesId).name) };
     }
-    return feedDino({ ...ctx, now: () => now }, userId, dinoId, undefined, prepareAction);
+    try {
+      return feedDino({ ...ctx, now: () => now }, userId, dinoId, undefined, prepareAction);
+    } catch (error) {
+      // The meal savepoint rolled back. Preserve other animals' settled escapes on a food shortage.
+      if (error instanceof CareError) return { error: error.message };
+      throw error;
+    }
   }, { behavior: 'immediate' });
 }
 
@@ -312,11 +328,11 @@ function rescueTerms(ctx: Ctx, userId: string, dinoId: number, quote?: RescueIte
   return { dinoId, fee, species, newHunger, name, escapedAt: dino.escapedAt };
 }
 
-export function quoteRescue(ctx: Ctx, userId: string, id: number): RescueItem {
+export function quoteRescue(ctx: Ctx, userId: string, id: number) {
   const { fee, name, escapedAt } = rescueTerms(ctx, userId, id);
   const wallet = ctx.db.select({ cash: schema.users.cash }).from(schema.users).where(eq(schema.users.discordId, userId)).get()!;
-  if (wallet.cash < fee) throw new InsufficientFundsError('cash', fee, wallet.cash);
-  return { id, fee, name, escapedAt };
+  const shortfall = wallet.cash < fee ? new InsufficientFundsError('cash', fee, wallet.cash) : undefined;
+  return { item: { id, fee, name, escapedAt }, shortfall };
 }
 
 function recapture(ctx: Ctx, userId: string, terms: ReturnType<typeof rescueTerms>, now: number) {
@@ -338,7 +354,7 @@ export function rescueDino(context: Ctx, userId: string, dinoId: number): { fee:
 }
 
 export function rescueSelected(context: Ctx, userId: string, parkKey: string, items: RescueItem[], expiresAt: number,
-  prepareAction?: (at: number) => Ctx): number {
+  prepareAction?: (at: number) => Ctx) {
   return withIncomeChange(context, [userId], now => {
     const ctx = { ...context, now: () => now };
     // Lock acquisition can outlast a quote even after a timely Discord acknowledgement.
@@ -353,6 +369,7 @@ export function rescueSelected(context: Ctx, userId: string, parkKey: string, it
     const prepared = { ...(prepareAction?.(now) ?? ctx), now: ctx.now };
     for (const term of terms) recapture(prepared, userId, term, now);
     recomputeRating(ctx, userId);
-    return total;
+    const mealKey = terms.length === 1 ? rescueMealKey(parkKey, terms[0].dinoId, now, terms[0].newHunger) : undefined;
+    return { total, mealKey };
   });
 }

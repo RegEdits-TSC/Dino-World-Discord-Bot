@@ -196,7 +196,6 @@ export const careModule: ModuleManifest = {
           await openRescueList(ctx, i, i.options.getInteger('dino'));
         } catch (e) {
           if (e instanceof CareError) await i.reply({ content: e.message, flags: MessageFlags.Ephemeral });
-          else if (e instanceof InsufficientFundsError) await i.reply({ content: `Not enough cash — that recapture ${shortfallLine(e)}.`, flags: MessageFlags.Ephemeral });
           else throw e;
         }
       },
@@ -230,7 +229,7 @@ export const careModule: ModuleManifest = {
         return false;
       },
       async execute(ctx, i, prepareAction) {
-        const [, action, uid, dinoIdRaw] = i.customId.split(':');
+        const [, action, uid, dinoIdRaw, mealKey] = i.customId.split(':');
         // deferUpdate, never a bare return — a bare return paints "This interaction failed"
         // after three seconds, and a stale id from an older deploy lands right here.
         // Old public rescue messages must never be updated with a name or food cost.
@@ -259,7 +258,7 @@ export const careModule: ModuleManifest = {
         if (action !== 'feed') { await i.deferUpdate(); return; }
         if (i.user.id !== uid) { await i.reply({ content: 'Not your dino.', flags: MessageFlags.Ephemeral }); return; }
         try {
-          const meal = feedRescuedDino(ctx, uid, Number(dinoIdRaw), prepareAction);
+          const meal = feedRescuedDino(ctx, uid, Number(dinoIdRaw), mealKey, prepareAction);
           if ('error' in meal) {
             await i.reply({ content: meal.error, flags: MessageFlags.Ephemeral });
             return;

@@ -84,6 +84,18 @@ describe('private individual rescue', () => {
       }
     });
 
+  it('retires a changed individual quote on cancellation without opening quests', async () => {
+    const { ctx, single, click } = setup(1);
+    const preview = await single();
+    ctx.db.update(schema.dinos).set({ nickname: 'Ivy' }).run();
+    const preDispatch = vi.fn(), postDispatch = vi.fn();
+    const cancel = fakeButton({ customId: control(preview, 'cancel'), user: 'u', ephemeral: true });
+    await routeInteraction(ctx, testRegistry, cancel.asInteraction(), { preDispatch, postDispatch });
+    expect(preDispatch).not.toHaveBeenCalled();
+    expect(postDispatch).not.toHaveBeenCalled();
+    expect(await click(preview, 'confirm')).toMatchObject({ content: expect.stringContaining('expired') });
+  });
+
   it('keeps the receipt and Feed it private after a failed edit and blocks a replay', async () => {
     const { ctx, single, click, wallet } = setup(1);
     const view = await single();
