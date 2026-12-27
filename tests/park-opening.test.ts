@@ -81,19 +81,22 @@ it('allows a different established park to continue during another keeper’s de
   expect(ctx.db.select().from(schema.seasonProgress).get()?.userId).toBe('other');
 });
 
-it('applies the same boundary to a Hub button and its service', async () => {
+it('rejects delayed Hub buttons through deletion and accepts a fresh /hub immediately afterward', async () => {
   remove();
   expect(openParkFromHub(ctx, user, 'Old', applied)).toBe(false);
-  const click = async (createdTimestamp: number) => {
+  for (const createdTimestamp of [before + 2, applied]) {
     const btn = fakeButton({ customId: 'hub:open:keeper', user, createdTimestamp, ephemeral: true });
     await routeInteraction(ctx, testRegistry, btn.asInteraction(), dailyRouterHooks);
-    return btn;
-  };
-  const late = await click(before + 2);
-  expect(replyText(late.replies[0])).toMatch(/expired/);
-  expectEmpty();
-  await click(applied + 1);
-  expect(ctx.db.select().from(schema.users).get()?.hubOpenedAt).toBe(applied + 1);
+    expect(replyText(btn.replies[0])).toMatch(/expired/);
+    expectEmpty();
+  }
+  // Only a fresh command is evidence of intent to create a replacement park.
+  const fresh = fakeCommand({ name: 'hub', user, createdTimestamp: applied + 1 });
+  await routeInteraction(ctx, testRegistry, fresh.asInteraction(), dailyRouterHooks);
+  expect(fresh.replies[0]).toMatchObject({ flags: MessageFlags.Ephemeral, embeds: expect.any(Array) });
+  expect(ctx.db.select().from(schema.users).get()).toMatchObject({
+    hubOpenedAt: applied + 1, foodOrdersAfter: applied + 1,
+  });
 });
 
 it('rechecks the cutoff when deletion happens after dispatch begins', async () => {
