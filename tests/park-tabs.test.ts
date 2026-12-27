@@ -104,7 +104,7 @@ describe('the hub button', () => {
     const p = dashboardPayload(user, 1234, { park: 'fixture', hub: ctx.config.modules.hub });
     const row0 = p.components[0].toJSON().components;
     expect((row0[0] as { custom_id: string }).custom_id).toBe('park:collect:u1:fixture');
-    expect((row0[1] as { custom_id: string }).custom_id).toBe('hub:open:u1');
+    expect((row0[1] as { custom_id: string }).custom_id).toBe('hub:open:u1:fixture');
     expect(row0).toHaveLength(2);
   });
 
@@ -133,9 +133,10 @@ describe('the hub button', () => {
       config: { token: 't', clientId: 'c', databasePath: ':memory:', ownerId: 'owner', modules: { hub: true } },
     });
     getOrCreateUser(ctx, 'u1', 'Reg');
-    const b = fakeButton({ customId: 'hub:open:u1', user: 'u1' });
+    const b = fakeButton({ customId: `hub:open:u1:${parkControlKey(ctx, 'u1')}`, user: 'u1', guild: 'g', ephemeral: true });
     await routeInteraction(ctx, testRegistry, b.asInteraction());
     expect(b.replies, 'hub:open answered nothing').toHaveLength(1);
+    expect(b.replies[0]).toMatchObject({ embeds: expect.any(Array) });
     expect((b.replies[0] as { flags?: number }).flags).toBe(MessageFlags.Ephemeral);
   });
 });

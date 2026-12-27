@@ -1,3 +1,4 @@
+import { parkControlKey } from '../src/modules/park/control-key.js';
 import { QUESTS } from '../src/data/quests.js';
 import { describe, expect, it, vi } from 'vitest';
 import { eq } from 'drizzle-orm';
@@ -260,7 +261,7 @@ describe('short daily boards', () => {
       const msg = await routeVisit(ctx);
       expect(msg.replies[0]).toMatchObject({ content: expect.stringContaining('protected for 1970-01-02'), flags: MessageFlags.Ephemeral });
       ctx.setNow(ctx.now() + 1);
-      await routeVisit(ctx, 'hub:open:park');
+      await routeVisit(ctx, `hub:open:park:${parkControlKey(ctx, owner)}`);
       expect(ctx.db.select().from(schema.dailyQuests).all()).toHaveLength(1);
       ctx.setNow(2 * DAY_MS + 1000);
       expect((await routeVisit(ctx, 'daily')).replies[0]).toMatchObject({ content: expect.stringContaining('private /hub'), flags: MessageFlags.Ephemeral });
@@ -286,7 +287,7 @@ describe('short daily boards', () => {
   it('a Hub visit leaves the ordinary draw and payout available when Daily reopens on the same date', async () => {
     const ctx = pausedPark();
     try {
-      await routeVisit(ctx, 'hub:open:park');
+      await routeVisit(ctx, `hub:open:park:${parkControlKey(ctx, owner)}`);
       ctx.config.modules.daily = true;
       const board = await routeVisit(ctx, 'daily');
       expect(JSON.stringify(board.replies)).toContain('streak is protected');

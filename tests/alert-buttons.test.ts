@@ -91,14 +91,15 @@ describe('alert buttons', () => {
   });
 
   it('the hub:open button minted on the alert DM replies rather than updating', async () => {
-    // The alert DM mints hub:open:<uid> as a raw string (park does not import the hub
+    // The alert DM mints hub:open:<uid>:<park> as a raw string (park does not import the hub
     // module), so this dispatches through the REAL router against testRegistry, exactly
     // like a click on the DM itself would, rather than through alertComp() which owns
     // only the 'alert' prefix.
     const ctx = makeCtx(); seed(ctx);
-    const b = fakeButton({ customId: 'hub:open:u1', user: 'u1' });
+    const b = fakeButton({ customId: `hub:open:u1:${parkControlKey(ctx, 'u1')}`, user: 'u1' });
     await routeInteraction(ctx, testRegistry, b.asInteraction());
     expect(b.replies, 'hub:open answered nothing').toHaveLength(1);
+    expect(b.replies[0]).toMatchObject({ embeds: expect.any(Array) });
     // An alert DM is a message the player may still need — an i.update() there would
     // destroy the alert itself. replyKinds is the accessor that discriminates reply from
     // update (all four ack methods push into the same `replies` array).
