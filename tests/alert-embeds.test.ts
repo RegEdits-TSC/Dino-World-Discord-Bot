@@ -130,9 +130,9 @@ describe('the hub button on the alert DM', () => {
     (p.components![0].toJSON() as { components: Array<{ custom_id: string }> })
       .components.map((c) => c.custom_id);
 
-  it('with hub true the row ends with hub:open:<uid>, and Mute is still present', () => {
+  it('with Hub enabled the park-bound shortcut appears before Mute', () => {
     const p = alertPayload('u1', [esc()], income, null, 0, true, 'fixture', 'account')!;
-    expect(ids(p)).toEqual(['alert:feedall:u1:fixture', 'alert:bank:u1:fixture', 'hub:open:u1', 'alert:silence:u1:fixture:account']);
+    expect(ids(p)).toEqual(['alert:feedall:u1:fixture', 'alert:bank:u1:fixture', 'hub:open:u1:fixture', 'alert:silence:u1:fixture:account']);
   });
 
   it('with hub false the row is exactly what it is today — no hub:open anywhere', () => {
@@ -145,7 +145,7 @@ describe('the hub button on the alert DM', () => {
     // Season adds no button of its own (it only changes the title/description), so the
     // worst case for row occupancy is exactly this: escapes, income and hub all present.
     const p = alertPayload('u1', [esc()], income, seasonNudge, 0, true, 'fixture', 'account')!;
-    expect(ids(p)).toEqual(['alert:feedall:u1:fixture', 'alert:bank:u1:fixture', 'hub:open:u1', 'alert:silence:u1:fixture:account']);
+    expect(ids(p)).toEqual(['alert:feedall:u1:fixture', 'alert:bank:u1:fixture', 'hub:open:u1:fixture', 'alert:silence:u1:fixture:account']);
 
     // Sent through a fake Sender exactly as the sweep does (tests/alert-sweep.test.ts's own
     // capture() shape) rather than validated in isolation: unlike harness.ts's fake

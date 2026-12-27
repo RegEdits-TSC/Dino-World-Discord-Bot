@@ -29,7 +29,7 @@ contract, autocomplete and settings test files that gate them.
 - Every surface that hands a player a new object offers the next step as a control on that same message, and every such control is a row in the table in `tests/follow-through.test.ts` — the graph is convention, nothing structural, so that table is the only thing that catches a new surface minting an egg and forgetting to offer Incubate. §follow-through-graph-has-a-row-per-surface
 - A follow-through control on a PUBLIC reply carries the owner's id and its handler rejects a mismatch BEFORE the service call — but only for `claimExpedition` and `startExpedition` is that check the write barrier, because both resolve the CALLER's own dig and take no id. For `incubateEgg`, `assignDino` and `feedDino` the service already filters on the caller, so the check buys the right SENTENCE on a public card and nothing more; never describe it as the protection. §follow-through-control-carries-the-owner-uid
 - `hubView` (`src/modules/hub/service.ts`) reads across the game's subsystems onto one card and must never roll a quest board, roll a season, stamp a season hint or badge, recompute rating, bump the legacy high-water, expire a trade, record an alert, or claim anything — each is a write the rest of the codebase only ever reaches from a real command, and `tests/hub-nowrite.test.ts` is the gate that proves `hubView`/`hubCardPayload` touch none of them. §hub-is-a-read
-- `hub:open` is minted as a raw string by the park dashboard and by the park alert DM, never imported from the hub module, so the hub stays a leaf and park never grows the other half of an import cycle; the mint is gated on `ctx.config.modules.hub`, and a renamed hub prefix or action breaks both entry points with no compiler or typecheck signal at all. §hub-open-is-minted-by-other-modules
+- The private park dashboard and care DM mint `hub:open:<userId>:<park>` only when the Hub is enabled. Verify the original park under the writer lock before opening the Hub. §hub-open-is-minted-by-other-modules
 - No control the hub renders may spend cash. Its reused controls split three ways on click — one self-heals its own card (`hatch:inc`), several replace the hub card outright with their owning module's own card (`hatch:crack`, `exp:claim`, `breed:claim`, `guests:claim`), and the rest leave the hub card standing with a now-stale label (`daily:claim`, `ach:redeem`, `season:claim`, `park:collect`) — `hub:refresh` exists for that last group alone; its own `hub:feedall` re-renders the card in place and is the only control on the card that consumes anything, and what it consumes is food. The trade holds only as long as nothing behind any of them charges. §hub-controls-never-spend
 - Every control the hub mints for another module is gated on that module's own flag (`ctx.config.modules.<owner>`), because `ModuleRegistry.findComponent` searches only ENABLED modules and `routeInteraction` falls through in silence when it misses. The gate withholds the CONTROL and never the row: the sentence stays true with the module off, and suppressing rows would have to reach the countdown and goal rows too, which carry no control to gate. §hub-gates-every-cross-module-control
 - An egg escrowed in a pending trade appears in NO hub section at all: the `!locks.eggs.has(e.id)` filter sits on both READY egg arms and on neither WAITING one, so a locked egg that is ready to hatch and a locked egg that was never incubated both vanish, while a locked egg mid-incubation still shows its countdown. The player who loses the row is the OFFERER, and the hub lists only INCOMING offers, so nothing else on their card accounts for it. A gap in the section table of spec 4.2, recorded here rather than by amending the spec — §specs-are-dated-records, `docs/conventions/prose-and-specs.md`. §hub-escrowed-eggs-fall-through
@@ -444,31 +444,23 @@ decision as it was made and is not amended; the correction lives here.
 
 ## hub-open-is-minted-by-other-modules
 
-`hub:open:<userId>` is minted in two places that are not the hub module at all: the park
-dashboard (`src/modules/park/embeds.ts`, behind `opts.hub`) and the park alert DM
-(`src/modules/park/alert-embeds.ts`, behind its own `hub` parameter). Both mint it as a RAW
-STRING template rather than importing anything from `src/modules/hub/`. That is deliberate: the
-hub is written as a leaf that imports park, daily, guests, expeditions, genelab and battles to
-build its own rows, and the moment park imported the hub back, the pair would be a cycle — the
-whole "hub reads everything, nothing reads the hub" shape the module depends on would be gone.
+The private park dashboard (`src/modules/park/embeds.ts`) and care reminder
+(`src/modules/park/alert-embeds.ts`) both mint `hub:open:<userId>:<park>`.
+Use the same park key captured for the other controls on that message. Keep the
+string in the park builders to avoid importing the Hub back into the modules
+it reads. Gate both buttons on `ctx.config.modules.hub` as described in
+§follow-through-graph-has-a-row-per-surface.
 
-Both mints are gated on `ctx.config.modules.hub` (`src/modules/park/index.ts` passes it through
-as `hub: ctx.config.modules.hub`; `src/modules/park/alert-sweep.ts` passes the same flag into
-`alertPayload`), for the reason §follow-through-graph-has-a-row-per-surface already states for
-every cross-module mint: `ModuleRegistry` filters to enabled modules before resolving anything, so
-an ungated `hub:open` button minted while the hub module is disabled is a control sitting on a
-durable message that answers nothing at all.
+A click must come from the owner’s private dashboard or a direct bot message.
+The router checks that the source message carries the button. Check the key
+inside the Hub visit transaction before opening a park, enabling food orders,
+preparing progress or reconciling a paused streak. Reject missing, pre-reset
+and deleted-account keys with a private prompt to open `/hub`. A valid click
+replies privately and leaves the original message intact.
 
-Because neither mint imports the hub module, nothing at COMPILE time ties the string `'hub:open'`
-to `hub/index.ts`'s own `prefix: 'hub'`. Renaming that prefix — or renaming the `open` action
-inside it — breaks both entry points silently: `npm run typecheck` stays clean, every hub-only
-test stays green, and the only symptom is a button on a park card or an alert DM that Discord
-acknowledges with nothing happening. The whole-game router sweep in `tests/router.test.ts` is
-what actually catches this, but only because `hub` was added to that test's own hardcoded
-`PREFIXES` array — that array builds a SYNTHETIC registry from a fixed prefix list, not a
-resolution of the real `ALL_MODULES`, so a component whose prefix is absent from `PREFIXES` is
-invisible to the sweep rather than failing it. Adding a new cross-module mint means adding its
-prefix there too, or the sweep silently tolerates exactly the defect it exists to catch.
+`tests/hub-routing.test.ts` routes both builders’ actual IDs. Keep those tests
+alongside the synthetic prefix coverage in `tests/router.test.ts`. Typechecking
+alone cannot detect a mismatch between a button string and its handler.
 
 ## hub-controls-never-spend
 

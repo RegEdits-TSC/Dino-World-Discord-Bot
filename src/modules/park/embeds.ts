@@ -76,7 +76,7 @@ export function dashboardPayload(
       // by tests/park.test.ts. Inside the !visit block, because a visited card must not
       // offer the owner's hub any more than it offers their Collect.
       components[0]!.addComponents(
-        new ButtonBuilder().setCustomId(`hub:open:${user.discordId}`)
+        new ButtonBuilder().setCustomId(`hub:open:${user.discordId}:${opts.park}`)
           .setLabel('🧭 What now?').setStyle(ButtonStyle.Secondary),
       );
     }

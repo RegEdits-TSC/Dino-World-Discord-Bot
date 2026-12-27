@@ -1,4 +1,5 @@
 import { SlashCommandBuilder, MessageFlags } from 'discord.js';
+import { privateSource } from '../../core/components.js';
 import type { ModuleManifest } from '../../core/modules.js';
 import { parkControlKey, retiredDashboardControl } from '../park/control-key.js';
 import { currentHubRequest, openParkFromHub, verifyHubOpening } from '../park/service.js';
@@ -15,8 +16,14 @@ import { hubCardPayload } from './embeds.js';
 
 const EXPIRED_OPEN = 'That Hub request has expired. Open `/hub` again.';
 
-function visitHub(ctx: Ctx, user: { id: string; displayName: string }, issuedAt: number, opening: boolean, prepareAction?: () => Ctx) {
+type HubSource = 'command' | 'refresh' | { park: string };
+
+function visitHub(ctx: Ctx, user: { id: string; displayName: string }, issuedAt: number, source: HubSource, prepareAction?: () => Ctx) {
+  const opening = source !== 'refresh';
   const visit = ctx.db.transaction(() => {
+    // An old shortcut must never initialize a new park, enable food orders
+    // or reconcile a paused streak. Keep this check and admission atomic.
+    if (typeof source === 'object' && source.park !== parkControlKey(ctx, user.id)) return null;
     const valid = opening ? openParkFromHub(ctx, user.id, user.displayName, issuedAt) : currentHubRequest(ctx, user.id, issuedAt, false);
     if (valid) prepareAction?.();
     const protectedDay = valid ? protectPausedHubVisit(ctx, user.id, issuedAt) : reconcileEarlierHubVisit(ctx, user.id, issuedAt);
@@ -52,7 +59,7 @@ export const hubModule: ModuleManifest = {
       data: new SlashCommandBuilder().setName('hub')
         .setDescription('What to do now — what is ready, what needs you, what you can claim'),
       async execute(ctx, i, prepareAction) {
-        const card = visitHub(ctx, i.user, i.createdTimestamp, true, prepareAction);
+        const card = visitHub(ctx, i.user, i.createdTimestamp, 'command', prepareAction);
         if (!card) {
           await i.reply({ content: EXPIRED_OPEN, flags: MessageFlags.Ephemeral });
           return;
@@ -70,7 +77,7 @@ export const hubModule: ModuleManifest = {
           await i.reply({ content: 'Open /park view for a fresh private dashboard.', flags: MessageFlags.Ephemeral });
           return;
         }
-        const [, action, uid] = i.customId.split(':');
+        const [, action, uid, park, ...extra] = i.customId.split(':');
         // Unknown actions are acknowledged before anything else touches the DB.
         if (action !== 'open' && action !== 'refresh' && action !== 'feedall') { await i.deferUpdate(); return; }
         if (i.user.id !== uid) {
@@ -79,7 +86,7 @@ export const hubModule: ModuleManifest = {
         }
         if (action === 'feedall') {
           await i.deferUpdate();
-          const meal = feedFromCard(ctx, uid, i.customId.split(':')[3], prepareAction);
+          const meal = feedFromCard(ctx, uid, park, prepareAction);
           if (!meal) { await i.followUp({ content: EXPIRED_MEALS, flags: MessageFlags.Ephemeral }); return; }
           const { fed, skipped, report } = meal;
           const msg = fed.length ? `🍖 Fed ${fed.length} dino(s).` : (skipped.length ? 'No housed meals could be served.' : 'No hungry housed dinosaurs.');
@@ -88,12 +95,16 @@ export const hubModule: ModuleManifest = {
           // the feed happened.
           await i.editReply({
             content: report ? `${msg}\n\n${report}` : msg,
-            ...mealReceiptView(ctx, uid, i.customId.split(':')[3], () => hubCardPayload(hubView(ctx, uid, i.createdTimestamp), uid)),
+            ...mealReceiptView(ctx, uid, park, () => hubCardPayload(hubView(ctx, uid, i.createdTimestamp), uid)),
             attachments: [],
           });
           return;
         }
-        const payload = visitHub(ctx, i.user, i.createdTimestamp, action === 'open', prepareAction);
+        if (action === 'open' && (!park || extra.length || i.component?.disabled || !privateSource(i))) {
+          await i.reply({ content: EXPIRED_OPEN, flags: MessageFlags.Ephemeral });
+          return;
+        }
+        const payload = visitHub(ctx, i.user, i.createdTimestamp, action === 'open' ? { park } : 'refresh', prepareAction);
         if (!payload) {
           if (i.deferred) await i.followUp({ content: EXPIRED_OPEN, flags: MessageFlags.Ephemeral });
           else await i.reply({ content: EXPIRED_OPEN, flags: MessageFlags.Ephemeral });

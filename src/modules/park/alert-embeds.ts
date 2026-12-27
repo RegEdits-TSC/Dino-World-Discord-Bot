@@ -97,7 +97,7 @@ export function alertPayload(
     // park-card mint (src/modules/park/embeds.ts). Gated on the module flag by the caller,
     // since ModuleRegistry filters to enabled modules — an ungated mint is a button that
     // silently does nothing. Before Mute so Mute stays the row's last button.
-    row.addComponents(new ButtonBuilder().setCustomId(`hub:open:${userId}`)
+    row.addComponents(new ButtonBuilder().setCustomId(`hub:open:${userId}:${park}`)
       .setLabel('🧭 What now?').setStyle(ButtonStyle.Secondary));
   }
   row.addComponents(new ButtonBuilder().setCustomId(`alert:silence:${userId}:${park}:${account}`)
