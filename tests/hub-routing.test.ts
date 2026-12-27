@@ -165,6 +165,7 @@ describe('What now? shortcut lifetime', () => {
     expect(changes()).toBe(before);
     expect(hooks.preDispatch).not.toHaveBeenCalled();
     expect(hooks.postDispatch).not.toHaveBeenCalled();
+    expect(b.replyKinds).toEqual(['reply']);
     expect(b.replies[0]).toMatchObject({ content: expect.stringContaining('/hub'), flags: MessageFlags.Ephemeral });
     expect(b.replies[0]).not.toHaveProperty('components');
   }
