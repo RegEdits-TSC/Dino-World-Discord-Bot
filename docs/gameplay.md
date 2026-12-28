@@ -308,6 +308,8 @@ Feeding, moving, selling or trading a dinosaur preserves what it already earned.
 
 When a hatch adds a species to your Dex, its portrait takes the spotlight and the reveal says **New Dex entry**. If you have seen the species before, including through a trade, the cracked shell takes the spotlight.
 
+Only you can use the **Assign** or **Build a paddock** shortcut on your hatch. The reply is private and the reveal stays visible. If you reset your park, delete your account or see an expired shortcut on an older reveal, open `/park view` for current options.
+
 The six rarities, from lowest to highest: Common, Uncommon, Rare, Epic,
 Legendary, Mythic.
 

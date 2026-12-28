@@ -1,4 +1,4 @@
-import { parkControlKey } from '../src/modules/park/control-key.js';
+import { hatchControlKey, parkControlKey } from '../src/modules/park/control-key.js';
 import { describe, it, expect, beforeEach } from 'vitest';
 import type { ActionRowBuilder, ButtonBuilder, EmbedBuilder } from 'discord.js';
 import { MessageFlags } from 'discord.js';
@@ -35,6 +35,7 @@ beforeEach(() => { ctx = makeCtx({ config: CONFIG }); });
 // Defaults are a matched pair: `triceratops` is a common herbivore
 // (src/data/species/triceratops.ts) and the default lot is a herbivore paddock
 // (src/data/paddocks.ts), so every mismatch case states its own override.
+const revealKey = () => hatchControlKey(parkControlKey(ctx, 'u1')!, 'fake-message');
 const seedUser = (id = 'u1') => getOrCreateUser(ctx, id, id);
 const seedLot = (over: Partial<typeof schema.lots.$inferInsert> = {}) =>
   ctx.db.insert(schema.lots).values({
@@ -99,8 +100,8 @@ describe('assignRow — the shape is chosen at mint time', () => {
     seedUser();
     const lot = seedLot();
     const d = seedDino();
-    const [btn] = buttonsOf(assignRow('u1', d.id, eligiblePaddocks(ctx, 'u1', d.id)));
-    expect(btn!.custom_id).toBe(`park:assign:u1:${d.id}:${lot.id}`);
+    const [btn] = buttonsOf(assignRow('u1', d.id, eligiblePaddocks(ctx, 'u1', d.id), revealKey()));
+    expect(btn!.custom_id).toBe(`park:assign:u1:${d.id}:${lot.id}:${revealKey()}`);
     expect(btn!.label).toBe(`🦕 Assign to #${lot.id}`);
   });
 
@@ -108,8 +109,8 @@ describe('assignRow — the shape is chosen at mint time', () => {
     seedUser();
     seedLot(); seedLot();
     const d = seedDino();
-    const [btn] = buttonsOf(assignRow('u1', d.id, eligiblePaddocks(ctx, 'u1', d.id)));
-    expect(btn!.custom_id).toBe(`park:assignpick:u1:${d.id}`);
+    const [btn] = buttonsOf(assignRow('u1', d.id, eligiblePaddocks(ctx, 'u1', d.id), revealKey()));
+    expect(btn!.custom_id).toBe(`park:assignpick:u1:${d.id}:${revealKey()}`);
     expect(btn!.label).toBe('🦕 Assign… ▼');
   });
 
@@ -117,13 +118,13 @@ describe('assignRow — the shape is chosen at mint time', () => {
     seedUser();
     seedLot({ kind: 'carnivore_paddock', name: 'Carnivore Paddock' });   // off diet only
     const d = seedDino();
-    const btns = buttonsOf(assignRow('u1', d.id, eligiblePaddocks(ctx, 'u1', d.id)));
+    const btns = buttonsOf(assignRow('u1', d.id, eligiblePaddocks(ctx, 'u1', d.id), revealKey()));
     // One button, always: this builder's whole contract is that exactly one of the three
     // shapes is on the card, so the length IS the assertion here. (The payloads this row
     // gets PUSHED onto are a different matter — those are asserted with toContain, because
     // sibling work mints onto the same arrays.)
     expect(btns).toHaveLength(1);
-    expect(btns[0]!.custom_id).toBe('park:goto:lots:u1');
+    expect(btns[0]!.custom_id).toBe(`park:goto:lots:u1:${revealKey()}`);
     expect(btns[0]!.label).toBe('🏗️ Build a paddock');
   });
 
@@ -131,10 +132,10 @@ describe('assignRow — the shape is chosen at mint time', () => {
     seedUser();
     const a = seedLot(); const b = seedLot({ level: 2 });
     const d = seedDino();
-    const menu = (assignSelectRow('u1', d.id, eligiblePaddocks(ctx, 'u1', d.id)).toJSON() as {
+    const menu = (assignSelectRow('u1', d.id, eligiblePaddocks(ctx, 'u1', d.id), parkControlKey(ctx, 'u1')!).toJSON() as {
       components: Array<{ custom_id: string; options: Array<{ value: string; label: string }> }>;
     }).components[0]!;
-    expect(menu.custom_id).toBe(`park:assignsel:u1:${d.id}`);
+    expect(menu.custom_id).toBe(`park:assignsel:u1:${d.id}:${parkControlKey(ctx, 'u1')}`);
     expect(menu.options.map((o) => o.value)).toEqual([String(a.id), String(b.id)]);
     expect(menu.options[1]!.label).toBe(`#${b.id} Herbivore Paddock (lvl 2)`);
   });
@@ -152,7 +153,7 @@ describe('park:assign — the one-eligible follow-through button', () => {
     seedUser();
     const lot = seedLot();
     const d = seedDino();
-    const b = fakeButton({ customId: `park:assign:u1:${d.id}:${lot.id}`, user: 'u1' });
+    const b = fakeButton({ customId: `park:assign:u1:${d.id}:${lot.id}:${revealKey()}`, user: 'u1' });
     await routeInteraction(ctx, testRegistry, b.asInteraction());
     expect(b.deferOpts).toHaveLength(0);         // dispatched, not absorbed by the default arm
     expect(replyText(b.replies[0])).toBe(`🦕 Assigned to lot #${lot.id} · Herbivore Paddock — **#${d.id} Triceratops**.`);
@@ -164,7 +165,7 @@ describe('park:assign — the one-eligible follow-through button', () => {
     seedUser(); getOrCreateUser(ctx, 'u2', 'u2');
     const lot = seedLot();
     const d = seedDino();
-    const b = fakeButton({ customId: `park:assign:u1:${d.id}:${lot.id}`, user: 'u2' });
+    const b = fakeButton({ customId: `park:assign:u1:${d.id}:${lot.id}:${revealKey()}`, user: 'u2' });
     await routeInteraction(ctx, testRegistry, b.asInteraction());
     expect(replyText(b.replies[0])).toBe('Not your assignment.');
     expect(lotOf(d.id)).toBeNull();
@@ -177,7 +178,7 @@ describe('park:assign — the one-eligible follow-through button', () => {
     const lot = seedLot();
     const d = seedDino();
     seedDino({ lotId: lot.id }); seedDino({ lotId: lot.id });
-    const b = fakeButton({ customId: `park:assign:u1:${d.id}:${lot.id}`, user: 'u1' });
+    const b = fakeButton({ customId: `park:assign:u1:${d.id}:${lot.id}:${revealKey()}`, user: 'u1' });
     await routeInteraction(ctx, testRegistry, b.asInteraction());
     // NOT the staleness line: a full paddock is a state the player can do something about,
     // and the /build follow-through's picker says exactly this sentence for the same cause.
@@ -191,7 +192,7 @@ describe('park:assign — the one-eligible follow-through button', () => {
     // Reachable in production by escaping (which needs a paddock) and then running
     // /dino unassign, which clears lotId without clearing escapedAt.
     const d = seedDino({ escapedAt: 1 });
-    const b = fakeButton({ customId: `park:assign:u1:${d.id}:${lot.id}`, user: 'u1' });
+    const b = fakeButton({ customId: `park:assign:u1:${d.id}:${lot.id}:${revealKey()}`, user: 'u1' });
     await routeInteraction(ctx, testRegistry, b.asInteraction());
     expect(replyText(b.replies[0])).toBe('That dino has escaped — rescue it first.');
     expect(lotOf(d.id)).toBeNull();
@@ -202,7 +203,7 @@ describe('park:assign — the one-eligible follow-through button', () => {
     const lot = seedLot();
     const d = seedDino();
     ctx.db.delete(schema.lots).where(eq(schema.lots.id, lot.id)).run();
-    const b = fakeButton({ customId: `park:assign:u1:${d.id}:${lot.id}`, user: 'u1' });
+    const b = fakeButton({ customId: `park:assign:u1:${d.id}:${lot.id}:${revealKey()}`, user: 'u1' });
     await routeInteraction(ctx, testRegistry, b.asInteraction());
     expect(replyText(b.replies[0])).toBe('That lot changed — open `/park view` again.');
     expect(lotOf(d.id)).toBeNull();
@@ -214,7 +215,7 @@ describe('park:assign — the one-eligible follow-through button', () => {
     const theirs = ctx.db.insert(schema.dinos).values({
       userId: 'u2', speciesId: 'triceratops', lastFedAt: 0, hatchedAt: 0,
     }).returning().get();
-    const b = fakeButton({ customId: `park:assign:u1:${theirs.id}:${lot.id}`, user: 'u1' });
+    const b = fakeButton({ customId: `park:assign:u1:${theirs.id}:${lot.id}:${revealKey()}`, user: 'u1' });
     await routeInteraction(ctx, testRegistry, b.asInteraction());
     expect(replyText(b.replies[0])).toBe('That lot changed — open `/park view` again.');
     expect(lotOf(theirs.id)).toBeNull();
@@ -224,7 +225,7 @@ describe('park:assign — the one-eligible follow-through button', () => {
     seedUser();
     const carn = seedLot({ kind: 'carnivore_paddock', name: 'Carnivore Paddock' });
     const d = seedDino();                                  // triceratops, herbivore
-    const b = fakeButton({ customId: `park:assign:u1:${d.id}:${carn.id}`, user: 'u1' });
+    const b = fakeButton({ customId: `park:assign:u1:${d.id}:${carn.id}:${revealKey()}`, user: 'u1' });
     await routeInteraction(ctx, testRegistry, b.asInteraction());
     expect(replyText(b.replies[0])).toBe('That lot changed — open `/park view` again.');
     expect(lotOf(d.id)).toBeNull();
@@ -234,7 +235,7 @@ describe('park:assign — the one-eligible follow-through button', () => {
     seedUser();
     const a = seedLot(); const b2 = seedLot();
     const d = seedDino();
-    const customId = `park:assign:u1:${d.id}:${a.id}`;
+    const customId = `park:assign:u1:${d.id}:${a.id}:${revealKey()}`;
     const first = fakeButton({ customId, user: 'u1' });
     await routeInteraction(ctx, testRegistry, first.asInteraction());
     expect(replyText(first.replies[0])).toBe(`🦕 Assigned to lot #${a.id} · Herbivore Paddock — **#${d.id} Triceratops**.`);
@@ -259,12 +260,12 @@ describe('park:assignpick and park:assignsel', () => {
     const a = seedLot(); const b2 = seedLot();
     seedLot({ kind: 'carnivore_paddock', name: 'Carnivore Paddock' });   // never offered
     const d = seedDino();
-    const btn = fakeButton({ customId: `park:assignpick:u1:${d.id}`, user: 'u1' });
+    const btn = fakeButton({ customId: `park:assignpick:u1:${d.id}:${revealKey()}`, user: 'u1' });
     await routeInteraction(ctx, testRegistry, btn.asInteraction());
     expect(btn.deferOpts).toHaveLength(0);
     expect((btn.replies[0] as { flags?: number }).flags).toBe(MessageFlags.Ephemeral);
     const menu = menuOf(btn.replies[0]);
-    expect(menu.custom_id).toBe(`park:assignsel:u1:${d.id}`);
+    expect(menu.custom_id).toBe(`park:assignsel:u1:${d.id}:${parkControlKey(ctx, 'u1')}`);
     expect(menu.options.map((o) => o.value)).toEqual([String(a.id), String(b2.id)]);
   });
 
@@ -272,7 +273,7 @@ describe('park:assignpick and park:assignsel', () => {
     seedUser(); getOrCreateUser(ctx, 'u2', 'u2');
     seedLot(); seedLot();
     const d = seedDino();
-    const btn = fakeButton({ customId: `park:assignpick:u1:${d.id}`, user: 'u2' });
+    const btn = fakeButton({ customId: `park:assignpick:u1:${d.id}:${revealKey()}`, user: 'u2' });
     await routeInteraction(ctx, testRegistry, btn.asInteraction());
     expect(replyText(btn.replies[0])).toBe('Not your assignment.');
   });
@@ -281,7 +282,7 @@ describe('park:assignpick and park:assignsel', () => {
     seedUser();
     const a = seedLot(); seedLot();
     const d = seedDino({ lotId: a.id });
-    const btn = fakeButton({ customId: `park:assignpick:u1:${d.id}`, user: 'u1' });
+    const btn = fakeButton({ customId: `park:assignpick:u1:${d.id}:${revealKey()}`, user: 'u1' });
     await routeInteraction(ctx, testRegistry, btn.asInteraction());
     expect(replyText(btn.replies[0])).toBe(`Already assigned to lot #${a.id}.`);
   });
@@ -290,7 +291,7 @@ describe('park:assignpick and park:assignsel', () => {
     seedUser();
     seedLot({ kind: 'carnivore_paddock', name: 'Carnivore Paddock' });   // off diet only
     const d = seedDino();
-    const btn = fakeButton({ customId: `park:assignpick:u1:${d.id}`, user: 'u1' });
+    const btn = fakeButton({ customId: `park:assignpick:u1:${d.id}:${revealKey()}`, user: 'u1' });
     await routeInteraction(ctx, testRegistry, btn.asInteraction());
     expect(replyText(btn.replies[0])).toBe('That lot changed — open `/park view` again.');
   });
@@ -300,7 +301,7 @@ describe('park:assignpick and park:assignsel', () => {
     const a = seedLot(); const b2 = seedLot();
     const d = seedDino();
     const s = fakeSelect({
-      customId: `park:assignsel:u1:${d.id}`, user: 'u1',
+      customId: `park:assignsel:u1:${d.id}:${parkControlKey(ctx, 'u1')}`, user: 'u1',
       values: [String(b2.id)], options: [String(a.id), String(b2.id)],
     });
     await routeInteraction(ctx, testRegistry, s.asInteraction());
@@ -314,7 +315,7 @@ describe('park:assignpick and park:assignsel', () => {
     const d = seedDino();
     seedDino({ lotId: b2.id }); seedDino({ lotId: b2.id });   // b2 (level 1) is now at paddockCapacity(1)
     const s = fakeSelect({
-      customId: `park:assignsel:u1:${d.id}`, user: 'u1',
+      customId: `park:assignsel:u1:${d.id}:${parkControlKey(ctx, 'u1')}`, user: 'u1',
       values: [String(b2.id)], options: [String(a.id), String(b2.id)],
     });
     await routeInteraction(ctx, testRegistry, s.asInteraction());
@@ -329,7 +330,7 @@ describe('park:assignpick and park:assignsel', () => {
     const a = seedLot();
     const d = seedDino();
     const s = fakeSelect({
-      customId: `park:assignsel:u1:${d.id}`, user: 'u2',
+      customId: `park:assignsel:u1:${d.id}:${parkControlKey(ctx, 'u1')}`, user: 'u2',
       values: [String(a.id)], options: [String(a.id)],
     });
     await routeInteraction(ctx, testRegistry, s.asInteraction());
@@ -342,7 +343,7 @@ describe('park:goto:lots — the Build a paddock landing', () => {
   it('routes the button to an ephemeral Lots surface carrying the Build and Upgrade menus', async () => {
     seedUser();
     seedLot({ type: 'facility', kind: 'gene_lab', name: 'Gene Lab' });
-    const b = fakeButton({ customId: 'park:goto:lots:u1', user: 'u1' });
+    const b = fakeButton({ customId: `park:goto:lots:u1:${revealKey()}`, user: 'u1' });
     await routeInteraction(ctx, testRegistry, b.asInteraction());
     expect(b.deferOpts).toHaveLength(0);
     expect((b.replies[0] as { flags?: number }).flags).toBe(MessageFlags.Ephemeral);
@@ -359,7 +360,7 @@ describe('park:goto:lots — the Build a paddock landing', () => {
 
   it('refuses a bystander', async () => {
     seedUser(); getOrCreateUser(ctx, 'u2', 'u2');
-    const b = fakeButton({ customId: 'park:goto:lots:u1', user: 'u2' });
+    const b = fakeButton({ customId: `park:goto:lots:u1:${revealKey()}`, user: 'u2' });
     await routeInteraction(ctx, testRegistry, b.asInteraction());
     expect(replyText(b.replies[0])).toBe('Not your park.');
   });
@@ -421,7 +422,7 @@ describe('the hatch reveal mints the assign follow-through', () => {
     const egg = readyEgg();
     const b = fakeButton({ customId: `hatch:crack:${egg.id}`, user: 'u1' });
     await routeInteraction(ctx, testRegistry, b.asInteraction());
-    expect(JSON.stringify(b.replies[0])).toContain(`park:assign:u1:${hatchedDinoId()}:${lot.id}`);
+    expect(JSON.stringify(b.replies[0])).toContain(`park:assign:u1:${hatchedDinoId()}:${lot.id}:${revealKey()}`);
     // A button that does the thing, next to a sentence telling the player to type the
     // command that does the thing, is the exact failure this whole change removes.
     expect(footerOf(b.replies[0])).toBeUndefined();
@@ -433,7 +434,7 @@ describe('the hatch reveal mints the assign follow-through', () => {
     const egg = readyEgg();
     const b = fakeButton({ customId: `hatch:crack:${egg.id}`, user: 'u1' });
     await routeInteraction(ctx, testRegistry, b.asInteraction());
-    expect(JSON.stringify(b.replies[0])).toContain(`park:assignpick:u1:${hatchedDinoId()}`);
+    expect(JSON.stringify(b.replies[0])).toContain(`park:assignpick:u1:${hatchedDinoId()}:${revealKey()}`);
     expect(footerOf(b.replies[0])).toBeUndefined();
   });
 
@@ -444,7 +445,7 @@ describe('the hatch reveal mints the assign follow-through', () => {
     const b = fakeButton({ customId: `hatch:crack:${egg.id}`, user: 'u1' });
     await routeInteraction(ctx, testRegistry, b.asInteraction());
     const json = JSON.stringify(b.replies[0]);
-    expect(json).toContain('park:goto:lots:u1');
+    expect(json).toContain(`park:goto:lots:u1:${revealKey()}`);
     expect(json).not.toContain('park:assign');
     // The one shape where /dino assign is still the next step the player takes, because the
     // control on the card only gets them as far as owning a paddock.

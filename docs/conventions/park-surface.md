@@ -79,8 +79,14 @@ roster pagination, both Lots menus and their Cancel buttons also carry that key.
 Hold the writer through admission and snapshot capture. Release it before Discord
 delivery. Recheck the Park tab after deferral. Reply privately to an expired or
 unkeyed control with a prompt to reopen `/park view`. Leave the source intact.
-The public hatch shortcut `park:goto:lots:<uid>` opens a separate private view.
-Its menus use the key captured with its lots. Private paddock receipts and the
+Capture the park key and eligible paddocks in the hatch transaction. Bind
+`park:goto:lots:<uid>:<reveal>`, `park:assign:<uid>:<dino>:<lot>:<reveal>`
+and `park:assignpick:<uid>:<dino>:<reveal>` to that key and the reveal message ID.
+Reply privately and leave the reveal intact. Its Lots menus and private
+`park:assignsel:<uid>:<dino>:<park>` picker use the original park key.
+Reject expired controls before daily progress. See `tests/hatch-navigation.test.ts`.
+
+Private paddock receipts and the
 assignment picker keep the purchase’s park key. Recheck the park and exact
 owned paddock before sending Assign and on each fallback attempt. Check
 room and eligible dinosaurs before preparing picker progress. An older public `/build` button must still

@@ -79,3 +79,9 @@ export function parkControlKey(ctx: Ctx, userId: string): string | undefined {
   if (!park) return;
   return createHash('sha256').update(JSON.stringify([park.instance, park.reset])).digest('base64url').slice(0, 22);
 }
+
+// Bind public shortcuts to one reveal without publishing the private dashboard
+// key or a player-wide identifier. Discord keeps the message ID across edits.
+export function hatchControlKey(park: string, messageId: string): string {
+  return createHash('sha256').update(JSON.stringify(['hatch', park, messageId])).digest('base64url').slice(0, 22);
+}
