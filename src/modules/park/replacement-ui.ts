@@ -10,15 +10,19 @@ import { parkControlKey } from './control-key.js';
 import { buildLot } from './service.js';
 import { replacementOptions, replacementQuote, ReplacementError } from './replacement.js';
 
-export function replacementMenu(ctx: Ctx, owner: string, kind: string) {
-  const options = replacementOptions(ctx, owner, kind);
+export function replacementMenu(ctx: Ctx, owner: string, kind: string, park: string) {
+  // The original /build snapshot and these choices must describe the same park.
+  const options = ctx.db.transaction(() =>
+    parkControlKey(ctx, owner) === park ? replacementOptions(ctx, owner, kind) : null);
+  if (options === null) return {
+    content: 'Your park changed. Open `/build` again for a fresh replacement menu.',
+    flags: MessageFlags.Ephemeral as const,
+  };
   if (!options) return;
   if (!options.empty.length) return {
     content: 'All ten lots are full. Use `/dino unassign` to empty a paddock, then open `/build` again.',
     flags: MessageFlags.Ephemeral as const,
   };
-  const park = parkControlKey(ctx, owner);
-  if (!park) return;
   const menu = new StringSelectMenuBuilder().setCustomId(`replace:${owner}:${kind}:${park}:${options.facility.buildCost}`)
     .setPlaceholder('Choose an empty paddock to preview')
     .addOptions(options.empty.map(lot => ({ value: String(lot.id), label: `#${lot.id} ${lot.name} · level ${lot.level}` })));

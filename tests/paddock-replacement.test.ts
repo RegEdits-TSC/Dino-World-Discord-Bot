@@ -115,6 +115,21 @@ describe('full-park facility replacement', () => {
     },
   );
 
+  it('does not mix a full park snapshot with a replacement menu for a new park', async () => {
+    const cmd = fakeCommand({ name: 'build', user: uid, options: { kind: 'gene_lab' } });
+    // The slash handler reads the kind after its initial lot snapshot. Keep
+    // every lot identical so only the change of park can invalidate the menu.
+    const options = cmd.asChatInput().options;
+    const change = vi.spyOn(options, 'getString').mockImplementationOnce(() => {
+      ctx.db.update(schema.users).set({ parkInstance: 'changed-between-reads' }).run();
+      return 'gene_lab';
+    });
+    await routeInteraction(ctx, testRegistry, cmd.asInteraction());
+    expect(change).toHaveBeenCalled();
+    expect(cmd.replies[0]).toMatchObject({ flags: MessageFlags.Ephemeral, content: expect.stringContaining('/build') });
+    expect(cmd.replies[0]).not.toHaveProperty('components');
+  });
+
   it.each(['old format', 'park changed', 'price changed'])('asks for a fresh menu before progress when %s', async reason => {
     ctx.config.modules.daily = true;
     const { customId, values } = await openMenu();

@@ -518,7 +518,7 @@ export const parkModule: ModuleManifest = {
         if (FACILITIES[kind] && lots.some(lot => lot.kind === kind)) {
           await i.reply({ content: `You already have a ${def.name} — upgrade it instead.`, flags });
         } else if (lots.length >= lotSlots(user.ratingHighWater)) {
-          await i.reply(replacementMenu(ctx, user.discordId, kind) ?? { content: lotSlotCapLine(ctx, user.discordId), flags });
+          await i.reply(replacementMenu(ctx, user.discordId, kind, key) ?? { content: lotSlotCapLine(ctx, user.discordId), flags });
         } else if (user.starterPaddock !== kind && user.cash < def.buildCost && !finalSlotAlternative(user, lots.length, kind)) {
           const shortage = new InsufficientFundsError('cash', def.buildCost, user.cash);
           await i.reply({ content: `Not enough cash — the ${def.name} ${shortfallLine(shortage)}.`, flags });
