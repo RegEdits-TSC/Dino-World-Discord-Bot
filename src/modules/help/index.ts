@@ -135,6 +135,8 @@ export const helpModule: ModuleManifest = {
   commands: [
     { data: new SlashCommandBuilder().setName('help').setDescription('How to play Dino World')
         .addStringOption((o) => o.setName('topic').setDescription('Jump to a topic').addChoices(...topicChoices)),
+      // Browsing help must not refresh a player, draw quests or open a season.
+      canUpdatePlayer: () => false,
       async execute(ctx, i) {
         const topic = i.options.getString('topic');
         if (topic && HELP_TOPICS[topic]) {
@@ -152,7 +154,7 @@ export const helpModule: ModuleManifest = {
             // declares no `art`, so there is nothing for attach() to have put on this
             // payload before withParkImage appends park.png to it.
             await i.deferReply({ flags: MessageFlags.Ephemeral });
-            await i.editReply(await withOwnerMap(ctx, i.user.id, payload));
+            await i.editReply(await withOwnerMap(ctx, i.user.id, payload, 'help'));
             return;
           }
           await i.reply({ ...payload, flags: MessageFlags.Ephemeral });

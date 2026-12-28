@@ -29,6 +29,11 @@ immediate replies. The `park` topic has no art descriptor. It defers privately
 before rendering the reader's map. The edit inherits that visibility, including
 when `buildParkSnapshot` or `renderPark` fails and only text is available.
 
+Keep help read-only. Skip the router's player updates and daily hooks.
+Use the private `help` snapshot to show current escapes without recording
+them. Release the read transaction before rendering. Test the first-season
+bonus across rollover and check for writes in `tests/help-read-only.test.ts`.
+
 ## help-topic-key-forces-deploy
 
 Adding or
