@@ -194,12 +194,12 @@ function housingReceipt(id: number, result: ReturnType<typeof assignDino>) {
  */
 async function assignFollowThrough(
   ctx: Ctx, i: MessageComponentInteraction, dinoId: number, lotId: number,
-  receipt: { park: string | undefined; prepareAction?: (at: number) => Ctx },
+  receipt: { source: 'hatch' | 'build'; park: string | undefined; prepareAction?: (at: number) => Ctx },
 ): Promise<void> {
   let result;
   try {
     result = withDashboardPark(ctx, i.user.id, receipt.park, () => {
-      if (!stillOwnsPaddock(ctx, i.user.id, lotId)) return STALE_ASSIGN;
+      if (!stillOwnsPaddock(ctx, i.user.id, lotId)) return receipt.source === 'build' ? undefined : STALE_ASSIGN;
       const refusal = assignRefusal(ctx, i.user.id, dinoId);
       if (refusal) return refusal;
       return assignDino(ctx, i.user.id, dinoId, lotId, { firstHome: true, prepareAction: receipt.prepareAction });
@@ -759,7 +759,9 @@ export const parkModule: ModuleManifest = {
             return;
           }
           const [dino, lot] = action === 'assignsel' ? [fixed, value] : [value, fixed];
-          await assignFollowThrough(ctx, i, Number(dino), Number(lot), { park, prepareAction });
+          await assignFollowThrough(ctx, i, Number(dino), Number(lot), {
+            source: action === 'assignsel' ? 'hatch' : 'build', park, prepareAction,
+          });
           return;
         }
         await i.deferUpdate();
@@ -840,7 +842,7 @@ export const parkModule: ModuleManifest = {
             const park = parts.length === keyIndex + 1 ? revealPark(ctx, i, parts[keyIndex]) : undefined;
             const dino = Number(parts[3]);
             if (action === 'assign') {
-              await assignFollowThrough(ctx, i, dino, Number(parts[4]), { park, prepareAction });
+              await assignFollowThrough(ctx, i, dino, Number(parts[4]), { source: 'hatch', park, prepareAction });
               return;
             }
             const picker = withDashboardPark(ctx, uid, park, key => {

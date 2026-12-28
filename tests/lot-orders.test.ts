@@ -267,7 +267,7 @@ describe('private construction orders', () => {
     const before = total();
     const hooks = { preDispatch: vi.fn(), postDispatch: vi.fn() };
     await routeInteraction(ctx, testRegistry, pick.asInteraction(), hooks);
-    expect(pick.replies[0]).toMatchObject({ flags: MessageFlags.Ephemeral, content: expect.stringContaining('/park view') });
+    expect(pick.replies[0]).toMatchObject({ flags: MessageFlags.Ephemeral, content: 'This dashboard expired. Open /park view again.' });
     expect(total()).toBe(before);
     expect(hooks.preDispatch).not.toHaveBeenCalled();
     expect(hooks.postDispatch).not.toHaveBeenCalled();

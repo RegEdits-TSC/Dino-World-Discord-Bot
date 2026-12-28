@@ -139,6 +139,24 @@ it.each([true, false])('expires a previously opened private picker after reset (
   expect(ctx.db.select().from(schema.dinos).get()).toBeUndefined();
 });
 
+it.each([true, false])('expires a picker after deleting a park with reused IDs (legacy account %s)', async legacy => {
+  if (legacy) ctx.db.update(schema.users).set({ parkInstance: null }).run();
+  const open = await dispatch(click(await reveal(2)));
+  const menu = JSON.parse(JSON.stringify(open.replies[0])).components[0].components[0];
+  const pick = () => fakeSelect({
+    user, customId: menu.custom_id, ephemeral: true, values: [menu.options[0].value], options: [menu.options[0].value],
+  });
+  const dino = ctx.db.select().from(schema.dinos).get()!;
+  const lots = ctx.db.select().from(schema.lots).all();
+  resolveDeletion(ctx, user, beginDeletion(ctx, user)!, true);
+  await rejected(pick());
+  expect(getOrCreateUser(ctx, user, 'Returning').parkInstance).toBeTruthy();
+  ctx.db.insert(schema.lots).values(lots).run();
+  ctx.db.insert(schema.dinos).values(dino).run();
+  await rejected(pick());
+  expect(ctx.db.select().from(schema.dinos).get()?.lotId).toBeNull();
+});
+
 it('does not prepare a second assignment when the dinosaur already has a home', async () => {
   const id = await reveal(1);
   await dispatch(click(id));
