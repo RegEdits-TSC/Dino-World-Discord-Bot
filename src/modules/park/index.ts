@@ -197,11 +197,19 @@ function housingReceipt(id: number, result: ReturnType<typeof assignDino>) {
  */
 async function assignFollowThrough(
   ctx: Ctx, i: MessageComponentInteraction, dinoId: number, lotId: number,
+  receipt?: { park: string; prepareAction?: (at: number) => Ctx },
 ): Promise<void> {
-  settleEscapes(ctx, i.user.id);
+  const assign = () => {
+    settleEscapes(ctx, i.user.id);
+    return assignDino(ctx, i.user.id, dinoId, lotId, { firstHome: true, prepareAction: receipt?.prepareAction });
+  };
   let result;
   try {
-    result = assignDino(ctx, i.user.id, dinoId, lotId, { firstHome: true });
+    result = receipt ? dashboardRead(ctx, i.user.id, receipt.park, assign) : assign();
+    if (!result) {
+      await i.reply(EXPIRED_DASHBOARD);
+      return;
+    }
   } catch (e) {
     // DietMismatchError is a SEPARATE class, not an AssignError subclass, so it needs its
     // own arm. It always means a forged id: the mint side never offers an off-diet paddock,
@@ -403,9 +411,12 @@ export const parkModule: ModuleManifest = {
               return;
             }
             try {
-              const lot = buildLot(ctx, i.user.id, kind, { requireFree: true });
+              const { lot, key } = ctx.db.transaction(() => {
+                const lot = buildLot(ctx, i.user.id, kind, { requireFree: true });
+                return { lot, key: parkControlKey(ctx, i.user.id)! };
+              }, { behavior: 'immediate' });
               await i.reply({ content: `Your free **${lot.name}** is ready in lot #${lot.id}.`,
-                components: [buildDinoRow(i.user.id, lot.id)], flags: MessageFlags.Ephemeral });
+                components: [buildDinoRow(i.user.id, lot.id, key)], flags: MessageFlags.Ephemeral });
             } catch (e) {
               if (e instanceof LotLimitError) await i.reply({ flags: MessageFlags.Ephemeral,
                 content: nextLotSlot(user.ratingHighWater) ? `Your free paddock is saved. ${lotSlotCapLine(ctx, i.user.id)}`
@@ -741,23 +752,19 @@ export const parkModule: ModuleManifest = {
           else await i.update(preview);
           return;
         }
-        if (!lotSnapshot(ctx, uid)) {
-          await i.reply({ content: 'This park is no longer available.', flags: MessageFlags.Ephemeral });
+        if (action === 'builddinosel') {
+          // Here the lot is fixed in the receipt and the player chooses the dinosaur.
+          const [, , , lot, park, extra] = i.customId.split(':');
+          if (!park || extra !== undefined || !i.message.flags?.has(MessageFlags.Ephemeral)
+            || i.component?.disabled || i.values.length !== 1) {
+            await i.reply(EXPIRED_DASHBOARD);
+            return;
+          }
+          await assignFollowThrough(ctx, i, Number(value), Number(lot), { park, prepareAction });
           return;
         }
-        if (action === 'builddinosel') {
-          // The MIRROR of assignsel directly above: there the dino is fixed in the id and a
-          // value is a lot; here the LOT is fixed in the id and a value is a DINO. Swapping
-          // the two arguments below compiles cleanly and silently assigns the wrong pair, so
-          // read them once more before you move on.
-          //
-          // No integer guard, and no second copy of the validation: assignFollowThrough owns
-          // the first-home rule, the lot-identity check and the write, exactly as it does for
-          // park:assign and park:assignsel — one write path, so the button and both menus
-          // cannot validate differently. It replies ephemerally rather than updating: this
-          // chooser is already an ephemeral of its own, and the shared path must stay safe for
-          // the button, which can sit on a public message.
-          await assignFollowThrough(ctx, i, Number(value), Number(i.customId.split(':')[3]));
+        if (!lotSnapshot(ctx, uid)) {
+          await i.reply({ content: 'This park is no longer available.', flags: MessageFlags.Ephemeral });
           return;
         }
         if (action === 'assignsel') {
@@ -1045,19 +1052,22 @@ export const parkModule: ModuleManifest = {
             return;
           }
           case 'builddino': {
-            // Current receipts are private. Older public /build messages can still
-            // carry this button, so verify the owner and look up the exact lot.
-            // This owner check is a MESSAGE-QUALITY layer, not the write barrier, and must
-            // not be described as one: assignableDinosFor scopes every read to the CALLER, so
-            // a bystander is already refused one line down. What it buys is that they are
-            // told whose park it is instead of being told a lot they can see has changed.
             if (i.user.id !== uid) { await i.reply({ content: 'Not your park.', flags: MessageFlags.Ephemeral }); return; }
-            settleEscapes(ctx, i.user.id);
-            // NO integer guard on the lot segment, for the reason assignRefusal states above:
-            // Number('nonsense') is NaN, better-sqlite3 binds NaN as a legal no-match, so the
-            // read below lands on its not-found arm and answers STALE_ASSIGN already. A parse
-            // branch would be a guard no test could tell apart from that one.
-            const pick = assignableDinosFor(ctx, i.user.id, Number(parts[3]));
+            // Older public /build buttons have only an owner and a non-reused
+            // lot ID. Require that exact owned paddock before preparing progress.
+            const legacy = parts.length === 4 && i.message.flags?.has(MessageFlags.Ephemeral) === false;
+            const expected = legacy ? parkControlKey(ctx, uid) : parts[4];
+            const lotId = Number(parts[3]);
+            const source = legacy || (parts.length === 5 && i.message.flags?.has(MessageFlags.Ephemeral));
+            const pick = source && !i.component?.disabled && dashboardRead(ctx, uid, expected, key => {
+              const lot = ctx.db.select({ type: schema.lots.type }).from(schema.lots)
+                .where(and(eq(schema.lots.id, lotId), eq(schema.lots.userId, uid))).get();
+              if (lot?.type !== 'paddock') return;
+              prepareAction?.();
+              settleEscapes(ctx, uid);
+              const choices = assignableDinosFor(ctx, uid, lotId);
+              return choices && { ...choices, key };
+            });
             if (!pick) { await i.reply({ content: STALE_ASSIGN, flags: MessageFlags.Ephemeral }); return; }
             // Three refusals, three sentences, and none of them may fall through to the menu:
             // Discord REJECTS a select carrying zero options, so an empty candidate list is an
@@ -1081,7 +1091,7 @@ export const parkModule: ModuleManifest = {
             const pickNow = ctx.now();
             await i.reply({
               content: `Which dino moves into **${pick.lot.name}** (lot #${pick.lot.id})?`,
-              components: [buildDinoSelectRow(i.user.id, pick.lot.id, pick.dinos.map((d) => ({
+              components: [buildDinoSelectRow(i.user.id, pick.lot.id, pick.key, pick.dinos.map((d) => ({
                 id: d.id, label: dinoLabel(d, getSpecies(d.speciesId), pickNow),
               })))],
               flags: MessageFlags.Ephemeral,
@@ -1131,9 +1141,11 @@ export const parkModule: ModuleManifest = {
             try {
               const lot = buildLot(ctx, i.user.id, kind, { prepareAction, quote: { count, price, parkKey: parts[6], warnedDiet: parts[7] } });
               const result = `🏗️ Built **${lot.name}** (lot #${lot.id}).`;
-              const assign = lot.type === 'paddock' ? [buildDinoRow(i.user.id, lot.id)] : undefined;
+              const assignment = () => lot.type === 'paddock' && parkControlKey(ctx, uid) === parts[6]
+                ? [buildDinoRow(uid, lot.id, parts[6])] : undefined;
               await deliverReceipt(i, result, async () => {
                 await renderTab(ctx, i, i.user.id, 'lots', parts[6], result);
+                const assign = assignment();
                 if (assign) {
                   await i.followUp({
                     content: `**${lot.name}** (lot #${lot.id}) is empty — put a dino in it.`,
@@ -1141,7 +1153,7 @@ export const parkModule: ModuleManifest = {
                     flags: MessageFlags.Ephemeral,
                   });
                 }
-              }, assign);
+              }, assignment);
             } catch (e) {
               // Mapped for the BUILD menu specifically: LotLimitError means "slot cap" here
               // and "already max level" in upgradeLot, and UnknownKindError is likewise

@@ -80,7 +80,11 @@ Hold the writer through admission and snapshot capture. Release it before Discor
 delivery. Recheck the Park tab after deferral. Reply privately to an expired or
 unkeyed control with a prompt to reopen `/park view`. Leave the source intact.
 The public hatch shortcut `park:goto:lots:<uid>` opens a separate private view.
-Its menus use the key captured with its lots. See `tests/dashboard-navigation.test.ts`.
+Its menus use the key captured with its lots. Private paddock receipts and the
+assignment picker keep the purchase’s park key. Recheck before sending Assign
+or including it in a fallback receipt. An older public `/build` button must still
+match the owner's exact paddock before opening a private picker. See
+`tests/dashboard-navigation.test.ts` and `tests/lot-orders.test.ts`.
 
 Require the ephemeral flag before handling dashboard tabs, Collect, Feed All and Lots quotes or confirmations. Old `vtab`, `directtab` and `tourtab` controls ask for a fresh showcase. A showcase exposes only the server-scoped Next park control.
 

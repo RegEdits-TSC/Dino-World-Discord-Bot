@@ -112,6 +112,7 @@ it('checks again after Discord acknowledges a Park tab', async () => {
   const hooks = { preDispatch: vi.fn(), postDispatch: vi.fn() };
   await routeInteraction(ctx, testRegistry, interaction, hooks);
   expect(i.replyKinds).toEqual(['followUp']);
+  expect(i.replies[0]).toMatchObject({ flags: MessageFlags.Ephemeral, content: expect.stringContaining('/park view') });
   expect(i.replies[0]).not.toHaveProperty('components');
   expect(hooks.preDispatch).not.toHaveBeenCalled();
   expect(hooks.postDispatch).not.toHaveBeenCalled();

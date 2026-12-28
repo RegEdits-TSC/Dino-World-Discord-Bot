@@ -581,13 +581,13 @@ const GRAPH: GraphRow[] = [
       const lot = lots[0]!;
       return {
         payload: built.replies[1],
-        required: [`park:builddino:${OWNER}:${lot.id}`],
-        exactly: [`park:builddino:${OWNER}:${lot.id}`],
-        follow: `park:builddino:${OWNER}:${lot.id}`,
+        required: [`park:builddino:${OWNER}:${lot.id}:${parkControlKey(ctx, OWNER)}`],
+        exactly: [`park:builddino:${OWNER}:${lot.id}:${parkControlKey(ctx, OWNER)}`],
+        follow: `park:builddino:${OWNER}:${lot.id}:${parkControlKey(ctx, OWNER)}`,
         async effect(followed) {
           const picked = await submitFirstOptionOfTheOnlyMenu(
             ctx, followed.replies[0], 'the Assign a dino picker',
-            `park:builddinosel:${OWNER}:${lot.id}`);
+            `park:builddinosel:${OWNER}:${lot.id}:${parkControlKey(ctx, OWNER)}`);
           // This menu runs the assign machinery backwards: the LOT is fixed by the customId
           // and the values are the player's unassigned diet-matching dinos, so a value here
           // is a DINO id. Pinned, because the minting task and this row would otherwise be
@@ -622,14 +622,14 @@ const GRAPH: GraphRow[] = [
       expect(b.replies, 'the confirm sent no follow-up beside the Lots tab').toHaveLength(2);
       return {
         payload: b.replies[1],
-        required: [`park:builddino:${OWNER}:${lot.id}`],
-        exactly: [`park:builddino:${OWNER}:${lot.id}`],
-        follow: `park:builddino:${OWNER}:${lot.id}`,
+        required: [`park:builddino:${OWNER}:${lot.id}:${parkControlKey(ctx, OWNER)}`],
+        exactly: [`park:builddino:${OWNER}:${lot.id}:${parkControlKey(ctx, OWNER)}`],
+        follow: `park:builddino:${OWNER}:${lot.id}:${parkControlKey(ctx, OWNER)}`,
         async effect(followed) {
           const ids = controlsOf(followed.replies[0], 'the Assign a dino picker')
             .map((c) => c.custom_id);
           expect(ids, 'the confirm path minted an Assign button that opens no menu')
-            .toContain(`park:builddinosel:${OWNER}:${lot.id}`);
+            .toContain(`park:builddinosel:${OWNER}:${lot.id}:${parkControlKey(ctx, OWNER)}`);
         },
       };
     },

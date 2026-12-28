@@ -481,9 +481,9 @@ export function assignSelectRow(
  *
  * Unicode glyph in the label, never emojiTag/setEmoji — the same reason tabRow gives.
  */
-export function buildDinoRow(userId: string, lotId: number): ActionRowBuilder<ButtonBuilder> {
+export function buildDinoRow(userId: string, lotId: number, park: string): ActionRowBuilder<ButtonBuilder> {
   return new ActionRowBuilder<ButtonBuilder>().addComponents(
-    new ButtonBuilder().setCustomId(`park:builddino:${userId}:${lotId}`)
+    new ButtonBuilder().setCustomId(`park:builddino:${userId}:${lotId}:${park}`)
       .setLabel('🦕 Assign a dino').setStyle(ButtonStyle.Primary),
   );
 }
@@ -502,11 +502,11 @@ export function buildDinoRow(userId: string, lotId: number): ActionRowBuilder<Bu
  * one. Sliced at 25 for Discord's option cap, which a roster genuinely reaches.
  */
 export function buildDinoSelectRow(
-  userId: string, lotId: number, dinos: Array<{ id: number; label: string }>,
+  userId: string, lotId: number, park: string, dinos: Array<{ id: number; label: string }>,
 ): ActionRowBuilder<StringSelectMenuBuilder> {
   return new ActionRowBuilder<StringSelectMenuBuilder>().addComponents(
     new StringSelectMenuBuilder()
-      .setCustomId(`park:builddinosel:${userId}:${lotId}`)
+      .setCustomId(`park:builddinosel:${userId}:${lotId}:${park}`)
       .setPlaceholder('Pick a dino…')
       .addOptions(dinos.slice(0, 25).map((d) => new StringSelectMenuOptionBuilder()
         .setValue(String(d.id))

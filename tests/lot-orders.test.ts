@@ -90,7 +90,7 @@ describe('private construction orders', () => {
     await routeInteraction(ctx, testRegistry, button);
     expect(click.replies[0]).toMatchObject({ flags: MessageFlags.Ephemeral });
     expect(replyText(click.replies[0])).toContain(lot ? 'level 2' : 'Built');
-    if (!lot) expect(JSON.stringify(click.replies[0])).toContain(`park:builddino:${owner}:1`);
+    if (!lot) expect(JSON.stringify(click.replies[0])).toContain(`park:builddino:${owner}:1:${parkControlKey(ctx, owner)}`);
     await confirmLot(ctx, owner, card);
     expect(park().cash).toBe(lot ? 43_500 : 48_500);
     expect(lots()).toHaveLength(1);
@@ -120,6 +120,62 @@ describe('private construction orders', () => {
     expect(lots()).toHaveLength(0);
   });
 
+  it('preserves a private purchase receipt without a stale assignment when the edit fails during reset', async () => {
+    const id = JSON.parse(JSON.stringify(await preview(herb))).components[0].components[0].custom_id;
+    const click = fakeButton({ user: owner, customId: id });
+    const button = click.asInteraction();
+    if (!button.isButton()) throw new Error('Expected a button');
+    vi.spyOn(button, 'update').mockImplementationOnce(async () => {
+      adminReset(ctx, owner);
+      throw new Error('synthetic lost edit');
+    });
+    await routeInteraction(ctx, testRegistry, button);
+    expect(click.replies).toHaveLength(1);
+    expect(click.replies[0]).toMatchObject({ flags: MessageFlags.Ephemeral, content: expect.stringContaining('Built') });
+    expect(click.replies[0]).not.toHaveProperty('components');
+  });
+
+  it('does not send an Assign follow-up after a reset during the Lots update', async () => {
+    const card = await preview(herb);
+    const id = JSON.parse(JSON.stringify(card)).components[0].components[0].custom_id;
+    const click = fakeButton({ user: owner, customId: id });
+    const button = click.asInteraction();
+    if (!button.isButton()) throw new Error('Expected a button');
+    const update = button.update.bind(button);
+    Object.assign(button, { update: async (payload: Parameters<typeof update>[0]) => {
+      const result = await update(payload);
+      adminReset(ctx, owner);
+      return result;
+    } });
+    await routeInteraction(ctx, testRegistry, button);
+    expect(click.replyKinds).toEqual(['update']);
+    expect(JSON.stringify(click.replies[0])).toContain('Built');
+    expect(lots()).toHaveLength(0);
+  });
+
+  it('expires both steps of the private assignment after a reset without touching progress', async () => {
+    ctx.db.insert(schema.dinos).values({ userId: owner, speciesId: 'triceratops', lastFedAt: ctx.now(), hatchedAt: ctx.now() }).run();
+    const purchase = await confirmLot(ctx, owner, await preview(herb));
+    const id = JSON.parse(JSON.stringify(purchase.replies[1])).components[0].components[0].custom_id;
+    const assign = () => fakeButton({ user: owner, customId: id, ephemeral: true });
+    const open = assign();
+    await routeInteraction(ctx, testRegistry, open.asInteraction());
+    const menu = JSON.parse(JSON.stringify(open.replies[0])).components[0].components[0];
+    const pick = fakeSelect({ user: owner, customId: menu.custom_id, values: [menu.options[0].value], ephemeral: true });
+    adminReset(ctx, owner);
+    const hooks = { preDispatch: vi.fn(), postDispatch: vi.fn() };
+    const total = () => ctx.db.$client.prepare('SELECT total_changes()').pluck().get();
+    const before = total();
+    for (const i of [assign(), pick]) {
+      await routeInteraction(ctx, testRegistry, i.asInteraction(), hooks);
+      expect(i.replies[0]).toMatchObject({ flags: MessageFlags.Ephemeral, content: expect.stringContaining('/park view') });
+      expect(i.replies[0]).not.toHaveProperty('components');
+      expect(total()).toBe(before);
+    }
+    expect(hooks.preDispatch).not.toHaveBeenCalled();
+    expect(hooks.postDispatch).not.toHaveBeenCalled();
+  });
+
   it('keeps Assign in a private receipt if the follow-up fails after updating Lots', async () => {
     const card = await preview(herb);
     const id = JSON.parse(JSON.stringify(card)).components[0].components[0].custom_id;
@@ -130,7 +186,7 @@ describe('private construction orders', () => {
     await routeInteraction(ctx, testRegistry, button);
     expect(click.replyKinds).toEqual(['update', 'followUp']);
     expect(click.replies[1]).toMatchObject({ flags: MessageFlags.Ephemeral });
-    expect(JSON.stringify(click.replies[1])).toContain(`park:builddino:${owner}:1`);
+    expect(JSON.stringify(click.replies[1])).toContain(`park:builddino:${owner}:1:${parkControlKey(ctx, owner)}`);
     expect(park().cash).toBe(48_500);
   });
 
