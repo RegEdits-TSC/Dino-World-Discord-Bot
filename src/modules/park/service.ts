@@ -1,3 +1,4 @@
+import { InsufficientFundsError } from '../../core/economy.js';
 import { logger } from '../../core/logger.js';
 import { randomUUID } from 'node:crypto';
 import { replacementQuote, ReplacementError } from './replacement.js';
@@ -182,6 +183,9 @@ export function buildLot(ctx: Ctx, userId: string, kind: string, options: BuildO
         throw new BuildQuoteError('Your free paddock options changed. Open the Lots tab for a fresh quote.');
       }
     }
+    // The writer holds this balance through the debit. A refused charge must
+    // not arm the router's progress refresh after the transaction rolls back.
+    if (user.cash < cost) throw new InsufficientFundsError('cash', cost, user.cash);
     // Keep the prepared context so track can retry an interrupted board draw before counting.
     const progress = options.prepareAction?.(now) ?? ctx;
     // Charge + insert must be atomic: EconomyService.apply commits its own transaction,
@@ -247,6 +251,9 @@ export function upgradeLot(ctx: Ctx, userId: string, lotId: number, expectedLeve
     if (quote && (quote.price !== cost || quote.parkKey !== parkControlKey(ctx, userId))) {
       throw new BuildQuoteError('The price or park changed. Open the Lots tab for a fresh quote.');
     }
+    const user = ctx.db.select({ cash: schema.users.cash }).from(schema.users).where(eq(schema.users.discordId, userId)).get();
+    if (!user) throw new BuildQuoteError('This park is no longer available.');
+    if (user.cash < cost) throw new InsufficientFundsError('cash', cost, user.cash);
     const progress = prepareAction?.(now) ?? ctx;
     // See buildLot: charge + level bump must be atomic against a failed update.
     ctx.economy.apply(userId, { cash: -cost }, `upgrade:${lot.kind}:${lot.level + 1}`, now);

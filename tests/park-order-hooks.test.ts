@@ -1,3 +1,4 @@
+import { SEASON_DAYS } from '../src/core/world.js';
 import { parkControlKey } from '../src/modules/park/control-key.js';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { schema } from '../src/core/db/index.js';
@@ -82,6 +83,24 @@ it.each(['buy build', 'buy upgrade', 'buy replacement'])('retries a missed daily
   expect(attempts).toBeGreaterThan(1);
   expect(readStat(ctx, user, stat)).toBe(before + 1);
   expect(ctx.db.select().from(schema.dailyQuests).get()).toBeDefined();
+});
+
+it.each(actions.filter(a => a.startsWith('buy')))('skips both hooks when cash no longer covers %s', async action => {
+  const rollover = 691 * SEASON_DAYS * 86_400_000;
+  ctx.setNow(rollover - 60_000);
+  const card = await order(action);
+  ctx.db.update(schema.users).set({ cash: 1 }).run();
+  const state = () => [schema.users, schema.lots, schema.txLog, schema.seasonProgress, schema.dailyQuests]
+    .map(table => ctx.db.select().from(table).all());
+  const before = state();
+  ctx.setNow(rollover + 60_000);
+  const preDispatch = vi.fn(dailyRouterHooks.preDispatch!);
+  const postDispatch = vi.fn(dailyRouterHooks.postDispatch!);
+  await routeInteraction(ctx, testRegistry, card.asInteraction(), { preDispatch, postDispatch });
+  expect(card.replies[0]).toMatchObject({ content: expect.stringContaining('short') });
+  expect(postDispatch).not.toHaveBeenCalled();
+  expect(preDispatch).not.toHaveBeenCalled();
+  expect(state()).toEqual(before);
 });
 
 it.each(actions.filter(a => a.startsWith('buy')))('does not start progress on a reset park from an old %s quote', async action => {

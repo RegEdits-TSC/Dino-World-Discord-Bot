@@ -6,6 +6,7 @@ import { InsufficientFundsError, shortfallLine } from '../../core/economy.js';
 import { DECOR } from '../../data/decor.js';
 import { FACILITIES } from '../../data/facilities.js';
 import { deliverReceipt } from '../shop/receipt.js';
+import { parkControlKey } from './control-key.js';
 import { buildLot } from './service.js';
 import { replacementOptions, replacementQuote, ReplacementError } from './replacement.js';
 
@@ -16,7 +17,9 @@ export function replacementMenu(ctx: Ctx, owner: string, kind: string) {
     content: 'All ten lots are full. Use `/dino unassign` to empty a paddock, then open `/build` again.',
     flags: MessageFlags.Ephemeral as const,
   };
-  const menu = new StringSelectMenuBuilder().setCustomId(`replace:${owner}:${kind}`)
+  const park = parkControlKey(ctx, owner);
+  if (!park) return;
+  const menu = new StringSelectMenuBuilder().setCustomId(`replace:${owner}:${kind}:${park}:${options.facility.buildCost}`)
     .setPlaceholder('Choose an empty paddock to preview')
     .addOptions(options.empty.map(lot => ({ value: String(lot.id), label: `#${lot.id} ${lot.name} · level ${lot.level}` })));
   return { content: `All ten lots are full. Choose an empty paddock to preview a **${options.facility.name}** for **${options.facility.buildCost.toLocaleString('en-US')} cash**.`,
@@ -50,7 +53,7 @@ function replacementPreview(ctx: Ctx, owner: string, kind: string, lotId: number
 export const replacementSelect: SelectDef = {
   prefix: 'replace',
   async execute(ctx, i, prepareAction) {
-    const [, owner, kind, extra] = i.customId.split(':');
+    const [, owner, kind, park, price, extra] = i.customId.split(':');
     if (owner !== i.user.id) { await i.reply({ content: 'Open your own park to replace a paddock.', flags: MessageFlags.Ephemeral }); return; }
     if (extra !== undefined || i.values.length !== 1 || i.component?.disabled
         || !clickedIdIsOnMessage(i) || !submittedValuesAreOnMessage(i)) {
@@ -60,6 +63,10 @@ export const replacementSelect: SelectDef = {
     try {
       // Only a complete quote can start progress. Release the writer before Discord replies.
       const preview = ctx.db.transaction(() => {
+        if (!park || parkControlKey(ctx, owner) !== park || !Object.hasOwn(FACILITIES, kind)
+            || price !== String(FACILITIES[kind].buildCost)) {
+          throw new ReplacementError('Open `/build` again for a fresh replacement menu and current price.');
+        }
         const card = replacementPreview(ctx, owner, kind, Number(i.values[0]));
         prepareAction?.();
         return card;
