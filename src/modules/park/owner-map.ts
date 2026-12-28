@@ -6,10 +6,10 @@ import { withParkImage } from './embeds.js';
 
 // Used by the private dashboard and park help. Visitors use the separate showcase snapshot.
 export async function withOwnerMap<T extends { embeds: EmbedBuilder[]; files?: AttachmentBuilder[] }>(
-  ctx: Ctx, ownerId: string, payload: T,
+  ctx: Ctx, ownerId: string, payload: T, source: 'owner' | 'help' = 'owner',
 ) {
   let snapshot: ParkSnapshot;
-  try { snapshot = buildParkSnapshot(ctx, ownerId); }
+  try { snapshot = buildParkSnapshot(ctx, ownerId, source); }
   catch { return payload; } // Help also works for readers without a park.
 
   let png: Buffer;

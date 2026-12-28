@@ -10,6 +10,8 @@ import { FACILITIES } from '../../data/facilities.js';
 import { liveRating } from './rating.js';
 import { lotSlots } from '../../data/progression.js';
 import { settleEscapes } from './escapes.js';
+import { clockDino } from './clock-state.js';
+import { escapeMoment } from '../../core/clock.js';
 import { seasonFor, type Season } from '../../core/world.js';
 
 export interface SnapshotDino { speciesId: string; rarity: Rarity; escaped: boolean }
@@ -58,11 +60,23 @@ export function describeGrounds(snapshot: ParkSnapshot): string {
   return grounds.length <= 900 ? grounds : grounds.slice(0, 899) + '…';
 }
 
-// Read-only park state for the renderer. Settles escapes first (Plan 3 rule),
-// then returns a plain object safe to postMessage across the worker boundary.
-export function buildParkSnapshot(ctx: Ctx, userId: string, audience: 'owner' | 'showcase' = 'owner'): ParkSnapshot {
-  const owner = audience === 'owner';
-  if (owner) settleEscapes(ctx, userId);
+type MapSource = 'owner' | 'showcase' | 'help';
+
+// Only the dashboard settles escapes. Help reads one consistent snapshot
+// and releases the read transaction before sending it to the renderer.
+export function buildParkSnapshot(ctx: Ctx, userId: string, source: MapSource = 'owner'): ParkSnapshot {
+  if (source === 'help') {
+    return ctx.db.transaction(() => {
+      const now = ctx.now();
+      return readSnapshot({ ...ctx, now: () => now }, userId, source);
+    }, { behavior: 'deferred' });
+  }
+  if (source === 'owner') settleEscapes(ctx, userId);
+  return readSnapshot(ctx, userId, source);
+}
+
+function readSnapshot(ctx: Ctx, userId: string, source: MapSource): ParkSnapshot {
+  const owner = source === 'owner' || source === 'help';
   const user = ctx.db.select().from(schema.users).where(eq(schema.users.discordId, userId)).get();
   if (!user) throw new Error(`No park for user ${userId}`);
   const lots = ctx.db.select().from(schema.lots).where(eq(schema.lots.userId, userId)).all();
@@ -70,10 +84,13 @@ export function buildParkSnapshot(ctx: Ctx, userId: string, audience: 'owner' | 
   const attractionRows = ctx.db.select().from(schema.attractions)
     .where(eq(schema.attractions.userId, userId)).all();
 
+  const helpLots = source === 'help' ? new Map(lots.map(lot => [lot.id, lot])) : undefined;
   const byLot = new Map<number, SnapshotDino[]>();   // key: lotId (0 = unassigned)
   let escapedCount = 0;
   for (const d of dinos) {
-    const escaped = d.escapedAt !== null;
+    const escaped = helpLots
+      ? escapeMoment(clockDino(d, d.lotId === null ? null : helpLots.get(d.lotId)), ctx.now()) !== null
+      : d.escapedAt !== null;
     if (escaped) escapedCount++;
     const sd: SnapshotDino = { speciesId: d.speciesId, rarity: getSpecies(d.speciesId).rarity, escaped };
     const key = d.lotId ?? 0;
