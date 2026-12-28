@@ -1,6 +1,7 @@
-import { describe, it, expect, beforeEach, vi } from 'vitest';
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { ApplicationCommandOptionType, MessageFlags, type AttachmentBuilder } from 'discord.js';
 import { routeInteraction } from '../src/core/router.js';
+import { dailyRouterHooks } from '../src/modules/daily/hooks.js';
 import { getOrCreateUser } from '../src/modules/park/service.js';
 import { renderParkPng } from '../src/core/render/draw.js';
 import * as renderer from '../src/core/render/client.js';
@@ -11,6 +12,7 @@ import { schema } from '../src/core/db/index.js';
 
 let ctx: ReturnType<typeof makeCtx>;
 beforeEach(() => { ctx = makeCtx(); });
+afterEach(() => { ctx.db.$client.close(); });
 
 describe('/help', () => {
   it('overview embed lists every topic and includes the first-visit walkthrough', async () => {
@@ -57,13 +59,20 @@ describe('/help', () => {
       expect(screen).toContain(`pay only when you select **${label}**`);
     }
   });
-  it('every topic renders its own embed', async () => {
-    for (const topic of Object.keys(HELP_TOPICS)) {
-      const i = fakeCommand({ name: 'help', user: 'u1', options: { topic } });
-      await helpModule.commands[0].execute(ctx, i.asChatInput());
-      const embed = (i.replies[0] as { embeds: Array<{ toJSON(): { title?: string } }> }).embeds[0].toJSON();
-      expect(embed.title).toBe(HELP_TOPICS[topic].title);
+  it.each([undefined, ...Object.keys(HELP_TOPICS)])('shows private help in a server without opening a park (topic %s)', async topic => {
+    Object.assign(ctx.config.modules, { help: true, daily: true, park: true, hub: true });
+    const i = fakeCommand({ name: 'help', user: 'reader', guild: 'g', options: topic ? { topic } : {} });
+    await routeInteraction(ctx, testRegistry, i.asInteraction(), dailyRouterHooks);
+    expect(i.replies).toHaveLength(1);
+    // The Park edit inherits visibility from the original acknowledgement.
+    if (topic === 'park') expect(i.deferOpts).toEqual([{ flags: MessageFlags.Ephemeral }]);
+    else {
+      expect(i.deferOpts).toHaveLength(0);
+      expect(i.replies[0]).toMatchObject({ flags: MessageFlags.Ephemeral });
     }
+    const embed = (i.replies[0] as { embeds: Array<{ toJSON(): { title?: string } }> }).embeds[0].toJSON();
+    expect(embed.title).toBe(topic ? HELP_TOPICS[topic].title : '🦕 Dino World — help');
+    expect(ctx.db.select().from(schema.users).all()).toEqual([]);
   });
   it('battles topic exists and explains energy, squads, stars, and bosses', () => {
     const t = HELP_TOPICS.battles;

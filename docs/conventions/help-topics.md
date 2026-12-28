@@ -24,9 +24,10 @@ rather than a kind literal: `§audit-by-grepping-assetimage` in
 
 ## help-park-topic-defers
 
-The `park` topic has no
-descriptor: it defers and renders the reader's own map, degrading to a
-text-only embed when `buildParkSnapshot`/`renderPark` throws.
+Keep the overview and every topic private. Set `MessageFlags.Ephemeral` on
+immediate replies. The `park` topic has no art descriptor. It defers privately
+before rendering the reader's map. The edit inherits that visibility, including
+when `buildParkSnapshot` or `renderPark` fails and only text is available.
 
 ## help-topic-key-forces-deploy
 
