@@ -191,7 +191,10 @@ Lab is refused outright, naming the facility that's already built.
 
 ### Decor
 
-Decor is bought per paddock with `/decorate`. There are twenty-three items,
+Buy decor in one step with `/decorate`. Your private receipt shows the item,
+paddock, price, how many kinds count and how your live park rating changed.
+
+There are twenty-three items,
 each tagged to a biome — and **every biome is served by at least three
 kinds**, which is what makes the top of the habitat-fit ladder reachable no
 matter what your species is tagged for (see Comfort and habitat fit below):

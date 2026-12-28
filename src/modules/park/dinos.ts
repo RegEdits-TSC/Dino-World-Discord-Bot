@@ -3,7 +3,7 @@ import { and, eq, ne } from 'drizzle-orm';
 import { schema } from '../../core/db/index.js';
 import type { Ctx } from '../../core/context.js';
 import { getSpecies } from '../../data/species/index.js';
-import { DECOR } from '../../data/decor.js';
+import { DECOR, ratedDecorCount } from '../../data/decor.js';
 import { PADDOCKS } from '../../data/paddocks.js';
 import type { Diet } from '../../data/types.js';
 import { comfortAt, escapeAt, enrichmentAt, hungerAgeMs } from '../../core/clock.js';
@@ -12,7 +12,7 @@ import { toClockDinos, type Lot } from './service.js';
 import { settleEscapes } from './escapes.js';
 import { habitatChange } from './clock-state.js';
 import { withIncomeChange } from './income.js';
-import { recomputeRating } from './rating.js';
+import { liveRating, recomputeRating } from './rating.js';
 
 export class AssignError extends Error {}
 export class AlreadyHousedError extends AssignError {}
@@ -199,22 +199,31 @@ export function unassignDino(ctx: Ctx, userId: string, dinoId: number) {
   });
 }
 
-export function decorateLot(ctx: Ctx, userId: string, lotId: number, decorKind: string): void {
-  withIncomeChange(ctx, [userId], now => {
+export function decorateLot(ctx: Ctx, userId: string, lotId: number, decorKind: string) {
+  return withIncomeChange(ctx, [userId], now => {
     const lot = ownedPaddock(ctx, userId, lotId);
     const def = DECOR[decorKind];
     if (!Object.hasOwn(DECOR, decorKind)) throw new AssignError('Unknown decoration.');
     // Check the current lot inside the same transaction as the charge and edit.
     if (lot.decor.includes(decorKind)) throw new AssignError(`This paddock already has a ${def.name}. No cash spent.`);
-    ctx.economy.apply(userId, { cash: -def.cost }, `decorate:${decorKind}`, ctx.now());
+    ctx.economy.apply(userId, { cash: -def.cost }, `decorate:${decorKind}`, now);
+    // Compare live scores at one instant. A sixth kind can improve habitat
+    // fit even though it adds no direct decoration credit.
+    const at = { ...ctx, now: () => now };
+    const before = liveRating(at, userId);
     settleEscapes(ctx, userId, now);
     const residents = ctx.db.select().from(schema.dinos).where(and(eq(schema.dinos.userId, userId), eq(schema.dinos.lotId, lotId))).all();
     for (const d of residents) {
       ctx.db.update(schema.dinos).set({ habitatClock: habitatChange(ctx, d, now, lot) }).where(eq(schema.dinos.id, d.id)).run();
     }
-    ctx.db.update(schema.lots).set({ decor: [...lot.decor, decorKind] })
-      .where(eq(schema.lots.id, lotId)).run();
-    recomputeRating(ctx, userId);
+    const decor = [...lot.decor, decorKind];
+    ctx.db.update(schema.lots).set({ decor }).where(eq(schema.lots.id, lotId)).run();
+    const { rating } = recomputeRating(at, userId);
+    const counted = ratedDecorCount(decor);
+    return {
+      item: def.name, cost: def.cost, lotId, paddock: lot.name,
+      counted, addedCredit: counted > ratedDecorCount(lot.decor), before, rating,
+    };
   });
 }
 
