@@ -272,9 +272,10 @@ function dashboardSnapshot(ctx: Ctx, owner: string, expected: string | undefined
 
 // Read ownership, lot count, grants and the reset key in one SQLite snapshot.
 // The transaction ends before we contact Discord.
-function lotSnapshot(ctx: Ctx, owner: string, opening?: { issuedAt: number; name: string }) {
+function lotSnapshot(ctx: Ctx, owner: string, opening?: { issuedAt: number; name: string; prepareAction?: () => Ctx }) {
   return ctx.db.transaction(() => {
     let user = ctx.db.select().from(schema.users).where(eq(schema.users.discordId, owner)).get();
+    const created = !user;
     // Old slash deliveries must not reopen a deleted park. Menus never open one.
     if (!user && opening) {
       // recordParkRemoval stores the Discord time in lastLifecycleAt. The
@@ -282,11 +283,11 @@ function lotSnapshot(ctx: Ctx, owner: string, opening?: { issuedAt: number; name
       const clock = ctx.db.select().from(schema.foodOrderClock).where(eq(schema.foodOrderClock.id, 1)).get();
       if (!clock || !Number.isSafeInteger(opening.issuedAt) ||
           opening.issuedAt <= Math.max(clock.lastLifecycleAt ?? -1, clock.expiredEggAt ?? -1)) return;
-      user = getOrCreateUser(ctx, owner, opening.name);
+      user = getOrCreateUser(opening.prepareAction?.() ?? ctx, owner, opening.name);
     }
     if (!user) return;
     const lots = ctx.db.select().from(schema.lots).where(eq(schema.lots.userId, owner)).all();
-    return { user, lots, key: parkControlKey(ctx, owner)! };
+    return { user, lots, key: parkControlKey(ctx, owner)!, created };
   }, { behavior: opening ? 'immediate' : 'deferred' });
 }
 
@@ -501,30 +502,35 @@ export const parkModule: ModuleManifest = {
       data: new SlashCommandBuilder().setName('build').setDescription('Build on an empty lot')
         .addStringOption((o) => o.setName('kind').setDescription('What to build').setRequired(true)
           .addChoices(...kindChoices)),
-      async execute(ctx, i) {
-        const snapshot = lotSnapshot(ctx, i.user.id, { issuedAt: i.createdTimestamp, name: i.user.displayName });
-        if (!snapshot) {
-          await i.reply({ content: 'That request expired. Run `/build` again for a new preview.', flags: MessageFlags.Ephemeral });
-          return;
-        }
-        const { user, lots, key } = snapshot;
-        const kind = i.options.getString('kind', true);
-        const flags = MessageFlags.Ephemeral as const;
-        if (!Object.hasOwn(PADDOCKS, kind) && !Object.hasOwn(FACILITIES, kind)) {
-          await i.reply({ content: 'Choose a current building with `/build`.', flags });
-          return;
-        }
-        const def = PADDOCKS[kind] ?? FACILITIES[kind];
-        if (FACILITIES[kind] && lots.some(lot => lot.kind === kind)) {
-          await i.reply({ content: `You already have a ${def.name} — upgrade it instead.`, flags });
-        } else if (lots.length >= lotSlots(user.ratingHighWater)) {
-          await i.reply(replacementMenu(ctx, user.discordId, kind, key) ?? { content: lotSlotCapLine(ctx, user.discordId), flags });
-        } else if (user.starterPaddock !== kind && user.cash < def.buildCost && !finalSlotAlternative(user, lots.length, kind)) {
-          const shortage = new InsufficientFundsError('cash', def.buildCost, user.cash);
-          await i.reply({ content: `Not enough cash — the ${def.name} ${shortfallLine(shortage)}.`, flags });
-        } else {
-          await i.reply({ ...buildPreview(user, key, kind, lots.length), flags });
-        }
+      async execute(ctx, i, prepareAction) {
+        const payload = ctx.db.transaction(() => {
+          const snapshot = lotSnapshot(ctx, i.user.id, { issuedAt: i.createdTimestamp, name: i.user.displayName, prepareAction });
+          const flags = MessageFlags.Ephemeral as const;
+          if (!snapshot) return { content: 'That request expired. Run `/build` again for a new preview.', flags };
+          const { user, lots, key, created } = snapshot;
+          const kind = i.options.getString('kind', true);
+          if (!Object.hasOwn(PADDOCKS, kind) && !Object.hasOwn(FACILITIES, kind)) {
+            return { content: 'Choose a current building with `/build`.', flags };
+          }
+          const def = PADDOCKS[kind] ?? FACILITIES[kind];
+          if (FACILITIES[kind] && lots.some(lot => lot.kind === kind)) {
+            return { content: `You already have a ${def.name} — upgrade it instead.`, flags };
+          }
+          if (lots.length >= lotSlots(user.ratingHighWater)) {
+            const menu = replacementMenu(ctx, user.discordId, kind, key);
+            if (menu?.components) prepareAction?.();
+            return menu ?? { content: lotSlotCapLine(ctx, user.discordId), flags };
+          }
+          if (user.starterPaddock !== kind && user.cash < def.buildCost && !finalSlotAlternative(user, lots.length, kind)) {
+            const shortage = new InsufficientFundsError('cash', def.buildCost, user.cash);
+            return { content: `Not enough cash — the ${def.name} ${shortfallLine(shortage)}.`, flags };
+          }
+          const card = buildPreview(user, key, kind, lots.length);
+          // First-use progress is prepared in the creation path, before a park key exists.
+          if (!created) prepareAction?.();
+          return { ...card, flags };
+        }, { behavior: 'immediate' });
+        await i.reply(payload);
       },
     },
     {

@@ -115,6 +115,19 @@ describe('full-park facility replacement', () => {
     },
   );
 
+  it('prepares a new park during its first build command with no pre-existing park to refresh', async () => {
+    ctx.config.modules.daily = true;
+    const cmd = fakeCommand({ name: 'build', user: 'new', options: { kind: 'herbivore_paddock' } });
+    const preDispatch = vi.fn(dailyRouterHooks.preDispatch!);
+    const postDispatch = vi.fn(dailyRouterHooks.postDispatch!);
+    await routeInteraction(ctx, testRegistry, cmd.asInteraction(), { preDispatch, postDispatch });
+    expect(cmd.replies[0]).toMatchObject({ flags: MessageFlags.Ephemeral });
+    expect(preDispatch).toHaveBeenCalledOnce();
+    expect(postDispatch).not.toHaveBeenCalled();
+    expect(ctx.db.select().from(schema.dailyQuests).get()?.userId).toBe('new');
+    expect(ctx.db.select().from(schema.seasonProgress).get()?.userId).toBe('new');
+  });
+
   it('does not mix a full park snapshot with a replacement menu for a new park', async () => {
     const cmd = fakeCommand({ name: 'build', user: uid, options: { kind: 'gene_lab' } });
     // The slash handler reads the kind after its initial lot snapshot. Keep
@@ -124,8 +137,15 @@ describe('full-park facility replacement', () => {
       ctx.db.update(schema.users).set({ parkInstance: 'changed-between-reads' }).run();
       return 'gene_lab';
     });
-    await routeInteraction(ctx, testRegistry, cmd.asInteraction());
+    ctx.config.modules.daily = true;
+    const preDispatch = vi.fn(dailyRouterHooks.preDispatch!);
+    const postDispatch = vi.fn(dailyRouterHooks.postDispatch!);
+    await routeInteraction(ctx, testRegistry, cmd.asInteraction(), { preDispatch, postDispatch });
     expect(change).toHaveBeenCalled();
+    expect(preDispatch).not.toHaveBeenCalled();
+    expect(postDispatch).not.toHaveBeenCalled();
+    expect(ctx.db.select().from(schema.dailyQuests).all()).toEqual([]);
+    expect(ctx.db.select().from(schema.seasonProgress).all()).toEqual([]);
     expect(cmd.replies[0]).toMatchObject({ flags: MessageFlags.Ephemeral, content: expect.stringContaining('/build') });
     expect(cmd.replies[0]).not.toHaveProperty('components');
   });
