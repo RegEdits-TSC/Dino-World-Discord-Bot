@@ -81,8 +81,9 @@ delivery. Recheck the Park tab after deferral. Reply privately to an expired or
 unkeyed control with a prompt to reopen `/park view`. Leave the source intact.
 The public hatch shortcut `park:goto:lots:<uid>` opens a separate private view.
 Its menus use the key captured with its lots. Private paddock receipts and the
-assignment picker keep the purchase’s park key. Recheck before sending Assign
-or including it in a fallback receipt. An older public `/build` button must still
+assignment picker keep the purchase’s park key. Recheck the park and exact
+owned paddock before sending Assign and on each fallback attempt. Check
+room and eligible dinosaurs before preparing picker progress. An older public `/build` button must still
 match the owner's exact paddock before opening a private picker. See
 `tests/dashboard-navigation.test.ts` and `tests/lot-orders.test.ts`.
 

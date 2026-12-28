@@ -1060,12 +1060,13 @@ export const parkModule: ModuleManifest = {
             const lotId = Number(parts[3]);
             const source = legacy || (parts.length === 5 && i.message.flags?.has(MessageFlags.Ephemeral));
             const pick = source && !i.component?.disabled && dashboardRead(ctx, uid, expected, key => {
-              const lot = ctx.db.select({ type: schema.lots.type }).from(schema.lots)
-                .where(and(eq(schema.lots.id, lotId), eq(schema.lots.userId, uid))).get();
-              if (lot?.type !== 'paddock') return;
-              prepareAction?.();
-              settleEscapes(ctx, uid);
+              // Escape settlement never frees a slot. Eligible unassigned
+              // dinosaurs have paused hunger, so refusal needs no writes.
               const choices = assignableDinosFor(ctx, uid, lotId);
+              if (choices?.hasRoom && choices.dinos.length) {
+                prepareAction?.();
+                settleEscapes(ctx, uid);
+              }
               return choices && { ...choices, key };
             });
             if (!pick) { await i.reply({ content: STALE_ASSIGN, flags: MessageFlags.Ephemeral }); return; }
@@ -1141,8 +1142,16 @@ export const parkModule: ModuleManifest = {
             try {
               const lot = buildLot(ctx, i.user.id, kind, { prepareAction, quote: { count, price, parkKey: parts[6], warnedDiet: parts[7] } });
               const result = `🏗️ Built **${lot.name}** (lot #${lot.id}).`;
-              const assignment = () => lot.type === 'paddock' && parkControlKey(ctx, uid) === parts[6]
-                ? [buildDinoRow(uid, lot.id, parts[6])] : undefined;
+              const assignment = () => {
+                if (lot.type !== 'paddock') return;
+                return ctx.db.transaction(() => {
+                  if (parkControlKey(ctx, uid) !== parts[6]) return;
+                  // The last empty paddock can become a facility during delivery.
+                  const current = ctx.db.select({ type: schema.lots.type }).from(schema.lots)
+                    .where(and(eq(schema.lots.id, lot.id), eq(schema.lots.userId, uid))).get();
+                  return current?.type === 'paddock' ? [buildDinoRow(uid, lot.id, parts[6])] : undefined;
+                }, { behavior: 'deferred' });
+              };
               await deliverReceipt(i, result, async () => {
                 await renderTab(ctx, i, i.user.id, 'lots', parts[6], result);
                 const assign = assignment();
