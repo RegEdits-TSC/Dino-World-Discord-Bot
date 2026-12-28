@@ -8,6 +8,7 @@ export const worldModule: ModuleManifest = {
     {
       data: new SlashCommandBuilder().setName('world')
         .setDescription("Today's world event, the season, and what changes"),
+      canUpdatePlayer: () => false,
       async execute(ctx, i) {
         await i.reply(worldPayload(ctx.now()));
       },

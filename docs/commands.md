@@ -157,6 +157,11 @@ A return reminder can name the dig site and mention you in the server's configur
 
 ## 🏆 Progress
 
+Checking `/world` and `/top` or changing your leaderboard listing leaves
+your quests and season untouched. Server settings and admin tools also
+skip automatic progress for the operator. An admin action still applies
+to its chosen park, even when it's your own.
+
 | Command | What it does | Notes |
 | --- | --- | --- |
 | `/hub` | What to do right now — everything ready to claim, everything that needs you, what's still cooking, and what you're working toward, on one ephemeral card | Rows you can act on get a button where one exists (crack an egg, claim a dig, feed a hungry paddock, and more). They share a single row of buttons, so when more rows compete than fit, the ones you stand to lose something by ignoring come first; some rows are a heads-up with no button at all, and point at the command instead. When a feature is paused, the Hub keeps your park status visible. Earnings, achievement tiers and attendance milestones that cannot be claimed move to **Waiting on**. Use 🔄 Refresh to update the card. While Daily is paused, opening or refreshing your private Hub protects an active quest streak for that UTC day. After claiming a dig or cracking an egg here, **Back to Hub** shows your remaining actions in the same private message. Also reachable via a **🧭 What now?** button on your park card and on park alert DMs |

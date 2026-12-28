@@ -1695,6 +1695,11 @@ most recent one, once you have at least one.
 
 ### The veteran head start
 
+Checking `/world` or `/top`, joining or leaving server rankings, and using
+`/settings` or `/admin` won't start your daily quests or use your one-time
+season head start. These actions still change the selected settings,
+listing or target park when requested.
+
 The very first season you ever play — not necessarily calendar Season 1,
 whichever one your account first has a row for — starts with a head start
 added to your points before you've done anything that season: the number of

@@ -13,6 +13,7 @@ export const settingsModule: ModuleManifest = {
         .addSubcommand((s) => s.setName('world-news').setDescription('Post the daily world bulletin in the notification channel')
           .addStringOption((o) => o.setName('state').setDescription('On or off').setRequired(true)
             .addChoices({ name: 'on', value: 'on' }, { name: 'off', value: 'off' }))),
+      canUpdatePlayer: () => false,
       async execute(ctx, i) {
         if (!i.guildId) { await i.reply({ content: 'Use this in a server.', flags: MessageFlags.Ephemeral }); return; }
         // Discord authorizes slash invocations, including Integrations overrides.

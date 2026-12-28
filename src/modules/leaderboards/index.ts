@@ -67,6 +67,7 @@ export const leaderboardsModule: ModuleManifest = {
           ))
         .addStringOption((o) => o.setName('scope').setDescription('server or global')
           .addChoices({ name: 'server', value: 'server' }, { name: 'global', value: 'global' })),
+      canUpdatePlayer: () => false,
       async execute(ctx, i) {
         const metric = i.options.getString('metric', true) as Metric;
         const scope = (i.options.getString('scope') as Scope | null) ?? (i.guildId ? 'server' : 'global');
@@ -162,6 +163,7 @@ export const leaderboardsModule: ModuleManifest = {
   components: [
     {
       prefix: 'top',
+      canUpdatePlayer: () => false,
       async execute(ctx, i) {
         const parts = i.customId.split(':');
         const [, action, id] = parts;
