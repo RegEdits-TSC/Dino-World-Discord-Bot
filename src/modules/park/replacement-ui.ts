@@ -23,34 +23,48 @@ export function replacementMenu(ctx: Ctx, owner: string, kind: string) {
     components: [new ActionRowBuilder<StringSelectMenuBuilder>().addComponents(menu)], flags: MessageFlags.Ephemeral as const };
 }
 
+function replacementPreview(ctx: Ctx, owner: string, kind: string, lotId: number) {
+  const { source, facility, lastOfKind, key } = replacementQuote(ctx, owner, kind, lotId);
+  const counts = new Map<string, number>();
+  for (const item of source.decor) {
+    if (!Object.hasOwn(DECOR, item) && !/^[a-z0-9_]{1,48}$/.test(item)) {
+      throw new ReplacementError('This paddock has an unidentified decoration. Choose another paddock or ask the bot owner for help.');
+    }
+    const name = Object.hasOwn(DECOR, item) ? DECOR[item].name : `Retired (\`${item}\`)`;
+    counts.set(name, (counts.get(name) ?? 0) + 1);
+  }
+  const decor = [...counts].map(([name, n]) => `${n}× ${name}`).join(', ');
+  if (decor.length > 1_400) throw new ReplacementError('The decoration list is too long to show safely. Choose another paddock or ask the bot owner for help.');
+  const price = facility.buildCost.toLocaleString('en-US');
+  const button = new ButtonBuilder().setCustomId(`replace:${owner}:${kind}:${source.id}:${key}`)
+    .setStyle(ButtonStyle.Danger).setLabel(`Replace for ${price} cash`);
+  return {
+    flags: MessageFlags.Ephemeral as const,
+    content: `Replace empty **${source.name} #${source.id}** (level ${source.level}) with a **level 1 ${facility.name}** for **${price} cash**?\n`
+      + `The paddock and its upgrades are permanently removed without a refund. Decorations removed: ${decor || 'none'}.`
+      + (lastOfKind ? `\nThis is your last ${source.name}. At ten lots you cannot build another matching paddock for this diet. Dinosaurs in an off-diet paddock earn less and escape sooner.` : ''),
+    components: [new ActionRowBuilder<ButtonBuilder>().addComponents(button)],
+  };
+}
+
 export const replacementSelect: SelectDef = {
   prefix: 'replace',
-  async execute(ctx, i) {
-    const [, owner, kind] = i.customId.split(':');
+  async execute(ctx, i, prepareAction) {
+    const [, owner, kind, extra] = i.customId.split(':');
     if (owner !== i.user.id) { await i.reply({ content: 'Open your own park to replace a paddock.', flags: MessageFlags.Ephemeral }); return; }
-    if (!clickedIdIsOnMessage(i) || !submittedValuesAreOnMessage(i)) { await i.deferUpdate(); return; }
+    if (extra !== undefined || i.values.length !== 1 || i.component?.disabled
+        || !clickedIdIsOnMessage(i) || !submittedValuesAreOnMessage(i)) {
+      await i.deferUpdate();
+      return;
+    }
     try {
-      const { source, facility, lastOfKind, key } = replacementQuote(ctx, owner, kind, Number(i.values[0]));
-      const counts = new Map<string, number>();
-      for (const item of source.decor) {
-        if (!Object.hasOwn(DECOR, item) && !/^[a-z0-9_]{1,48}$/.test(item)) {
-          throw new ReplacementError('This paddock has an unidentified decoration. Choose another paddock or ask the bot owner for help.');
-        }
-        const name = Object.hasOwn(DECOR, item) ? DECOR[item].name : `Retired (\`${item}\`)`;
-        counts.set(name, (counts.get(name) ?? 0) + 1);
-      }
-      const decor = [...counts].map(([name, n]) => `${n}× ${name}`).join(', ');
-      if (decor.length > 1_400) throw new ReplacementError('The decoration list is too long to show safely. Choose another paddock or ask the bot owner for help.');
-      const price = facility.buildCost.toLocaleString('en-US');
-      const button = new ButtonBuilder().setCustomId(`replace:${owner}:${kind}:${source.id}:${key}`)
-        .setStyle(ButtonStyle.Danger).setLabel(`Replace for ${price} cash`);
-      await i.reply({
-        flags: MessageFlags.Ephemeral,
-        content: `Replace empty **${source.name} #${source.id}** (level ${source.level}) with a **level 1 ${facility.name}** for **${price} cash**?\n`
-          + `The paddock and its upgrades are permanently removed without a refund. Decorations removed: ${decor || 'none'}.`
-          + (lastOfKind ? `\nThis is your last ${source.name}. At ten lots you cannot build another matching paddock for this diet. Dinosaurs in an off-diet paddock earn less and escape sooner.` : ''),
-        components: [new ActionRowBuilder<ButtonBuilder>().addComponents(button)],
-      });
+      // Only a complete quote can start progress. Release the writer before Discord replies.
+      const preview = ctx.db.transaction(() => {
+        const card = replacementPreview(ctx, owner, kind, Number(i.values[0]));
+        prepareAction?.();
+        return card;
+      }, { behavior: 'immediate' });
+      await i.reply(preview);
     } catch (err) {
       if (!(err instanceof ReplacementError)) throw err;
       await i.reply({ content: err.message, flags: MessageFlags.Ephemeral });

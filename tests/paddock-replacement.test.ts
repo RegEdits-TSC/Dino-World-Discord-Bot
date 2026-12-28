@@ -6,6 +6,8 @@ import { schema } from '../src/core/db/index.js';
 import { routeInteraction } from '../src/core/router.js';
 import { buildLot, breedingSlots, getOrCreateUser, pendingIncome } from '../src/modules/park/service.js';
 import { replacementQuote, replacementOptions } from '../src/modules/park/replacement.js';
+import { SEASON_DAYS } from '../src/core/world.js';
+import { dailyRouterHooks } from '../src/modules/daily/hooks.js';
 import { readStat } from '../src/core/stats.js';
 
 let ctx: ReturnType<typeof makeCtx>;
@@ -69,6 +71,45 @@ describe('full-park facility replacement', () => {
     expect(readStat(ctx, uid, 'lots_built')).toBe(1);
     expect(ctx.db.select().from(schema.txLog).all()).toMatchObject([{ cashDelta: -20_000, reason: 'replace-lot:10:carnivore_paddock:3:2:gene_lab' }]);
   });
+
+  it.each(['occupied', 'already replaced', 'wrong player', 'unoffered lot', 'different message', 'multiple lots', 'disabled', 'invalid decor'])(
+    'keeps a rejected %s selection from opening a new board or season', async reason => {
+      ctx.config.modules.daily = true;
+      const rollover = 691 * SEASON_DAYS * 86_400_000;
+      ctx.setNow(rollover - 60_000);
+      const { values, button } = await confirmCard();
+      if (reason === 'occupied') resident(10);
+      if (reason === 'already replaced') await click(button);
+      if (reason === 'wrong player') getOrCreateUser(ctx, 'other', 'Other keeper');
+      if (reason === 'invalid decor') {
+        ctx.db.update(schema.lots).set({ decor: ['invalid item'] }).where(eq(schema.lots.id, 10)).run();
+      }
+
+      ctx.setNow(rollover + 60_000);
+      const picker = fakeSelect({
+        customId: 'replace:owner:gene_lab', ephemeral: true, options: values,
+        user: reason === 'wrong player' ? 'other' : uid,
+        values: reason === 'unoffered lot' ? ['11'] : reason === 'multiple lots' ? ['10', '9'] : ['10'],
+        componentIds: reason === 'different message' ? ['replace:owner:food_court'] : undefined,
+      });
+      if (reason === 'disabled') Object.assign(picker.asInteraction(), { component: { disabled: true } });
+      const changes = () => ctx.db.$client.prepare('SELECT total_changes() AS n').get();
+      const before = changes();
+      const preDispatch = vi.fn(dailyRouterHooks.preDispatch!);
+      const postDispatch = vi.fn(dailyRouterHooks.postDispatch!);
+      await routeInteraction(ctx, testRegistry, picker.asInteraction(), { preDispatch, postDispatch });
+      expect(preDispatch).not.toHaveBeenCalled();
+      expect(postDispatch).not.toHaveBeenCalled();
+      expect(changes()).toEqual(before);
+      if (['occupied', 'already replaced', 'wrong player', 'invalid decor'].includes(reason)) {
+        expect(picker.replies[0]).toMatchObject({ flags: MessageFlags.Ephemeral });
+        expect(picker.replies[0]).not.toHaveProperty('components');
+      } else {
+        expect(picker.deferOpts).toHaveLength(1);
+        expect(picker.replies).toHaveLength(0);
+      }
+    },
+  );
 
   it('keeps a successful receipt when an earlier menu selection arrives late', async () => {
     const { button, values } = await confirmCard();

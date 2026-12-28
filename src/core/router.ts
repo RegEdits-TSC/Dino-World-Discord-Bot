@@ -111,7 +111,7 @@ export async function routeInteraction(
   // the same park identity for the card and the delayed progress refresh.
   const dashboardVisit = isCommand
     ? interaction.commandName === 'hub' || (interaction.commandName === 'park' && interaction.options.getSubcommand(false) === 'view')
-    : isSelect ? /^park:(build|upgrade|builddinosel|assignsel)(:|$)/.test(interaction.customId)
+    : isSelect ? /^(replace|park:(build|upgrade|builddinosel|assignsel))(:|$)/.test(interaction.customId)
       : isButton && (/^hub:(open|refresh)(:|$)/.test(interaction.customId)
         || /^park:(tab|dinos|buildno|upgno|builddino|assign|assignpick|goto:(roster|landmark|guests|lots))(:|$)/.test(interaction.customId));
   const transactional = dashboardVisit || dashboardCollect || reminderAction || achievementAction || housingAnswer || parkPurchase || campaignFight || rankedResponse || sale || seasonAction || breeding || spliceAction || dailyClaim || guestClaim || guestPurchase || bulkFeed || eggPurchase || expeditionAction || eggAction;
@@ -181,9 +181,7 @@ export async function routeInteraction(
     // Pin previews before invoking the handler. Discord may start an edit
     // before execute returns its promise. First-use previews prepare progress
     // during park creation and have no prior park to refresh afterward.
-    const parkPreview = isCommand
-      ? parkSub === 'landmark' || interaction.commandName === 'build' || interaction.commandName === 'upgrade'
-      : isSelect && interaction.customId.startsWith('replace:');
+    const parkPreview = isCommand && (parkSub === 'landmark' || interaction.commandName === 'build' || interaction.commandName === 'upgrade');
     const bindPost = updatePlayer && hooks?.postDispatch && (parkPreview || cmd?.canUpdatePlayer || comp?.canUpdatePlayer);
     let postPark = bindPost && parkPreview ? parkControlKey(ctx, interaction.user.id) : undefined;
     const prepareAction = (at?: number) => {
