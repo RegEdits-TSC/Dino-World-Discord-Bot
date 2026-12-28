@@ -82,7 +82,10 @@ unkeyed control with a prompt to reopen `/park view`. Leave the source intact.
 Capture the park key and eligible paddocks in the hatch transaction. Bind
 `park:goto:lots:<uid>:<reveal>`, `park:assign:<uid>:<dino>:<lot>:<reveal>`
 and `park:assignpick:<uid>:<dino>:<reveal>` to that key and the reveal message ID.
-Reply privately and leave the reveal intact. Its Lots menus and private
+Use a keyed tag even for legacy parks with predictable identities. Normal
+restarts preserve the tag. Bot credential rotation expires the reveal shortcuts
+without changing private park keys. Reply privately and leave the reveal intact.
+Its Lots menus and private
 `park:assignsel:<uid>:<dino>:<park>` picker use the original park key.
 Reject expired controls before daily progress. See `tests/hatch-navigation.test.ts`.
 

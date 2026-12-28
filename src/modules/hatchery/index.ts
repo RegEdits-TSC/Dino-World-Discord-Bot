@@ -239,7 +239,7 @@ export const hatcheryModule: ModuleManifest = {
             // i.update uses to strip the crack button, and an assignment would work by
             // accident today and break the moment revealPayload mints a row of its own.
             if (eligible.length || !reservedPaddock) {
-              payload.components.push(assignRow(i.user.id, dinoId, eligible, hatchControlKey(park, i.message.id)));
+              payload.components.push(assignRow(i.user.id, dinoId, eligible, hatchControlKey(ctx, park, i.message.id)));
             }
             // The footer is decided HERE, beside the control, because it is a function of
             // which of assignRow's three shapes was just minted — something revealPayload

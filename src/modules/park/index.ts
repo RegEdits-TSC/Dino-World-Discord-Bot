@@ -159,7 +159,7 @@ const PASS_THROUGH = new Set<string>([PADDOCK_FULL, DINO_ESCAPED]);
 function revealPark(ctx: Ctx, i: ButtonInteraction, key: string | undefined) {
   if (!key || !i.message.id || i.component?.disabled) return;
   const park = parkControlKey(ctx, i.user.id);
-  return park && hatchControlKey(park, i.message.id) === key ? park : undefined;
+  return park && hatchControlKey(ctx, park, i.message.id) === key ? park : undefined;
 }
 
 // Check before preparing the picker or settling income. assignDino rechecks

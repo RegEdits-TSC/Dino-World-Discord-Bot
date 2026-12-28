@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import { MessageFlags } from 'discord.js';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { schema } from '../src/core/db/index.js';
@@ -75,7 +76,7 @@ it('keeps the original park and lot snapshot if reset just after the hatch commi
     });
   });
   expect(parkControlKey(ctx, user)).not.toBe(park);
-  expect(id.split(':').at(-1)).toBe(hatchControlKey(park, messageId));
+  expect(id.split(':').at(-1)).toBe(hatchControlKey(ctx, park, messageId));
   await rejected(click(id));
 });
 
@@ -173,6 +174,21 @@ it('keeps the private missing-park reply on an unknown legacy menu', async () =>
   await dispatch(menu);
   expect(menu.replies[0]).toMatchObject({ flags: MessageFlags.Ephemeral, content: 'This park is no longer available.' });
   expect(parkControlKey(ctx, user)).toBeUndefined();
+});
+
+it('keeps a legacy park private across restarts and expires its reveal on key rotation', async () => {
+  ctx.db.update(schema.users).set({ parkInstance: null }).run();
+  const park = parkControlKey(ctx, user)!;
+  const original = randomUUID();
+  ctx.config.token = original;
+  const id = await reveal(0);
+  ctx.config.token = randomUUID();
+  await rejected(click(id));
+  expect(parkControlKey(ctx, user)).toBe(park);
+  ctx.config = { ...ctx.config, token: original };
+  const open = await dispatch(click(id));
+  const menu = JSON.parse(JSON.stringify(open.replies[0])).components[0].components[0];
+  expect(menu.custom_id).toBe('park:build:' + user + ':' + park);
 });
 
 it('does not prepare a second assignment when the dinosaur already has a home', async () => {

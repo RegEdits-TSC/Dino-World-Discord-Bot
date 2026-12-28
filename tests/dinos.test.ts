@@ -352,7 +352,7 @@ describe('diet mismatch confirm', () => {
       assignDino(ctx, 'u1', d.id, newer.id);
       return transaction(callback, options);
     });
-    const button = fakeButton({ customId: `park:assign:u1:${d.id}:${first.id}:${hatchControlKey(parkControlKey(ctx, 'u1')!, 'fake-message')}`, user: 'u1' });
+    const button = fakeButton({ customId: `park:assign:u1:${d.id}:${first.id}:${hatchControlKey(ctx, parkControlKey(ctx, 'u1')!, 'fake-message')}`, user: 'u1' });
     await parkModule.components[0].execute(ctx, button.asInteraction() as ButtonInteraction);
     expect(replyText(button.replies[0])).toBe(`Already assigned to lot #${newer.id}.`);
     expect(read(d.id)?.lotId).toBe(newer.id);

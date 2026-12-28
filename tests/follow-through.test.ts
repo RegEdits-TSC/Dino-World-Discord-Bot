@@ -479,9 +479,9 @@ const GRAPH: GraphRow[] = [
       const dino = onlyDino(ctx);
       return {
         payload: b.replies[0],
-        required: [`park:assign:${OWNER}:${dino.id}:${lot.id}:${hatchControlKey(parkControlKey(ctx, OWNER)!, 'fake-message')}`],
-        exactly: [`park:assign:${OWNER}:${dino.id}:${lot.id}:${hatchControlKey(parkControlKey(ctx, OWNER)!, 'fake-message')}`],
-        follow: `park:assign:${OWNER}:${dino.id}:${lot.id}:${hatchControlKey(parkControlKey(ctx, OWNER)!, 'fake-message')}`,
+        required: [`park:assign:${OWNER}:${dino.id}:${lot.id}:${hatchControlKey(ctx, parkControlKey(ctx, OWNER)!, 'fake-message')}`],
+        exactly: [`park:assign:${OWNER}:${dino.id}:${lot.id}:${hatchControlKey(ctx, parkControlKey(ctx, OWNER)!, 'fake-message')}`],
+        follow: `park:assign:${OWNER}:${dino.id}:${lot.id}:${hatchControlKey(ctx, parkControlKey(ctx, OWNER)!, 'fake-message')}`,
         async effect() {
           expect(dinoRow(ctx, dino.id).lotId,
             'the Assign button did not put the dino in the paddock it named').toBe(lot.id);
@@ -501,9 +501,9 @@ const GRAPH: GraphRow[] = [
       const dino = onlyDino(ctx);
       return {
         payload: b.replies[0],
-        required: [`park:assignpick:${OWNER}:${dino.id}:${hatchControlKey(parkControlKey(ctx, OWNER)!, 'fake-message')}`],
-        exactly: [`park:assignpick:${OWNER}:${dino.id}:${hatchControlKey(parkControlKey(ctx, OWNER)!, 'fake-message')}`],
-        follow: `park:assignpick:${OWNER}:${dino.id}:${hatchControlKey(parkControlKey(ctx, OWNER)!, 'fake-message')}`,
+        required: [`park:assignpick:${OWNER}:${dino.id}:${hatchControlKey(ctx, parkControlKey(ctx, OWNER)!, 'fake-message')}`],
+        exactly: [`park:assignpick:${OWNER}:${dino.id}:${hatchControlKey(ctx, parkControlKey(ctx, OWNER)!, 'fake-message')}`],
+        follow: `park:assignpick:${OWNER}:${dino.id}:${hatchControlKey(ctx, parkControlKey(ctx, OWNER)!, 'fake-message')}`,
         async effect(followed) {
           const picked = await submitFirstOptionOfTheOnlyMenu(
             ctx, followed.replies[0], 'the assign picker', `park:assignsel:${OWNER}:${dino.id}:${parkControlKey(ctx, OWNER)}`);
@@ -544,9 +544,9 @@ const GRAPH: GraphRow[] = [
         // the owner's Lots card in a public channel. park:goto replies EPHEMERALLY, which
         // is what the landmark/guests/roster targets beside it already do, for that reason.
         // Note the owner id sits at parts index 3 in a goto id, not index 2.
-        required: [`park:goto:lots:${OWNER}:${hatchControlKey(parkControlKey(ctx, OWNER)!, 'fake-message')}`],
-        exactly: [`park:goto:lots:${OWNER}:${hatchControlKey(parkControlKey(ctx, OWNER)!, 'fake-message')}`],
-        follow: `park:goto:lots:${OWNER}:${hatchControlKey(parkControlKey(ctx, OWNER)!, 'fake-message')}`,
+        required: [`park:goto:lots:${OWNER}:${hatchControlKey(ctx, parkControlKey(ctx, OWNER)!, 'fake-message')}`],
+        exactly: [`park:goto:lots:${OWNER}:${hatchControlKey(ctx, parkControlKey(ctx, OWNER)!, 'fake-message')}`],
+        follow: `park:goto:lots:${OWNER}:${hatchControlKey(ctx, parkControlKey(ctx, OWNER)!, 'fake-message')}`,
         async effect(followed) {
           const ids = controlsOf(followed.replies[0], 'the Lots card').map((c) => c.custom_id);
           // The Build select, not merely a reply: this pins that the goto arm hands back a

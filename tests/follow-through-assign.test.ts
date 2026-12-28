@@ -35,7 +35,7 @@ beforeEach(() => { ctx = makeCtx({ config: CONFIG }); });
 // Defaults are a matched pair: `triceratops` is a common herbivore
 // (src/data/species/triceratops.ts) and the default lot is a herbivore paddock
 // (src/data/paddocks.ts), so every mismatch case states its own override.
-const revealKey = () => hatchControlKey(parkControlKey(ctx, 'u1')!, 'fake-message');
+const revealKey = () => hatchControlKey(ctx, parkControlKey(ctx, 'u1')!, 'fake-message');
 const seedUser = (id = 'u1') => getOrCreateUser(ctx, id, id);
 const seedLot = (over: Partial<typeof schema.lots.$inferInsert> = {}) =>
   ctx.db.insert(schema.lots).values({
