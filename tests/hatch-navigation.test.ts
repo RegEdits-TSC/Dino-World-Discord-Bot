@@ -157,6 +157,24 @@ it.each([true, false])('expires a picker after deleting a park with reused IDs (
   expect(ctx.db.select().from(schema.dinos).get()?.lotId).toBeNull();
 });
 
+it('reports the current home even if the original hatch paddock is gone', async () => {
+  const id = await reveal(1);
+  ctx.db.update(schema.lots).set({ type: 'facility', kind: 'gene_lab' }).run();
+  const home = ctx.db.insert(schema.lots).values({
+    userId: user, type: 'paddock', kind: 'herbivore_paddock', name: 'New home',
+  }).returning().get();
+  ctx.db.update(schema.dinos).set({ lotId: home.id }).run();
+  await rejected(click(id), 'Already assigned to lot #' + home.id);
+});
+
+it('keeps the private missing-park reply on an unknown legacy menu', async () => {
+  resolveDeletion(ctx, user, beginDeletion(ctx, user)!, true);
+  const menu = fakeSelect({ user, customId: 'park:legacy:' + user, ephemeral: true, values: ['1'], options: ['1'] });
+  await dispatch(menu);
+  expect(menu.replies[0]).toMatchObject({ flags: MessageFlags.Ephemeral, content: 'This park is no longer available.' });
+  expect(parkControlKey(ctx, user)).toBeUndefined();
+});
+
 it('does not prepare a second assignment when the dinosaur already has a home', async () => {
   const id = await reveal(1);
   await dispatch(click(id));

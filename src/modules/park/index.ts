@@ -199,9 +199,13 @@ async function assignFollowThrough(
   let result;
   try {
     result = withDashboardPark(ctx, i.user.id, receipt.park, () => {
-      if (!stillOwnsPaddock(ctx, i.user.id, lotId)) return receipt.source === 'build' ? undefined : STALE_ASSIGN;
+      // A purchase promises a specific paddock. A hatch reports the animal's
+      // current home first, even if the original destination was replaced.
+      const owned = stillOwnsPaddock(ctx, i.user.id, lotId);
+      if (receipt.source === 'build' && !owned) return;
       const refusal = assignRefusal(ctx, i.user.id, dinoId);
       if (refusal) return refusal;
+      if (!owned) return STALE_ASSIGN;
       return assignDino(ctx, i.user.id, dinoId, lotId, { firstHome: true, prepareAction: receipt.prepareAction });
     });
     if (!result || typeof result === 'string') {
@@ -762,6 +766,10 @@ export const parkModule: ModuleManifest = {
           await assignFollowThrough(ctx, i, Number(dino), Number(lot), {
             source: action === 'assignsel' ? 'hatch' : 'build', park, prepareAction,
           });
+          return;
+        }
+        if (!parkControlKey(ctx, uid)) {
+          await i.reply({ content: 'This park is no longer available.', flags: MessageFlags.Ephemeral });
           return;
         }
         await i.deferUpdate();
