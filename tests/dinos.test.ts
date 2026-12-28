@@ -1,4 +1,4 @@
-import { parkControlKey } from '../src/modules/park/control-key.js';
+import { hatchControlKey, parkControlKey } from '../src/modules/park/control-key.js';
 import { shareId } from './leaderboard-guild.js';
 import Database from 'better-sqlite3';
 import { drizzle } from 'drizzle-orm/better-sqlite3';
@@ -343,16 +343,16 @@ describe('diet mismatch confirm', () => {
     expect(read(d.id)).toMatchObject({ escapedAt: at, lotId: good.id, pendingAssignment: null });
   });
 
-  it('checks storage under the writer even if a newer move committed after first-home settlement', async () => {
+  it('checks storage under the writer if a newer move committed before first-home admission', async () => {
     const first = buildLot(ctx, 'u1', 'herbivore_paddock');
     const newer = buildLot(ctx, 'u1', 'herbivore_paddock');
     const d = addDino();
     const transaction = ctx.db.transaction.bind(ctx.db);
-    vi.spyOn(ctx.db, 'transaction').mockImplementationOnce(transaction).mockImplementationOnce((callback, options) => {
+    vi.spyOn(ctx.db, 'transaction').mockImplementationOnce((callback, options) => {
       assignDino(ctx, 'u1', d.id, newer.id);
       return transaction(callback, options);
     });
-    const button = fakeButton({ customId: `park:assign:u1:${d.id}:${first.id}`, user: 'u1' });
+    const button = fakeButton({ customId: `park:assign:u1:${d.id}:${first.id}:${hatchControlKey(ctx, parkControlKey(ctx, 'u1')!, 'fake-message')}`, user: 'u1' });
     await parkModule.components[0].execute(ctx, button.asInteraction() as ButtonInteraction);
     expect(replyText(button.replies[0])).toBe(`Already assigned to lot #${newer.id}.`);
     expect(read(d.id)?.lotId).toBe(newer.id);

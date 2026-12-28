@@ -1,4 +1,4 @@
-import { createHash } from 'node:crypto';
+import { createHash, createHmac, hkdfSync } from 'node:crypto';
 import { ComponentType, MessageFlags, type MessageComponentInteraction } from 'discord.js';
 import { FEED_BATCH_REASON } from '../../core/economy.js';
 import { schema } from '../../core/db/index.js';
@@ -96,4 +96,12 @@ export function parkControlKey(ctx: Ctx, userId: string): string | undefined {
   ).get(RESET_MARKER_REASON, userId);
   if (!park) return;
   return createHash('sha256').update(JSON.stringify([park.instance, park.reset])).digest('base64url').slice(0, 22);
+}
+
+// Legacy parks can have a predictable private key. Use a dedicated subkey
+// for the public tag so it reveals no reset history. Rotating the bot
+// credential retires these shortcuts without changing private park keys.
+export function hatchControlKey(ctx: Ctx, park: string, messageId: string): string {
+  const key = hkdfSync('sha256', ctx.config.token, '', 'Dino World/hatch-control/v1', 32);
+  return createHmac('sha256', key).update(JSON.stringify([park, messageId])).digest('base64url').slice(0, 22);
 }

@@ -416,13 +416,12 @@ export function tabRow(id: string, active: ParkTab, source: TabSource): ActionRo
  * The follow-through assign control, in whichever of its three shapes the eligibility list
  * dictates. Always exactly one button, chosen AT MINT TIME:
  *
- *   one eligible → park:assign:<uid>:<dinoId>:<lotId>   the lot rides in the id
- *   several      → park:assignpick:<uid>:<dinoId>       opens assignSelectRow below
- *   none         → park:goto:lots:<uid>                 go build one instead
+ *   one eligible → park:assign:<uid>:<dinoId>:<lotId>:<reveal>
+ *   several      → park:assignpick:<uid>:<dinoId>:<reveal>
+ *   none         → park:goto:lots:<uid>:<reveal>
  *
- * The lot id is in the id and not merely in the label because a Discord message is durable
- * and its label is never re-derived; assignDino (src/modules/park/dinos.ts) is the sole
- * authority on that lot at write time — the handler itself does not re-check it.
+ * All three use a message-specific key. The private picker uses the original
+ * park key because it appears on a separate message.
  *
  * The owner uid is in every one of the three because these rows land on PUBLIC messages —
  * the hatch reveal above all — where anyone in the channel can click.
@@ -431,15 +430,15 @@ export function tabRow(id: string, active: ParkTab, source: TabSource): ActionRo
  * app-emoji map returns '' when unloaded and setEmoji throws on that rather than degrading.
  */
 export function assignRow(
-  userId: string, dinoId: number, eligible: Lot[],
+  userId: string, dinoId: number, eligible: Lot[], reveal: string,
 ): ActionRowBuilder<ButtonBuilder> {
   const button = eligible.length === 1
-    ? new ButtonBuilder().setCustomId(`park:assign:${userId}:${dinoId}:${eligible[0]!.id}`)
+    ? new ButtonBuilder().setCustomId(`park:assign:${userId}:${dinoId}:${eligible[0]!.id}:${reveal}`)
       .setLabel(`🦕 Assign to #${eligible[0]!.id}`).setStyle(ButtonStyle.Success)
     : eligible.length > 1
-      ? new ButtonBuilder().setCustomId(`park:assignpick:${userId}:${dinoId}`)
+      ? new ButtonBuilder().setCustomId(`park:assignpick:${userId}:${dinoId}:${reveal}`)
         .setLabel('🦕 Assign… ▼').setStyle(ButtonStyle.Success)
-      : new ButtonBuilder().setCustomId(`park:goto:lots:${userId}`)
+      : new ButtonBuilder().setCustomId(`park:goto:lots:${userId}:${reveal}`)
         .setLabel('🏗️ Build a paddock').setStyle(ButtonStyle.Secondary);
   return new ActionRowBuilder<ButtonBuilder>().addComponents(button);
 }
@@ -462,11 +461,11 @@ export function assignRow(
  * reaches this builder.
  */
 export function assignSelectRow(
-  userId: string, dinoId: number, eligible: Lot[],
+  userId: string, dinoId: number, eligible: Lot[], park: string,
 ): ActionRowBuilder<StringSelectMenuBuilder> {
   return new ActionRowBuilder<StringSelectMenuBuilder>().addComponents(
     new StringSelectMenuBuilder()
-      .setCustomId(`park:assignsel:${userId}:${dinoId}`)
+      .setCustomId(`park:assignsel:${userId}:${dinoId}:${park}`)
       .setPlaceholder('Pick a paddock…')
       .addOptions(eligible.slice(0, 25).map((l) => new StringSelectMenuOptionBuilder()
         .setValue(String(l.id))

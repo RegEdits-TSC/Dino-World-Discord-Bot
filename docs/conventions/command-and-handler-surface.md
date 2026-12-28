@@ -259,22 +259,17 @@ control that spends FOOD does not: `park:feedall:<uid>` has consumed food on one
 shipped, and putting a confirm on one food button but not the other would make the two disagree
 for no reason a player could infer.
 
-A follow-through control that NAVIGATES rather than acts replies EPHEMERALLY under the
-`park:goto:<target>:<uid>` shape — `park:goto:lots:<uid>` is the hatch reveal's "Build a paddock" —
-and never reuses `park:tab:<uid>:<tab>:<park>`. `park:tab` ends in `renderTab`, which `i.update`s the
-message it was clicked from; the hatch reveal is public, so that would destroy the reveal and leave
-the owner's private Lots card sitting in the channel. Note the owner id sits at index 3 in a `goto`
-id, not index 2, which is why that arm re-destructures its parts. That ephemeral also strips the
-tab row `lotsPayload` appends unconditionally, unlike its landmark/guests/roster neighbours: left
-in, one tab click would advance THIS message and hand the player a second, parallel park card
-beside the one they opened it from.
+The hatch reveal's **Build a paddock** button uses `park:goto:lots:<uid>:<reveal>`.
+Read the owner at index 3. Open a separate private Lots card without a tab row.
+Never update the public reveal with a private dashboard. Bind each shortcut to
+the original park and Discord message. Validate before preparing progress and
+check the same park inside the writer transaction. See `tests/hatch-navigation.test.ts`.
 
 ## follow-through-control-carries-the-owner-uid
 
-`/expedition claim`, `/shop egg`, `/build` and the hatch reveal are PUBLIC messages, so anyone in
-the channel can click a button sitting on one. Every follow-through customId therefore carries the
-owner's id, and its handler rejects a mismatch before the service call — the same explicit check
-`exp:claim` already performed before this work.
+Anyone in the channel can click a public hatch reveal. Keep explicit owner
+checks on follow-through controls, including private receipts. Reject a
+mismatch before the service call.
 
 What that check actually buys differs by service, and the difference is worth stating precisely
 because getting it backwards produces a comment that lies. `claimExpedition` takes no id at all and

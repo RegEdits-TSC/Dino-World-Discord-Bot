@@ -3,7 +3,7 @@ import { eq, and } from 'drizzle-orm';
 import type { ModuleManifest } from '../../core/modules.js';
 import { schema } from '../../core/db/index.js';
 import { getOrCreateUser, buildLot, finalSlotAlternative, upgradeLot, upgradeCostFor, maxLevelFor, collectIncome, pendingIncome, LotLimitError, BuildQuoteError, UnknownKindError, DuplicateFacilityError, StaleLevelError, toClockDinos, needsAttentionCount, type User, type Lot } from './service.js';
-import { canOpenMissingPark, parkControlKey, retiredDashboardControl } from './control-key.js';
+import { canOpenMissingPark, hatchControlKey, parkControlKey, retiredDashboardControl } from './control-key.js';
 import { incomeCapAt } from './income.js';
 import { EXPIRED_MEALS, feedFromCard, mealReceiptView } from '../care/service.js';
 import { settleEscapes } from './escapes.js';
@@ -154,31 +154,22 @@ const STALE_ASSIGN = 'That lot changed — open `/park view` again.';
 // break step in this task.
 const PASS_THROUGH = new Set<string>([PADDOCK_FULL, DINO_ESCAPED]);
 
-/**
- * The refusal a follow-through assign control owes for this dino, or null when it may
- * proceed. ONE rule, and it is the one rule nothing else in this feature provides.
- *
- * assignDino relocates a dino perfectly happily, and `park:assign:<uid>:<dinoId>:<lotId>`
- * sits on a PUBLIC hatch reveal that is never repainted. Without this: hatch, click
- * "Assign to #1", later run `/dino assign dino:… lot:3`, scroll up, click the old button —
- * and the dino is silently dragged back to lot 1, with a different decor set, a different
- * level, and a different comfort, income and rating behind it. The router's
- * clickedIdIsOnMessage closes CROSS-message anchoring only and says nothing about this.
- * So the follow-through is a FIRST-HOME control: it gives a brand-new dino its first
- * paddock and refuses thereafter. Moving a dino that already has one is `/dino assign`'s job.
- *
- * A dino this caller does not own, or a junk id, deliberately falls through as `null`:
- * assignDino refuses both and the catch turns them into STALE_ASSIGN. An arm here would
- * produce the identical sentence one layer earlier and could never be watched failing.
- *
- * Synchronous by design: the caller's read and its write must have no suspension point
- * between them, and an async helper here would put an `await` inside that pair.
- */
+// The public button belongs to this exact reveal. Recheck the returned park
+// under the writer lock before any progress, lookups or housing changes.
+function revealPark(ctx: Ctx, i: ButtonInteraction, key: string | undefined) {
+  if (!key || !i.message.id || i.component?.disabled) return;
+  const park = parkControlKey(ctx, i.user.id);
+  return park && hatchControlKey(ctx, park, i.message.id) === key ? park : undefined;
+}
+
+// Check before preparing the picker or settling income. assignDino rechecks
+// first-home eligibility under the same lock before committing the move.
 function assignRefusal(ctx: Ctx, userId: string, dinoId: number): string | null {
   const dino = ctx.db.select().from(schema.dinos)
     .where(and(eq(schema.dinos.id, dinoId), eq(schema.dinos.userId, userId))).get();
-  if (dino && dino.lotId !== null) return `Already assigned to lot #${dino.lotId}.`;
-  return null;
+  if (!dino) return STALE_ASSIGN;
+  if (dino.lotId !== null) return `Already assigned to lot #${dino.lotId}.`;
+  return dino.escapedAt !== null ? DINO_ESCAPED : null;
 }
 
 function stillOwnsPaddock(ctx: Ctx, owner: string, lotId: number): boolean {
@@ -203,18 +194,22 @@ function housingReceipt(id: number, result: ReturnType<typeof assignDino>) {
  */
 async function assignFollowThrough(
   ctx: Ctx, i: MessageComponentInteraction, dinoId: number, lotId: number,
-  receipt?: { park: string; prepareAction?: (at: number) => Ctx },
+  receipt: { source: 'hatch' | 'build'; park: string | undefined; prepareAction?: (at: number) => Ctx },
 ): Promise<void> {
-  const assign = () => {
-    if (receipt && !stillOwnsPaddock(ctx, i.user.id, lotId)) return;
-    settleEscapes(ctx, i.user.id);
-    return assignDino(ctx, i.user.id, dinoId, lotId, { firstHome: true, prepareAction: receipt?.prepareAction });
-  };
   let result;
   try {
-    result = receipt ? withDashboardPark(ctx, i.user.id, receipt.park, assign) : assign();
-    if (!result) {
-      await i.reply(EXPIRED_DASHBOARD);
+    result = withDashboardPark(ctx, i.user.id, receipt.park, () => {
+      // A purchase promises a specific paddock. A hatch reports the animal's
+      // current home first, even if the original destination was replaced.
+      const owned = stillOwnsPaddock(ctx, i.user.id, lotId);
+      if (receipt.source === 'build' && !owned) return;
+      const refusal = assignRefusal(ctx, i.user.id, dinoId);
+      if (refusal) return refusal;
+      if (!owned) return STALE_ASSIGN;
+      return assignDino(ctx, i.user.id, dinoId, lotId, { firstHome: true, prepareAction: receipt.prepareAction });
+    });
+    if (!result || typeof result === 'string') {
+      await i.reply(result ? { content: result, flags: MessageFlags.Ephemeral } : EXPIRED_DASHBOARD);
       return;
     }
   } catch (e) {
@@ -756,29 +751,22 @@ export const parkModule: ModuleManifest = {
           else await i.update(preview);
           return;
         }
-        if (action === 'builddinosel') {
-          // Here the lot is fixed in the receipt and the player chooses the dinosaur.
-          const [, , , lot, park, extra] = i.customId.split(':');
+        if (action === 'builddinosel' || action === 'assignsel') {
+          // Paddock receipts fix the lot. Hatch reveals fix the dinosaur.
+          const [, , , fixed, park, extra] = i.customId.split(':');
           if (!park || extra !== undefined || !i.message.flags?.has(MessageFlags.Ephemeral)
             || i.component?.disabled || i.values.length !== 1) {
             await i.reply(EXPIRED_DASHBOARD);
             return;
           }
-          await assignFollowThrough(ctx, i, Number(value), Number(lot), { park, prepareAction });
+          const [dino, lot] = action === 'assignsel' ? [fixed, value] : [value, fixed];
+          await assignFollowThrough(ctx, i, Number(dino), Number(lot), {
+            source: action === 'assignsel' ? 'hatch' : 'build', park, prepareAction,
+          });
           return;
         }
-        if (!lotSnapshot(ctx, uid)) {
+        if (!parkControlKey(ctx, uid)) {
           await i.reply({ content: 'This park is no longer available.', flags: MessageFlags.Ephemeral });
-          return;
-        }
-        if (action === 'assignsel') {
-          // The router proved both halves centrally (clickedIdIsOnMessage, then
-          // submittedValuesAreOnMessage), and the owner check at the top of this handler
-          // proved the clicker. What is left is DOMAIN validity, which no guard can give
-          // us: the first-home rule, and whether that lot is still a diet-matching paddock
-          // with room. Both live in assignFollowThrough, which park:assign shares — the
-          // two paths cannot answer the same question differently.
-          await assignFollowThrough(ctx, i, Number(i.customId.split(':')[3]), Number(value));
           return;
         }
         await i.deferUpdate();
@@ -852,40 +840,26 @@ export const parkModule: ModuleManifest = {
             }
             return;
           }
-          case 'assign': {
-            // park:assign:<uid>:<dinoId>:<lotId> — minted where exactly one paddock was
-            // eligible. This owner check is a MESSAGE-QUALITY layer, not the write barrier:
-            // assignRefusal and assignDino both resolve the dino against the CLICKER, so a
-            // bystander is already refused one level down. What it buys is that the
-            // bystander is told "not yours" instead of a staleness line that would
-            // misdescribe what happened.
-            if (i.user.id !== uid) { await i.reply({ content: 'Not your assignment.', flags: MessageFlags.Ephemeral }); return; }
-            await assignFollowThrough(ctx, i, Number(parts[3]), Number(parts[4]));
-            return;
-          }
+          case 'assign':
           case 'assignpick': {
-            // park:assignpick:<uid>:<dinoId> — the menu's options are derived HERE, at click
-            // time, and never carried in the id: this button may have been minted an hour ago.
             if (i.user.id !== uid) { await i.reply({ content: 'Not your assignment.', flags: MessageFlags.Ephemeral }); return; }
-            const pickDinoId = Number(parts[3]);
-            settleEscapes(ctx, i.user.id);
-            // Same first-home rule the write path applies, checked before the menu opens so
-            // an already-housed dino is told so once rather than after a pointless pick.
-            const pickRefusal = assignRefusal(ctx, i.user.id, pickDinoId);
-            if (pickRefusal !== null) { await i.reply({ content: pickRefusal, flags: MessageFlags.Ephemeral }); return; }
-            const eligible = eligiblePaddocks(ctx, i.user.id, pickDinoId);
-            // NEVER fall through to assignSelectRow with an empty list: a zero-option select
-            // is rejected outright, which would turn a legible refusal into the router's
-            // generic failure line. This also covers a forged or junk dinoId, which
-            // eligiblePaddocks answers with [].
-            if (eligible.length === 0) { await i.reply({ content: STALE_ASSIGN, flags: MessageFlags.Ephemeral }); return; }
-            // Ephemeral, never i.update: this button can sit on a PUBLIC hatch reveal, and
-            // rewriting somebody's reveal card into a private chooser is the wrong trade.
-            await i.reply({
-              content: 'Which paddock?',
-              components: [assignSelectRow(i.user.id, pickDinoId, eligible)],
-              flags: MessageFlags.Ephemeral,
+            const keyIndex = action === 'assign' ? 5 : 4;
+            const park = parts.length === keyIndex + 1 ? revealPark(ctx, i, parts[keyIndex]) : undefined;
+            const dino = Number(parts[3]);
+            if (action === 'assign') {
+              await assignFollowThrough(ctx, i, dino, Number(parts[4]), { source: 'hatch', park, prepareAction });
+              return;
+            }
+            const picker = withDashboardPark(ctx, uid, park, key => {
+              const refusal = assignRefusal(ctx, uid, dino);
+              if (refusal) return { content: refusal };
+              const eligible = eligiblePaddocks(ctx, uid, dino);
+              if (!eligible.length) return { content: STALE_ASSIGN };
+              prepareAction?.();
+              settleEscapes(ctx, uid);
+              return { content: 'Which paddock?', components: [assignSelectRow(uid, dino, eligible, key)] };
             });
+            await i.reply(picker ? { ...picker, flags: MessageFlags.Ephemeral } : EXPIRED_DASHBOARD);
             return;
           }
           case 'dinos': {
@@ -1024,7 +998,11 @@ export const parkModule: ModuleManifest = {
             }
             if (target === 'lots') {
               // Public hatch follow-through opens a separate private Lots card.
-              const snapshot = lotSnapshot(ctx, owner);
+              const expected = parts.length === 5 ? revealPark(ctx, i, park) : undefined;
+              const snapshot = withDashboardPark(ctx, owner, expected, () => {
+                prepareAction?.();
+                return lotSnapshot(ctx, owner);
+              });
               if (!snapshot) {
                 await i.reply(EXPIRED_DASHBOARD);
                 return;
