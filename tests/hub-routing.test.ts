@@ -5,8 +5,8 @@ import { alertPayload } from '../src/modules/park/alert-embeds.js';
 import { alertAccountKey } from '../src/modules/park/alert-record.js';
 import { parkControlKey } from '../src/modules/park/control-key.js';
 import { describe, it, expect, beforeEach, vi } from 'vitest';
-import { hubReturnRows } from '../src/modules/hub/embeds.js';
-import { ActionRow, MessageFlags, type ButtonInteraction, type MessageActionRowComponent } from 'discord.js';
+import { hubReceiptNavigation } from '../src/modules/hub/embeds.js';
+import { ActionRow, ComponentType, MessageFlags, type ButtonInteraction, type MessageActionRowComponent } from 'discord.js';
 import { eq } from 'drizzle-orm';
 import { makeCtx, fakeButton, fakeCommand, testRegistry } from './harness.js';
 import { routeInteraction } from '../src/core/router.js';
@@ -64,7 +64,7 @@ describe('Hub discovery cards', () => {
     ctx.db.update(schema.users).set({ pendingParkCash: 325 }).run();
     // A late discovery receipt may copy only the original ID, never a replacement key.
     const claim = fakeButton({ user: uid, customId: 'exp:claim:1', componentIds: ['exp:claim:1', id], ephemeral: true });
-    const back = buttons({ components: hubReturnRows(claim.asInteraction() as ButtonInteraction, true) });
+    const back = buttons({ components: hubReceiptNavigation(claim.asInteraction() as ButtonInteraction, true).rows });
     expect(back).toEqual([expect.objectContaining({ custom_id: id, label: 'Back to Hub' })]);
     await expired(click(back[0].custom_id));
     expect(ctx.db.select().from(schema.users).get()).toMatchObject({ pendingParkCash: 325, foodOrdersAfter: null });
@@ -81,7 +81,7 @@ describe('Hub discovery cards', () => {
     expect(await open()).not.toBe(current);
   });
 
-  it('returns in place after a real expedition claim and hatch, preserving the next action', async () => {
+  it.each(['current', 'legacy', 'disabled'])('handles a real expedition claim and hatch with %s Refresh', async kind => {
     Object.assign(ctx.config.modules, { hub: true, expeditions: true, hatchery: true, park: true });
     const hub = async () => {
       const cmd = fakeCommand({ name: 'hub', user: uid });
@@ -93,6 +93,15 @@ describe('Hub discovery cards', () => {
       const componentIds = card.map(b => b.custom_id);
       const b = fakeButton({ customId: componentIds.find(id => id.startsWith(prefix))!,
         user: uid, componentIds, ephemeral: true });
+      if (prefix === 'hatch:crack:') {
+        const message = (b.asInteraction() as ButtonInteraction).message;
+        Object.assign(message, { content: 'Fed 1 dinosaur.' });
+        if (kind === 'disabled') {
+          const row = message.components[componentIds.indexOf(refresh())];
+          if (row.type !== ComponentType.ActionRow) throw new Error('Expected a Refresh button row');
+          Object.assign(row.components[0], { disabled: true });
+        }
+      }
       await routeInteraction(ctx, testRegistry, b.asInteraction());
       expect(b.replyKinds).toEqual(['update']);
       return b.replies[0];
@@ -122,10 +131,16 @@ describe('Hub discovery cards', () => {
     expect(inc.replyKinds).toEqual(['update']);
     expect((await back(inc.replies[0])).map(b => b.custom_id)).not.toContainEqual(expect.stringMatching(/^exp:claim:/));
     ctx.setNow(ctx.db.select().from(schema.eggs).get()!.hatchesAt!);
-    const reveal = await click(await hub(), 'hatch:crack:');
+    const ready = await hub();
+    if (kind === 'legacy') ready.find(b => b.custom_id === refresh())!.custom_id = 'hub:refresh:u1';
+    const reveal = await click(ready, 'hatch:crack:');
     expect(reveal).toMatchObject({ content: '' });
     expect(buttons(reveal).some(b => b.custom_id.startsWith('park:assign:'))).toBe(true);
-    expect((await back(reveal)).map(b => b.custom_id)).not.toContain(`hatch:crack:${egg.id}`);
+    if (kind === 'current') {
+      expect((await back(reveal)).map(b => b.custom_id)).not.toContain(`hatch:crack:${egg.id}`);
+    } else {
+      expect(buttons(reveal).some(b => b.custom_id.startsWith('hub:refresh:'))).toBe(false);
+    }
   });
 
   it.each(['public', 'wrong owner', 'disabled', 'ordinary', 'legacy', 'extra'])('omits the return control for %s cards', kind => {
@@ -134,7 +149,7 @@ describe('Hub discovery cards', () => {
       : kind === 'legacy' ? 'hub:refresh:u1' : kind === 'extra' ? refresh() + ':extra' : refresh();
     const ids = kind === 'ordinary' ? [customId] : [customId, id];
     const b = fakeButton({ customId, user: uid, componentIds: ids, ephemeral: kind !== 'public' });
-    expect(hubReturnRows(b.asInteraction() as ButtonInteraction, kind !== 'disabled')).toEqual([]);
+    expect(hubReceiptNavigation(b.asInteraction() as ButtonInteraction, kind !== 'disabled').rows).toEqual([]);
   });
 });
 

@@ -25,20 +25,25 @@ export function hubRefreshId(owner: string, park: string): string {
 
 // Discovery receipts keep the exact original button ID. Looking up a new key
 // here could turn a delayed receipt into access to a replacement park.
-export function hubReturnRows(i: ButtonInteraction, enabled: boolean) {
-  if (!enabled || !i.message?.flags?.has(MessageFlags.Ephemeral)) return [];
+export function hubReceiptNavigation(i: ButtonInteraction, enabled: boolean) {
+  // Old Hub meal text still needs clearing when there is no safe return button.
+  const rows: ActionRowBuilder<ButtonBuilder>[] = [];
+  if (!i.message?.flags?.has(MessageFlags.Ephemeral)) return { fromHub: false, rows };
   for (const row of i.message.components) {
     if (row.type !== ComponentType.ActionRow) continue;
     for (const button of row.components) {
-      if (button.type !== ComponentType.Button || button.disabled || !button.customId) continue;
-      const park = button.customId.split(':')[3];
-      if (!park || button.customId !== hubRefreshId(i.user.id, park)) continue;
-      return [new ActionRowBuilder<ButtonBuilder>().addComponents(
-        new ButtonBuilder().setCustomId(button.customId).setLabel('Back to Hub').setStyle(ButtonStyle.Secondary),
-      )];
+      if (button.type !== ComponentType.Button || !button.customId) continue;
+      const [prefix, action, owner, park, ...extra] = button.customId.split(':');
+      if (prefix !== 'hub' || action !== 'refresh' || owner !== i.user.id) continue;
+      if (enabled && !button.disabled && park && !extra.length) {
+        rows.push(new ActionRowBuilder<ButtonBuilder>().addComponents(
+          new ButtonBuilder().setCustomId(button.customId).setLabel('Back to Hub').setStyle(ButtonStyle.Secondary),
+        ));
+      }
+      return { fromHub: true, rows };
     }
   }
-  return [];
+  return { fromHub: false, rows };
 }
 
 export function hubCardPayload(signals: HubSignal[], userId: string, park: string): Payload {

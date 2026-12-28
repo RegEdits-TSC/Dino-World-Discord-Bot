@@ -474,9 +474,11 @@ key accepted for the displayed view. An older card must never receive a key
 read from a different park after a reset.
 
 - Incubation removes the spent button and preserves the remaining controls.
-- Expedition claims and hatch results can replace the card. `hubReturnRows`
+- Expedition claims and hatch results can replace the card. `hubReceiptNavigation`
   copies the owner’s original Refresh ID to **Back to Hub** on private Hub
-  receipts. Ordinary and public discovery cards get no return button.
+  receipts. A hatch clears old Hub text even if the original Refresh is
+  disabled or lacks a park key. Neither case offers a return button.
+  Ordinary and public discovery cards get no return button.
 - Paused trade pages use the park key checked by the offer handler, including
   when a player closes an offer.
 
