@@ -228,7 +228,7 @@ describe('/park landmark', () => {
   it('opens privately from slash and Prestige and rejects public copies', async () => {
     ctx.db.update(schema.users).set({ cash: 10_000_000 }).run();
     const slash = await run();
-    const panel = await click('park:goto:landmark:u1');
+    const panel = await click(`park:goto:landmark:u1:${parkControlKey(ctx, 'u1')}`);
     for (const card of [slash, panel]) {
       expect(card.replies[0]).toMatchObject({ flags: MessageFlags.Ephemeral });
       const id = JSON.parse(JSON.stringify(card.replies[0])).components[0].components[0].custom_id;

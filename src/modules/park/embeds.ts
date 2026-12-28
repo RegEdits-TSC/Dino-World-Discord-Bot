@@ -24,6 +24,8 @@ const LOT_EMOJI: Record<string, string> = {
 // exact array, not a duplicated literal that could silently drift from it.
 export const PARK_HEADER_KEYS = ['income'] as const;
 
+type TabSource = { visit: true } | { visit?: false; park: string };
+
 /**
  * The PARK tab — the default screen of /park view. Deliberately keeps its old exported
  * name: visit.ts and a large part of the suite resolve it, and a rename would be churn
@@ -37,7 +39,7 @@ export const PARK_HEADER_KEYS = ['income'] as const;
 export function dashboardPayload(
   user: User, pending: number,
   opts: { attention?: number; capped?: boolean; now?: number; motto?: string; dinoCount?: number; hub?: boolean }
-    & ({ visit: true } | { visit?: false; park: string }),
+    & TabSource,
 ) {
   const attention = opts.attention ?? 0;
   const dinoValue = attention > 0
@@ -81,7 +83,7 @@ export function dashboardPayload(
       );
     }
   }
-  components.push(tabRow(user.discordId, 'park', opts.visit));
+  components.push(tabRow(user.discordId, 'park', opts));
   const payload: {
     embeds: EmbedBuilder[]; components: ActionRowBuilder<ButtonBuilder>[]; files?: AttachmentBuilder[];
   } = { embeds: [embed], components };
@@ -96,7 +98,7 @@ export function dashboardPayload(
 export function animalsPayload(
   user: User, dinoCount: number,
   opts: { escaped?: number; atRisk?: number; mismatch?: number; foodLine?: string;
-          featured?: Featured | null; visit?: boolean; park?: string } = {},
+          featured?: Featured | null } & TabSource,
 ) {
   const embed = new EmbedBuilder()
     .setTitle(`🦕 ${user.parkName} — Animals`)
@@ -121,10 +123,10 @@ export function animalsPayload(
   const components: ActionRowBuilder<ButtonBuilder>[] = [];
   // park:feedall re-renders THIS tab in place with a result line (the 'feedall' case in
   // the park component handler). Full roster deliberately does NOT reuse the pre-existing
-  // park:dinos:<uid>:<page> id — that id's handler (case 'dinos') does an i.update that
+  // park:dinos:<uid>:<page>:<park> id — that id's handler (case 'dinos') does an i.update that
   // replaces the tab card's own components with dinoListPayload's, which drop to zero
   // buttons once the roster fits on one page, destroying the navigation the player is
-  // standing in. park:goto:roster:<uid> instead routes through the 'goto' case's own
+  // standing in. park:goto:roster:<uid>:<park> instead routes through the 'goto' case's own
   // `roster` branch, which opens dinoListPayload as a NEW ephemeral reply and leaves this
   // card untouched — the same pattern goto already uses for Landmark and Guests. Paging
   // inside that ephemeral reply still uses park:dinos under the hood (pageRow mints it),
@@ -132,13 +134,13 @@ export function animalsPayload(
   // message, never this one.
   if (!opts.visit) {
     components.push(new ActionRowBuilder<ButtonBuilder>().addComponents(
-      new ButtonBuilder().setCustomId(`park:feedall:${user.discordId}:${opts.park ?? 'expired'}`)
+      new ButtonBuilder().setCustomId(`park:feedall:${user.discordId}:${opts.park}`)
         .setLabel('🍖 Feed all').setStyle(ButtonStyle.Success),
-      new ButtonBuilder().setCustomId(`park:goto:roster:${user.discordId}`)
+      new ButtonBuilder().setCustomId(`park:goto:roster:${user.discordId}:${opts.park}`)
         .setLabel('📋 Full roster').setStyle(ButtonStyle.Secondary),
     ));
   }
-  components.push(tabRow(user.discordId, 'animals', opts.visit));
+  components.push(tabRow(user.discordId, 'animals', opts));
   const payload: {
     embeds: EmbedBuilder[]; components: ActionRowBuilder<ButtonBuilder>[]; files?: AttachmentBuilder[];
   } = { embeds: [embed], components };
@@ -162,9 +164,8 @@ export function animalsPayload(
  */
 export function lotsPayload(
   user: User, lots: Lot[], slots: number,
-  opts: { visit?: boolean;
-          buildable?: Array<{ kind: string; name: string; cost: number }>;
-          upgradable?: Array<{ lotId: number; name: string; level: number; cost: number }> } = {},
+  opts: { buildable?: Array<{ kind: string; name: string; cost: number }>;
+          upgradable?: Array<{ lotId: number; name: string; level: number; cost: number }> } & TabSource,
 ) {
   const embed = new EmbedBuilder()
     .setTitle(`🏗️ ${user.parkName} — Lots`)
@@ -181,7 +182,7 @@ export function lotsPayload(
   if (!opts.visit && buildable.length > 0) {
     components.push(new ActionRowBuilder<StringSelectMenuBuilder>().addComponents(
       new StringSelectMenuBuilder()
-        .setCustomId(`park:build:${user.discordId}`)
+        .setCustomId(`park:build:${user.discordId}:${opts.park}`)
         .setPlaceholder('Build…')
         // Discord caps a select at 25 options. Six kinds exist today; the slice is
         // insurance against a future catalog, not a live constraint.
@@ -206,7 +207,7 @@ export function lotsPayload(
   if (!opts.visit && upgradable.length > 0) {
     components.push(new ActionRowBuilder<StringSelectMenuBuilder>().addComponents(
       new StringSelectMenuBuilder()
-        .setCustomId(`park:upgrade:${user.discordId}`)
+        .setCustomId(`park:upgrade:${user.discordId}:${opts.park}`)
         .setPlaceholder('Upgrade…')
         .addOptions(upgradable.slice(0, 25).map((u) => new StringSelectMenuOptionBuilder()
           // <lotId>:<expectedLevel> — the level it was minted for is the staleness anchor.
@@ -217,7 +218,7 @@ export function lotsPayload(
           .setLabel(`#${u.lotId} ${u.name} → lvl ${u.level + 1} — ${u.cost.toLocaleString('en-US')} cash`))),
     ));
   }
-  components.push(tabRow(user.discordId, 'lots', opts.visit));
+  components.push(tabRow(user.discordId, 'lots', opts));
   const payload: {
     embeds: EmbedBuilder[];
     components: Array<ActionRowBuilder<ButtonBuilder> | ActionRowBuilder<StringSelectMenuBuilder>>;
@@ -234,7 +235,7 @@ export function lotsPayload(
  * The thing being bought rides in `yesId`, never in this builder — see the
  * park:landmark:buy incident. This builder only renders what it is handed.
  */
-export function confirmPayload(user: User, question: string, yesId: string, noId: string, yesLabel: string) {
+export function confirmPayload(user: User, question: string, yesId: string, noId: string, yesLabel: string, park: string) {
   const embed = new EmbedBuilder()
     .setTitle(`🏗️ ${user.parkName} — Confirm`)
     .setColor(0xc9a227)
@@ -256,7 +257,7 @@ export function confirmPayload(user: User, question: string, yesId: string, noId
       // navigation — the same reason routed surfaces reply ephemerally instead of updating
       // the tab card away. Never `visit`: menus are suppressed on a visited card, so this
       // builder is only ever reached by the owner.
-      tabRow(user.discordId, 'lots'),
+      tabRow(user.discordId, 'lots', { park }),
     ],
     // REQUIRED, not redundant: the Lots tab this update replaces attaches
     // banners/lots.webp, and a payload carrying neither `files` nor an explicit
@@ -273,8 +274,7 @@ export function confirmPayload(user: User, question: string, yesId: string, noId
 export function prestigePayload(
   user: User,
   opts: { attendance?: number; earnedTiers?: number; legacyRank?: LegacyTier | null;
-          seasonBadges?: { count: number; latest: number | null }; landmark?: LandmarkDef | null;
-          visit?: boolean } = {},
+          seasonBadges?: { count: number; latest: number | null }; landmark?: LandmarkDef | null } & TabSource,
 ) {
   const embed = new EmbedBuilder()
     .setTitle(`🏛️ ${user.parkName} — Prestige`)
@@ -310,13 +310,13 @@ export function prestigePayload(
   // via park:goto:roster.
   if (!opts.visit) {
     components.push(new ActionRowBuilder<ButtonBuilder>().addComponents(
-      new ButtonBuilder().setCustomId(`park:goto:landmark:${user.discordId}`)
+      new ButtonBuilder().setCustomId(`park:goto:landmark:${user.discordId}:${opts.park}`)
         .setLabel('🏛️ Landmark').setStyle(ButtonStyle.Secondary),
-      new ButtonBuilder().setCustomId(`park:goto:guests:${user.discordId}`)
+      new ButtonBuilder().setCustomId(`park:goto:guests:${user.discordId}:${opts.park}`)
         .setLabel('🎡 Guests').setStyle(ButtonStyle.Secondary),
     ));
   }
-  components.push(tabRow(user.discordId, 'prestige', opts.visit));
+  components.push(tabRow(user.discordId, 'prestige', opts));
   const payload: {
     embeds: EmbedBuilder[]; components: ActionRowBuilder<ButtonBuilder>[]; files?: AttachmentBuilder[];
   } = { embeds: [embed], components };
@@ -391,18 +391,18 @@ export function isParkTab(s: string): s is ParkTab {
 }
 
 /**
- * The navigation row. `id` is the OWNER's id for the own-park family and the TARGET's id
- * for the visit family — the visit tabs deliberately carry a target and are not owner
- * checked, the same shape park:tour already uses.
+ * Owner tabs carry the original park key. Retired visitor controls keep their
+ * separate target-only format and can only request a fresh showcase.
  *
  * Unicode glyphs in the label, never emojiTag/setEmoji: the app-emoji map returns '' when
  * unloaded and setEmoji throws on that rather than degrading.
  */
-export function tabRow(id: string, active: ParkTab, visit = false): ActionRowBuilder<ButtonBuilder> {
-  const action = visit ? 'directtab' : 'tab';
+export function tabRow(id: string, active: ParkTab, source: TabSource): ActionRowBuilder<ButtonBuilder> {
+  const action = source.visit ? 'directtab' : 'tab';
+  const suffix = source.visit ? '' : `:${source.park}`;
   return new ActionRowBuilder<ButtonBuilder>().addComponents(
     ...PARK_TABS.map((t) => new ButtonBuilder()
-      .setCustomId(`park:${action}:${id}:${t}`)
+      .setCustomId(`park:${action}:${id}:${t}${suffix}`)
       .setLabel(`${TAB_LABEL[t].emoji} ${TAB_LABEL[t].label}`)
       .setStyle(t === active ? ButtonStyle.Primary : ButtonStyle.Secondary)
       // The active tab is disabled so a click cannot re-render the screen already shown —

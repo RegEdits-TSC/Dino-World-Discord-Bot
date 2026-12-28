@@ -191,7 +191,7 @@ describe('dino list pagination', () => {
     for (let n = 0; n < 11; n++) {
       ctx.db.insert(schema.dinos).values({ userId: 'u1', speciesId: 'velociraptor', hunger: 100, lastFedAt: 0, hatchedAt: 0 }).run();
     }
-    const b = fakeButton({ customId: 'park:dinos:u1:2', user: 'u1', guild: 'g1' });
+    const b = fakeButton({ customId: `park:dinos:u1:2:${parkControlKey(ctx, 'u1')}`, user: 'u1', guild: 'g1' });
     await parkModule.components[0].execute(ctx, b.asInteraction() as never);
     const payload = b.replies[0] as { embeds: Array<{ toJSON(): { footer?: { text: string } } }> };
     expect(payload.embeds[0].toJSON().footer?.text).toBe('Page 2/2');
@@ -200,7 +200,7 @@ describe('dino list pagination', () => {
     expect((b.replies[0] as { attachments?: unknown[] }).attachments).toEqual([]);
   });
   it('rejects another user\'s click', async () => {
-    const b = fakeButton({ customId: 'park:dinos:u1:2', user: 'u2', guild: 'g1' });
+    const b = fakeButton({ customId: `park:dinos:u1:2:${parkControlKey(ctx, 'u1')}`, user: 'u2', guild: 'g1' });
     await parkModule.components[0].execute(ctx, b.asInteraction() as never);
     expect((b.replies[0] as { content: string }).content).toContain('Not your');
   });

@@ -721,12 +721,12 @@ describe('router component guard — every live component surface still routes',
 
     const surfaces: Array<[string, Array<{ custom_id: string; type?: number; options?: Array<{ value: string }> }>]> = [
       ['/park view dashboard', componentsOf(dashboardPayload(user, 1234, { park: 'fixture', now: ctx.now(), hub: true }).components)],
-      ['/park view Animals tab', componentsOf(animalsPayload(user, 3, {}).components)],
-      ['/park view Lots tab', componentsOf(lotsPayload(user, [], 3, {
+      ['/park view Animals tab', componentsOf(animalsPayload(user, 3, { park: 'test' }).components)],
+      ['/park view Lots tab', componentsOf(lotsPayload(user, [], 3, { park: 'test',
         buildable: [{ kind: 'carnivore_paddock', name: 'Carnivore Paddock', cost: 1000 }],
         upgradable: [{ lotId: 1, name: 'Carnivore Paddock', level: 1, cost: 5000 }],
       }).components)],
-      ['/park view Prestige tab', componentsOf(prestigePayload(user, {}).components)],
+      ['/park view Prestige tab', componentsOf(prestigePayload(user, { park: 'test' }).components)],
       // hub: true here too, matching production (renderTab passes ctx.config.modules.hub
       // regardless of visit) — the mint sits inside `if (!opts.visit)`, so a visited card
       // must still mint NO hub button even with the flag on. Proves the omission is the

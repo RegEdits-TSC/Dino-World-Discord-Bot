@@ -553,7 +553,7 @@ const GRAPH: GraphRow[] = [
           // real Lots payload with `buildable` computed, rather than an empty card the
           // player cannot act on.
           expect(ids, 'Build a paddock did not open a Lots card carrying the Build menu')
-            .toContain(`park:build:${OWNER}`);
+            .toContain(`park:build:${OWNER}:${parkControlKey(ctx, OWNER)}`);
           // lotsPayload appends a tab row on EVERY call, unlike its landmark/guests/roster
           // neighbours, so Task 15 (G5-E) strips it here. Owned by this table too, and not only
           // by that task's own file: without the strip, one tab click on this ephemeral

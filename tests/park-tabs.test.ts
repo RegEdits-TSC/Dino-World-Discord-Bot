@@ -17,15 +17,15 @@ const fieldsOf = (p: { embeds: Array<{ toJSON(): { fields?: Array<{ name: string
 
 describe('tab row', () => {
   it('mints one button per tab, owner ids for the own-park family', () => {
-    const row = tabRow('u1', 'animals').toJSON();
+    const row = tabRow('u1', 'animals', { park: 'test' }).toJSON();
     expect(row.components).toHaveLength(4);
     expect(row.components.map((c) => (c as { custom_id: string }).custom_id)).toEqual([
-      'park:tab:u1:park', 'park:tab:u1:animals', 'park:tab:u1:lots', 'park:tab:u1:prestige',
+      'park:tab:u1:park:test', 'park:tab:u1:animals:test', 'park:tab:u1:lots:test', 'park:tab:u1:prestige:test',
     ]);
   });
 
   it('uses the directtab family when visiting', () => {
-    const row = tabRow('target', 'park', true).toJSON();
+    const row = tabRow('target', 'park', { visit: true }).toJSON();
     expect(row.components.map((c) => (c as { custom_id: string }).custom_id)).toEqual([
       'park:directtab:target:park', 'park:directtab:target:animals',
       'park:directtab:target:lots', 'park:directtab:target:prestige',
@@ -33,11 +33,11 @@ describe('tab row', () => {
   });
 
   it('disables the active tab so it cannot re-render itself', () => {
-    const row = tabRow('u1', 'lots').toJSON();
+    const row = tabRow('u1', 'lots', { park: 'test' }).toJSON();
     const disabled = row.components
       .filter((c) => (c as { disabled?: boolean }).disabled)
       .map((c) => (c as { custom_id: string }).custom_id);
-    expect(disabled).toEqual(['park:tab:u1:lots']);
+    expect(disabled).toEqual(['park:tab:u1:lots:test']);
   });
 
   it('isParkTab rejects anything not in the union', () => {
@@ -145,7 +145,7 @@ describe('Animals tab', () => {
   it('itemises what the Park tab only summarised', () => {
     const ctx = makeCtx();
     const user = getOrCreateUser(ctx, 'u1', 'Reg');
-    const p = animalsPayload(user, 9, { escaped: 1, atRisk: 3, mismatch: 2 });
+    const p = animalsPayload(user, 9, { park: 'test', escaped: 1, atRisk: 3, mismatch: 2 });
     const v = fieldsOf(p).find((f) => f.name.includes('Needs attention'))!.value;
     expect(v).toContain('1 escaped');
     expect(v).toContain('3 at risk');
@@ -155,14 +155,14 @@ describe('Animals tab', () => {
   it('omits the attention field entirely when nothing is wrong', () => {
     const ctx = makeCtx();
     const user = getOrCreateUser(ctx, 'u1', 'Reg');
-    const p = animalsPayload(user, 9, {});
+    const p = animalsPayload(user, 9, { park: 'test' });
     expect(fieldsOf(p).some((f) => f.name.includes('Needs attention'))).toBe(false);
   });
 
   it('carries the roster banner, and the featured dino art second', () => {
     const ctx = makeCtx();
     const user = getOrCreateUser(ctx, 'u1', 'Reg');
-    const p = animalsPayload(user, 1, {
+    const p = animalsPayload(user, 1, { park: 'test',
       featured: { name: 'Trixie', speciesId: 'triceratops', archetype: 'tank', diet: 'herbivore' },
     });
     // Call order is upload order, and several tests across the suite pin files by name.
@@ -190,7 +190,7 @@ describe('Lots tab', () => {
       { id: 1, userId: 'u1', type: 'paddock', kind: 'carnivore_paddock', name: 'Carnivore Paddock', level: 4 },
       { id: 2, userId: 'u1', type: 'facility', kind: 'gene_lab', name: 'Gene Lab', level: 2 },
     ] as never;
-    const p = lotsPayload(user, lots, 6);
+    const p = lotsPayload(user, lots, 6, { park: 'test' });
     const built = fieldsOf(p).find((f) => f.name.includes('Built'))!.value;
     expect(built).toContain('#1');
     expect(built).toContain('Carnivore Paddock');
@@ -201,14 +201,14 @@ describe('Lots tab', () => {
   it('tells an empty park what to do instead of rendering a blank field', () => {
     const ctx = makeCtx();
     const user = getOrCreateUser(ctx, 'u1', 'Reg');
-    const p = lotsPayload(user, [], 3);
+    const p = lotsPayload(user, [], 3, { park: 'test' });
     expect(fieldsOf(p).find((f) => f.name.includes('Built'))!.value).toContain('/build');
   });
 
   it('carries the lots banner', () => {
     const ctx = makeCtx();
     const user = getOrCreateUser(ctx, 'u1', 'Reg');
-    const p = lotsPayload(user, [], 3);
+    const p = lotsPayload(user, [], 3, { park: 'test' });
     expect(p.files!.map((f) => f.name)).toEqual(['lots.webp']);
   });
 });
@@ -217,7 +217,7 @@ describe('Prestige tab', () => {
   it('gathers every standing number onto one screen', () => {
     const ctx = makeCtx();
     const user = getOrCreateUser(ctx, 'u1', 'Reg');
-    const p = prestigePayload(user, {
+    const p = prestigePayload(user, { park: 'test',
       attendance: 18420, earnedTiers: 31, legacyRank: tierForPoints(120),
       seasonBadges: { count: 3, latest: 690 },
     });
@@ -231,7 +231,7 @@ describe('Prestige tab', () => {
   it('omits Achievements and Seasons at zero rather than printing a 0', () => {
     const ctx = makeCtx();
     const user = getOrCreateUser(ctx, 'u1', 'Reg');
-    const p = prestigePayload(user, { earnedTiers: 0, seasonBadges: { count: 0, latest: null } });
+    const p = prestigePayload(user, { park: 'test', earnedTiers: 0, seasonBadges: { count: 0, latest: null } });
     const names = fieldsOf(p).map((f) => f.name);
     expect(names.some((n) => n.includes('Achievements'))).toBe(false);
     expect(names.some((n) => n.includes('Seasons'))).toBe(false);
@@ -240,7 +240,7 @@ describe('Prestige tab', () => {
   it('offers Landmark and Guests on your own card and neither on a visit', () => {
     const ctx = makeCtx();
     const user = getOrCreateUser(ctx, 'u1', 'Reg');
-    const mine = JSON.stringify(prestigePayload(user, {}));
+    const mine = JSON.stringify(prestigePayload(user, { park: 'test' }));
     expect(mine).toContain('park:goto:landmark');
     expect(mine).toContain('park:goto:guests');
     const theirs = JSON.stringify(prestigePayload(user, { visit: true }));
@@ -255,7 +255,7 @@ describe('Prestige tab', () => {
   it('renders the real ATTENDANCE_MAX as the denominator', () => {
     const ctx = makeCtx();
     const user = getOrCreateUser(ctx, 'u1', 'Reg');
-    const p = prestigePayload(user, { attendance: 100 });
+    const p = prestigePayload(user, { park: 'test', attendance: 100 });
     const field = fieldsOf(p).find((f) => f.name.includes('Attendance'))!;
     expect(field.value).toContain(ATTENDANCE_MAX.toLocaleString());
   });
@@ -263,7 +263,7 @@ describe('Prestige tab', () => {
   it('carries the landmark banner', () => {
     const ctx = makeCtx();
     const user = getOrCreateUser(ctx, 'u1', 'Reg');
-    const p = prestigePayload(user, {});
+    const p = prestigePayload(user, { park: 'test' });
     expect(p.files!.map((f) => f.name)).toEqual(['landmark.webp']);
   });
 });
@@ -279,7 +279,7 @@ describe('tab dispatcher', () => {
     ctx.db.update(schema.seasonProgress).set({ badgeAt: ctx.now() })
       .where(eq(schema.seasonProgress.userId, 'u1')).run();
     ctx.db.update(schema.users).set({ landmarkTier: 2 }).where(eq(schema.users.discordId, 'u1')).run();
-    const b = fakeButton({ customId: 'park:tab:u1:prestige', user: 'u1' });
+    const b = fakeButton({ customId: `park:tab:u1:prestige:${parkControlKey(ctx, 'u1')}`, user: 'u1' });
     await parkComp().execute(ctx, b.asInteraction() as never);
     const sent = b.replies[0] as {
       attachments: unknown[];
@@ -303,7 +303,7 @@ describe('tab dispatcher', () => {
   it('defers before rendering the Park tab, because renderPark can eat the whole window', async () => {
     const ctx = makeCtx();
     getOrCreateUser(ctx, 'u1', 'Reg');
-    const b = fakeButton({ customId: 'park:tab:u1:park', user: 'u1' });
+    const b = fakeButton({ customId: `park:tab:u1:park:${parkControlKey(ctx, 'u1')}`, user: 'u1' });
     await parkComp().execute(ctx, b.asInteraction() as never);
     expect(b.deferOpts).toEqual([{ kind: 'update' }]);
     // The Park branch is the one exit that reaches editReply rather than update — its own
@@ -316,7 +316,7 @@ describe('tab dispatcher', () => {
     const ctx = makeCtx();
     getOrCreateUser(ctx, 'u1', 'Reg');
     getOrCreateUser(ctx, 'u2', 'Other');
-    const b = fakeButton({ customId: 'park:tab:u1:lots', user: 'u2' });
+    const b = fakeButton({ customId: `park:tab:u1:lots:${parkControlKey(ctx, 'u1')}`, user: 'u2' });
     await parkComp().execute(ctx, b.asInteraction() as never);
     expect(JSON.stringify(b.replies[0])).toContain('Not your park');
   });
@@ -345,7 +345,7 @@ describe('tab dispatcher', () => {
     ctx.economy.apply('u1', { foods: { ferns: -10, fish: -10 } }, 'test', 0);
     ctx.economy.apply('u1', { foods: { fruit_basket: 10 } }, 'test', 0);
     ctx.economy.apply('u1', { foods: { prime_steak: 2 } }, 'test', 0);
-    const b = fakeButton({ customId: 'park:tab:u1:animals', user: 'u1' });
+    const b = fakeButton({ customId: `park:tab:u1:animals:${parkControlKey(ctx, 'u1')}`, user: 'u1' });
     await parkComp().execute(ctx, b.asInteraction() as never);
     const sent = b.replies[0] as { embeds: Array<{ toJSON(): { fields?: Array<{ name: string; value: string }> } }> };
     const food = (sent.embeds[0].toJSON().fields ?? []).find((f) => f.name.includes('Food'))!.value;
@@ -361,7 +361,7 @@ describe('tab dispatcher', () => {
     // getOrCreateUser seeds STARTER_FOOD (10 ferns, 10 fish) — clear it so this case
     // actually exercises the empty-inventory fallback rather than the starter pantry.
     ctx.economy.apply('u1', { foods: { ferns: -10, fish: -10 } }, 'test', 0);
-    const b = fakeButton({ customId: 'park:tab:u1:animals', user: 'u1' });
+    const b = fakeButton({ customId: `park:tab:u1:animals:${parkControlKey(ctx, 'u1')}`, user: 'u1' });
     await parkComp().execute(ctx, b.asInteraction() as never);
     const sent = b.replies[0] as { embeds: Array<{ toJSON(): { fields?: Array<{ name: string; value: string }> } }> };
     const food = (sent.embeds[0].toJSON().fields ?? []).find((f) => f.name.includes('Food'))!.value;
@@ -397,7 +397,7 @@ describe('tab action buttons', () => {
       // A second, independent click — discord.js's MessagePayload drops an OMITTED
       // `content` key entirely, and Discord then leaves the message's existing content
       // (the feed-all line above) unchanged. An explicit '' is what actually clears it.
-      const b = fakeButton({ customId: `park:tab:u1:${tab}`, user: 'u1' });
+      const b = fakeButton({ customId: `park:tab:u1:${tab}:${parkControlKey(ctx, 'u1')}`, user: 'u1' });
       await parkComp().execute(ctx, b.asInteraction() as never);
       expect((b.replies[0] as { content: string }).content, tab).toBe('');
     }
@@ -406,7 +406,7 @@ describe('tab action buttons', () => {
   it('opens a routed surface ephemerally so the tab card is left intact', async () => {
     const ctx = makeCtx();
     getOrCreateUser(ctx, 'u1', 'Reg');
-    const b = fakeButton({ customId: 'park:goto:landmark:u1', user: 'u1' });
+    const b = fakeButton({ customId: `park:goto:landmark:u1:${parkControlKey(ctx, 'u1')}`, user: 'u1' });
     await parkComp().execute(ctx, b.asInteraction() as never);
     const sent = b.replies[0] as { flags?: number };
     expect(sent.flags).toBe(MessageFlags.Ephemeral);
@@ -416,7 +416,7 @@ describe('tab action buttons', () => {
   it('opens the Full roster ephemerally too, rather than i.update-ing the tab card away', async () => {
     const ctx = makeCtx();
     getOrCreateUser(ctx, 'u1', 'Reg');
-    const b = fakeButton({ customId: 'park:goto:roster:u1', user: 'u1' });
+    const b = fakeButton({ customId: `park:goto:roster:u1:${parkControlKey(ctx, 'u1')}`, user: 'u1' });
     await parkComp().execute(ctx, b.asInteraction() as never);
     const sent = b.replies[0] as { flags?: number; embeds: Array<{ toJSON(): { title: string } }> };
     // i.reply, never i.update: dinoListPayload's own components (pageRow, once paginated)
@@ -440,7 +440,7 @@ describe('tab action buttons', () => {
     const ctx = makeCtx();
     getOrCreateUser(ctx, 'u1', 'Reg');
     getOrCreateUser(ctx, 'u2', 'Other');
-    const b = fakeButton({ customId: 'park:goto:landmark:u1', user: 'u2' });
+    const b = fakeButton({ customId: `park:goto:landmark:u1:${parkControlKey(ctx, 'u1')}`, user: 'u2' });
     await parkComp().execute(ctx, b.asInteraction() as never);
     // Both halves matter: the refusal happened, AND no landmark payload came back —
     // a handler that replied twice (refusal, then the payload anyway) would still pass

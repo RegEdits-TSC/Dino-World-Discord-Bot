@@ -37,7 +37,7 @@ describe('build menu', () => {
       .where(eq(schema.users.discordId, 'u1')).run();
     const before = cashOf('u1');
     const s = fakeSelect({
-      customId: 'park:build:u1', user: 'u1',
+      customId: `park:build:u1:${parkControlKey(ctx, 'u1')}`, user: 'u1',
       values: ['carnivore_paddock'], options: ['carnivore_paddock'],
     });
     await parkSelect().execute(ctx, s.asInteraction() as never);
@@ -67,7 +67,7 @@ describe('build menu', () => {
       userId: 'u1', type: 'paddock', kind: 'carnivore_paddock', name: 'Carnivore Paddock', level: 1,
     }).run();
     const s = fakeSelect({
-      customId: 'park:build:u1', user: 'u1',
+      customId: `park:build:u1:${parkControlKey(ctx, 'u1')}`, user: 'u1',
       values: ['herbivore_paddock'], options: ['herbivore_paddock'],
     });
     await parkSelect().execute(ctx, s.asInteraction() as never);
@@ -144,7 +144,7 @@ describe('build menu', () => {
   it('rejects a value the minted menu never offered', async () => {
     getOrCreateUser(ctx, 'u1', 'Reg');
     const s = fakeSelect({
-      customId: 'park:build:u1', user: 'u1',
+      customId: `park:build:u1:${parkControlKey(ctx, 'u1')}`, user: 'u1',
       values: ['gene_lab'], options: ['carnivore_paddock'],
     });
     await parkSelect().execute(ctx, s.asInteraction() as never);
@@ -159,21 +159,21 @@ describe('build menu', () => {
   // stranding the player on a confirm card with a live Yes and a dead Cancel.
   it('returns Cancel to a freshly rendered Lots tab rather than acknowledging silently', async () => {
     getOrCreateUser(ctx, 'u1', 'Reg');
-    const b = fakeButton({ customId: 'park:buildno:u1', user: 'u1' });
+    const b = fakeButton({ customId: `park:buildno:u1:${parkControlKey(ctx, 'u1')}`, user: 'u1' });
     await parkComp().execute(ctx, b.asInteraction() as never);
     // deferOpts first, deliberately: it is the assertion that goes red when the case is
     // deleted, and it reads as a clean diff. A deleted case falls to the switch's
     // `default: await i.deferUpdate()`, which records there and sends no payload at all.
     // The Build menu below then proves what WAS sent is the Lots tab, not some other card.
     expect(b.deferOpts).toEqual([]);
-    expect(JSON.stringify(b.replies[0])).toContain('park:build:u1');
+    expect(JSON.stringify(b.replies[0])).toContain(`park:build:u1:${parkControlKey(ctx, 'u1')}`);
   });
 
   it('refuses a stranger driving the menu', async () => {
     getOrCreateUser(ctx, 'u1', 'Reg');
     getOrCreateUser(ctx, 'u2', 'Other');
     const s = fakeSelect({
-      customId: 'park:build:u1', user: 'u2', values: ['gene_lab'], options: ['gene_lab'],
+      customId: `park:build:u1:${parkControlKey(ctx, 'u1')}`, user: 'u2', values: ['gene_lab'], options: ['gene_lab'],
     });
     await parkSelect().execute(ctx, s.asInteraction() as never);
     expect(JSON.stringify(s.replies[0])).toContain('Not your park');
@@ -190,11 +190,11 @@ describe('build menu', () => {
 describe('build menu mint', () => {
   it('mints the select menu with the kind as the option value, not the label', () => {
     const user = getOrCreateUser(ctx, 'u1', 'Reg');
-    const p = lotsPayload(user, [], 3, {
+    const p = lotsPayload(user, [], 3, { park: parkControlKey(ctx, 'u1')!,
       buildable: [{ kind: 'gene_lab', name: 'Gene Lab', cost: 5_000 }],
     });
     const select = selectOf(p.components);
-    expect(select?.custom_id).toBe('park:build:u1');
+    expect(select?.custom_id).toBe(`park:build:u1:${parkControlKey(ctx, 'u1')}`);
     // The label carries the cost ("Gene Lab — 5,000 cash"); only `value` is read back by
     // the handler, so it must be the bare kind and nothing else.
     expect(select?.options.map((o) => o.value)).toEqual(['gene_lab']);
@@ -214,7 +214,7 @@ describe('build menu mint', () => {
     ctx.db.insert(schema.lots).values({
       userId: 'u1', type: 'facility', kind: 'gene_lab', name: 'Gene Lab', level: 1,
     }).run();
-    const b = fakeButton({ customId: 'park:tab:u1:lots', user: 'u1' });
+    const b = fakeButton({ customId: `park:tab:u1:lots:${parkControlKey(ctx, 'u1')}`, user: 'u1' });
     await parkComp().execute(ctx, b.asInteraction() as never);
     const sent = b.replies[0] as {
       components: ReadonlyArray<{ toJSON(): { components: Array<{ type: number; custom_id?: string; options?: Array<{ value: string }> }> } }>;
@@ -237,7 +237,7 @@ describe('build menu mint', () => {
         userId: 'u1', type: 'paddock', kind: 'carnivore_paddock', name: 'Carnivore Paddock', level: 1,
       }).run();
     }
-    const b = fakeButton({ customId: 'park:tab:u1:lots', user: 'u1' });
+    const b = fakeButton({ customId: `park:tab:u1:lots:${parkControlKey(ctx, 'u1')}`, user: 'u1' });
     await parkComp().execute(ctx, b.asInteraction() as never);
     const sent = b.replies[0] as {
       components: ReadonlyArray<{ toJSON(): { components: Array<{ type: number; custom_id?: string }> } }>;
@@ -247,7 +247,7 @@ describe('build menu mint', () => {
     // right assertion when Build was the only menu kind) to "no Build select specifically",
     // now that Task 2's Upgrade menu shares this tab.
     const selects = sent.components.flatMap((r) => r.toJSON().components).filter((c) => c.type === 3);
-    expect(selects.some((c) => c.custom_id === 'park:build:u1')).toBe(false);
+    expect(selects.some((c) => c.custom_id === `park:build:u1:${parkControlKey(ctx, 'u1')}`)).toBe(false);
   });
 });
 
@@ -334,7 +334,7 @@ describe('upgrade menu', () => {
   it('carries the level it was minted for in the option value', async () => {
     const lot = seedLot(1);
     const s = fakeSelect({
-      customId: 'park:upgrade:u1', user: 'u1',
+      customId: `park:upgrade:u1:${parkControlKey(ctx, 'u1')}`, user: 'u1',
       values: [`${lot.id}:1`], options: [`${lot.id}:1`],
     });
     await parkSelect().execute(ctx, s.asInteraction() as never);
@@ -349,16 +349,16 @@ describe('upgrade menu', () => {
   // reached from the upgrade side too rather than only from the build side.
   it('returns upgrade Cancel to a freshly rendered Lots tab', async () => {
     seedLot(1);
-    const b = fakeButton({ customId: 'park:upgno:u1', user: 'u1' });
+    const b = fakeButton({ customId: `park:upgno:u1:${parkControlKey(ctx, 'u1')}`, user: 'u1' });
     await parkComp().execute(ctx, b.asInteraction() as never);
     expect(b.deferOpts).toEqual([]);
-    expect(JSON.stringify(b.replies[0])).toContain('park:build:u1');
+    expect(JSON.stringify(b.replies[0])).toContain(`park:build:u1:${parkControlKey(ctx, 'u1')}`);
   });
 
   it.each([1_000, 4_000])('rejects a displayed upgrade price after a cost change to %i', async buildCost => {
     const lot = seedLot(1);
     const value = `${lot.id}:1`;
-    const menu = fakeSelect({ customId: 'park:upgrade:u1', user: 'u1', values: [value], options: [value] });
+    const menu = fakeSelect({ customId: `park:upgrade:u1:${parkControlKey(ctx, 'u1')}`, user: 'u1', values: [value], options: [value] });
     await routeInteraction(ctx, testRegistry, menu.asInteraction());
     const card = JSON.parse(JSON.stringify(menu.replies[0]));
     expect(card.embeds[0].description).toContain('5,000');
@@ -474,11 +474,11 @@ describe('upgrade menu', () => {
 describe('upgrade menu mint', () => {
   it('mints the select menu with <lotId>:<expectedLevel> as the option value', () => {
     const user = getOrCreateUser(ctx, 'u1', 'Reg');
-    const p = lotsPayload(user, [], 3, {
+    const p = lotsPayload(user, [], 3, { park: parkControlKey(ctx, 'u1')!,
       upgradable: [{ lotId: 42, name: 'Carnivore Paddock', level: 1, cost: 12_000 }],
     });
     const select = selectOf(p.components);
-    expect(select?.custom_id).toBe('park:upgrade:u1');
+    expect(select?.custom_id).toBe(`park:upgrade:u1:${parkControlKey(ctx, 'u1')}`);
     // The label carries the cost and the target level; only `value` is read back by the
     // handler, so it must be exactly `<lotId>:<level>` and nothing else.
     expect(select?.options.map((o) => o.value)).toEqual(['42:1']);
@@ -509,13 +509,13 @@ describe('upgrade menu mint', () => {
     ctx.db.insert(schema.lots).values({
       userId: 'u1', type: 'paddock', kind: 'herbivore_paddock', name: 'Herbivore Paddock', level: 1,
     }).run();
-    const b = fakeButton({ customId: 'park:tab:u1:lots', user: 'u1' });
+    const b = fakeButton({ customId: `park:tab:u1:lots:${parkControlKey(ctx, 'u1')}`, user: 'u1' });
     await parkComp().execute(ctx, b.asInteraction() as never);
     const sent = b.replies[0] as {
       components: ReadonlyArray<{ toJSON(): { components: Array<{ type: number; custom_id?: string; options?: Array<{ value: string }> }> } }>;
     };
     const select = selectOf(sent.components);
-    expect(select?.custom_id).toBe('park:upgrade:u1');
+    expect(select?.custom_id).toBe(`park:upgrade:u1:${parkControlKey(ctx, 'u1')}`);
     const values = select!.options.map((o) => o.value);
     expect(values).toContain(`${below.id}:1`);
     expect(values.some((v) => v.startsWith(`${geneLab.id}:`))).toBe(false);

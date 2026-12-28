@@ -1,3 +1,4 @@
+import { parkControlKey } from '../src/modules/park/control-key.js';
 import { MessageFlags } from 'discord.js';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { schema } from '../src/core/db/index.js';
@@ -178,7 +179,7 @@ describe('last slot with an unclaimed first-hatch paddock', () => {
 
   it('also warns through Lots, allows the paid choice and explains why the grant cannot fit', async () => {
     almostFull();
-    const s = fakeSelect({ user: owner, customId: `park:build:${owner}`, values: [herb], options: [herb] });
+    const s = fakeSelect({ user: owner, customId: `park:build:${owner}:${parkControlKey(ctx, owner)}`, values: [herb], options: [herb] });
     await routeInteraction(ctx, testRegistry, s.asInteraction());
     const card = JSON.parse(JSON.stringify(s.replies[0]));
     expect(card.embeds[0].description).toContain('final slot');

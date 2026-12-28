@@ -1,3 +1,4 @@
+import { parkControlKey } from '../src/modules/park/control-key.js';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { schema } from '../src/core/db/index.js';
 import { readStat } from '../src/core/stats.js';
@@ -32,10 +33,10 @@ async function order(action: string) {
     const id = JSON.parse(JSON.stringify(pick.replies[0])).components[0].components[0].custom_id;
     return fakeButton({ user, customId: id, ephemeral: true });
   }
-  if (action === 'Prestige') return fakeButton({ user, customId: 'park:goto:landmark:u1', ephemeral: true });
+  if (action === 'Prestige') return fakeButton({ user, customId: `park:goto:landmark:u1:${parkControlKey(ctx, 'u1')}`, ephemeral: true });
   const lot = action.includes('upgrade') ? buildLot(ctx, user, kind) : undefined;
   if (action.startsWith('menu')) {
-    return fakeSelect({ user, ephemeral: true, customId: lot ? 'park:upgrade:u1' : 'park:build:u1',
+    return fakeSelect({ user, ephemeral: true, customId: `park:${lot ? 'upgrade' : 'build'}:u1:${parkControlKey(ctx, user)}`,
       values: [lot ? `${lot.id}:${lot.level}` : kind] });
   }
   const slash = action.includes('landmark') ? fakeCommand({ user, name: 'park', sub: 'landmark' })
