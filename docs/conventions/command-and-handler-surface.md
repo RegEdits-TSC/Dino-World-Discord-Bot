@@ -30,7 +30,7 @@ contract, autocomplete and settings test files that gate them.
 - A follow-through control on a PUBLIC reply carries the owner's id and its handler rejects a mismatch BEFORE the service call — but only for `claimExpedition` and `startExpedition` is that check the write barrier, because both resolve the CALLER's own dig and take no id. For `incubateEgg`, `assignDino` and `feedDino` the service already filters on the caller, so the check buys the right SENTENCE on a public card and nothing more; never describe it as the protection. §follow-through-control-carries-the-owner-uid
 - `hubView` (`src/modules/hub/service.ts`) reads across the game's subsystems onto one card and must never roll a quest board, roll a season, stamp a season hint or badge, recompute rating, bump the legacy high-water, expire a trade, record an alert, or claim anything — each is a write the rest of the codebase only ever reaches from a real command, and `tests/hub-nowrite.test.ts` is the gate that proves `hubView`/`hubCardPayload` touch none of them. §hub-is-a-read
 - The private park dashboard and care DM mint `hub:open:<userId>:<park>` only when the Hub is enabled. Verify the original park under the writer lock before opening the Hub. §hub-open-is-minted-by-other-modules
-- No control the hub renders may spend cash. Its reused controls split three ways on click — one self-heals its own card (`hatch:inc`), several replace the hub card outright with their owning module's own card (`hatch:crack`, `exp:claim`, `breed:claim`, `guests:claim`), and the rest leave the hub card standing with a now-stale label (`daily:claim`, `ach:redeem`, `season:claim`, `park:collect`) — `hub:refresh` exists for that last group alone; its own `hub:feedall` re-renders the card in place and is the only control on the card that consumes anything, and what it consumes is food. The trade holds only as long as nothing behind any of them charges. §hub-controls-never-spend
+- Keep the Hub free of cash charges. Feed All can spend food. Refresh and Back to Hub belong to the private card’s owner and original park. §hub-controls-never-spend
 - Every control the hub mints for another module is gated on that module's own flag (`ctx.config.modules.<owner>`), because `ModuleRegistry.findComponent` searches only ENABLED modules and `routeInteraction` falls through in silence when it misses. The gate withholds the CONTROL and never the row: the sentence stays true with the module off, and suppressing rows would have to reach the countdown and goal rows too, which carry no control to gate. §hub-gates-every-cross-module-control
 - An egg escrowed in a pending trade appears in NO hub section at all: the `!locks.eggs.has(e.id)` filter sits on both READY egg arms and on neither WAITING one, so a locked egg that is ready to hatch and a locked egg that was never incubated both vanish, while a locked egg mid-incubation still shows its countdown. The player who loses the row is the OFFERER, and the hub lists only INCOMING offers, so nothing else on their card accounts for it. A gap in the section table of spec 4.2, recorded here rather than by amending the spec — §specs-are-dated-records, `docs/conventions/prose-and-specs.md`. §hub-escrowed-eggs-fall-through
 - `dinos-unassigned` ships with no control either, a third row beside the two spec 5.5 names. It is a SHAPE mismatch, not an oversight: `assignRow` (`src/modules/park/embeds.ts`) returns an `ActionRowBuilder<ButtonBuilder>` picked from `eligiblePaddocks`, while `HubSignal.control` is a flat `{customId,label,style}` descriptor, so nothing can be shared and the hub would need its own frozen copy of that three-way chooser; the row points at `/dino assign` instead. §hub-unassigned-row-has-no-control
@@ -464,36 +464,29 @@ alone cannot detect a mismatch between a button string and its handler.
 
 ## hub-controls-never-spend
 
-The hub renders its READY and CLAIM rows by minting other modules' own customIds verbatim —
-`hatch:crack`, `hatch:inc`, `exp:claim`, `breed:claim`, `daily:claim`, `ach:redeem`,
-`season:claim`, `guests:claim`, `park:collect` — rather than growing proxy handlers of its own.
-Alongside them, in that same ranked button row, sits `hub:feedall` — the hub's own proxy rather
-than a reuse, and the closing paragraph below is where it is accounted for. (`hub:refresh` is the
-hub's own too, but it sits on a row of its own and actions nothing.) What each of the REUSED ids
-does to the HUB CARD once clicked is not one shape but three, and only one of the three is what
-`hub:refresh` actually answers:
+The Hub reuses controls from other modules. Some replace the card, some edit
+only one button, and some leave earlier labels in place. For example, Collect
+sends a separate private receipt. Refresh can then show the new balance.
 
-- **Self-heals.** `hatch:inc` (`src/modules/hatchery/index.ts`) answers with `i.update`, but it
-  rebuilds `components` from `i.message.components`, filtering out only the row entry matching its
-  own `custom_id`, and replaces `content`. The hub card's own embed and its other buttons —
-  Refresh included — survive untouched; only the incubate button itself disappears, correctly,
-  since that egg is no longer idle.
-- **Replaces the card outright.** `hatch:crack`, `exp:claim`, `breed:claim` and `guests:claim` each
-  answer with `i.update` too, but of their OWNING module's own reveal/claim card — a hatch reveal,
-  an expedition claim card, a breeding claim card, the guests view — new embed, new components, no
-  reference back to the hub at all. The hub card is gone, not stale; there is nothing left standing
-  to refresh.
-- **Leaves the hub card standing, now stale.** `daily:claim`, `ach:redeem` and `season:claim`
-  (`src/modules/daily/index.ts`) and `park:collect` (`src/modules/park/index.ts`) send a separate
-  ephemeral receipt. Collect defers the private reply before checking the park under the writer lock.
-  The original Hub may still show a reward or pending income after the player has collected it.
+Use `hub:refresh:<userId>:<park>` in the navigation row, including when Feed All
+redraws the Hub. This row can also hold paused-feature controls. Pass the park
+key accepted for the displayed view. An older card must never receive a key
+read from a different park after a reset.
 
-`hub:refresh:<userId>` (`hubCardPayload`, `ButtonStyle.Secondary`, alone on its own row) exists for
-the last group alone: it is the only one where the card outlives an action that changed what the
-card says. The self-healing group needs no help. The card-replacing group needs no refresh either,
-for a different reason — the card is gone, and the only way back to a live one is reopening
-`/hub`, an acceptable recovery only because the hub is cheap to reopen: one ephemeral command, no
-state lost, nothing charged for looking.
+- Incubation removes the spent button and preserves the remaining controls.
+- Expedition claims and hatch results can replace the card. `hubReceiptNavigation`
+  copies the owner’s original Refresh ID to **Back to Hub** on private Hub
+  receipts. A hatch clears old Hub text even if the original Refresh is
+  disabled or lacks a park key. Neither case offers a return button.
+  Ordinary and public discovery cards get no return button.
+- Paused trade pages use the park key checked by the offer handler, including
+  when a player closes an offer.
+
+Refresh and Back to Hub share the same handler. It checks the original park
+inside the visit transaction before preparing progress or reconciling a paused
+streak. A valid click updates the private card in place. A missing or expired
+key gets a separate private reply directing the player to `/hub`. Neither
+button can create a park or enable shopping.
 
 None of that changes the rule that actually matters: no control the hub currently mints spends
 cash — every one of them is a claim, an incubate, a feed, or a collect. The feed is `hub:feedall`,

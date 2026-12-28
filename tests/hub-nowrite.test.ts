@@ -9,6 +9,7 @@ import { rollSeason, seasonView } from '../src/modules/daily/season.js';
 import { SEASON_DAYS } from '../src/core/world.js';
 import { QUESTS } from '../src/data/quests.js';
 import { hubView } from '../src/modules/hub/service.js';
+import { parkControlKey } from '../src/modules/park/control-key.js';
 import { hubCardPayload } from '../src/modules/hub/embeds.js';
 import { TRADE_EXPIRY_MS } from '../src/data/trade.js';
 import { track } from '../src/core/stats.js';
@@ -226,7 +227,7 @@ describe('the hub no-write gate', () => {
     ctx.config.modules.hub = true;
     ctx.db.delete(schema.foodInventory).run();
     const signals = hubView(ctx, 'u1');
-    const card = hubCardPayload(signals, 'u1');
+    const card = hubCardPayload(signals, 'u1', parkControlKey(ctx, 'u1')!);
     const fields = card.embeds[0].toJSON().fields!;
     const waiting = fields.find(f => f.name === 'Waiting on')!.value;
     for (const id of ['dinos-escaped', 'dinos-unassigned', 'food-empty', 'eggs-idle', 'income-pending',
@@ -246,7 +247,7 @@ describe('the hub no-write gate', () => {
     const before = Object.fromEntries(
       TABLES_THE_HUB_MAY_NOT_TOUCH.map((t) => [t, ctx.db.select().from(schema[t]).all()]),
     );
-    hubCardPayload(hubView(ctx, 'u1'), 'u1');
+    hubCardPayload(hubView(ctx, 'u1'), 'u1', parkControlKey(ctx, 'u1')!);
     for (const t of TABLES_THE_HUB_MAY_NOT_TOUCH) {
       expect(ctx.db.select().from(schema[t]).all(), `hubView wrote to ${t}`).toEqual(before[t]);
     }
@@ -256,7 +257,7 @@ describe('the hub no-write gate', () => {
     // A Hub read must never update the saved rating or either historical best.
     seedLivePark();
     const before = ctx.db.select().from(schema.users).all();
-    hubCardPayload(hubView(ctx, 'u1'), 'u1');
+    hubCardPayload(hubView(ctx, 'u1'), 'u1', parkControlKey(ctx, 'u1')!);
     expect(ctx.db.select().from(schema.users).all()).toEqual(before);
   });
 });
@@ -314,7 +315,7 @@ describe('the hub no-write gate, with today\'s claim rows already seeded', () =>
     seedClaimableDay();
     const beforeQuests = ctx.db.select().from(schema.dailyQuests).all();
     const beforeSeason = ctx.db.select().from(schema.seasonProgress).all();
-    hubCardPayload(hubView(ctx, 'u1'), 'u1');
+    hubCardPayload(hubView(ctx, 'u1'), 'u1', parkControlKey(ctx, 'u1')!);
     expect(ctx.db.select().from(schema.dailyQuests).all(), 'hubView wrote to daily_quests')
       .toEqual(beforeQuests);
     expect(ctx.db.select().from(schema.seasonProgress).all(), 'hubView wrote to season_progress')

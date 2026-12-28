@@ -10,6 +10,7 @@ import { routeInteraction } from '../src/core/router.js';
 import * as renderer from '../src/core/render/client.js';
 import * as snapshots from '../src/modules/park/snapshot.js';
 import * as hubService from '../src/modules/hub/service.js';
+import { parkControlKey } from '../src/modules/park/control-key.js';
 import { hubView } from '../src/modules/hub/service.js';
 import { adminReset } from '../src/modules/admin/service.js';
 import { beginDeletion, resolveDeletion } from '../src/modules/account/service.js';
@@ -235,10 +236,19 @@ describe('private dashboard income', () => {
         committed = true;
         return read(...args);
       });
+      const refresh = `hub:refresh:${owner}:${parkControlKey(reader, owner)}`;
       const visit = fakeCommand({ name: 'hub', user: owner, guild, createdTimestamp: reader.now() });
       await routeInteraction(reader, testRegistry, visit.asInteraction(), dailyRouterHooks);
       expect(committed).toBe(true);
       expect(JSON.stringify(visit.replies[0])).toContain(next.control!.customId);
+      expect(JSON.stringify(visit.replies[0])).toContain(refresh);
+      reader.setNow(start + 20);
+      const stale = fakeButton({ customId: refresh, user: owner, guild, ephemeral: true, createdTimestamp: reader.now() });
+      const before = reader.db.$client.prepare('SELECT total_changes()').pluck().get();
+      await routeInteraction(reader, testRegistry, stale.asInteraction(), dailyRouterHooks);
+      expect(stale.replyKinds).toEqual(['reply']);
+      expect(stale.replies[0]).toMatchObject({ content: expect.stringContaining('/hub') });
+      expect(reader.db.$client.prepare('SELECT total_changes()').pluck().get()).toBe(before);
       expect(row().text).toContain('425');
       expect(row().control!.customId).not.toBe(next.control!.customId);
     } finally {

@@ -19,19 +19,34 @@ const SECTIONS: Array<{ key: HubSection; title: string }> = [
   { key: 'goals', title: 'Working toward' },
 ];
 
-// Claim and Crack replace the whole card. Keep the owner's existing private
-// navigation without adding management controls to public discovery cards.
-export function hubReturnRows(i: ButtonInteraction, enabled: boolean) {
-  const id = `hub:refresh:${i.user.id}`;
-  if (!enabled || !i.message?.flags?.has(MessageFlags.Ephemeral)
-    || !i.message.components.some(row => row.type === ComponentType.ActionRow
-      && row.components.some(c => 'customId' in c && c.customId === id))) return [];
-  return [new ActionRowBuilder<ButtonBuilder>().addComponents(
-    new ButtonBuilder().setCustomId(id).setLabel('Back to Hub').setStyle(ButtonStyle.Secondary),
-  )];
+export function hubRefreshId(owner: string, park: string): string {
+  return `hub:refresh:${owner}:${park}`;
 }
 
-export function hubCardPayload(signals: HubSignal[], userId: string): Payload {
+// Discovery receipts keep the exact original button ID. Looking up a new key
+// here could turn a delayed receipt into access to a replacement park.
+export function hubReceiptNavigation(i: ButtonInteraction, enabled: boolean) {
+  // Old Hub meal text still needs clearing when there is no safe return button.
+  const rows: ActionRowBuilder<ButtonBuilder>[] = [];
+  if (!i.message?.flags?.has(MessageFlags.Ephemeral)) return { fromHub: false, rows };
+  for (const row of i.message.components) {
+    if (row.type !== ComponentType.ActionRow) continue;
+    for (const button of row.components) {
+      if (button.type !== ComponentType.Button || !button.customId) continue;
+      const [prefix, action, owner, park, ...extra] = button.customId.split(':');
+      if (prefix !== 'hub' || action !== 'refresh' || owner !== i.user.id) continue;
+      if (enabled && !button.disabled && park && !extra.length) {
+        rows.push(new ActionRowBuilder<ButtonBuilder>().addComponents(
+          new ButtonBuilder().setCustomId(button.customId).setLabel('Back to Hub').setStyle(ButtonStyle.Secondary),
+        ));
+      }
+      return { fromHub: true, rows };
+    }
+  }
+  return { fromHub: false, rows };
+}
+
+export function hubCardPayload(signals: HubSignal[], userId: string, park: string): Payload {
   const embed = new EmbedBuilder()
     .setTitle('🧭 What now?')
     .setColor(0x3ba55c);
@@ -60,7 +75,7 @@ export function hubCardPayload(signals: HubSignal[], userId: string): Payload {
   // It exists because most reused controls reply ephemerally and leave THIS card's labels
   // stale; one Refresh retires that whole class instead of a proxy handler per subsystem.
   const navigation = new ActionRowBuilder<ButtonBuilder>().addComponents(
-    new ButtonBuilder().setCustomId(`hub:refresh:${userId}`)
+    new ButtonBuilder().setCustomId(hubRefreshId(userId, park))
       .setLabel('🔄 Refresh').setStyle(ButtonStyle.Secondary),
   );
   for (const { control } of pinned) {

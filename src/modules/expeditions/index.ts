@@ -18,7 +18,7 @@ import { emojiTag, rarityEmoji } from '../../core/emojis.js';
 import { parkControlKey } from '../park/control-key.js';
 import { eventMods } from '../../core/world.js';
 import { eventHeaderLine } from '../world/embeds.js';
-import { hubReturnRows } from '../hub/embeds.js';
+import { hubReceiptNavigation } from '../hub/embeds.js';
 import { incubateRow } from '../hatchery/embeds.js';
 
 // '🌋 ' when the site marker resolves, '' when it doesn't — keeps titles clean either way.
@@ -219,7 +219,7 @@ export const expeditionsModule: ModuleManifest = {
             // so with "hatchery": false in modules.json this button would be a dead control on
             // the receipt — a click nothing answers at all.
             if (ctx.config.modules.hatchery) rows.push(incubateRow(i.user.id, egg.id));
-            rows.push(...hubReturnRows(i, ctx.config.modules.hub));
+            rows.push(...hubReceiptNavigation(i, ctx.config.modules.hub).rows);
             const content = `🧭 **${site.name}** claimed — a **${loot.eggRarity}** egg, **${loot.cash}** cash, and **${loot.food.qty}× ${FOODS[loot.food.foodId].name}**.\n${legacy ? 'Collection' : 'Departure'} rewards · ${rewardSummary(rewardTerms)}`;
             const next = ctx.config.modules.hatchery ? `Check /eggs for egg #${egg.id}.` : `Egg #${egg.id} is stored.`;
             await deliverReceipt(i, `${content}\n${next}`, async () => {

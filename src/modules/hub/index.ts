@@ -16,14 +16,14 @@ import { hubCardPayload } from './embeds.js';
 
 const EXPIRED_OPEN = 'That Hub request has expired. Open `/hub` again.';
 
-type HubSource = 'command' | 'refresh' | { park: string };
+type HubSource = 'command' | { action: 'open' | 'refresh'; park: string };
 
 function visitHub(ctx: Ctx, user: { id: string; displayName: string }, issuedAt: number, source: HubSource, prepareAction?: () => Ctx) {
-  const opening = source !== 'refresh';
+  const opening = source === 'command' || source.action === 'open';
   const visit = ctx.db.transaction(() => {
     // An old shortcut must never initialize a new park, enable food orders
     // or reconcile a paused streak. Keep this check and admission atomic.
-    if (typeof source === 'object' && source.park !== parkControlKey(ctx, user.id)) return null;
+    if (source !== 'command' && source.park !== parkControlKey(ctx, user.id)) return null;
     const valid = opening ? openParkFromHub(ctx, user.id, user.displayName, issuedAt) : currentHubRequest(ctx, user.id, issuedAt, false);
     if (valid) prepareAction?.();
     const protectedDay = valid ? protectPausedHubVisit(ctx, user.id, issuedAt) : reconcileEarlierHubVisit(ctx, user.id, issuedAt);
@@ -31,13 +31,14 @@ function visitHub(ctx: Ctx, user: { id: string; displayName: string }, issuedAt:
   }, { behavior: 'immediate' });
   if (!visit) return null;
   const content = visit.protectedDay ? `Daily is paused. Your quest streak is protected for ${visit.protectedDay} (UTC).` : '';
-  if (!visit.park) return null;
+  const park = visit.park;
+  if (!park) return null;
   if (!visit.valid) return { content };
-  if (opening) verifyHubOpening(ctx, user.id, visit.park);
+  if (opening) verifyHubOpening(ctx, user.id, park);
   // Verification must follow commit. A reset in that gap retires this visit
   // before settlement, card construction or a delayed progress refresh.
   const settledAt = ctx.db.transaction(() => {
-    if (visit.park !== parkControlKey(ctx, user.id)) return;
+    if (park !== parkControlKey(ctx, user.id)) return;
     const now = ctx.now();
     settleEscapes(ctx, user.id, now);
     return now;
@@ -46,10 +47,10 @@ function visitHub(ctx: Ctx, user: { id: string; displayName: string }, issuedAt:
   // Let WAL writers proceed during the signal queries. The first read
   // pins this snapshot and rejects any reset since settlement.
   const signals = ctx.db.transaction(() => {
-    if (visit.park !== parkControlKey(ctx, user.id)) return;
+    if (park !== parkControlKey(ctx, user.id)) return;
     return hubView({ ...ctx, now: () => settledAt }, user.id, issuedAt);
   }, { behavior: 'deferred' });
-  return signals ? { ...hubCardPayload(signals, user.id), content } : null;
+  return signals ? { ...hubCardPayload(signals, user.id, park), content } : null;
 }
 
 export const hubModule: ModuleManifest = {
@@ -95,16 +96,16 @@ export const hubModule: ModuleManifest = {
           // the feed happened.
           await i.editReply({
             content: report ? `${msg}\n\n${report}` : msg,
-            ...mealReceiptView(ctx, uid, park, () => hubCardPayload(hubView(ctx, uid, i.createdTimestamp), uid)),
+            ...mealReceiptView(ctx, uid, park, () => hubCardPayload(hubView(ctx, uid, i.createdTimestamp), uid, park)),
             attachments: [],
           });
           return;
         }
-        if (action === 'open' && (!park || extra.length || i.component?.disabled || !privateSource(i))) {
+        if (!park || extra.length || i.component?.disabled || !privateSource(i)) {
           await i.reply({ content: EXPIRED_OPEN, flags: MessageFlags.Ephemeral });
           return;
         }
-        const payload = visitHub(ctx, i.user, i.createdTimestamp, action === 'open' ? { park } : 'refresh', prepareAction);
+        const payload = visitHub(ctx, i.user, i.createdTimestamp, { action, park }, prepareAction);
         if (!payload) {
           if (i.deferred) await i.followUp({ content: EXPIRED_OPEN, flags: MessageFlags.Ephemeral });
           else await i.reply({ content: EXPIRED_OPEN, flags: MessageFlags.Ephemeral });
