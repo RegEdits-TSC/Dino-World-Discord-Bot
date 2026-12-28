@@ -1,3 +1,4 @@
+import { InsufficientFundsError } from '../../core/economy.js';
 import { parkControlKey } from './control-key.js';
 import { eq } from 'drizzle-orm';
 import { schema } from '../../core/db/index.js';
@@ -31,12 +32,16 @@ type LandmarkQuote = { tier: number; price: number; parkKey: string };
 /** Only the next tier is for sale. Validate the displayed terms under the same lock as the debit. */
 export function buyLandmark(ctx: Ctx, userId: string, quote: LandmarkQuote, prepareAction?: (at: number) => Ctx): LandmarkDef {
   return ctx.db.transaction(() => {
-    const tier = landmarkTierOf(ctx, userId) + 1;
+    const user = ctx.db.select({ tier: schema.users.landmarkTier, cash: schema.users.cash })
+      .from(schema.users).where(eq(schema.users.discordId, userId)).get();
+    if (!user) throw new LandmarkQuoteError();
+    const tier = user.tier + 1;
     const def = landmarkFor(tier);
     if (!def) throw new LandmarkMaxedError();
     if (quote.tier !== tier || quote.price !== def.cost || parkControlKey(ctx, userId) !== quote.parkKey) {
       throw new LandmarkQuoteError();
     }
+    if (user.cash < def.cost) throw new InsufficientFundsError('cash', def.cost, user.cash);
     const now = ctx.now();
     prepareAction?.(now);
     ctx.economy.apply(userId, { cash: -def.cost }, `landmark:${tier}`, now);
