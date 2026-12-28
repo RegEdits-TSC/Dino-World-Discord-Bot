@@ -16,7 +16,7 @@ describe('hubCardPayload', () => {
       sig({ id: 'r1', section: 'ready', text: 'An egg is ready to hatch.' }),
       sig({ id: 'a1', section: 'attention', text: 'A dino is hungry.' }),
     ];
-    const p = hubCardPayload(signals, 'u1');
+    const p = hubCardPayload(signals, 'u1', 'park');
     const fields = fieldsOf(p);
     expect(fields).toHaveLength(2);
     expect(fields.map((f) => f.name)).toEqual(['Ready now', 'Needs you']);
@@ -31,7 +31,7 @@ describe('hubCardPayload', () => {
     ];
     // Flat, not wrapped in expect(...).not.toThrow(): a wrapper swallows WHICH assertion
     // broke and reports every failure as the same "expected function not to throw".
-    const p = hubCardPayload(signals, 'u1');
+    const p = hubCardPayload(signals, 'u1', 'park');
     expect(p.embeds).toHaveLength(1);
     expect(fieldsOf(p).length).toBeGreaterThanOrEqual(1);
   });
@@ -42,9 +42,9 @@ describe('hubCardPayload', () => {
     const signals = Array.from({ length: 6 }, (_, i) => action('task' + i, 'task:' + i));
     signals.push(action('trades-paused', 'hubtrade:list:u:park:0'), action('season-claimable', 'hubseason:u:690:park'),
       action('daily-claimable', 'hubdaily:u:2026-12-14:park'));
-    const rows = hubCardPayload(signals, 'u').components!.map(r => r.toJSON().components);
+    const rows = hubCardPayload(signals, 'u', 'park').components!.map(r => r.toJSON().components);
     expect(rows.map(r => r.length)).toEqual([5, 4]);
-    expect(rows[1].map(b => 'custom_id' in b && b.custom_id)).toEqual(['hub:refresh:u', 'hubtrade:list:u:park:0', 'hubseason:u:690:park', 'hubdaily:u:2026-12-14:park']);
+    expect(rows[1].map(b => 'custom_id' in b && b.custom_id)).toEqual(['hub:refresh:u:park', 'hubtrade:list:u:park:0', 'hubseason:u:690:park', 'hubdaily:u:2026-12-14:park']);
   });
 
   it('orders the button row by rankSignals, not by input order', () => {
@@ -68,7 +68,7 @@ describe('hubCardPayload', () => {
     const ranked = rankSignals(signals);
     expect(ranked.map((s) => s.id)).not.toEqual(signals.map((s) => s.id));
 
-    const p = hubCardPayload(signals, 'u1');
+    const p = hubCardPayload(signals, 'u1', 'park');
     const buttonRow = p.components![0].toJSON().components as Array<{ custom_id: string }>;
     expect(buttonRow.map((c) => c.custom_id)).toEqual(ranked.map((s) => s.control!.customId));
   });
@@ -82,7 +82,7 @@ describe('hubCardPayload', () => {
         control: { customId: 'hub:hatch:u1', label: 'Hatch', style: ButtonStyle.Success },
       }),
     ];
-    const p = hubCardPayload(signals, 'u1');
+    const p = hubCardPayload(signals, 'u1', 'park');
     const fields = fieldsOf(p);
     expect(fields.find((f) => f.name === 'Needs you')!.value).toBe('A Raptor escaped its lot!');
     expect(fields.find((f) => f.name === 'Waiting on')!.value).toBe('A trade offer expires soon.');
@@ -92,10 +92,10 @@ describe('hubCardPayload', () => {
     expect(buttonRow[0].custom_id).toBe('hub:hatch:u1');
   });
 
-  it('always includes Refresh, alone in its own row, carrying the owner uid', () => {
-    const p = hubCardPayload([], 'u42');
+  it('includes Refresh with the owner and park even without other signals', () => {
+    const p = hubCardPayload([], 'u42', 'park');
     const rows = p.components!.map((r) => r.toJSON().components as Array<{ custom_id: string }>);
-    const refreshRow = rows.find((r) => r.some((c) => c.custom_id === 'hub:refresh:u42'));
+    const refreshRow = rows.find((r) => r.some((c) => c.custom_id === 'hub:refresh:u42:park'));
     expect(refreshRow).toBeDefined();
     expect(refreshRow).toHaveLength(1);
   });
@@ -106,7 +106,7 @@ describe('hubCardPayload', () => {
         id: `s${i}`, section: 'ready', text: `Row ${i}.`, lossAtMs: i * 1000,
         control: { customId: `hub:action:${i}:u1`, label: `Action ${i}`, style: ButtonStyle.Primary },
       }));
-    const p = hubCardPayload(signals, 'u1');
+    const p = hubCardPayload(signals, 'u1', 'park');
     expect(p.components!.length).toBe(2);
     for (const row of p.components!) {
       expect(row.toJSON().components.length).toBeLessThanOrEqual(5);
@@ -114,7 +114,7 @@ describe('hubCardPayload', () => {
   });
 
   it('ships no files, undefined rather than an empty array', () => {
-    const p = hubCardPayload([sig({ id: 'r1', section: 'ready', text: 'x' })], 'u1');
+    const p = hubCardPayload([sig({ id: 'r1', section: 'ready', text: 'x' })], 'u1', 'park');
     expect(p.files).toBeUndefined();
   });
 });

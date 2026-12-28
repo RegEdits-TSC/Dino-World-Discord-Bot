@@ -10,6 +10,8 @@ what raises your rating. For the commands themselves, see the
 
 Open `/park view` or `/hub` to start your own park. Your park and first-hatch benefit follow you across servers.
 
+**Refresh** and **Back to Hub** return to the park that issued the button. After a reset or account deletion, open `/hub` again. If an older button has expired, the bot tells you privately and leaves the original receipt in place.
+
 Every new park begins with the same starting package:
 
 | Thing | Starting value |

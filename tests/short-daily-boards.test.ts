@@ -245,6 +245,8 @@ describe('short daily boards', () => {
     return ctx;
   }
 
+  const refresh = (ctx: ReturnType<typeof park>) => `hub:refresh:${owner}:${parkControlKey(ctx, owner)}`;
+
   async function routeVisit(ctx: ReturnType<typeof park>, action = 'hub', user = owner, issuedAt = ctx.now(), ephemeral = true) {
     const click = action.includes(':');
     const i = click ? fakeButton({ customId: action, user, ephemeral, createdTimestamp: issuedAt })
@@ -265,9 +267,9 @@ describe('short daily boards', () => {
       expect(ctx.db.select().from(schema.dailyQuests).all()).toHaveLength(1);
       ctx.setNow(2 * DAY_MS + 1000);
       expect((await routeVisit(ctx, 'daily')).replies[0]).toMatchObject({ content: expect.stringContaining('private /hub'), flags: MessageFlags.Ephemeral });
-      await routeVisit(ctx, 'hub:refresh:park', 'someone-else');
-      await routeVisit(ctx, 'hub:refresh:park', owner, ctx.now(), false);
-      if (returned) expect((await routeVisit(ctx, 'hub:refresh:park')).replies[0]).toMatchObject({ content: expect.stringContaining('protected') });
+      await routeVisit(ctx, refresh(ctx), 'someone-else');
+      await routeVisit(ctx, refresh(ctx), owner, ctx.now(), false);
+      if (returned) expect((await routeVisit(ctx, refresh(ctx))).replies[0]).toMatchObject({ content: expect.stringContaining('protected') });
       expect(questProgress(ctx, owner)).toEqual([]);
       expect(ctx.db.select().from(schema.seasonProgress).all()).toHaveLength(0);
       expect(ctx.db.select().from(schema.txLog).all()).toHaveLength(0);
@@ -313,14 +315,15 @@ describe('short daily boards', () => {
     } finally { ctx.db.$client.close(); }
   });
 
-  it.each([['hub', 20], ['hub:refresh:park', 20], ['hub', -20], ['hub:refresh:park', -20]] as const)(
+  it.each([['hub', 20], ['refresh', 20], ['hub', -20], ['refresh', -20]] as const)(
     'reconciles consecutive private visits dispatched in reverse across midnight (%s, host offset %i ms)', async (action, offset) => {
     const ctx = pausedPark();
     try {
       expect(ctx.db.select().from(schema.users).where(eq(schema.users.discordId, owner)).get()).toMatchObject({ hubOpenedAt: null, foodOrdersAfter: null });
       ctx.setNow(2 * DAY_MS + offset);
-      await routeVisit(ctx, action, owner, 2 * DAY_MS + 1);
-      const reconciled = await routeVisit(ctx, action, owner, 2 * DAY_MS - 1);
+      const visit = action === 'refresh' ? refresh(ctx) : action;
+      await routeVisit(ctx, visit, owner, 2 * DAY_MS + 1);
+      const reconciled = await routeVisit(ctx, visit, owner, 2 * DAY_MS - 1);
       expect(reconciled.replies[0]).toMatchObject({ content: expect.stringContaining('1970-01-02 and 1970-01-03') });
       ctx.setNow(3 * DAY_MS);
       ctx.config.modules.daily = true;
@@ -403,7 +406,7 @@ describe('short daily boards', () => {
     try {
       ctx.setNow(2 * DAY_MS + 20);
       await routeVisit(ctx, 'hub', owner, 2 * DAY_MS + 1);
-      const old = await routeVisit(ctx, 'hub:refresh:park', owner, 2 * DAY_MS - 1);
+      const old = await routeVisit(ctx, refresh(ctx), owner, 2 * DAY_MS - 1);
       expect(old.replyKinds).toEqual(['reply']);
       expect(old.replies[0]).toMatchObject({ content: expect.stringContaining('1970-01-02 and 1970-01-03'), flags: MessageFlags.Ephemeral });
       expect(old.replies[0]).not.toHaveProperty('attachments');
@@ -416,7 +419,7 @@ describe('short daily boards', () => {
       await routeVisit(ctx);
       ctx.setNow(3 * DAY_MS + 10);
       rollDailyQuests(ctx, owner);
-      await routeVisit(ctx, 'hub:refresh:park', owner, 3 * DAY_MS - 1);
+      await routeVisit(ctx, refresh(ctx), owner, 3 * DAY_MS - 1);
       ctx.config.modules.daily = true;
       track(ctx, owner, 'expeditions_claimed', 2);
       expect(claimQuests(ctx, owner)).toMatchObject({ streak: 7, chest: { claimDays: 7 } });
@@ -444,14 +447,18 @@ describe('short daily boards', () => {
     try {
       const before = ctx.now();
       await routeVisit(ctx);
+      const oldRefresh = refresh(ctx);
       adminReset(ctx, owner, before + 1);
       expect(ctx.db.select().from(schema.dailyQuests).all()).toHaveLength(0);
       ctx.setNow(before + 3);
       ctx.db.update(schema.users).set({ lastQuestClaimAt: 1000, questStreak: 4 }).run();
-      await routeVisit(ctx, 'hub:refresh:park', owner, before);
-      expect(ctx.db.select().from(schema.dailyQuests).all()).toHaveLength(0);
-      // The existing navigation shortcut opens the current private park on a fresh click.
-      expect((await routeVisit(ctx, 'hub:refresh:park')).replies[0]).toMatchObject({ content: expect.stringContaining('protected') });
+      for (const when of [before, ctx.now()]) {
+        const stale = await routeVisit(ctx, oldRefresh, owner, when);
+        expect(stale.replyKinds).toEqual(['reply']);
+        expect(stale.replies[0]).toMatchObject({ content: expect.stringContaining('/hub') });
+        expect(ctx.db.select().from(schema.dailyQuests).all()).toHaveLength(0);
+      }
+      expect((await routeVisit(ctx)).replies[0]).toMatchObject({ content: expect.stringContaining('protected') });
     } finally { ctx.db.$client.close(); }
   });
 

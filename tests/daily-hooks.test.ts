@@ -497,7 +497,7 @@ describe('dailyRouterHooks', () => {
     };
     const registry = regWith([], [hubComponent]);
 
-    const b = fakeButton({ customId: `hub:refresh:${uid}`, user: uid, createdTimestamp: ctx.now() });
+    const b = fakeButton({ customId: `hub:refresh:${uid}:fixture`, user: uid, createdTimestamp: ctx.now() });
     await routeInteraction(ctx, registry, b.asInteraction(), dailyRouterHooks);
     expect(b.replies).toHaveLength(1);
     const row = ctx.db.select().from(schema.dailyQuests).where(eq(schema.dailyQuests.id, seeded.id)).get()!;
