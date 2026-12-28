@@ -155,7 +155,7 @@ export const helpModule: ModuleManifest = {
             await i.editReply(await withOwnerMap(ctx, i.user.id, payload));
             return;
           }
-          await i.reply(payload);
+          await i.reply({ ...payload, flags: MessageFlags.Ephemeral });
           return;
         }
         // The no-topic overview must itself contain the same first-visit guidance as the getting-started topic.
@@ -170,7 +170,7 @@ export const helpModule: ModuleManifest = {
         // /help topic:getting-started render the SAME base, and leaving one of the two
         // unseeded would make them disagree the day a face lands.
         attach(overview, payload, 'image', assetImage('banners', 'help', i.user.id));
-        await i.reply(payload);
+        await i.reply({ ...payload, flags: MessageFlags.Ephemeral });
       } },
   ],
   components: [],
