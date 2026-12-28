@@ -181,6 +181,12 @@ function assignRefusal(ctx: Ctx, userId: string, dinoId: number): string | null 
   return null;
 }
 
+function stillOwnsPaddock(ctx: Ctx, owner: string, lotId: number): boolean {
+  const lot = ctx.db.select({ type: schema.lots.type }).from(schema.lots)
+    .where(and(eq(schema.lots.id, lotId), eq(schema.lots.userId, owner))).get();
+  return lot?.type === 'paddock';
+}
+
 function housingReceipt(id: number, result: ReturnType<typeof assignDino>) {
   return `🦕 Assigned to lot #${result.lotId} · ${result.paddock} — **#${id} ${escapeMarkdown(result.name)}**.`;
 }
@@ -200,12 +206,13 @@ async function assignFollowThrough(
   receipt?: { park: string; prepareAction?: (at: number) => Ctx },
 ): Promise<void> {
   const assign = () => {
+    if (receipt && !stillOwnsPaddock(ctx, i.user.id, lotId)) return;
     settleEscapes(ctx, i.user.id);
     return assignDino(ctx, i.user.id, dinoId, lotId, { firstHome: true, prepareAction: receipt?.prepareAction });
   };
   let result;
   try {
-    result = receipt ? dashboardRead(ctx, i.user.id, receipt.park, assign) : assign();
+    result = receipt ? withDashboardPark(ctx, i.user.id, receipt.park, assign) : assign();
     if (!result) {
       await i.reply(EXPIRED_DASHBOARD);
       return;
@@ -237,19 +244,19 @@ const EXPIRED_DASHBOARD = {
 } as const;
 
 // Validate before daily hooks and hold the writer through the synchronous
-// snapshot. Discord delivery and map rendering must happen outside this lock.
-function dashboardRead<T>(ctx: Ctx, owner: string, expected: string | undefined, read: (park: string) => T) {
+// snapshot or purchase. Discord delivery and map rendering happen after commit.
+function withDashboardPark<T>(ctx: Ctx, owner: string, expected: string | undefined, action: (park: string) => T) {
   if (!expected) return;
   return ctx.db.transaction(() => {
     if (parkControlKey(ctx, owner) !== expected) return;
-    return read(expected);
+    return action(expected);
   }, { behavior: 'immediate' });
 }
 
 // Build the balance, income preview and button from one park snapshot.
 // The initial and tab views both wait for Discord before building the card.
 function dashboardSnapshot(ctx: Ctx, owner: string, expected: string | undefined, initial: boolean, prepareAction?: () => Ctx) {
-  return dashboardRead(ctx, owner, expected, park => {
+  return withDashboardPark(ctx, owner, expected, park => {
     prepareAction?.();
     const now = ctx.now();
     settleEscapes(ctx, owner, now);
@@ -734,7 +741,7 @@ export const parkModule: ModuleManifest = {
             await i.deferUpdate();
             return;
           }
-          const preview = dashboardRead(ctx, uid, expected, key => {
+          const preview = withDashboardPark(ctx, uid, expected, key => {
             const { user, lots } = lotSnapshot(ctx, uid)!;
             if (action === 'build') {
               prepareAction?.();
@@ -888,7 +895,7 @@ export const parkModule: ModuleManifest = {
             if (i.user.id !== uid) { await i.reply({ content: 'Not your list.', flags: MessageFlags.Ephemeral }); return; }
             const page = Number(pageStr);
             const roster = parts.length === 5 && !i.component?.disabled && Number.isSafeInteger(page) && page > 0
-              && dashboardRead(ctx, uid, parts[4], key => {
+              && withDashboardPark(ctx, uid, parts[4], key => {
                 prepareAction?.();
                 settleEscapes(ctx, uid);
                 return dinoListPayload(ctx, uid, page, key);
@@ -1008,7 +1015,7 @@ export const parkModule: ModuleManifest = {
             }
             // These views have their own controls. Keep the dashboard intact.
             if (target === 'landmark' || target === 'guests' || target === 'roster') {
-              const view = parts.length === 5 && !i.component?.disabled && dashboardRead(ctx, owner, park, key => {
+              const view = parts.length === 5 && !i.component?.disabled && withDashboardPark(ctx, owner, park, key => {
                 prepareAction?.();
                 if (target === 'landmark') return landmarkCard(lotSnapshot(ctx, owner)!);
                 if (target === 'guests') return guestsPayload(ctx, owner);
@@ -1059,7 +1066,7 @@ export const parkModule: ModuleManifest = {
             const expected = legacy ? parkControlKey(ctx, uid) : parts[4];
             const lotId = Number(parts[3]);
             const source = legacy || (parts.length === 5 && i.message.flags?.has(MessageFlags.Ephemeral));
-            const pick = source && !i.component?.disabled && dashboardRead(ctx, uid, expected, key => {
+            const pick = source && !i.component?.disabled && withDashboardPark(ctx, uid, expected, key => {
               // Escape settlement never frees a slot. Eligible unassigned
               // dinosaurs have paused hunger, so refusal needs no writes.
               const choices = assignableDinosFor(ctx, uid, lotId);
@@ -1140,16 +1147,19 @@ export const parkModule: ModuleManifest = {
               return;
             }
             try {
-              const lot = buildLot(ctx, i.user.id, kind, { prepareAction, quote: { count, price, parkKey: parts[6], warnedDiet: parts[7] } });
+              const lot = withDashboardPark(ctx, uid, parts[6], parkKey =>
+                buildLot(ctx, uid, kind, { prepareAction, quote: { count, price, parkKey, warnedDiet: parts[7] } }));
+              if (!lot) {
+                await i.reply(EXPIRED_DASHBOARD);
+                return;
+              }
               const result = `🏗️ Built **${lot.name}** (lot #${lot.id}).`;
               const assignment = () => {
                 if (lot.type !== 'paddock') return;
                 return ctx.db.transaction(() => {
                   if (parkControlKey(ctx, uid) !== parts[6]) return;
                   // The last empty paddock can become a facility during delivery.
-                  const current = ctx.db.select({ type: schema.lots.type }).from(schema.lots)
-                    .where(and(eq(schema.lots.id, lot.id), eq(schema.lots.userId, uid))).get();
-                  return current?.type === 'paddock' ? [buildDinoRow(uid, lot.id, parts[6])] : undefined;
+                  return stillOwnsPaddock(ctx, uid, lot.id) ? [buildDinoRow(uid, lot.id, parts[6])] : undefined;
                 }, { behavior: 'deferred' });
               };
               await deliverReceipt(i, result, async () => {
@@ -1195,8 +1205,15 @@ export const parkModule: ModuleManifest = {
               await i.reply({ content: 'That upgrade button is no longer valid — open `/park view` again.', flags: MessageFlags.Ephemeral });
               return;
             }
-            const lot = ctx.db.select().from(schema.lots)
-              .where(and(eq(schema.lots.id, lotId), eq(schema.lots.userId, i.user.id))).get();
+            const lot = ctx.db.transaction(() => {
+              if (parts[6] && parts[6] !== parkControlKey(ctx, uid)) return;
+              return ctx.db.select().from(schema.lots)
+                .where(and(eq(schema.lots.id, lotId), eq(schema.lots.userId, uid))).get() ?? null;
+            });
+            if (lot === undefined) {
+              await i.reply({ content: 'Your park changed. Open /park view for a fresh quote.', flags: MessageFlags.Ephemeral });
+              return;
+            }
             if (!lot || lot.level !== expected) {
               await i.reply({
                 content: lot
@@ -1208,11 +1225,16 @@ export const parkModule: ModuleManifest = {
             }
             const price = Number(parts[5]);
             if (parts.length !== 7 || !parts[6] || !Number.isSafeInteger(price) || price <= 0 || String(price) !== parts[5]) {
-              await i.reply({ content: 'Open the Lots tab for a fresh quote.', flags: MessageFlags.Ephemeral });
+              await i.reply({ content: 'Open /park view for a fresh quote.', flags: MessageFlags.Ephemeral });
               return;
             }
             try {
-              const upgraded = upgradeLot(ctx, i.user.id, lotId, expected, { price, parkKey: parts[6] }, prepareAction);
+              const upgraded = withDashboardPark(ctx, uid, parts[6], parkKey =>
+                upgradeLot(ctx, uid, lotId, expected, { price, parkKey }, prepareAction));
+              if (!upgraded) {
+                await i.reply(EXPIRED_DASHBOARD);
+                return;
+              }
               const result = `⬆️ **${upgraded.name}** is now level ${upgraded.level}.`;
               await deliverReceipt(i, result, () => renderTab(ctx, i, i.user.id, 'lots', parts[6], result));
             } catch (e) {
@@ -1441,7 +1463,7 @@ async function renderTab(
       landmark: landmarkFor(user.landmarkTier),
     });
   };
-  const built = receipt ? mealReceiptView(ctx, ownerId, key, render) : dashboardRead(ctx, ownerId, key, render);
+  const built = receipt ? mealReceiptView(ctx, ownerId, key, render) : withDashboardPark(ctx, ownerId, key, render);
   if (!built) {
     // A committed purchase still deserves a receipt, without replacement controls.
     await i.reply(content ? { content, flags: MessageFlags.Ephemeral } : EXPIRED_DASHBOARD);

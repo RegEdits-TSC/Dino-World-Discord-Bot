@@ -248,12 +248,48 @@ describe('private construction orders', () => {
     expect(park().cash).toBe(48_500);
   });
 
+  it('checks the original lot before settlement when submitting a picker after replacement', async () => {
+    ctx.db.update(schema.users).set({ ratingHighWater: 950, cash: 10_000_000 }).run();
+    for (let n = 0; n < 9; n++) buildLot(ctx, owner, herb);
+    for (const lotId of [1, null]) {
+      ctx.db.insert(schema.dinos).values({ userId: owner, lotId, speciesId: 'triceratops', lastFedAt: ctx.now(), hatchedAt: ctx.now() }).run();
+    }
+    const purchase = await confirmLot(ctx, owner, await preview(herb));
+    const id = JSON.parse(JSON.stringify(purchase.replies[1])).components[0].components[0].custom_id;
+    const open = fakeButton({ user: owner, customId: id, ephemeral: true });
+    await routeInteraction(ctx, testRegistry, open.asInteraction());
+    const menu = JSON.parse(JSON.stringify(open.replies[0])).components[0].components[0];
+    const { key } = replacementQuote(ctx, owner, 'gene_lab', 10);
+    buildLot(ctx, owner, 'gene_lab', { replacement: { lotId: 10, key } });
+    ctx.setNow(ctx.now() + 72 * 3_600_000);
+    const pick = fakeSelect({ user: owner, customId: menu.custom_id, values: [menu.options[0].value], ephemeral: true });
+    const total = () => ctx.db.$client.prepare('SELECT total_changes()').pluck().get();
+    const before = total();
+    const hooks = { preDispatch: vi.fn(), postDispatch: vi.fn() };
+    await routeInteraction(ctx, testRegistry, pick.asInteraction(), hooks);
+    expect(pick.replies[0]).toMatchObject({ flags: MessageFlags.Ephemeral, content: expect.stringContaining('/park view') });
+    expect(total()).toBe(before);
+    expect(hooks.preDispatch).not.toHaveBeenCalled();
+    expect(hooks.postDispatch).not.toHaveBeenCalled();
+  });
+
+  it('routes an old Upgrade confirmation to a fresh dashboard after reset', async () => {
+    const old = await preview(herb, buildLot(ctx, owner, herb).id);
+    adminReset(ctx, owner);
+    const click = await confirmLot(ctx, owner, old);
+    expect(click.replies[0]).toMatchObject({ flags: MessageFlags.Ephemeral, content: expect.stringContaining('/park view') });
+  });
+
   it('rejects a card from before reset even at the same price and lot count', async () => {
     const old = await preview(herb);
     adminReset(ctx, owner);
     ctx.economy.apply(owner, { cash: 50_000 }, 'fixture', 0);
     const before = park().cash;
-    await confirmLot(ctx, owner, old);
+    const total = () => ctx.db.$client.prepare('SELECT total_changes()').pluck().get();
+    const changes = total();
+    const click = await confirmLot(ctx, owner, old);
+    expect(click.replies[0]).toMatchObject({ flags: MessageFlags.Ephemeral, content: expect.stringContaining('/park view') });
+    expect(total()).toBe(changes);
     expect(lots()).toHaveLength(0);
     expect(park().cash).toBe(before);
   });
