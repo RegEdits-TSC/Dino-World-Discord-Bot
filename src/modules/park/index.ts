@@ -1121,7 +1121,7 @@ export const parkModule: ModuleManifest = {
           }
           case 'starteryes':
           case 'buildyes':
-            await i.reply({ content: 'Open the Lots tab for a fresh build quote.', flags: MessageFlags.Ephemeral });
+            await i.reply({ content: 'Open /park view for a fresh build quote.', flags: MessageFlags.Ephemeral });
             return;
           case 'construct': {
             if (i.user.id !== uid) {
@@ -1205,8 +1205,13 @@ export const parkModule: ModuleManifest = {
               await i.reply({ content: 'That upgrade button is no longer valid — open `/park view` again.', flags: MessageFlags.Ephemeral });
               return;
             }
+            const price = Number(parts[5]);
+            if (parts.length !== 7 || !parts[6] || !Number.isSafeInteger(price) || price <= 0 || String(price) !== parts[5]) {
+              await i.reply({ content: 'Open /park view for a fresh quote.', flags: MessageFlags.Ephemeral });
+              return;
+            }
             const lot = ctx.db.transaction(() => {
-              if (parts[6] && parts[6] !== parkControlKey(ctx, uid)) return;
+              if (parts[6] !== parkControlKey(ctx, uid)) return;
               return ctx.db.select().from(schema.lots)
                 .where(and(eq(schema.lots.id, lotId), eq(schema.lots.userId, uid))).get() ?? null;
             });
@@ -1221,11 +1226,6 @@ export const parkModule: ModuleManifest = {
                   : 'No such lot.',
                 flags: MessageFlags.Ephemeral,
               });
-              return;
-            }
-            const price = Number(parts[5]);
-            if (parts.length !== 7 || !parts[6] || !Number.isSafeInteger(price) || price <= 0 || String(price) !== parts[5]) {
-              await i.reply({ content: 'Open /park view for a fresh quote.', flags: MessageFlags.Ephemeral });
               return;
             }
             try {

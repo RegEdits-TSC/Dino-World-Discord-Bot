@@ -425,7 +425,7 @@ describe('upgrade menu', () => {
     const theirs = ctx.db.insert(schema.lots).values({
       userId: 'u2', type: 'paddock', kind: 'carnivore_paddock', name: 'Carnivore Paddock', level: 1,
     }).returning().get();
-    const b = fakeButton({ customId: `park:upgyes:u1:${theirs.id}:1`, user: 'u1' });
+    const b = fakeButton({ customId: `park:upgyes:u1:${theirs.id}:1:5000:${parkControlKey(ctx, 'u1')}`, user: 'u1' });
     await parkComp().execute(ctx, b.asInteraction() as never);
     expect(ctx.db.select().from(schema.lots).where(eq(schema.lots.id, theirs.id)).get()!.level).toBe(1);
     // Positive assertions, without which this case CANNOT FAIL under any implementation:

@@ -273,6 +273,27 @@ describe('private construction orders', () => {
     expect(hooks.postDispatch).not.toHaveBeenCalled();
   });
 
+  it('expires a legacy unkeyed Upgrade confirmation even when its lot is gone', async () => {
+    const lot = buildLot(ctx, owner, herb);
+    const button = fakeButton({ user: owner, customId: `park:upgyes:${owner}:${lot.id}:1`, ephemeral: true });
+    adminReset(ctx, owner);
+    const hooks = { preDispatch: vi.fn(), postDispatch: vi.fn() };
+    await routeInteraction(ctx, testRegistry, button.asInteraction(), hooks);
+    expect(button.replies[0]).toMatchObject({ flags: MessageFlags.Ephemeral, content: expect.stringContaining('/park view') });
+    expect(hooks.preDispatch).not.toHaveBeenCalled();
+    expect(hooks.postDispatch).not.toHaveBeenCalled();
+  });
+
+  it('prioritizes an expired Build quote over the replacement park’s duplicate facility', async () => {
+    const old = await preview('gene_lab');
+    adminReset(ctx, owner);
+    ctx.economy.apply(owner, { cash: 100_000 }, 'fixture', 0);
+    buildLot(ctx, owner, 'gene_lab');
+    const click = await confirmLot(ctx, owner, old);
+    expect(click.replies[0]).toMatchObject({ flags: MessageFlags.Ephemeral, content: expect.stringContaining('/park view') });
+    expect(lots()).toHaveLength(1);
+  });
+
   it('routes an old Upgrade confirmation to a fresh dashboard after reset', async () => {
     const old = await preview(herb, buildLot(ctx, owner, herb).id);
     adminReset(ctx, owner);
