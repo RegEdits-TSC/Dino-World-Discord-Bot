@@ -261,7 +261,7 @@ for no reason a player could infer.
 
 A follow-through control that NAVIGATES rather than acts replies EPHEMERALLY under the
 `park:goto:<target>:<uid>` shape — `park:goto:lots:<uid>` is the hatch reveal's "Build a paddock" —
-and never reuses `park:tab:<uid>:<tab>`. `park:tab` ends in `renderTab`, which `i.update`s the
+and never reuses `park:tab:<uid>:<tab>:<park>`. `park:tab` ends in `renderTab`, which `i.update`s the
 message it was clicked from; the hatch reveal is public, so that would destroy the reveal and leave
 the owner's private Lots card sitting in the channel. Note the owner id sits at index 3 in a `goto`
 id, not index 2, which is why that arm re-destructures its parts. That ephemeral also strips the

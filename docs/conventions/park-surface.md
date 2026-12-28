@@ -73,7 +73,21 @@ so `'park feature': ['dino']` lives in `tests/contract.test.ts`'s
 `/park view` renders one of four tabs — `park | animals | lots | prestige`
 (`ParkTab`, `src/modules/park/embeds.ts`) — swapped in place. `dashboardPayload` keeps
 its name and IS the Park tab; `animalsPayload`, `lotsPayload` and `prestigePayload` are
-the others. Owner tabs check `park:tab:<uid>:<tab>` against the clicker. Require the ephemeral flag before handling dashboard tabs, Collect, Feed All and Lots quotes or confirmations. Old `vtab`, `directtab` and `tourtab` controls ask for a fresh showcase. A showcase exposes only the server-scoped Next park control.
+the others. Owner tabs use `park:tab:<uid>:<tab>:<park>`. Check the owner and
+the original park key before preparing progress. Full roster, Guests, Landmark,
+roster pagination, both Lots menus and their Cancel buttons also carry that key.
+Hold the writer through admission and snapshot capture. Release it before Discord
+delivery. Recheck the Park tab after deferral. Reply privately to an expired or
+unkeyed control with a prompt to reopen `/park view`. Leave the source intact.
+The public hatch shortcut `park:goto:lots:<uid>` opens a separate private view.
+Its menus use the key captured with its lots. Private paddock receipts and the
+assignment picker keep the purchase’s park key. Recheck the park and exact
+owned paddock before sending Assign and on each fallback attempt. Check
+room and eligible dinosaurs before preparing picker progress. An older public `/build` button must still
+match the owner's exact paddock before opening a private picker. See
+`tests/dashboard-navigation.test.ts` and `tests/lot-orders.test.ts`.
+
+Require the ephemeral flag before handling dashboard tabs, Collect, Feed All and Lots quotes or confirmations. Old `vtab`, `directtab` and `tourtab` controls ask for a fresh showcase. A showcase exposes only the server-scoped Next park control.
 
 ## tab-switch-explicit-attachments
 

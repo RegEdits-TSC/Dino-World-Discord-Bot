@@ -1,3 +1,4 @@
+import { parkControlKey } from '../src/modules/park/control-key.js';
 import { describe, it, expect, beforeEach } from 'vitest';
 import type { ActionRowBuilder, ButtonBuilder, EmbedBuilder } from 'discord.js';
 import { MessageFlags } from 'discord.js';
@@ -366,7 +367,7 @@ describe('park:goto:lots — the Build a paddock landing', () => {
   it('the Lots TAB still keeps its tab row after the extraction', async () => {
     seedUser();
     seedLot({ type: 'facility', kind: 'gene_lab', name: 'Gene Lab' });
-    const b = fakeButton({ customId: 'park:tab:u1:lots', user: 'u1' });
+    const b = fakeButton({ customId: `park:tab:u1:lots:${parkControlKey(ctx, 'u1')}`, user: 'u1' });
     await routeInteraction(ctx, testRegistry, b.asInteraction());
     const json = JSON.stringify(b.replies[0]);
     expect(json).toContain('park:build:u1');

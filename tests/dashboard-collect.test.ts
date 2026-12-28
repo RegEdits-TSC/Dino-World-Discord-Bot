@@ -49,7 +49,7 @@ async function run(i: FakeInteraction) {
 }
 async function open(source: 'park' | 'tab' | 'hub') {
   const who = { user: owner, guild, createdTimestamp: ctx.now() };
-  const i = await run(source === 'tab' ? click(`park:tab:${owner}:park`)
+  const i = await run(source === 'tab' ? click(`park:tab:${owner}:park:${parkControlKey(ctx, owner)}`)
     : source === 'hub' ? fakeCommand({ ...who, name: 'hub' })
       : fakeCommand({ ...who, name: 'park', sub: 'view' }));
   type Row = { toJSON(): { components: Array<{ custom_id?: string; label?: string }> } };
@@ -78,7 +78,8 @@ describe('private dashboard income', () => {
       const b = fakeButton({ user: owner, guild, customId, componentIds, ephemeral: true, createdTimestamp: ctx.now() });
       await routeInteraction(ctx, testRegistry, b.asInteraction(), hooks);
       expect(changes()).toBe(before);
-      expect(b.replies).toHaveLength(0);
+      if (!componentIds.length) expect(b.replies).toHaveLength(0);
+      else expect(b.replies[0]).toMatchObject({ flags: MessageFlags.Ephemeral, content: expect.stringContaining('/park view') });
       expect(hooks.preDispatch).not.toHaveBeenCalled();
       expect(hooks.postDispatch).not.toHaveBeenCalled();
     }

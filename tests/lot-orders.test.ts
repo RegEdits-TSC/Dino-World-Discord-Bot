@@ -1,3 +1,5 @@
+import { replacementQuote } from '../src/modules/park/replacement.js';
+import { parkControlKey } from '../src/modules/park/control-key.js';
 import { MessageFlags } from 'discord.js';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { schema } from '../src/core/db/index.js';
@@ -89,7 +91,7 @@ describe('private construction orders', () => {
     await routeInteraction(ctx, testRegistry, button);
     expect(click.replies[0]).toMatchObject({ flags: MessageFlags.Ephemeral });
     expect(replyText(click.replies[0])).toContain(lot ? 'level 2' : 'Built');
-    if (!lot) expect(JSON.stringify(click.replies[0])).toContain(`park:builddino:${owner}:1`);
+    if (!lot) expect(JSON.stringify(click.replies[0])).toContain(`park:builddino:${owner}:1:${parkControlKey(ctx, owner)}`);
     await confirmLot(ctx, owner, card);
     expect(park().cash).toBe(lot ? 43_500 : 48_500);
     expect(lots()).toHaveLength(1);
@@ -119,6 +121,119 @@ describe('private construction orders', () => {
     expect(lots()).toHaveLength(0);
   });
 
+  it('omits Assign when the tenth paddock becomes a facility during the edit', async () => {
+    ctx.db.update(schema.users).set({ ratingHighWater: 950, cash: 10_000_000 }).run();
+    for (let n = 0; n < 9; n++) buildLot(ctx, owner, herb);
+    const id = JSON.parse(JSON.stringify(await preview(herb))).components[0].components[0].custom_id;
+    const click = fakeButton({ user: owner, customId: id });
+    const button = click.asInteraction();
+    if (!button.isButton()) throw new Error('Expected a button');
+    const update = button.update.bind(button);
+    Object.assign(button, { update: async (payload: Parameters<typeof update>[0]) => {
+      const result = await update(payload);
+      const { key } = replacementQuote(ctx, owner, 'gene_lab', 10);
+      buildLot(ctx, owner, 'gene_lab', { replacement: { lotId: 10, key } });
+      return result;
+    } });
+    await routeInteraction(ctx, testRegistry, button);
+    expect(lots().some(lot => lot.kind === 'gene_lab')).toBe(true);
+    expect(click.replyKinds).toEqual(['update']);
+    expect(replyText(click.replies[0])).toContain('Built');
+  });
+
+  it('rechecks Assign if the initial fallback was already acknowledged during a reset', async () => {
+    const id = JSON.parse(JSON.stringify(await preview(herb))).components[0].components[0].custom_id;
+    const click = fakeButton({ user: owner, customId: id });
+    const button = click.asInteraction();
+    if (!button.isButton()) throw new Error('Expected a button');
+    vi.spyOn(button, 'update').mockRejectedValueOnce(new Error('synthetic lost edit'));
+    vi.spyOn(button, 'reply').mockImplementationOnce(async () => {
+      adminReset(ctx, owner);
+      throw Object.assign(new Error('acknowledged'), { code: 40060 });
+    });
+    const send = vi.fn();
+    Object.assign(button, { webhook: { send } });
+    await routeInteraction(ctx, testRegistry, button);
+    expect(send).toHaveBeenCalledOnce();
+    expect(send.mock.calls[0][0]).toMatchObject({ flags: MessageFlags.Ephemeral, content: expect.stringContaining('Built') });
+    expect(send.mock.calls[0][0]).not.toHaveProperty('components');
+  });
+
+  it.each([0, 2])('skips progress when a paddock with %i residents cannot offer a picker', async count => {
+    const purchase = await confirmLot(ctx, owner, await preview(herb));
+    const id = JSON.parse(JSON.stringify(purchase.replies[1])).components[0].components[0].custom_id;
+    if (count) {
+      for (const lotId of [1, 1, null]) {
+        ctx.db.insert(schema.dinos).values({ userId: owner, lotId, speciesId: 'triceratops', lastFedAt: ctx.now(), hatchedAt: ctx.now() }).run();
+      }
+    }
+    const total = () => ctx.db.$client.prepare('SELECT total_changes()').pluck().get();
+    const before = total();
+    const hooks = { preDispatch: vi.fn(), postDispatch: vi.fn() };
+    const click = fakeButton({ user: owner, customId: id, ephemeral: true });
+    await routeInteraction(ctx, testRegistry, click.asInteraction(), hooks);
+    expect(click.replies[0]).toMatchObject({ flags: MessageFlags.Ephemeral, content: expect.stringContaining(count ? 'full' : 'no herbivore') });
+    expect(total()).toBe(before);
+    expect(hooks.preDispatch).not.toHaveBeenCalled();
+    expect(hooks.postDispatch).not.toHaveBeenCalled();
+  });
+
+  it('preserves a private purchase receipt without a stale assignment when the edit fails during reset', async () => {
+    const id = JSON.parse(JSON.stringify(await preview(herb))).components[0].components[0].custom_id;
+    const click = fakeButton({ user: owner, customId: id });
+    const button = click.asInteraction();
+    if (!button.isButton()) throw new Error('Expected a button');
+    vi.spyOn(button, 'update').mockImplementationOnce(async () => {
+      adminReset(ctx, owner);
+      throw new Error('synthetic lost edit');
+    });
+    await routeInteraction(ctx, testRegistry, button);
+    expect(click.replies).toHaveLength(1);
+    expect(click.replies[0]).toMatchObject({ flags: MessageFlags.Ephemeral, content: expect.stringContaining('Built') });
+    expect(click.replies[0]).not.toHaveProperty('components');
+  });
+
+  it('does not send an Assign follow-up after a reset during the Lots update', async () => {
+    const card = await preview(herb);
+    const id = JSON.parse(JSON.stringify(card)).components[0].components[0].custom_id;
+    const click = fakeButton({ user: owner, customId: id });
+    const button = click.asInteraction();
+    if (!button.isButton()) throw new Error('Expected a button');
+    const update = button.update.bind(button);
+    Object.assign(button, { update: async (payload: Parameters<typeof update>[0]) => {
+      const result = await update(payload);
+      adminReset(ctx, owner);
+      return result;
+    } });
+    await routeInteraction(ctx, testRegistry, button);
+    expect(click.replyKinds).toEqual(['update']);
+    expect(JSON.stringify(click.replies[0])).toContain('Built');
+    expect(lots()).toHaveLength(0);
+  });
+
+  it('expires both steps of the private assignment after a reset without touching progress', async () => {
+    ctx.db.insert(schema.dinos).values({ userId: owner, speciesId: 'triceratops', lastFedAt: ctx.now(), hatchedAt: ctx.now() }).run();
+    const purchase = await confirmLot(ctx, owner, await preview(herb));
+    const id = JSON.parse(JSON.stringify(purchase.replies[1])).components[0].components[0].custom_id;
+    const assign = () => fakeButton({ user: owner, customId: id, ephemeral: true });
+    const open = assign();
+    await routeInteraction(ctx, testRegistry, open.asInteraction());
+    const menu = JSON.parse(JSON.stringify(open.replies[0])).components[0].components[0];
+    const pick = fakeSelect({ user: owner, customId: menu.custom_id, values: [menu.options[0].value], ephemeral: true });
+    adminReset(ctx, owner);
+    const hooks = { preDispatch: vi.fn(), postDispatch: vi.fn() };
+    const total = () => ctx.db.$client.prepare('SELECT total_changes()').pluck().get();
+    const before = total();
+    for (const i of [assign(), pick]) {
+      await routeInteraction(ctx, testRegistry, i.asInteraction(), hooks);
+      expect(i.replies[0]).toMatchObject({ flags: MessageFlags.Ephemeral, content: expect.stringContaining('/park view') });
+      expect(i.replies[0]).not.toHaveProperty('components');
+      expect(total()).toBe(before);
+    }
+    expect(hooks.preDispatch).not.toHaveBeenCalled();
+    expect(hooks.postDispatch).not.toHaveBeenCalled();
+  });
+
   it('keeps Assign in a private receipt if the follow-up fails after updating Lots', async () => {
     const card = await preview(herb);
     const id = JSON.parse(JSON.stringify(card)).components[0].components[0].custom_id;
@@ -129,8 +244,61 @@ describe('private construction orders', () => {
     await routeInteraction(ctx, testRegistry, button);
     expect(click.replyKinds).toEqual(['update', 'followUp']);
     expect(click.replies[1]).toMatchObject({ flags: MessageFlags.Ephemeral });
-    expect(JSON.stringify(click.replies[1])).toContain(`park:builddino:${owner}:1`);
+    expect(JSON.stringify(click.replies[1])).toContain(`park:builddino:${owner}:1:${parkControlKey(ctx, owner)}`);
     expect(park().cash).toBe(48_500);
+  });
+
+  it('checks the original lot before settlement when submitting a picker after replacement', async () => {
+    ctx.db.update(schema.users).set({ ratingHighWater: 950, cash: 10_000_000 }).run();
+    for (let n = 0; n < 9; n++) buildLot(ctx, owner, herb);
+    for (const lotId of [1, null]) {
+      ctx.db.insert(schema.dinos).values({ userId: owner, lotId, speciesId: 'triceratops', lastFedAt: ctx.now(), hatchedAt: ctx.now() }).run();
+    }
+    const purchase = await confirmLot(ctx, owner, await preview(herb));
+    const id = JSON.parse(JSON.stringify(purchase.replies[1])).components[0].components[0].custom_id;
+    const open = fakeButton({ user: owner, customId: id, ephemeral: true });
+    await routeInteraction(ctx, testRegistry, open.asInteraction());
+    const menu = JSON.parse(JSON.stringify(open.replies[0])).components[0].components[0];
+    const { key } = replacementQuote(ctx, owner, 'gene_lab', 10);
+    buildLot(ctx, owner, 'gene_lab', { replacement: { lotId: 10, key } });
+    ctx.setNow(ctx.now() + 72 * 3_600_000);
+    const pick = fakeSelect({ user: owner, customId: menu.custom_id, values: [menu.options[0].value], ephemeral: true });
+    const total = () => ctx.db.$client.prepare('SELECT total_changes()').pluck().get();
+    const before = total();
+    const hooks = { preDispatch: vi.fn(), postDispatch: vi.fn() };
+    await routeInteraction(ctx, testRegistry, pick.asInteraction(), hooks);
+    expect(pick.replies[0]).toMatchObject({ flags: MessageFlags.Ephemeral, content: expect.stringContaining('/park view') });
+    expect(total()).toBe(before);
+    expect(hooks.preDispatch).not.toHaveBeenCalled();
+    expect(hooks.postDispatch).not.toHaveBeenCalled();
+  });
+
+  it('expires a legacy unkeyed Upgrade confirmation even when its lot is gone', async () => {
+    const lot = buildLot(ctx, owner, herb);
+    const button = fakeButton({ user: owner, customId: `park:upgyes:${owner}:${lot.id}:1`, ephemeral: true });
+    adminReset(ctx, owner);
+    const hooks = { preDispatch: vi.fn(), postDispatch: vi.fn() };
+    await routeInteraction(ctx, testRegistry, button.asInteraction(), hooks);
+    expect(button.replies[0]).toMatchObject({ flags: MessageFlags.Ephemeral, content: expect.stringContaining('/park view') });
+    expect(hooks.preDispatch).not.toHaveBeenCalled();
+    expect(hooks.postDispatch).not.toHaveBeenCalled();
+  });
+
+  it('prioritizes an expired Build quote over the replacement park’s duplicate facility', async () => {
+    const old = await preview('gene_lab');
+    adminReset(ctx, owner);
+    ctx.economy.apply(owner, { cash: 100_000 }, 'fixture', 0);
+    buildLot(ctx, owner, 'gene_lab');
+    const click = await confirmLot(ctx, owner, old);
+    expect(click.replies[0]).toMatchObject({ flags: MessageFlags.Ephemeral, content: expect.stringContaining('/park view') });
+    expect(lots()).toHaveLength(1);
+  });
+
+  it('routes an old Upgrade confirmation to a fresh dashboard after reset', async () => {
+    const old = await preview(herb, buildLot(ctx, owner, herb).id);
+    adminReset(ctx, owner);
+    const click = await confirmLot(ctx, owner, old);
+    expect(click.replies[0]).toMatchObject({ flags: MessageFlags.Ephemeral, content: expect.stringContaining('/park view') });
   });
 
   it('rejects a card from before reset even at the same price and lot count', async () => {
@@ -138,7 +306,11 @@ describe('private construction orders', () => {
     adminReset(ctx, owner);
     ctx.economy.apply(owner, { cash: 50_000 }, 'fixture', 0);
     const before = park().cash;
-    await confirmLot(ctx, owner, old);
+    const total = () => ctx.db.$client.prepare('SELECT total_changes()').pluck().get();
+    const changes = total();
+    const click = await confirmLot(ctx, owner, old);
+    expect(click.replies[0]).toMatchObject({ flags: MessageFlags.Ephemeral, content: expect.stringContaining('/park view') });
+    expect(total()).toBe(changes);
     expect(lots()).toHaveLength(0);
     expect(park().cash).toBe(before);
   });
@@ -178,7 +350,7 @@ describe('last slot with an unclaimed first-hatch paddock', () => {
 
   it('also warns through Lots, allows the paid choice and explains why the grant cannot fit', async () => {
     almostFull();
-    const s = fakeSelect({ user: owner, customId: `park:build:${owner}`, values: [herb], options: [herb] });
+    const s = fakeSelect({ user: owner, customId: `park:build:${owner}:${parkControlKey(ctx, owner)}`, values: [herb], options: [herb] });
     await routeInteraction(ctx, testRegistry, s.asInteraction());
     const card = JSON.parse(JSON.stringify(s.replies[0]));
     expect(card.embeds[0].description).toContain('final slot');

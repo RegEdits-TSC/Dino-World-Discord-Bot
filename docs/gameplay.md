@@ -89,7 +89,9 @@ on both the escaped/at-risk line and the wrong-habitat line. Check the Park
 tab for "is anything wrong," and the Animals tab for "what, exactly, and how
 many separate problems."
 
-Your `/park view` dashboard and its tabs are private. To post a visitor-safe snapshot in the channel, share in this server with `/park tour` and then run `/park showcase`. Stopping sharing or leaving this server closes future visits here. Share again if you rejoin. Snapshots already posted stay visible.
+Your `/park view` dashboard and its tabs are private. After a reset or account deletion, open `/park view` again. Old tabs, roster pages, management shortcuts and Lots menus expire with the original park.
+
+To post a visitor-safe snapshot in the channel, share in this server with `/park tour` and then run `/park showcase`. Stopping sharing or leaving this server closes future visits here. Share again if you rejoin. Snapshots already posted stay visible.
 
 Use `/park view user:<player>` or a leaderboard **Visit** button to open a private showcase shared in this server. It shows the park’s name, motto, rating, grounds and featured dinosaur. **Next park ▶** browses other shared, rated parks here.
 

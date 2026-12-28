@@ -302,13 +302,13 @@ describe('dashboard warnings', () => {
 describe('animalsPayload attention breakdown', () => {
   it('shows the at-risk count in the needs-attention field', () => {
     const user = getOrCreateUser(ctx, 'u1', 'Reg');
-    const p = animalsPayload(user, 3, { atRisk: 2 });
+    const p = animalsPayload(user, 3, { park: 'test', atRisk: 2 });
     const field = p.embeds[0].toJSON().fields!.find((f) => f.name.includes('Needs attention'))!;
     expect(field.value).toContain('2 at risk');
   });
   it('omits the warning at zero', () => {
     const user = getOrCreateUser(ctx, 'u1', 'Reg');
-    const p = animalsPayload(user, 3, {});
+    const p = animalsPayload(user, 3, { park: 'test' });
     expect(p.embeds[0].toJSON().fields!.some((f) => f.name.includes('Needs attention'))).toBe(false);
   });
 });
@@ -359,7 +359,7 @@ describe('/park view attention marker', () => {
       userId: 'u1', speciesId: 'quetzalcoatlus', lotId: lot.id, hunger: 100,
       lastFedAt: ctx.now() - 25 * H, hatchedAt: 0,
     }).run();
-    const b = fakeButton({ customId: 'park:tab:u1:park', user: 'u1' });
+    const b = fakeButton({ customId: `park:tab:u1:park:${parkControlKey(ctx, 'u1')}`, user: 'u1' });
     await parkModule.components.find((c) => c.prefix === 'park')!.execute(ctx, b.asInteraction() as never);
     const fields = (b.replies[0] as { embeds: Array<{ toJSON(): { fields?: Array<{ name: string; value: string }> } }> }).embeds[0].toJSON().fields!;
     const field = fields.find((f) => f.name === '🦕 Dinos')!;
@@ -391,20 +391,20 @@ describe('/park view legacy high-water wiring', () => {
 describe('prestige achievements badge', () => {
   it('shows the earned tier count when greater than zero', () => {
     const user = getOrCreateUser(ctx, 'u1', 'Reg');
-    const p = prestigePayload(user, { earnedTiers: 3 });
+    const p = prestigePayload(user, { park: 'test', earnedTiers: 3 });
     const field = p.embeds[0].toJSON().fields!.find((f) => f.name === '🏆 Achievements');
     expect(field).toBeTruthy();
     expect(field!.value).toContain('3');
   });
   it('omits the achievements field entirely at zero', () => {
     const user = getOrCreateUser(ctx, 'u1', 'Reg');
-    const p = prestigePayload(user, { earnedTiers: 0 });
+    const p = prestigePayload(user, { park: 'test', earnedTiers: 0 });
     const names = p.embeds[0].toJSON().fields!.map((f) => f.name);
     expect(names).not.toContain('🏆 Achievements');
   });
   it('also omits it when earnedTiers is left unset entirely', () => {
     const user = getOrCreateUser(ctx, 'u1', 'Reg');
-    const p = prestigePayload(user, {});
+    const p = prestigePayload(user, { park: 'test' });
     const names = p.embeds[0].toJSON().fields!.map((f) => f.name);
     expect(names).not.toContain('🏆 Achievements');
   });
@@ -424,7 +424,7 @@ describe('prestige achievements badge wiring', () => {
       { userId: 'u1', trackId: 'eggs_hatched', tier: 0, claimedAt: 0 },
       { userId: 'u1', trackId: 'eggs_hatched', tier: 1, claimedAt: 0 },
     ]).run();
-    const p = prestigePayload(user, { earnedTiers: earnedTierCount(ctx, 'u1') });
+    const p = prestigePayload(user, { park: 'test', earnedTiers: earnedTierCount(ctx, 'u1') });
     const field = p.embeds[0].toJSON().fields!.find((f) => f.name === '🏆 Achievements')!;
     expect(field.value).toContain('2');
   });
@@ -454,12 +454,12 @@ describe('prestige achievements badge wiring', () => {
     ]).run();
     const parkComp = () => parkModule.components.find((c) => c.prefix === 'park')!;
 
-    const mine = fakeButton({ customId: 'park:tab:u1:prestige', user: 'u1' });
+    const mine = fakeButton({ customId: `park:tab:u1:prestige:${parkControlKey(ctx, 'u1')}`, user: 'u1' });
     await parkComp().execute(ctx, mine.asInteraction() as never);
     const mineFields = (mine.replies[0] as { embeds: Array<{ toJSON(): { fields?: Array<{ name: string; value: string }> } }> }).embeds[0].toJSON().fields ?? [];
     expect(mineFields.find((f) => f.name === '🏆 Achievements')).toBeUndefined();   // u1 holds zero claims
 
-    const theirs = fakeButton({ customId: 'park:tab:other:prestige', user: 'other' });
+    const theirs = fakeButton({ customId: `park:tab:other:prestige:${parkControlKey(ctx, 'other')}`, user: 'other' });
     await parkComp().execute(ctx, theirs.asInteraction() as never);
     const theirsFields = (theirs.replies[0] as { embeds: Array<{ toJSON(): { fields?: Array<{ name: string; value: string }> } }> }).embeds[0].toJSON().fields!;
     const field = theirsFields.find((f) => f.name === '🏆 Achievements')!;
@@ -532,14 +532,14 @@ describe('prestige attendance wiring', () => {
         .embeds[0].toJSON().fields!.find((f) => f.name === '🎡 Attendance')!;
     const parkComp = () => parkModule.components.find((c) => c.prefix === 'park')!;
 
-    const own = fakeButton({ customId: 'park:tab:u1:prestige', user: 'u1' });
+    const own = fakeButton({ customId: `park:tab:u1:prestige:${parkControlKey(ctx, 'u1')}`, user: 'u1' });
     await parkComp().execute(ctx, own.asInteraction() as never);
     expect(attendanceField(own.replies).value).toContain(u1Attendance.toLocaleString());
 
     // u2 clicks their OWN prestige tab, not u1's — the field must carry u2's number, never
     // u1's, so a value threaded into one caller and forgotten (or mis-keyed) in the other
     // renders a card that disagrees with itself depending on who clicked.
-    const other = fakeButton({ customId: 'park:tab:u2:prestige', user: 'u2' });
+    const other = fakeButton({ customId: `park:tab:u2:prestige:${parkControlKey(ctx, 'u2')}`, user: 'u2' });
     await parkComp().execute(ctx, other.asInteraction() as never);
     const otherField = attendanceField(other.replies);
     expect(otherField.value).toContain(u2Attendance.toLocaleString());
@@ -555,7 +555,7 @@ describe('prestige attendance wiring', () => {
 describe('prestige legacy rank', () => {
   it('shows the title and rank number when ranked', () => {
     const user = getOrCreateUser(ctx, 'u1', 'Reg');
-    const p = prestigePayload(user, { legacyRank: { rank: 3, title: 'Curator', points: 65 } });
+    const p = prestigePayload(user, { park: 'test', legacyRank: { rank: 3, title: 'Curator', points: 65 } });
     const field = p.embeds[0].toJSON().fields!.find((f) => f.name === '🏛️ Legacy');
     expect(field).toBeTruthy();
     expect(field!.value).toContain('Curator');
@@ -567,7 +567,7 @@ describe('prestige legacy rank', () => {
     // own opt: an explicit null (ranked-but-below-the-floor, or the value simply not
     // computed by the caller) and the option left out entirely. Both must omit the field.
     for (const opts of [{ legacyRank: null }, {}]) {
-      const names = prestigePayload(user, opts).embeds[0].toJSON().fields!.map((f) => f.name);
+      const names = prestigePayload(user, { ...opts, park: 'test' }).embeds[0].toJSON().fields!.map((f) => f.name);
       expect(names).not.toContain('🏛️ Legacy');
     }
   });
@@ -581,7 +581,7 @@ describe('prestige legacy rank wiring', () => {
   it('renders the real legacyRank() computation on the Prestige tab', () => {
     const user = getOrCreateUser(ctx, 'u1', 'Reg');
     for (const s of allSpecies().slice(0, 15)) recordSpeciesSeen(ctx, 'u1', s.id);   // Groundskeeper (rank 1)
-    const p = prestigePayload(user, { legacyRank: legacyRank(ctx, 'u1') });
+    const p = prestigePayload(user, { park: 'test', legacyRank: legacyRank(ctx, 'u1') });
     const field = p.embeds[0].toJSON().fields!.find((f) => f.name === '🏛️ Legacy');
     expect(field).toBeTruthy();
     expect(field!.value).toContain('Groundskeeper');
@@ -608,7 +608,7 @@ describe('prestige legacy rank wiring', () => {
     for (const s of allSpecies().slice(0, 35)) recordSpeciesSeen(ctx, 'u2', s.id);   // Keeper (rank 2)
     const parkComp = () => parkModule.components.find((c) => c.prefix === 'park')!;
 
-    const b1 = fakeButton({ customId: 'park:tab:u1:prestige', user: 'u1' });
+    const b1 = fakeButton({ customId: `park:tab:u1:prestige:${parkControlKey(ctx, 'u1')}`, user: 'u1' });
     await parkComp().execute(ctx, b1.asInteraction() as never);
     const fields1 = (b1.replies[0] as { embeds: Array<{ toJSON(): { fields?: Array<{ name: string; value: string }> } }> }).embeds[0].toJSON().fields!;
     const field1 = fields1.find((f) => f.name === '🏛️ Legacy');
@@ -616,7 +616,7 @@ describe('prestige legacy rank wiring', () => {
     expect(field1!.value).toContain('Groundskeeper');
     expect(field1!.value).not.toContain('Keeper');
 
-    const b2 = fakeButton({ customId: 'park:tab:u2:prestige', user: 'u2' });
+    const b2 = fakeButton({ customId: `park:tab:u2:prestige:${parkControlKey(ctx, 'u2')}`, user: 'u2' });
     await parkComp().execute(ctx, b2.asInteraction() as never);
     const fields2 = (b2.replies[0] as { embeds: Array<{ toJSON(): { fields?: Array<{ name: string; value: string }> } }> }).embeds[0].toJSON().fields!;
     const field2 = fields2.find((f) => f.name === '🏛️ Legacy');
@@ -692,7 +692,7 @@ describe('/dino list escape countdown', () => {
 describe('animalsPayload food line', () => {
   it('renders the caller-supplied food line in the Food field', () => {
     const user = getOrCreateUser(ctx, 'u1', 'Reg');
-    const p = animalsPayload(user, 0, { foodLine: '🌿 Ferns ×10\n🐟 Fish ×10' });
+    const p = animalsPayload(user, 0, { park: 'test', foodLine: '🌿 Ferns ×10\n🐟 Fish ×10' });
     const field = p.embeds[0].toJSON().fields!.find((f) => f.name.includes('Food'))!;
     expect(field.value).toContain('🌿 Ferns ×10');
     expect(field.value).toContain('🐟 Fish ×10');
@@ -976,7 +976,7 @@ describe('gene lab', () => {
     ctx.economy.apply('u1', { cash: 100_000 }, 'test', 0);
     const lot = buildLot(ctx, 'u1', 'gene_lab');
     const lots = ctx.db.select().from(schema.lots).all();
-    const p = lotsPayload(user, lots, lotSlots(user.ratingHighWater));
+    const p = lotsPayload(user, lots, lotSlots(user.ratingHighWater), { park: 'test' });
     const field = p.embeds[0].toJSON().fields!.find((f) => f.name.includes('Built'))!;
     expect(field.value).toBe(`#${lot.id} 🧬 Gene Lab (lvl 1)`);
   });
@@ -1306,7 +1306,7 @@ describe('dashboard showcase', () => {
 
   it('names the featured dino and attaches its archetype art as the thumbnail', () => {
     const user = getOrCreateUser(ctx, 'u1', 'Reg');
-    const p = animalsPayload(user, 1, {
+    const p = animalsPayload(user, 1, { park: 'test',
       featured: { name: 'Trixie', speciesId: 'triceratops', archetype: 'tank', diet: 'herbivore' },
     });
     expect(fieldsOf(p).find((f) => f.name === '🦖 Featured')!.value).toBe('Trixie');
@@ -1320,7 +1320,7 @@ describe('dashboard showcase', () => {
 
   it('ships only the roster banner and no Featured field when nothing is featured', () => {
     const user = getOrCreateUser(ctx, 'u1', 'Reg');
-    const p = animalsPayload(user, 1, {});
+    const p = animalsPayload(user, 1, { park: 'test' });
     expect(fieldsOf(p).some((f) => f.name === '🦖 Featured')).toBe(false);
     // attach() on a null ref is a total no-op, so the banner is the only entry — the
     // "never an empty array" distinction other test files pin still holds.
@@ -1375,7 +1375,7 @@ describe('facility level arrays are bounds-guarded', () => {
 describe('prestige season badge', () => {
   it('shows the count and the latest season number', () => {
     const user = getOrCreateUser(ctx, 'u1', 'Reg');
-    const json = prestigePayload(user, { seasonBadges: { count: 2, latest: 691 } }).embeds[0].toJSON();
+    const json = prestigePayload(user, { park: 'test', seasonBadges: { count: 2, latest: 691 } }).embeds[0].toJSON();
     const field = json.fields!.find((f) => f.name === '🎖️ Seasons')!;
     expect(field.value).toContain('2');
     expect(field.value).toContain('Season 2');   // 691 - SEASON_EPOCH + 1
@@ -1384,13 +1384,13 @@ describe('prestige season badge', () => {
 
   it('is omitted at zero badges', () => {
     const user = getOrCreateUser(ctx, 'u1', 'Reg');
-    const json = prestigePayload(user, { seasonBadges: { count: 0, latest: null } }).embeds[0].toJSON();
+    const json = prestigePayload(user, { park: 'test', seasonBadges: { count: 0, latest: null } }).embeds[0].toJSON();
     expect(json.fields!.map((f) => f.name)).not.toContain('🎖️ Seasons');
   });
 
   it('is omitted when the opt is unset', () => {
     const user = getOrCreateUser(ctx, 'u1', 'Reg');
-    const json = prestigePayload(user, {}).embeds[0].toJSON();
+    const json = prestigePayload(user, { park: 'test' }).embeds[0].toJSON();
     expect(json.fields!.map((f) => f.name)).not.toContain('🎖️ Seasons');
   });
 });
@@ -1408,7 +1408,7 @@ describe('prestige season badge wiring', () => {
     rollSeason(ctx, 'u1');
     ctx.db.update(schema.seasonProgress).set({ badgeAt: ctx.now() })
       .where(eq(schema.seasonProgress.userId, 'u1')).run();
-    const p = prestigePayload(user, { seasonBadges: seasonBadges(ctx, 'u1') });
+    const p = prestigePayload(user, { park: 'test', seasonBadges: seasonBadges(ctx, 'u1') });
     expect(JSON.stringify(p)).toContain('🎖️ Seasons');
   });
 

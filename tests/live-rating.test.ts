@@ -1,3 +1,4 @@
+import { parkControlKey } from '../src/modules/park/control-key.js';
 import { describe, expect, it } from 'vitest';
 import { eq } from 'drizzle-orm';
 import { seedTradePark } from './trade-park.js';
@@ -59,7 +60,7 @@ describe('current park stars', () => {
     };
     expect(score(view.replies[0])).toBe('1.77');
     for (const tab of ['park', 'prestige']) {
-      const click = fakeButton({ customId: 'park:tab:a:' + tab, user: 'a' });
+      const click = fakeButton({ customId: `park:tab:a:${tab}:${parkControlKey(ctx, 'a')}`, user: 'a' });
       await parkModule.components.find(c => c.prefix === 'park')!.execute(ctx, click.asInteraction() as never);
       expect(score(click.replies[0])).toBe('1.77');
     }

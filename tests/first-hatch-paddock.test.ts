@@ -78,7 +78,7 @@ describe('first-hatch paddock', () => {
   it.each([false, true])('the Lots menu binds its zero-cash price to the park (reset: %s)', async reset => {
     const ctx = setup();
     ctx.db.update(schema.users).set({ starterPaddock: 'carnivore_paddock' }).run();
-    const select = fakeSelect({ customId: 'park:build:player', user: 'player',
+    const select = fakeSelect({ customId: `park:build:player:${parkControlKey(ctx, 'player')}`, user: 'player',
       values: ['carnivore_paddock'], options: ['carnivore_paddock'] });
     await routeInteraction(ctx, testRegistry, select.asInteraction());
     const quote = JSON.stringify(select.replies[0]);
@@ -131,12 +131,12 @@ describe('first-hatch paddock', () => {
     expect(ctx.db.select().from(schema.lots).all()).toHaveLength(0);
   });
 
-  it('can dismiss a held construction quote after deleting the park', async () => {
+  it('expires a held Cancel button after deleting the park', async () => {
     const ctx = setup();
+    const button = fakeButton({ customId: `park:buildno:player:${parkControlKey(ctx, 'player')}`, user: 'player' });
     expect(resolveDeletion(ctx, 'player', beginDeletion(ctx, 'player')!, true)).toBe('deleted');
-    const button = fakeButton({ customId: 'park:buildno:player', user: 'player' });
     await routeInteraction(ctx, testRegistry, button.asInteraction());
-    expect(JSON.stringify(button.replies)).toContain('park is no longer available');
+    expect(JSON.stringify(button.replies)).toContain('/park view');
     expect(ctx.db.select().from(schema.users).all()).toEqual([]);
   });
 

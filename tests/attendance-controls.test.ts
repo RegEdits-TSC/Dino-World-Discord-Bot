@@ -1,3 +1,4 @@
+import { parkControlKey } from '../src/modules/park/control-key.js';
 import { MessageFlags } from 'discord.js';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { schema } from '../src/core/db/index.js';
@@ -29,7 +30,7 @@ async function issue(source: string, index = 0) {
     return row.control!.customId;
   }
   const i = source === 'prestige'
-    ? fakeButton({ user, customId: 'park:goto:guests:' + user, ephemeral: true })
+    ? fakeButton({ user, customId: `park:goto:guests:${user}:${parkControlKey(ctx, user)}`, ephemeral: true })
     : fakeCommand({ name: 'guests', sub: source, user, guild: 'g' });
   await routeInteraction(ctx, testRegistry, i.asInteraction());
   const card = JSON.parse(JSON.stringify(i.replies[0]));

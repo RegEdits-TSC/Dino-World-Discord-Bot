@@ -52,7 +52,7 @@ function addDino(user: string, speciesId: string, battleXp = 0): number {
 describe('animalsPayload routes the featured dino through dinoImage', () => {
   it('passes the featured species id, not just its archetype and diet', () => {
     const user = getOrCreateUser(ctx, 'u1', 'Reg');
-    const p = animalsPayload(user, 0, {
+    const p = animalsPayload(user, 0, { park: 'test',
       featured: { name: 'Trixie', speciesId: 'triceratops', archetype: 'tank', diet: 'herbivore' },
     });
     expect(vi.mocked(dinoImage).mock.calls).toEqual([['triceratops', 'tank', 'herbivore']]);
@@ -66,7 +66,7 @@ describe('animalsPayload routes the featured dino through dinoImage', () => {
 
   it('never calls dinoImage when nothing is featured — that ternary guards domain data', () => {
     const user = getOrCreateUser(ctx, 'u1', 'Reg');
-    const p = animalsPayload(user, 0, {});
+    const p = animalsPayload(user, 0, { park: 'test' });
     expect(dinoImage).not.toHaveBeenCalled();
     // Not undefined: unlike the old single-card dashboard, animalsPayload always attaches
     // the roster banner regardless of whether anything is featured.
