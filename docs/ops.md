@@ -595,7 +595,8 @@ A ~5-minute manual test to run in a development Discord server after each releas
    - `/sell dino:<id>` — should show a confirm button; confirming should pay out cash and shards (watch the 60-shard/day cap; sales past the cap still pay cash but no more shards for the day).
 
    **l) `/decorate lot:<id> item:Palm Tree`**
-   - Should add the decoration to the paddock and raise its comfort/rating.
+   - For a paddock without a Palm Tree, check the private receipt for the item, lot, 500 cash charge, decor count and live star rating. Stars can stay unchanged.
+   - Repeat on the same paddock. Expect a private refusal and no second charge. Neither purchase should post in the channel.
 
    **m) `/settings channel channel:#some-channel`** (run as a user with Manage Guild permission)
    - Should confirm the notification channel was set.

@@ -1,4 +1,4 @@
-import { SlashCommandBuilder, MessageFlags, EmbedBuilder, ActionRowBuilder, ButtonBuilder, ButtonStyle } from 'discord.js';
+import { escapeMarkdown, SlashCommandBuilder, MessageFlags, EmbedBuilder, ActionRowBuilder, ButtonBuilder, ButtonStyle } from 'discord.js';
 import { eq, and } from 'drizzle-orm';
 import type { ModuleManifest } from '../../core/modules.js';
 import { schema } from '../../core/db/index.js';
@@ -629,8 +629,17 @@ export const parkModule: ModuleManifest = {
         // absent from DECOR and that arm is checked first, so `item` is a real key here.
         const item = i.options.getString('item', true);
         try {
-          decorateLot(ctx, i.user.id, i.options.getInteger('lot', true), item);
-          await i.reply({ content: `🌴 Decoration added. Up to ${RATING_DECOR_LIMIT} kinds per paddock count toward the park score.` });
+          const sale = decorateLot(ctx, i.user.id, i.options.getInteger('lot', true), item);
+          const kinds = `${sale.counted}/${RATING_DECOR_LIMIT}`;
+          const credit = sale.addedCredit ? `Decor rating · ${kinds} kinds` : `Decor credit already full (${kinds})`;
+          const stars = sale.before === sale.rating
+            ? `unchanged at ${formatParkRating(sale.rating)}★`
+            : `${formatParkRating(sale.before)}★ → ${formatParkRating(sale.rating)}★`;
+          await i.reply({
+            content: `🌴 Decoration added · **${sale.item}** · ${sale.cost.toLocaleString('en-US')} cash\n`
+              + `${escapeMarkdown(sale.paddock)} · lot #${sale.lotId} · ${credit}\nPark rating ${stars}`,
+            flags: MessageFlags.Ephemeral, allowedMentions: { parse: [] },
+          });
         } catch (e) {
           if (e instanceof AssignError) await i.reply({ content: e.message, flags: MessageFlags.Ephemeral });
           else if (e instanceof InsufficientFundsError) await i.reply({
