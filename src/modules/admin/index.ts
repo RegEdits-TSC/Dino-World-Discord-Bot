@@ -81,6 +81,7 @@ export const adminModule: ModuleManifest = {
         .addSubcommand((s) => s.setName('fast-forward').setDescription('Advance a player’s clock (QA)')
           .addUserOption((o) => o.setName('user').setDescription('Player').setRequired(true))
           .addIntegerOption((o) => o.setName('hours').setDescription('Hours to advance (1-720)').setRequired(true).setMinValue(1).setMaxValue(720))),
+      canUpdatePlayer: () => false,
       async execute(ctx, i) {
         if (!(await requireOwner(ctx, i))) return;
         const target = i.options.getUser('user', true);
@@ -173,6 +174,7 @@ export const adminModule: ModuleManifest = {
       // check flattens every component in this array), so a future admin action switches
       // on the id's own action segment the same way, rather than adding a second entry.
       prefix: 'admin',
+      canUpdatePlayer: () => false,
       async execute(ctx, i) {
         const [, action, targetId, pageStr, showAllSlug] = i.customId.split(':');
         if (action === 'receipts') {
