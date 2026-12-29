@@ -2,6 +2,7 @@ import { newerQuestDay } from '../../core/stats.js';
 import { individualName } from '../../core/text.js';
 import { escapeMarkdown, SlashCommandBuilder, MessageFlags, EmbedBuilder, ActionRowBuilder, ButtonBuilder, ButtonStyle } from 'discord.js';
 import { eq } from 'drizzle-orm';
+import type { Ctx } from '../../core/context.js';
 import type { ModuleManifest } from '../../core/modules.js';
 import type { Rarity } from '../../data/types.js';
 import { getOrCreateUser } from '../park/service.js';
@@ -46,9 +47,8 @@ function saleCard(dinoId: number, userId: string, quote: Omit<ReturnType<typeof 
 const eggRarityChoices = (['common', 'uncommon', 'rare', 'epic', 'legendary'] as const).map((r) => ({ name: r, value: r }));
 
 /**
- * The Buy another control, minted on /shop egg's PUBLIC reply. The owner id rides in the
- * customId because buyEgg resolves against the CALLER — a bystander's click would buy
- * themselves an egg rather than be refused.
+ * Buy another is private on new receipts. Keep checking the owner because
+ * older public receipts still have this button.
  *
  * Unicode in the label, never setEmoji: emojiTag returns '' when no emoji map is loaded and
  * ButtonBuilder#setEmoji throws on that rather than degrading. No price here either — an egg
@@ -87,6 +87,13 @@ function fullEggCard(userId: string, quote: FullIncubatorQuote, token?: string) 
 // exact array, not a duplicated literal that could silently drift from it.
 export const SHOP_VIEW_HEADER_KEYS = ['eggPrice', 'foodPrice', 'sellCash'] as const;
 
+// Browsing and autocomplete both show starter offers without opening a park.
+function offersFor(ctx: Ctx, userId: string, now: number) {
+  const park = ctx.db.select({ best: schema.users.ratingHighWater }).from(schema.users)
+    .where(eq(schema.users.discordId, userId)).get();
+  return dailyEggOffers(park?.best ?? 0, now);
+}
+
 export const shopModule: ModuleManifest = {
   name: 'shop',
   commands: [
@@ -100,6 +107,7 @@ export const shopModule: ModuleManifest = {
           .addIntegerOption((o) => o.setName('units').setDescription('How many').setRequired(true).setMinValue(1))),
       canUpdatePlayer(ctx, i) {
         const sub = i.options.getSubcommand();
+        if (sub === 'view' || sub === 'receipt') return false;
         return sub !== 'food' || !foodOrderRejection(ctx, i.user.id, i.createdTimestamp);
       },
       async execute(ctx, i, prepareAction) {
@@ -116,9 +124,8 @@ export const shopModule: ModuleManifest = {
         }
         try {
           if (sub === 'view') {
-            const user = getOrCreateUser(ctx, i.user.id, i.user.displayName);
             const now = ctx.now();
-            const offers = dailyEggOffers(user.ratingHighWater, now);
+            const offers = offersFor(ctx, i.user.id, now);
             const eggLines = offers.length ? offers.map((r) => `• ${rarityEmoji(r)}${r} egg — ${eggPriceAt(r, now).toLocaleString()} cash`).join('\n') : 'No eggs today.';
             const foodLines = (['herbivore', 'carnivore'] as const).map((diet) =>
               foodsForDiet(diet).map((f) => `${foodEmoji(f.id)}${f.name} — ${foodPriceAt(f, now)}/unit, fills ${f.fillTo}`).join('\n'))
@@ -164,7 +171,7 @@ export const shopModule: ModuleManifest = {
             // shopfront. That is the opposite of the preview's problem — a face keyed to the
             // viewer is exactly right for furniture, and exactly wrong for an unbought egg.
             attach(embed, payload, 'image', assetImage('banners', 'shop_food_market', i.user.id));
-            await i.reply(payload);
+            await i.reply({ ...payload, flags: MessageFlags.Ephemeral });
           } else if (sub === 'egg') {
             const rarity = i.options.getString('rarity', true) as Rarity;
             const egg = directEgg(ctx, i.user, rarity, i.id, i.createdTimestamp, prepareAction);
@@ -197,7 +204,7 @@ export const shopModule: ModuleManifest = {
               // buyAnotherRow on this same array.
               if (ctx.config.modules.hatchery) eggPayload.components.push(incubateRow(i.user.id, egg.id));
               attach(eggEmbed, eggPayload, 'thumbnail', assetImage('eggs', egg.rarity, String(egg.id)));
-              await i.reply(eggPayload);
+              await i.reply({ ...eggPayload, flags: MessageFlags.Ephemeral });
             });
           } else {
             const units = i.options.getInteger('units', true);
@@ -216,7 +223,7 @@ export const shopModule: ModuleManifest = {
                 .setDescription(`Paid ${total.toLocaleString()} cash — fills hunger to ${food.fillTo}. Check \`/shop receipt\` or serve it with \`/feed all\`.`);
               const foodPayload: { embeds: EmbedBuilder[]; files?: AttachmentBuilder[] } = { embeds: [foodEmbed] };
               attach(foodEmbed, foodPayload, 'image', assetImage('banners', 'shop_food_market', i.user.id));
-              await i.reply(foodPayload);
+              await i.reply({ ...foodPayload, flags: MessageFlags.Ephemeral });
             });
           }
         } catch (e) {
@@ -247,9 +254,8 @@ export const shopModule: ModuleManifest = {
           return;
         }
         if (i.options.getSubcommand() !== 'egg') { await i.respond([]); return; }
-        const user = ctx.db.select().from(schema.users).where(eq(schema.users.discordId, i.user.id)).get();
         const now = ctx.now();
-        const offers = dailyEggOffers(user?.ratingHighWater ?? 0, now);
+        const offers = offersFor(ctx, i.user.id, now);
         const q = String(i.options.getFocused());
         await respondRanked(i, eggRarityChoices
           .map((c) => c.value as Rarity)
@@ -360,8 +366,7 @@ export const shopModule: ModuleManifest = {
           return;
         }
         if (action !== 'again' && action !== 'buy' && action !== 'waitbuy') { await i.deferUpdate(); return; }
-        // buyEgg resolves against the CALLER, so without this a bystander clicking the public
-        // /shop egg reply would buy THEMSELVES an egg rather than be refused.
+        // Older public /shop egg receipts can still be clicked by other players.
         if (i.user.id !== uid) {
           await i.reply({ content: 'That is not your purchase.', flags: MessageFlags.Ephemeral });
           return;

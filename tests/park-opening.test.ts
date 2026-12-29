@@ -37,7 +37,7 @@ function expectEmpty() {
 }
 
 const openings = ['park view', 'daily', 'season', 'achievements', 'eggs', 'dex list', 'dino list',
-  'battle chapters', 'guests view', 'trade list', 'shop view', 'hub', 'park landmark'];
+  'battle chapters', 'guests view', 'trade list', 'hub', 'park landmark'];
 
 it.each(openings)('only a fresh /%s can start a park after deletion', async route => {
   remove();
@@ -57,6 +57,17 @@ it.each(openings)('only a fresh /%s can start a park after deletion', async rout
   expect(ctx.db.select().from(schema.users).get()?.cash).toBe(500);
   expect(ctx.db.select().from(schema.foodInventory).all()).toHaveLength(2);
   expect(ctx.db.select().from(schema.seasonProgress).all()).toHaveLength(1);
+});
+
+it('keeps a deleted park closed when browsing Shop offers, even on a fresh request', async () => {
+  remove();
+  ctx.config.modules.shop = true;
+  for (const createdTimestamp of [before, before + 2, applied, applied + 1]) {
+    const cmd = fakeCommand({ name: 'shop', sub: 'view', user, createdTimestamp });
+    await routeInteraction(ctx, testRegistry, cmd.asInteraction(), dailyRouterHooks);
+    expect(cmd.replies[0]).toMatchObject({ flags: MessageFlags.Ephemeral, embeds: [expect.anything()] });
+    expectEmpty();
+  }
 });
 
 it('keeps the anonymous cutoff through restart and does not require the Hub', async () => {
