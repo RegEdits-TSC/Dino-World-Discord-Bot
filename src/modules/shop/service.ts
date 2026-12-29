@@ -195,7 +195,8 @@ export function foodOrderRejection(ctx: Ctx, userId: string, issuedAt: number): 
   }
 }
 
-export function buyFood(ctx: Ctx, userId: string, foodId: string, units: number, order: FoodOrder): FoodPurchase | ReplayedFoodPurchase {
+export function buyFood(ctx: Ctx, userId: string, foodId: string, units: number, order: FoodOrder,
+  prepareAction?: (at?: number) => Ctx): FoodPurchase | ReplayedFoodPurchase {
   const log = schema.txLog;
   if (!order.id || !Number.isSafeInteger(order.createdAt)) throw new ShopError('Open a fresh food command.');
   // Commit the anonymous timestamp even when the following order is rejected.
@@ -222,12 +223,15 @@ export function buyFood(ctx: Ctx, userId: string, foodId: string, units: number,
     if (!Number.isSafeInteger(total)) throw new ShopError('That food order is too large.');
     const receiptId = ctx.economy.apply(userId, { cash: -total, foods: { [food.id]: units } }, `shop-food:${food.id}:${units}`, now);
     ctx.db.update(log).set({ purchaseMessageId: key }).where(eq(log.id, receiptId)).run();
+    // Match egg purchases. Reject replays and shortfalls before progress,
+    // then establish the board before counting this purchase in the same transaction.
+    const progress = prepareAction?.(now) ?? ctx;
     // Keep food available during a rollback without reserving the shared
     // food and egg shopping point before the saved date.
     if (newerQuestDay(ctx, userId, now)) {
-      track({ ...ctx, now: () => now }, userId, 'shop_purchases', 1, 'lifetime-only');
+      track({ ...progress, now: () => now }, userId, 'shop_purchases', 1, 'lifetime-only');
     } else {
-      recordDailyAction(ctx, userId, 'shop_purchases', now);
+      recordDailyAction(progress, userId, 'shop_purchases', now);
     }
     return { food, total, receiptId, replay: false as const };
   }, { behavior: 'immediate' });

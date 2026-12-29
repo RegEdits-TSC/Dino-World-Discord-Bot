@@ -81,6 +81,7 @@ export async function routeInteraction(
   const guestPurchase = isButton && interaction.customId.startsWith('guests:buy:');
   const bulkFeed = (isCommand && interaction.commandName === 'feed' && interaction.options.getSubcommand(false) === 'all')
     || (isButton && /^(care:bulk|(hub|park|alert):feedall)(:|$)/.test(interaction.customId));
+  const foodPurchase = isCommand && interaction.commandName === 'shop' && interaction.options.getSubcommand(false) === 'food';
   const eggPurchase = isCommand
     ? interaction.commandName === 'shop' && interaction.options.getSubcommand(false) === 'egg'
     : isButton && /^(mythic:|shop:(buy|waitbuy)(:|$))/.test(interaction.customId);
@@ -114,7 +115,7 @@ export async function routeInteraction(
     : isSelect ? /^(replace|park:(build|upgrade|builddinosel|assignsel))(:|$)/.test(interaction.customId)
       : isButton && (/^hub:(open|refresh)(:|$)/.test(interaction.customId)
         || /^park:(tab|dinos|buildno|upgno|builddino|assign|assignpick|goto:(roster|landmark|guests|lots))(:|$)/.test(interaction.customId));
-  const transactional = dashboardVisit || dashboardCollect || reminderAction || achievementAction || housingAnswer || parkPurchase || campaignFight || rankedResponse || sale || seasonAction || breeding || spliceAction || dailyClaim || guestClaim || guestPurchase || bulkFeed || eggPurchase || expeditionAction || eggAction;
+  const transactional = dashboardVisit || dashboardCollect || reminderAction || achievementAction || housingAnswer || parkPurchase || campaignFight || rankedResponse || sale || seasonAction || breeding || spliceAction || dailyClaim || guestClaim || guestPurchase || bulkFeed || foodPurchase || eggPurchase || expeditionAction || eggAction;
   const logOperation = dashboardCollect ? 'park.collect' : reminderAction ? 'park.reminder' : achievementAction ? 'achievement' : housingAnswer ? 'park.housing' : rankedResponse ? 'duel.answer' : breeding ? 'genelab.breed' : spliceAction ? 'genelab.splice' : isButton && interaction.customId.startsWith('hatch:') ? 'hatchery' : expeditionAction ? 'expedition' : eggPurchase ? 'egg.buy'
     : bulkFeed ? 'care.feed' : guestClaim ? 'guests.claim' : guestPurchase ? 'guests.buy' : rescueAction ? 'care.rescue'
     : isButton && interaction.customId.startsWith('care:') ? 'care.feed'
@@ -184,24 +185,28 @@ export async function routeInteraction(
     const parkPreview = isCommand && (parkSub === 'landmark' || interaction.commandName === 'upgrade');
     const bindPost = updatePlayer && hooks?.postDispatch && (parkPreview || cmd?.canUpdatePlayer || comp?.canUpdatePlayer);
     let postPark = bindPost && parkPreview ? parkControlKey(ctx, interaction.user.id) : undefined;
+    // A failed identity lookup can suppress optional follow-up, but must
+    // never discard the receipt for a successful food order.
+    const receiptPark = () => {
+      try {
+        return parkControlKey(ctx, interaction.user.id);
+      } catch {
+        logger.warn({ stage: 'postDispatch' }, 'could not identify park for postDispatch');
+        return undefined;
+      }
+    };
     const prepareAction = (at?: number) => {
       const liveClock = ctx.now;
       if (at !== undefined) ctx = { ...ctx, now: () => at };
       preparePlayer();
       // Preparation and debit use one UTC day. After Discord replies, refresh at live time.
       if (at !== undefined) ctx = { ...ctx, now: liveClock };
-      postPark = parkControlKey(ctx, interaction.user.id);
+      postPark = foodPurchase ? receiptPark() : parkControlKey(ctx, interaction.user.id);
       updatePlayer = true;
       return ctx;
     };
     const waitForReply = (response: Promise<void>) => {
-      if (bindPost && !parkPreview) {
-        try {
-          postPark = parkControlKey(ctx, interaction.user.id);
-        } catch {
-          logger.warn({ stage: 'postDispatch' }, 'could not identify park for postDispatch');
-        }
-      }
+      if (bindPost && !parkPreview) postPark = receiptPark();
       return response;
     };
     if (isCommand) {
