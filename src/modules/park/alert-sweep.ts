@@ -3,7 +3,7 @@ import { and, eq, gt, isNull, ne } from 'drizzle-orm';
 import { isSqliteBusy, schema } from '../../core/db/index.js';
 import { logger } from '../../core/logger.js';
 import type { Ctx } from '../../core/context.js';
-import { SuccessorUnavailable, type Timer } from '../../core/scheduler.js';
+import { logTimerEvent, SuccessorUnavailable, type Timer } from '../../core/scheduler.js';
 import { type Sender, sendCareDm } from '../../core/notify.js';
 import { toClockDinos } from './service.js';
 import { escapeAlertsFor, incomeCapAlertFor, seasonEndAlertFor } from './alert-detect.js';
@@ -131,7 +131,7 @@ async function sendCurrentCare(ctx: Ctx, sender: Sender, userId: string, pending
       // Persist only this known result when SQLite recovers. A process restart
       // leaves the original uncertain reservation in place.
       pendingResults.add(finish);
-      logger.warn('database busy while recording a care alert result');
+      logTimerEvent(() => logger.warn('database busy while recording a care alert result'));
       return true;
     }
     if (outcome !== 'obsolete' || !seasonChanged) return true;
@@ -154,11 +154,11 @@ export function alertSweepHandler(sender: Sender, ctx: Ctx) {
       try { finish(); pendingResults.delete(finish); }
       catch (error) {
         if (isSqliteBusy(error)) {
-          logger.warn('database still busy while recording a care alert result');
+          logTimerEvent(() => logger.warn('database still busy while recording a care alert result'));
           continue;
         }
         pendingResults.delete(finish);
-        logger.warn('could not finalize a care alert result; its reservation still prevents duplicates');
+        logTimerEvent(() => logger.warn('could not finalize a care alert result; its reservation still prevents duplicates'));
       }
     }
 
@@ -167,7 +167,7 @@ export function alertSweepHandler(sender: Sender, ctx: Ctx) {
       targets = ctx.db.select().from(schema.users)
         .where(eq(schema.users.alertsEnabled, true)).all();
     } catch (err) {
-      logger.error({ err }, 'alert sweep target query failed');
+      logTimerEvent(() => logger.error({ err }, 'alert sweep target query failed'));
     }
 
     for (const u of targets) {
@@ -188,11 +188,11 @@ export function alertSweepHandler(sender: Sender, ctx: Ctx) {
         // "will any later target also send", which isn't knowable without processing them.
         await ctx.sleep(250);
       } catch (err) {
-        logger.warn({ err, userId: u.discordId }, 'alert sweep failed for user');
+        logTimerEvent(() => logger.warn({ err, userId: u.discordId }, 'alert sweep failed for user'));
       }
     }
 
     try { pruneAlertRecords(ctx); }
-    catch (err) { logger.warn({ err }, 'alert record prune failed'); }
+    catch (err) { logTimerEvent(() => logger.warn({ err }, 'alert record prune failed')); }
   };
 }

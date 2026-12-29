@@ -4,7 +4,7 @@ import { schema } from '../../core/db/index.js';
 import { logger } from '../../core/logger.js';
 import type { Sender } from '../../core/notify.js';
 import type { Ctx } from '../../core/context.js';
-import { SuccessorUnavailable, type Timer } from '../../core/scheduler.js';
+import { logTimerEvent, SuccessorUnavailable, type Timer } from '../../core/scheduler.js';
 import { dayIndex } from '../../core/world.js';
 import { DAY_MS } from '../../core/clock.js';
 import { worldPayload } from './embeds.js';
@@ -72,7 +72,7 @@ export function worldBroadcastHandler(sender: Sender, ctx: Ctx) {
             eq(guild.worldNewsAttemptDay, day))).get();
         await sender.channelSend(channel, { ...worldPayload(now), nonce, enforceNonce: true }, target.id, maySend);
       } catch {
-        logger.warn({ guildId: target.id }, 'world broadcast attempt failed');
+        logTimerEvent(() => logger.warn({ guildId: target.id }, 'world broadcast attempt failed'));
       }
     }
   };

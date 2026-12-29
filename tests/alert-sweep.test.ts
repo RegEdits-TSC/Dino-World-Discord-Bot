@@ -269,6 +269,24 @@ describe('alert sweep', () => {
     }
   });
 
+  it('continues past a failed care reservation even when its warning cannot be written', async () => {
+    const ctx = makeCtx({ nowMs: ESCAPE_AT - ESCAPE_WARN_MS });
+    const warn = vi.spyOn(logger, 'warn').mockImplementation(() => { throw new Error('log unavailable'); });
+    try {
+      seedAtRiskPlayer(ctx, 'first');
+      seedAtRiskPlayer(ctx, 'second');
+      ctx.db.$client.exec(`CREATE TRIGGER stop_first BEFORE INSERT ON alerts_sent
+        WHEN NEW.user_id = 'first' BEGIN SELECT RAISE(ABORT, 'fixture'); END;`);
+      const { sender, dms } = capture();
+      await alertSweepHandler(sender, ctx)(timer(ctx.now()));
+      expect(warn).toHaveBeenCalledOnce();
+      expect(dms.map(dm => dm.userId)).toEqual(['second']);
+    } finally {
+      warn.mockRestore();
+      ctx.db.$client.close();
+    }
+  });
+
   it('keeps a successor on another worker pending until the original care sweep finishes', async () => {
     const a = makeCtx({ nowMs: ESCAPE_AT - ESCAPE_WARN_MS });
     const b = makeCtx({ db: a.db, nowMs: a.now() });

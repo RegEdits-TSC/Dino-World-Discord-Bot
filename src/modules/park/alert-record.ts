@@ -101,9 +101,9 @@ function coverLowerTiers(ctx: Ctx, userId: string, key: CareAlertKey, now: numbe
   for (const lower of ESCAPE_TIERS.slice(from + 1)) {
     const covered = { ...key, tier: lower.tier };
     const row = matchingRecord(ctx, userId, covered);
-    const cover = finalize
-      ? row?.deliveryState === 'retryable' || row?.deliveryState === 'uncertain'
-      : !row;
+    // An uncertain lower tier may still have a send in flight on the old
+    // worker. Keep its reservation so its exact acknowledgement can land.
+    const cover = finalize ? row?.deliveryState === 'retryable' : !row;
     if (cover) writeRecord(ctx, userId, covered, 'covered', row?.attempts ?? 0, now);
   }
 }
@@ -130,7 +130,14 @@ export function finishCareDm(ctx: Ctx, userId: string, keys: Array<CareAlertKey 
   return ctx.db.transaction(() => {
     if (expectedPark !== undefined && parkControlKey(ctx, userId) !== expectedPark) return false;
     for (const key of keys) {
-      const deliveryState = outcome === 'retryable' && key.attempts >= MAX_ATTEMPTS ? 'exhausted' : outcome;
+      let deliveryState: typeof schema.alertsSent.$inferSelect.deliveryState =
+        outcome === 'retryable' && key.attempts >= MAX_ATTEMPTS ? 'exhausted' : outcome;
+      if (deliveryState === 'retryable' && key.kind === 'escape' && key.tier === 'heads_up') {
+        // A last call may have finished first. Preserve the same retry
+        // suppression whichever of the two acknowledgements arrives last.
+        const urgent = matchingRecord(ctx, userId, { ...key, tier: 'last_call' });
+        if (urgent && !['uncertain', 'muted', 'obsolete'].includes(urgent.deliveryState)) deliveryState = 'covered';
+      }
       const updated = ctx.db.update(schema.alertsSent).set({ deliveryState, sentAt: ctx.now() }).where(and(
         keyWhere(userId, key.kind, key.refId, key.tier), eq(schema.alertsSent.firedForMs, key.firedForMs),
         eq(schema.alertsSent.sentAt, now), eq(schema.alertsSent.attempts, key.attempts), eq(schema.alertsSent.deliveryState, 'uncertain'),

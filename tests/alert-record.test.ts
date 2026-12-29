@@ -63,6 +63,23 @@ describe('alert record', () => {
     expect(alreadySent(ctx, 'u1', 'escape', 7, 'heads_up', instant + 3 * shift)).toBe(false);
   });
 
+  it('records a delayed heads-up acknowledgement after another worker delivered the last call', () => {
+    const ctx = makeCtx(); seed(ctx);
+    const key = { kind: 'escape' as const, refId: 7, tier: 'heads_up', firedForMs: 3_660_000 };
+    try {
+      const first = reserveCareDm(ctx, 'u1', [key], 0)!;
+      ctx.setNow(90_000);
+      recordSent(ctx, 'u1', 'escape', 7, 'last_call', key.firedForMs);
+      ctx.setNow(95_000);
+      finishCareDm(ctx, 'u1', first, 0, 'delivered');
+      const rows = ctx.db.select().from(schema.alertsSent).all();
+      expect(rows.map(r => [r.tier, r.deliveryState, r.sentAt]).sort()).toEqual([
+        ['heads_up', 'delivered', 95_000], ['last_call', 'delivered', 90_000],
+      ]);
+      expect(reserveCareDm(ctx, 'u1', [key], ctx.now())).toBeNull();
+    } finally { ctx.db.$client.close(); }
+  });
+
   it('keeps a higher tier authoritative if the earlier DM setup fails late', () => {
     const ctx = makeCtx(); seed(ctx);
     const headsUp = { kind: 'escape' as const, refId: 7, tier: 'heads_up', firedForMs: 80_000_000 };

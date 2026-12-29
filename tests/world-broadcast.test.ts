@@ -1,5 +1,6 @@
 import { describe, it, expect, vi } from 'vitest';
 import { ChannelType, Client, MessageFlags, type TextChannel, type MessagePayload } from 'discord.js';
+import { logger } from '../src/core/logger.js';
 import { clientSender } from '../src/core/notify.js';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -398,7 +399,7 @@ describe('the world broadcast', () => {
     expect(sent.embeds[0].toJSON().title).not.toContain('Heat Wave');  // firesAt's (day 5) event — must not leak in
   });
 
-  it('re-arms even when a channel send throws', async () => {
+  it.each([false, true])('re-arms even when a channel send throws (broken log: %s)', async broken => {
     const ctx = makeCtx({ nowMs: 5 * DAY });
     ctx.db.insert(schema.guildSettings).values([
       { guildId: 'g1', notifyChannelId: 'bad', worldBroadcast: true },
@@ -409,7 +410,12 @@ describe('the world broadcast', () => {
       if (id === 'bad') throw new Error('channel gone');
       return s.channelSend(id, p, guildId);
     } };
-    await expect(worldBroadcastHandler(throwing, ctx)({ id: 1, kind: WORLD_TIMER, userId: '0', refId: 0, originGuildId: null, firesAt: 5 * DAY, handledAt: null })).resolves.toBeUndefined();
+    const warn = vi.spyOn(logger, 'warn');
+    if (broken) warn.mockImplementation(() => { throw new Error('log unavailable'); });
+    try {
+      await expect(worldBroadcastHandler(throwing, ctx)({ id: 1, kind: WORLD_TIMER, userId: '0', refId: 0, originGuildId: null, firesAt: 5 * DAY, handledAt: null })).resolves.toBeUndefined();
+      expect(warn).toHaveBeenCalledOnce();
+    } finally { warn.mockRestore(); }
     expect(s.channel.map((c) => c.channelId)).toEqual(['ok']);
     expect(ctx.db.select().from(schema.timers).all().filter((t) => t.kind === WORLD_TIMER)).toHaveLength(1);
   });
