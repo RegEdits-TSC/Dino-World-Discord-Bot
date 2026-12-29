@@ -262,7 +262,7 @@ describe('the world broadcast', () => {
     } finally { ctx.db.$client.close(); }
   });
 
-  it('keeps midnight pending when the clock moves back between selection and dispatch', async () => {
+  it.each([false, true])('keeps midnight pending when the clock moves back (during writer wait: %s)', async delayed => {
     const ctx = makeCtx({ nowMs: 6 * DAY - 1 });
     const sender = fakeSender();
     try {
@@ -270,13 +270,34 @@ describe('the world broadcast', () => {
       registerWorldBroadcast(ctx, sender);
       armWorldBroadcast(ctx);
       ctx.db.insert(schema.guildSettings).values({ guildId: 'g', notifyChannelId: 'c', worldBroadcast: true }).run();
-      expect(await ctx.scheduler.tick(6 * DAY)).toBe(0);
+      const clock = vi.spyOn(ctx, 'now');
+      if (delayed) clock.mockReturnValueOnce(6 * DAY);
+      try { expect(await ctx.scheduler.tick(6 * DAY)).toBe(0); }
+      finally { clock.mockRestore(); }
       expect(sender.channel).toHaveLength(0);
       ctx.setNow(6 * DAY);
       expect(await ctx.scheduler.tick(ctx.now())).toBe(1);
       expect(sender.channel).toHaveLength(1);
       expect(ctx.db.select().from(schema.timers).all().filter(t => t.handledAt === null).map(t => t.firesAt))
         .toEqual([7 * DAY]);
+    } finally { ctx.db.$client.close(); }
+  });
+
+  it('queues today on a midnight delay when only a distant future timer exists', async () => {
+    const ctx = makeCtx({ nowMs: 6 * DAY });
+    const sender = fakeSender();
+    try {
+      ctx.config.modules.world = true;
+      registerWorldBroadcast(ctx, sender);
+      for (const day of [5, 8]) {
+        ctx.scheduler.enqueue({ kind: WORLD_TIMER, userId: '0', refId: 0, originGuildId: null, firesAt: day * DAY });
+      }
+      const clock = vi.spyOn(ctx, 'now').mockReturnValueOnce(6 * DAY - 1);
+      try { expect(await ctx.scheduler.tick(6 * DAY - 1)).toBe(1); }
+      finally { clock.mockRestore(); }
+      expect(await ctx.scheduler.tick(ctx.now())).toBe(1);
+      const pending = ctx.db.select().from(schema.timers).all().filter(t => t.handledAt === null);
+      expect(pending.map(t => t.firesAt).sort()).toEqual([7 * DAY, 8 * DAY]);
     } finally { ctx.db.$client.close(); }
   });
 

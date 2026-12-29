@@ -95,6 +95,12 @@ function writeRecord(ctx: Ctx, userId: string, key: CareAlertKey, deliveryState:
     }).run();
 }
 
+// A retryable or unconfirmed last call still suppresses matching warnings
+// via nextAttempt, but must not reset the earlier tier's retry budget.
+function closesLowerRetries(state: typeof schema.alertsSent.$inferSelect.deliveryState): boolean {
+  return state === 'delivered' || state === 'blocked' || state === 'exhausted';
+}
+
 function coverLowerTiers(ctx: Ctx, userId: string, key: CareAlertKey, now: number, finalize: boolean) {
   if (key.kind !== 'escape') return;
   const from = ESCAPE_TIERS.findIndex(t => t.tier === key.tier);
@@ -137,7 +143,7 @@ export function finishCareDm(ctx: Ctx, userId: string, keys: Array<CareAlertKey 
         // A last call may have finished first. Preserve the same retry
         // suppression whichever of the two acknowledgements arrives last.
         const urgent = matchingRecord(ctx, userId, { ...key, tier: 'last_call' });
-        if (urgent && !['uncertain', 'muted', 'obsolete'].includes(urgent.deliveryState)) {
+        if (urgent && closesLowerRetries(urgent.deliveryState)) {
           deliveryState = 'covered';
           firedForMs = urgent.firedForMs;
         }
@@ -146,9 +152,7 @@ export function finishCareDm(ctx: Ctx, userId: string, keys: Array<CareAlertKey 
         keyWhere(userId, key.kind, key.refId, key.tier), eq(schema.alertsSent.firedForMs, key.firedForMs),
         eq(schema.alertsSent.sentAt, now), eq(schema.alertsSent.attempts, key.attempts), eq(schema.alertsSent.deliveryState, 'uncertain'),
       )).run();
-      // An unknown last call already suppresses matching reminders. Preserve
-      // any earlier retry budget and delay if the escape time shifts again.
-      if (updated.changes && !['uncertain', 'muted', 'obsolete'].includes(outcome)) {
+      if (updated.changes && closesLowerRetries(deliveryState)) {
         coverLowerTiers(ctx, userId, key, now, true);
       }
     }

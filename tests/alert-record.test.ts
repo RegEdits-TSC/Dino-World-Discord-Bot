@@ -83,6 +83,29 @@ describe('alert record', () => {
     } finally { ctx.db.$client.close(); }
   });
 
+  it.each([true, false])('keeps a heads-up retry across another uncertain last call (early receipt: %s)', earlyReceipt => {
+    const hour = 3_600_000;
+    const ctx = makeCtx({ nowMs: 11 * hour }); seed(ctx);
+    try {
+      const key = { kind: 'escape' as const, refId: 7, tier: 'heads_up', firedForMs: 14 * hour };
+      const urgent = { ...key, tier: 'last_call', firedForMs: 12.5 * hour };
+      const first = reserveCareDm(ctx, 'u1', [key], ctx.now())!;
+      ctx.setNow(11.5 * hour);
+      const call = reserveCareDm(ctx, 'u1', [urgent], ctx.now())!;
+      finishCareDm(ctx, 'u1', call, ctx.now(), 'retryable');
+      ctx.setNow(ctx.now() + CARE_RETRY_DELAY_MS);
+      const failed = () => finishCareDm(ctx, 'u1', first, 11 * hour, 'retryable');
+      if (earlyReceipt) failed();
+      const retry = reserveCareDm(ctx, 'u1', [urgent], ctx.now())!;
+      expect(retry[0].attempts).toBe(2);
+      if (!earlyReceipt) failed();
+      finishCareDm(ctx, 'u1', retry, ctx.now(), 'uncertain');
+      const later = { ...key, firedForMs: 15 * hour };
+      expect(reserveCareDm(ctx, 'u1', [later], ctx.now())).toBeNull();
+      expect(reserveCareDm(ctx, 'u1', [later], ctx.now() + CARE_RETRY_DELAY_MS)?.[0].attempts).toBe(2);
+    } finally { ctx.db.$client.close(); }
+  });
+
   it.each([true, false])('anchors a covered heads-up to the shifted last call (urgent first: %s)', urgentFirst => {
     const hour = 3_600_000;
     const ctx = makeCtx({ nowMs: 11 * hour }); seed(ctx);
