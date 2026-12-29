@@ -146,6 +146,125 @@ describe('the world broadcast', () => {
     expect(s.channel).toEqual([{ channelId: 'c1', guildId: 'g-in', payload: expect.any(Object) }]);
   });
 
+  it('keeps one worker on a news timer until its last server is done', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'dw-news-'));
+    const file = join(dir, 'game.db');
+    const now = 5 * DAY;
+    const a = makeCtx({ db: createDb(file), nowMs: now });
+    const b = makeCtx({ db: createDb(file), nowMs: now });
+    let release!: () => void;
+    const gate = new Promise<void>(resolve => { release = resolve; });
+    const sends: string[] = [];
+    let running: Promise<number> | undefined;
+    try {
+      for (const ctx of [a, b]) {
+        ctx.config.modules.world = true;
+        registerWorldBroadcast(ctx, { ...fakeSender(), channelSend: async () => {
+          sends.push(ctx === a ? 'a' : 'b');
+          if (sends.length === 1) await gate;
+        } });
+      }
+      a.db.insert(schema.guildSettings).values(['g1', 'g2'].map(guildId => ({
+        guildId, notifyChannelId: guildId, worldBroadcast: true,
+      }))).run();
+      a.scheduler.enqueue({ kind: WORLD_TIMER, userId: '0', refId: 0, originGuildId: null, firesAt: now });
+      running = a.scheduler.tick(now, 0);
+      expect(sends).toEqual(['a']);
+      expect(await b.scheduler.tick(now + 1, 0)).toBe(0);
+      expect(sends).toEqual(['a']);
+      // The original worker keeps ticking even when Discord is slow.
+      for (const elapsed of [30_000, 60_000, 90_000, 120_000]) {
+        await a.scheduler.tick(now + elapsed, elapsed);
+        expect(await b.scheduler.tick(now + elapsed, elapsed)).toBe(0);
+      }
+      expect(b.db.select().from(schema.timers).all().filter(t => t.handledAt === null)).toHaveLength(2);
+      release();
+      expect(await running).toBe(1);
+      expect(sends).toEqual(['a', 'a']);
+      expect(b.db.select().from(schema.timers).all().filter(t => t.handledAt === null)).toHaveLength(1);
+    } finally {
+      release();
+      await running;
+      b.db.$client.close();
+      a.db.$client.close();
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('fences a stalled owner after takeover without retrying its reserved server', async () => {
+    const now = 5 * DAY;
+    const a = makeCtx({ nowMs: now });
+    const b = makeCtx({ db: a.db, nowMs: now });
+    const sends: string[] = [];
+    const gates = [0, 1].map(() => {
+      let resolve!: () => void;
+      const promise = new Promise<void>(done => { resolve = done; });
+      return { promise, resolve };
+    });
+    const pending: Promise<number>[] = [];
+    try {
+      for (const ctx of [a, b]) {
+        ctx.config.modules.world = true;
+        registerWorldBroadcast(ctx, { ...fakeSender(), channelSend: async channel => {
+          sends.push((ctx === a ? 'a-' : 'b-') + channel);
+          await gates[sends.length - 1]?.promise;
+        } });
+      }
+      a.db.insert(schema.guildSettings).values(['g1', 'g2', 'g3'].map(guildId => ({
+        guildId, notifyChannelId: guildId, worldBroadcast: true,
+      }))).run();
+      a.scheduler.enqueue({ kind: WORLD_TIMER, userId: '0', refId: 0, originGuildId: null, firesAt: now });
+      pending.push(a.scheduler.tick(now, 0));
+      expect(await b.scheduler.tick(now + 300_000, 0)).toBe(0);
+      expect(await b.scheduler.tick(now + 1, 89_999)).toBe(0);
+      pending.push(b.scheduler.tick(now + 2, 90_000));
+      expect(sends).toEqual(['a-g1', 'b-g2']);
+      gates[0].resolve();
+      expect(await pending[0]).toBe(0);
+      expect(sends).toEqual(['a-g1', 'b-g2']);
+      expect(a.db.select().from(schema.timers).all().every(t => t.handledAt === null)).toBe(true);
+      gates[1].resolve();
+      expect(await pending[1]).toBe(1);
+      expect(sends).toEqual(['a-g1', 'b-g2', 'b-g3']);
+      expect(a.db.select().from(schema.timers).all().filter(t => t.handledAt === null)).toHaveLength(1);
+    } finally {
+      for (const gate of gates) gate.resolve();
+      await Promise.all(pending);
+      a.db.$client.close();
+    }
+  });
+
+  it('recovers an abandoned run after restart without waiting for the wall clock to catch up', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'dw-news-restart-'));
+    const file = join(dir, 'game.db');
+    const now = 5 * DAY;
+    const old = makeCtx({ db: createDb(file), nowMs: now });
+    try {
+      old.db.insert(schema.guildSettings).values({ guildId: 'g', notifyChannelId: 'c', worldBroadcast: true }).run();
+      old.scheduler.enqueue({ kind: WORLD_TIMER, userId: '0', refId: 0, originGuildId: null, firesAt: now });
+      const timer = old.db.select().from(schema.timers).get()!;
+      // Process stopped after claiming the job, before reserving any delivery.
+      old.db.insert(schema.timerRuns).values({ slot: `${WORLD_TIMER}:${timer.id}`, timerId: timer.id }).run();
+      old.db.$client.close();
+      const restarted = makeCtx({ db: createDb(file), nowMs: now + 10 });
+      try {
+        restarted.config.modules.world = true;
+        const sender = fakeSender();
+        registerWorldBroadcast(restarted, sender);
+        expect(await restarted.scheduler.tick(now + 10, 0)).toBe(0);
+        expect(await restarted.scheduler.tick(now + 5, 89_999)).toBe(0);
+        expect(sender.channel).toHaveLength(0);
+        expect(await restarted.scheduler.tick(now + 5, 90_000)).toBe(1);
+        expect(sender.channel).toHaveLength(1);
+        expect(restarted.db.select().from(schema.timerRuns).all()).toHaveLength(0);
+        expect(await restarted.scheduler.tick(now + 10, 120_000)).toBe(0);
+      } finally { restarted.db.$client.close(); }
+    } finally {
+      if (old.db.$client.open) old.db.$client.close();
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
   it('reserves each server once across two connections, delayed acknowledgement and restart', async () => {
     const dir = mkdtempSync(join(tmpdir(), 'world-news-test-'));
     const file = join(dir, 'game.db');

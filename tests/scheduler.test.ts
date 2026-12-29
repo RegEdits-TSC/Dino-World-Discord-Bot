@@ -204,6 +204,80 @@ describe('Scheduler', () => {
     expect(fired).toBe(1);
   });
 
+  it('retries failed recurring ownership without blocking unrelated work', async () => {
+    const { db, scheduler } = makeCtx();
+    const news = vi.fn(async () => {});
+    scheduler.register('news', news, { recurring: 'timer' });
+    scheduler.register('other', async () => {});
+    for (const kind of ['news', 'other']) {
+      scheduler.enqueue({ kind, userId: '0', refId: 0, originGuildId: null, firesAt: 1 });
+    }
+    try {
+      db.$client.exec("CREATE TRIGGER busy BEFORE INSERT ON timer_runs BEGIN SELECT RAISE(ABORT, 'busy'); END");
+      expect(await scheduler.tick(10)).toBe(1);
+      expect(news).not.toHaveBeenCalled();
+      expect(db.select().from(schema.timerRuns).all()).toEqual([]);
+      db.$client.exec('DROP TRIGGER busy');
+      expect(await scheduler.tick(20)).toBe(1);
+      expect(news).toHaveBeenCalledOnce();
+      expect(db.select().from(schema.timerRuns).all()).toEqual([]);
+    } finally { db.$client.close(); }
+  });
+
+  it('releases a recurring run without consuming a future reschedule', async () => {
+    const { db, scheduler } = makeCtx();
+    let release!: () => void;
+    const gate = new Promise<void>(resolve => { release = resolve; });
+    scheduler.register('sweep', () => gate, { recurring: 'kind' });
+    scheduler.enqueue({ kind: 'sweep', userId: '0', refId: 0, originGuildId: null, firesAt: 10 });
+    const first = scheduler.tick(20);
+    try {
+      db.update(schema.timers).set({ firesAt: 50 }).run();
+      release();
+      await first;
+      expect(db.select().from(schema.timerRuns).all()).toEqual([]);
+      expect(db.select().from(schema.timers).get()?.handledAt).toBeNull();
+      expect(await scheduler.tick(49)).toBe(0);
+      expect(await scheduler.tick(50)).toBe(1);
+    } finally {
+      release();
+      await first;
+      db.$client.close();
+    }
+  });
+
+  it('does not count time spent awaiting another handler as silence from a new owner', async () => {
+    const a = makeCtx();
+    const b = makeCtx({ db: a.db });
+    let unblock!: () => void;
+    let finish!: () => void;
+    const slow = new Promise<void>(resolve => { unblock = resolve; });
+    const news = new Promise<void>(resolve => { finish = resolve; });
+    const competing = vi.fn(async () => {});
+    a.scheduler.register('news', () => news, { recurring: 'timer' });
+    b.scheduler.register('other', () => slow);
+    b.scheduler.register('news', competing, { recurring: 'timer' });
+    for (const kind of ['other', 'news']) {
+      a.scheduler.enqueue({ kind, userId: '0', refId: 0, originGuildId: null, firesAt: 1 });
+    }
+    const delayed = b.scheduler.tick(1, 0);
+    // The first tick did not see this new owner until its slow job returned.
+    const running = a.scheduler.tick(100_000, 100_000);
+    try {
+      unblock();
+      expect(await delayed).toBe(1);
+      expect(await b.scheduler.tick(100_001, 100_001)).toBe(0);
+      expect(competing).not.toHaveBeenCalled();
+      finish();
+      expect(await running).toBe(1);
+    } finally {
+      unblock();
+      finish();
+      await Promise.all([delayed, running]);
+      a.db.$client.close();
+    }
+  });
+
   it('does not retry a scheduling failure from an older overlapping tick', async () => {
     const { scheduler } = makeCtx();
     let release!: () => void;

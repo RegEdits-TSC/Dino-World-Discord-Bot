@@ -37,11 +37,11 @@ export function armWorldBroadcast(ctx: Ctx): void {
 }
 
 export function registerWorldBroadcast(ctx: Ctx, sender: Sender): void {
-  if (ctx.config.modules.world) ctx.scheduler.register(WORLD_TIMER, worldBroadcastHandler(sender, ctx));
+  if (ctx.config.modules.world) ctx.scheduler.register(WORLD_TIMER, worldBroadcastHandler(sender, ctx), { recurring: 'timer' });
 }
 
 export function worldBroadcastHandler(sender: Sender, ctx: Ctx) {
-  return async (_timer: Timer): Promise<void> => {
+  return async (_timer: Timer, current?: () => boolean): Promise<void> => {
     const now = ctx.now();
     const day = dayIndex(now);
     try { ensureTimer(ctx, (day + 1) * DAY_MS, false); }
@@ -57,10 +57,14 @@ export function worldBroadcastHandler(sender: Sender, ctx: Ctx) {
       try {
         // The write claims the day and rechecks the current opt-in and channel. A crash
         // or unknown Discord outcome leaves the claim intact. Other servers have independent claims.
-        const reserved = ctx.db.update(guild).set({ worldNewsAttemptDay: day }).where(and(
-          eq(guild.guildId, target.id), eq(guild.worldBroadcast, true), eq(guild.notifyChannelId, channel),
-          or(isNull(guild.worldNewsAttemptDay), lt(guild.worldNewsAttemptDay, day)),
-        )).run();
+        const reserved = ctx.db.transaction(() => {
+          if (current && !current()) return;
+          return ctx.db.update(guild).set({ worldNewsAttemptDay: day }).where(and(
+            eq(guild.guildId, target.id), eq(guild.worldBroadcast, true), eq(guild.notifyChannelId, channel),
+            or(isNull(guild.worldNewsAttemptDay), lt(guild.worldNewsAttemptDay, day)),
+          )).run();
+        }, { behavior: 'immediate' });
+        if (!reserved) return;
         if (!reserved.changes) continue;
         const nonce = createHash('sha256').update(`world-news:${target.id}:${day}`).digest('hex').slice(0, 24);
         const maySend = () => dayIndex(ctx.now()) === day && !!ctx.db.select({ id: guild.guildId }).from(guild)

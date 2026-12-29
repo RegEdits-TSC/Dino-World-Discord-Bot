@@ -361,6 +361,15 @@ export const timers = sqliteTable('timers', {
   // the tick's cost independent of the handled backlog.
 }, (t) => [index('timers_due').on(t.firesAt).where(sql`${t.handledAt} is null`)]);
 
+// Only active recurring jobs hold a row. The increasing ID separates a
+// replacement worker from an old handler that resumes after takeover.
+export const timerRuns = sqliteTable('timer_runs', {
+  id: integer('id').primaryKey({ autoIncrement: true }),
+  slot: text('slot').notNull().unique(),
+  timerId: integer('timer_id').notNull().references(() => timers.id, { onDelete: 'cascade' }),
+  heartbeat: integer('heartbeat').notNull().default(0),
+});
+
 // Historical presence has no record of consent. New server boards use leaderboardMembers.
 export const userGuilds = sqliteTable('user_guilds', {
   userId: text('user_id').notNull(),

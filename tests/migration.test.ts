@@ -29,6 +29,28 @@ function execFile(db: InstanceType<typeof Database>, file: string): void {
   }
 }
 
+it('0060 adds empty worker slots without changing existing timers', () => {
+  const db = new Database(':memory:');
+  try {
+    for (const file of sqlFiles.filter(f => f < '0060')) execFile(db, file);
+    db.exec(`INSERT INTO timers(kind, user_id, ref_id, fires_at_ms, handled_at_ms) VALUES
+      ('world_broadcast','0',0,10,NULL), ('alert_sweep','0',0,5,6), ('egg_hatch','p',1,50,NULL)`);
+    const timers = () => db.prepare('SELECT * FROM timers ORDER BY id').all();
+    const before = timers();
+    execFile(db, '0060_recurring_timer_ownership.sql');
+    expect(timers()).toEqual(before);
+    const runs = () => db.prepare('SELECT * FROM timer_runs').all();
+    expect(runs()).toEqual([]);
+    const claim = db.prepare("INSERT INTO timer_runs(slot,timer_id) VALUES ('world_broadcast:1',1)");
+    claim.run();
+    expect(() => claim.run()).toThrow(/unique/i);
+    db.exec('DELETE FROM timers WHERE id = 1');
+    expect(runs()).toEqual([]);
+    expect(timers()).toEqual(before.slice(1));
+    expect(db.pragma('foreign_key_check')).toEqual([]);
+  } finally { db.close(); }
+});
+
 it('0059 preserves existing animals without authorizing a pending move', () => {
   const sql = new Database(':memory:');
   try {
@@ -1429,6 +1451,7 @@ describe('0018 read indexes via the real drizzle migrator (production path)', ()
         'practice_defender',
         'practice_expiry',
         'season_progress_season_user',
+        'timer_runs_slot_unique',
         'timers_due',
         'trades_status_from',
         'trades_status_to',

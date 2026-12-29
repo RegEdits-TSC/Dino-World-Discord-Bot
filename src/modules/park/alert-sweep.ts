@@ -47,7 +47,7 @@ export function armAlertSweep(ctx: Ctx): void {
 
 export function registerCareSweep(ctx: Ctx, sender: Sender): void {
   // A disabled process must leave any pending row available to an enabled process.
-  if (ctx.config.modules.park) ctx.scheduler.register(ALERT_TIMER, alertSweepHandler(sender, ctx), { serial: true });
+  if (ctx.config.modules.park) ctx.scheduler.register(ALERT_TIMER, alertSweepHandler(sender, ctx), { recurring: 'kind' });
 }
 
 function availableSeasonReminder(context: Ctx, userId: string) {
@@ -61,7 +61,7 @@ function availableSeasonReminder(context: Ctx, userId: string) {
   return { ...alert, claimCommand } as const;
 }
 
-function prepareCareMessage(ctx: Ctx, userId: string, includeSeason: boolean) {
+function prepareCareMessage(ctx: Ctx, userId: string, includeSeason: boolean, current?: () => boolean) {
   // Select the condition and reserve it under the same SQLite writer lock.
   // Release the lock before starting any network operation.
   return ctx.db.transaction(() => {
@@ -95,17 +95,18 @@ function prepareCareMessage(ctx: Ctx, userId: string, includeSeason: boolean) {
     }));
     if (income) keys.push({ kind: 'income_cap', refId: 0, tier: '', firedForMs: income.capAt });
     if (season) keys.push({ kind: 'season_end', refId: 0, tier: '', firedForMs: season.endsAt });
+    if (current && !current()) return null;
     const reserved = reserveCareDm(ctx, userId, keys, now);
     if (!reserved) return null;
     return { now, payload, reserved, season, park };
   }, { behavior: 'immediate' });
 }
 
-async function sendCurrentCare(ctx: Ctx, sender: Sender, userId: string, pendingResults: Set<() => boolean>): Promise<boolean> {
+async function sendCurrentCare(ctx: Ctx, sender: Sender, userId: string, pendingResults: Set<() => boolean>, current?: () => boolean): Promise<boolean> {
   // Refresh a changing season once. If it changes again, give urgent care
   // warnings their own message before the next sweep.
   for (let pass = 0; pass < 3; pass++) {
-    const message = prepareCareMessage(ctx, userId, pass < 2);
+    const message = prepareCareMessage(ctx, userId, pass < 2, current);
     if (!message) return false;
     const { now, payload, reserved, season, park } = message;
     const nonce = createHash('sha256').update(JSON.stringify([userId, message.park, now, reserved])).digest('hex').slice(0, 24);
@@ -140,7 +141,7 @@ async function sendCurrentCare(ctx: Ctx, sender: Sender, userId: string, pending
 
 export function alertSweepHandler(sender: Sender, ctx: Ctx) {
   const pendingResults = new Set<() => boolean>();
-  return async (t: Timer): Promise<void> => {
+  return async (t: Timer, current?: () => boolean): Promise<void> => {
     if (!ctx.config.modules.park) return;
     const sweepStart = ctx.now();
 
@@ -172,7 +173,8 @@ export function alertSweepHandler(sender: Sender, ctx: Ctx) {
     for (const u of targets) {
       // One bad species or player record must not abort the rest of the sweep.
       try {
-        if (!await sendCurrentCare(ctx, sender, u.discordId, pendingResults)) continue;
+        if (current && !current()) return;
+        if (!await sendCurrentCare(ctx, sender, u.discordId, pendingResults, current)) continue;
 
         // Throttle only AFTER the send is fully recorded, never before the first send and
         // never for a skipped user (the `continue`s above never reach this line). This
