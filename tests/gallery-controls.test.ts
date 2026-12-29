@@ -18,14 +18,20 @@ it('uses a real private quest card on the gallery clock and rejects expired rece
     expect(questProgress(ctx, user).filter(q => q.row.claimedAt !== null)).toHaveLength(1);
     await expect(claim()).rejects.toThrow('Missing gallery result');
     ctx.setNow(ctx.now() + 86_400_000);
+    const next = await galleryDaily(ctx, user);
+    const ready = () => questProgress(ctx, user).filter(q => q.complete && q.row.claimedAt === null);
+    expect(ready()).toHaveLength(1);
     await expect(claim()).rejects.toThrow('Missing gallery result');
+    expect(ready()).toHaveLength(1);
+    await next.claim();
+    expect(ready()).toHaveLength(0);
+    expect(questProgress(ctx, user).filter(q => q.row.claimedAt !== null)).toHaveLength(1);
   } finally { ctx.db.$client.close(); }
 });
 
 it('requires an income receipt and the owner’s actual season badge on Prestige', async () => {
   const ctx = makeCtx({ nowMs: Date.UTC(2027, 1, 1) });
   try {
-    Object.assign(ctx.config.modules, { park: true, daily: true });
     const user = 'live-p6';
     getOrCreateUser(ctx, user, 'SeasonRunner');
     expect((await galleryCollect(ctx, user)).replies).toHaveLength(1);
