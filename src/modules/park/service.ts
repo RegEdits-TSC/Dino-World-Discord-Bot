@@ -1,7 +1,7 @@
 import { logger } from '../../core/logger.js';
 import { randomUUID } from 'node:crypto';
 import { replacementQuote, ReplacementError } from './replacement.js';
-import { parkControlKey } from './control-key.js';
+import { canOpenMissingPark, ExpiredParkOpening, parkControlKey } from './control-key.js';
 import { eq, and, isNull } from 'drizzle-orm';
 import { schema } from '../../core/db/index.js';
 import type { Ctx } from '../../core/context.js';
@@ -51,8 +51,12 @@ export function getOrCreateUser(ctx: Ctx, userId: string, displayName: string): 
     .where(eq(schema.users.discordId, userId)).get();
   if (existing) return existing;
   return ctx.db.transaction(() => {
-    ctx.db.delete(schema.accountDeletionRequests).where(eq(schema.accountDeletionRequests.userId, userId)).run();
     const clock = ctx.db.select().from(schema.foodOrderClock).where(eq(schema.foodOrderClock.id, 1)).get();
+    const request = ctx.parkRequest;
+    if (request && !canOpenMissingPark(clock, request.issuedAt)) {
+      throw new ExpiredParkOpening();
+    }
+    ctx.db.delete(schema.accountDeletionRequests).where(eq(schema.accountDeletionRequests.userId, userId)).run();
     const u = ctx.db.insert(schema.users).values({
       // A delayed Hub opening may have been issued before a private first-egg quote.
       eggRetiredThrough: clock?.latestEggAt,
@@ -64,7 +68,7 @@ export function getOrCreateUser(ctx: Ctx, userId: string, displayName: string): 
     }
     ctx.preparePlayerProgress?.(ctx, userId);
     return u;
-  });
+  }, { behavior: 'immediate' });
 }
 
 export function currentHubRequest(ctx: Ctx, userId: string, issuedAt: number, opening: boolean): boolean {
@@ -76,6 +80,7 @@ export function currentHubRequest(ctx: Ctx, userId: string, issuedAt: number, op
   }
   if (!opening && !park) return false;
   const clock = ctx.db.select().from(schema.foodOrderClock).where(eq(schema.foodOrderClock.id, 1)).get();
+  if (!park) return canOpenMissingPark(clock, issuedAt);
   return clock?.lastLifecycleAt == null || issuedAt > clock.lastLifecycleAt;
 }
 

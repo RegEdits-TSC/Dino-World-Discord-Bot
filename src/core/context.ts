@@ -5,6 +5,8 @@ import type { Scheduler } from './scheduler.js';
 
 export interface Ctx {
   db: Db; economy: EconomyService; config: Config; scheduler: Scheduler;
+  // Router-local, never persisted. Keep the original Discord time across waits and clock overrides.
+  parkRequest?: { issuedAt: number };
   // Scoped to the authenticated actor. Call before an eligible mutation can advance a counter.
   preparePlayerProgress?(ctx: Ctx, userId: string): void;
   now(): number;        // epoch ms — injected so tests control time
