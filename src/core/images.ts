@@ -1,7 +1,7 @@
 import { AttachmentBuilder, type EmbedBuilder } from 'discord.js';
 import { existsSync } from 'node:fs';
 import { resolve } from 'node:path';
-import { portraitDescription, shellDescription } from '../data/art-descriptions.js';
+import { portraitDescription, sceneDescription, shellDescription } from '../data/art-descriptions.js';
 import { hashSeed, mulberry32 } from './rolls.js';
 
 export interface ImageRef { file: AttachmentBuilder; url: string }
@@ -27,6 +27,15 @@ const variantCounts = new Map<string, number>();
 // instead of widening to bare `string` — they feed the same resolve() path, so a
 // widened parameter buys nothing and only lets a typo reach the filesystem.
 type AssetKind = 'eggs' | 'sites' | 'banners' | 'battles' | 'hatch' | 'dinos';
+
+function artDescription(kind: AssetKind, name: string): string | undefined {
+  switch (kind) {
+    case 'dinos': return portraitDescription(name);
+    case 'eggs': return shellDescription(name, false);
+    case 'hatch': return shellDescription(name.replace(/-crack$/, ''), true);
+    default: return sceneDescription(kind, name);
+  }
+}
 
 function variantCount(kind: AssetKind, name: string): number {
   const key = `${kind}/${name}`;
@@ -97,10 +106,7 @@ export function assetImage(
   const abs = resolve(process.cwd(), 'assets/images', kind, fileName);
   if (!present(abs)) return null;
   const file = new AttachmentBuilder(abs, { name: fileName });
-  const description = kind === 'dinos' ? portraitDescription(name)
-    : kind === 'eggs' ? shellDescription(name, false)
-    : kind === 'hatch' && name.endsWith('-crack') ? shellDescription(name.slice(0, -6), true)
-    : undefined;
+  const description = artDescription(kind, name);
   if (description) file.setDescription(description);
   return { file, url: `attachment://${fileName}` };
 }
