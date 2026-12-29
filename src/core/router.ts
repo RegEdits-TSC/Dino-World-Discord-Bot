@@ -110,9 +110,11 @@ export async function routeInteraction(
   const housingAnswer = isButton && /^park:(house|assignyes|assignno)(:|$)/.test(interaction.customId);
   // Only accepted visits prepare progress. Their writer transaction supplies
   // the same park identity for the card and the delayed progress refresh.
+  // Match whole menu prefixes like findSelect. Even retired actions must
+  // reach the message and value checks before any player preparation.
   const dashboardVisit = isCommand
     ? interaction.commandName === 'build' || interaction.commandName === 'hub' || (interaction.commandName === 'park' && interaction.options.getSubcommand(false) === 'view')
-    : isSelect ? /^(replace|park:(build|upgrade|builddinosel|assignsel))(:|$)/.test(interaction.customId)
+    : isSelect ? /^(replace|park)(:|$)/.test(interaction.customId)
       : isButton && (/^hub:(open|refresh)(:|$)/.test(interaction.customId)
         || /^park:(tab|dinos|buildno|upgno|builddino|assign|assignpick|goto:(roster|landmark|guests|lots))(:|$)/.test(interaction.customId));
   const transactional = dashboardVisit || dashboardCollect || reminderAction || achievementAction || housingAnswer || parkPurchase || campaignFight || rankedResponse || sale || seasonAction || breeding || spliceAction || dailyClaim || guestClaim || guestPurchase || bulkFeed || foodPurchase || eggPurchase || expeditionAction || eggAction;
