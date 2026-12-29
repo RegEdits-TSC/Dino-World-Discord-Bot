@@ -1,6 +1,7 @@
 import { AttachmentBuilder, type EmbedBuilder } from 'discord.js';
 import { existsSync } from 'node:fs';
 import { resolve } from 'node:path';
+import { portraitDescription, shellDescription } from '../data/art-descriptions.js';
 import { hashSeed, mulberry32 } from './rolls.js';
 
 export interface ImageRef { file: AttachmentBuilder; url: string }
@@ -95,7 +96,13 @@ export function assetImage(
   const fileName = `${seed === undefined ? name : pickVariant(kind, name, seed)}.webp`;
   const abs = resolve(process.cwd(), 'assets/images', kind, fileName);
   if (!present(abs)) return null;
-  return { file: new AttachmentBuilder(abs, { name: fileName }), url: `attachment://${fileName}` };
+  const file = new AttachmentBuilder(abs, { name: fileName });
+  const description = kind === 'dinos' ? portraitDescription(name)
+    : kind === 'eggs' ? shellDescription(name, false)
+    : kind === 'hatch' && name.endsWith('-crack') ? shellDescription(name.slice(0, -6), true)
+    : undefined;
+  if (description) file.setDescription(description);
+  return { file, url: `attachment://${fileName}` };
 }
 
 // Species art is an OPTIONAL override: a committed assets/images/dinos/<speciesId>.webp
