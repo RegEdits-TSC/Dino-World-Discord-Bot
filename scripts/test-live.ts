@@ -23,11 +23,9 @@ import { createTrade } from '../src/modules/trading/service.js';
 import { locksFor } from '../src/core/locks.js';
 import { TRADE_MIN_RATING } from '../src/data/trade.js';
 import { ENERGY_CAP } from '../src/data/battle/constants.js';
-import { rollDailyQuests } from '../src/modules/daily/service.js';
+import { galleryDaily, galleryCollect, galleryPrestige } from './gallery-controls.js';
 import { rollSeason, claimSeason, stampSeasonBadge } from '../src/modules/daily/season.js';
 import { track } from '../src/core/stats.js';
-import { dayKeyUTC } from '../src/core/clock.js';
-import { QUESTS } from '../src/data/quests.js';
 import { recordSpeciesSeen } from '../src/core/species-seen.js';
 import { dexListPayload, dexViewPayload } from '../src/modules/dex/embeds.js';
 import { makeCtx, fakeCommand, fakeButton, fakeSelect } from '../tests/harness.js';
@@ -173,18 +171,6 @@ const escapedDino = ctx.db.select().from(schema.dinos).all().at(-1)!;
 ctx.db.insert(schema.dinos).values({ userId: P1, speciesId: 'compsognathus', hunger: 100, lastFedAt: ctx.now(), hatchedAt: ctx.now() }).run();
 const weakDino = ctx.db.select().from(schema.dinos).all().at(-1)!;
 
-// Daily loop seed: roll P1's board LAST, after every other eligibility precondition
-// above is already true (income lot assigned, gene lab built, battle progress rows
-// exist, ratingHighWater raised for trading) so the roll draws from the full 17-quest
-// pool rather than a requirement-filtered subset. track() one of the three quests up
-// to its target so the hub case shows one checkmark line and two still in progress;
-// the claim-reply case then claims that single quest.
-rollDailyQuests(ctx, P1);
-const dailyRows = ctx.db.select().from(schema.dailyQuests)
-  .where(and(eq(schema.dailyQuests.userId, P1), eq(schema.dailyQuests.dayKey, dayKeyUTC(ctx.now())))).all();
-const firstQuestDef = QUESTS.find((q) => q.id === dailyRows[0].questId)!;
-track(ctx, P1, firstQuestDef.stat, dailyRows[0].target);
-
 // Landmark seed: tier 3 (Bronze Sentinel, band 'b') is a mid-ladder rung one step past
 // the 'a' band's top, so /park landmark shows both a built rung and its next rung (tier
 // 4, Amber Obelisk) with a grouped price, and the map render below shows the 'b' art.
@@ -273,7 +259,7 @@ for (const s of allSpecies().slice(0, 35)) recordSpeciesSeen(ctx, P5, s.id);
 // two genuinely different states rather than one contrived one. rollSeason is called by
 // hand — this script calls every command's execute() directly (see the slash/button
 // helpers below), bypassing routeInteraction and therefore dailyRouterHooks.preDispatch
-// entirely, the same reason rollDailyQuests is called by hand above. It must run before
+// entirely, the same reason galleryDaily rolls a board explicitly. It must run before
 // any stat is tracked, so the baseline freezes at zero rather than after the fact.
 //
 // Stage 1 (pre-claim): eggs_hatched 40 -> Hatchery 120, dinos_fed 300 -> Care 100,
@@ -374,13 +360,21 @@ const sweepCapture = async (): Promise<Capture> => {
 };
 
 let pairingButton: string | undefined;
+// Retain the exact private button issued by the displayed board.
+let daily: Awaited<ReturnType<typeof galleryDaily>> | undefined;
 const cases: Case[] = [
   { title: '/help — overview', run: () => slash('help', 'help', { name: 'help', user: P1 }) },
   { title: '/help topic:park — own-park canvas render', run: () => slash('help', 'help', { name: 'help', user: P1, options: { topic: 'park' } }) },
   { title: '/help topic:eggs — egg art', run: () => slash('help', 'help', { name: 'help', user: P1, options: { topic: 'eggs' } }) },
   { title: '/help topic:battles — chapter banner', run: () => slash('help', 'help', { name: 'help', user: P1, options: { topic: 'battles' } }) },
-  { title: '/daily — hub, one quest complete', run: () => slash('daily', 'daily', { name: 'daily', user: P1 }) },
-  { title: 'daily:claim — claim reply (ephemeral in production)', run: () => button('daily', `daily:claim:${P1}`, P1) },
+  { title: '/daily — hub, one quest complete', run: async () => {
+      daily = await galleryDaily(ctx, P1);
+      return daily.board;
+    } },
+  { title: 'daily:claim — claim reply (ephemeral in production)', run: async () => {
+      if (!daily) throw new Error('Daily board unavailable');
+      return daily.claim();
+    } },
   { title: '/park view — the Park tab only now: dashboard + park map (landmark tile + all six attraction bands bump the canvas to 4 rows). The featured-dino thumbnail moved to the Animals tab — see park:tab:animals below.', run: () => slash('park', 'park', { name: 'park', sub: 'view', user: P1 }) },
   { title: '/park landmark — Bronze Sentinel built, Amber Obelisk next (grouped price)', run: () => slash('park', 'park', { name: 'park', sub: 'landmark', user: P1 }) },
   { title: '/guests view — attendance dashboard: variety/draw/VC terms, all six attractions built', run: () => slash('guests', 'guests', { name: 'guests', sub: 'view', user: P1 }) },
@@ -538,7 +532,7 @@ const cases: Case[] = [
         .where(eq(schema.users.discordId, P1)).run();
       return slash('battles', 'battle', { name: 'battle', sub: 'fight', user: P1, options: { stage: 'founders_park_boss', dino1: b1.id, dino2: b2.id, dino3: b3.id } });
     } },
-  { title: 'park:collect — income embed (ephemeral in production)', run: () => button('park', 'park:collect', P1) },
+  { title: 'park:collect — income embed (ephemeral in production)', run: () => galleryCollect(ctx, P1) },
   { title: '/rescue — private preview and recapture embed', run: async () => {
       const preview = await slash('care', 'rescue', { name: 'rescue', user: P1, options: { dino: escapedDino.id } });
       const card = preview.replies[0] as { components: Array<{ toJSON(): { components: Array<{ custom_id: string }> } }> };
@@ -583,7 +577,7 @@ const cases: Case[] = [
   // freshly-seeded zero board.
   { title: '/achievements — page 1', run: () => slash('daily', 'achievements', { name: 'achievements', user: P1 }) },
   { title: '/season — P6, mid-season: 3 rungs claimed, a 4th freshly unlocked, the rest locked', run: () => slash('daily', 'season', { name: 'season', user: P6 }) },
-  { title: '/park view — P6, capstone crossed: stamps the season badge for the park:vtab:prestige case below (the dashboard itself no longer shows a badge field — that moved to the Prestige tab)', run: () => {
+  { title: '/park view — P6, capstone crossed: stamps the season badge for the owner’s Prestige case below (the dashboard itself no longer shows a badge field — that moved to the Prestige tab)', run: () => {
       // Campaign and Expeditions both clamp at their 250-point caps, pushing P6 from
       // 410 (the state the /season case above renders) to 910 — comfortably past the
       // 800-point capstone. stampSeasonBadge normally runs from
@@ -595,7 +589,7 @@ const cases: Case[] = [
       stampSeasonBadge(ctx, P6);
       return slash('park', 'park', { name: 'park', sub: 'view', user: P6 });
     } },
-  { title: 'park:vtab:prestige — P1 visits P6\'s Prestige tab: the season capstone badge stamped above, landmark banner, no Landmark/Guests buttons (read-only)', run: () => button('park', `park:vtab:${P6}:prestige`, P1) },
+  { title: 'park:tab:prestige — P6 opens their private Prestige tab with the season capstone badge', run: () => galleryPrestige(ctx, P6) },
   // Run last of all: sweepCapture mutates lastFedAt (every P1 dino) and lastCollectAt,
   // which several cases above read or rely on staying untouched (feed all, the breed
   // hunger gate, park:collect, every battle case's squad). Nothing below this point
