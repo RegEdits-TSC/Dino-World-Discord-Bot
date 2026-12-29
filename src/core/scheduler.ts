@@ -1,10 +1,11 @@
 import { and, inArray, isNull, lte, eq } from 'drizzle-orm';
 import { schema, type Db } from './db/index.js';
 import { ACTIVITY_KINDS } from './activity-history.js';
+import { RecurringRuns, type RecurringScope } from './recurring-runs.js';
 import { logger } from './logger.js';
 
 export type Timer = typeof schema.timers.$inferSelect;
-type Handler = (t: Timer) => Promise<void>;
+type Handler = (t: Timer, current?: () => boolean) => Promise<void>;
 const STALL_MS = 5 * 60_000;
 
 // Only recurring handlers that have not attempted a send may request another
@@ -12,24 +13,29 @@ const STALL_MS = 5 * 60_000;
 // the existing conservative retry policy.
 export class SuccessorUnavailable extends Error {}
 
+// A failed log sink must never interrupt a delivery loop or trigger a retry.
+export function logTimerEvent(write: () => void): void {
+  try { write(); } catch { /* The log may already have reached another destination. */ }
+}
+
 export class Scheduler {
   private handlers = new Map<string, Handler>();
-  private serial = new Set<string>();
-  private running = new Set<string>();
+  private recurring = new Map<string, RecurringScope>();
+  private runs: RecurringRuns;
   private tickNumber = 0;
   private lastScanAt = -Infinity;
   private pending = new Map<number, number>();
   private warned = new Set<string>();
   private failedSchedule = new Map<string, number>();
-  // ids of timers attempted this process but NOT completed (running or failed handler);
-  // prevents tight in-process retry. Successes are removed since the handledAt query filter already excludes them.
+  // Suppress one-shot work in flight and failed handlers in this process.
+  // Recurring work in flight is guarded by its database run ID instead.
   private attempted = new Set<number>();
-  constructor(private db: Db) {}
+  constructor(private db: Db) { this.runs = new RecurringRuns(db); }
 
-  register(kind: string, handler: Handler, options?: { serial?: boolean }): void {
+  register(kind: string, handler: Handler, options?: { recurring?: RecurringScope }): void {
     this.handlers.set(kind, handler);
-    if (options?.serial) this.serial.add(kind);
-    else this.serial.delete(kind);
+    if (options?.recurring) this.recurring.set(kind, options.recurring);
+    else this.recurring.delete(kind);
   }
 
   enqueue(t: { kind: string; userId: string; refId: number; originGuildId: string | null; firesAt: number }): void {
@@ -59,26 +65,27 @@ export class Scheduler {
     this.pending = pending;
     for (const [kind, counts] of delayed) {
       if (this.warned.has(kind)) continue;
-      try { logger.warn({ kind, ...counts }, 'reminder timers stalled'); }
-      catch { /* A broken log sink must not prevent dispatch. */ }
+      logTimerEvent(() => logger.warn({ kind, ...counts }, 'reminder timers stalled'));
     }
     for (const kind of this.warned) {
       if (delayed.has(kind)) continue;
-      try { logger.info({ kind }, 'reminder backlog cleared'); }
-      catch { /* Do not retry a failed log through the same sink. */ }
+      logTimerEvent(() => logger.info({ kind }, 'reminder backlog cleared'));
     }
     this.warned = new Set(delayed.keys());
   }
 
   // Wall time selects eligible game events. A monotonic clock measures the delay.
-  async tick(now: number, elapsedMs = performance.now()): Promise<number> {
+  async tick(now: number, elapsedMs?: number): Promise<number> {
     const tick = ++this.tickNumber;
     const { timers } = schema;
     const isDue = and(isNull(timers.handledAt), lte(timers.firesAt, now));
     const due = this.db.select({ id: timers.id, kind: timers.kind, firesAt: timers.firesAt }).from(timers)
       .where(and(isDue, inArray(timers.kind, [...this.handlers.keys()])))
       .orderBy(timers.firesAt, timers.id).all();
-    this.observeBacklog(now, elapsedMs, due);
+    this.observeBacklog(now, elapsedMs ?? performance.now(), due);
+    let sampledAt: number | undefined;
+    try { sampledAt = this.runs.tick(due.some(t => this.recurring.has(t.kind)), elapsedMs); }
+    catch { logTimerEvent(() => logger.warn('could not renew recurring timer ownership')); }
     let fired = 0;
     for (const { id } of due) {
       if (this.attempted.has(id)) continue;
@@ -87,33 +94,56 @@ export class Scheduler {
       const t = this.db.select().from(timers).where(and(eq(timers.id, id), isDue)).get();
       if (!t) continue;
       const handler = this.handlers.get(t.kind);
-      if (!handler || this.running.has(t.kind) || tick <= (this.failedSchedule.get(t.kind) ?? 0)) continue;
+      if (!handler || tick <= (this.failedSchedule.get(t.kind) ?? 0)) continue;
       // A large care sweep may still be sending when its successor becomes
       // due. Keep the successor pending and let unrelated timers run.
-      const serial = this.serial.has(t.kind);
-      if (serial) this.running.add(t.kind);
-      this.attempted.add(id);
+      const scope = this.recurring.get(t.kind);
+      const serial = scope === 'kind';
+      let run: ReturnType<RecurringRuns['claim']>;
+      if (scope) {
+        if (sampledAt === undefined) continue;
+        try {
+          run = this.runs.claim(serial ? t.kind : `${t.kind}:${id}`, id, now, sampledAt);
+        } catch {
+          logTimerEvent(() => logger.warn({ kind: t.kind }, 'could not reserve recurring timer, retrying next tick'));
+        }
+        if (!run) continue;
+      } else {
+        this.attempted.add(id);
+      }
       try {
-        await handler(t);
+        if (run) await handler(run.timer, run.current);
+        else await handler(t);
         // A future reschedule during delivery still needs a turn. A timer moved
         // earlier (admin fast-forward) is still due and must not run twice.
-        this.db.update(timers).set({ handledAt: now })
+        const complete = () => this.db.update(timers).set({ handledAt: now })
           .where(and(eq(timers.id, id), isDue)).run();
-        this.attempted.delete(t.id);
+        if (run) {
+          if (!run.finish(complete)) continue;
+        } else {
+          complete();
+          this.attempted.delete(t.id);
+        }
         fired++;
       } catch (err) {
+        if (run) {
+          try {
+            if (!run.finish()) continue; // A replacement owns the timer now.
+          } catch {
+            logTimerEvent(() => logger.warn({ kind: t.kind }, 'could not release recurring timer ownership'));
+          }
+        }
         if (err instanceof SuccessorUnavailable) {
           // Suppress every already-started tick, including older snapshots
           // paused in another handler. A fresh tick can retry this kind.
           this.failedSchedule.set(t.kind, this.tickNumber);
           this.attempted.delete(id);
-          logger.error({ timerId: id, kind: t.kind }, 'could not schedule successor, retrying next tick');
+          logTimerEvent(() => logger.error({ timerId: id, kind: t.kind }, 'could not schedule successor, retrying next tick'));
           continue;
         }
+        this.attempted.add(id);
         const details = ACTIVITY_KINDS.some(kind => kind === t.kind) ? {} : { err };
-        logger.error({ ...details, timerId: t.id, kind: t.kind }, 'timer failed');
-      } finally {
-        if (serial) this.running.delete(t.kind);
+        logTimerEvent(() => logger.error({ ...details, timerId: t.id, kind: t.kind }, 'timer failed'));
       }
     }
     return fired;

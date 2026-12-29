@@ -3,7 +3,7 @@ import { and, eq, gt, isNull, ne } from 'drizzle-orm';
 import { isSqliteBusy, schema } from '../../core/db/index.js';
 import { logger } from '../../core/logger.js';
 import type { Ctx } from '../../core/context.js';
-import { SuccessorUnavailable, type Timer } from '../../core/scheduler.js';
+import { logTimerEvent, SuccessorUnavailable, type Timer } from '../../core/scheduler.js';
 import { type Sender, sendCareDm } from '../../core/notify.js';
 import { toClockDinos } from './service.js';
 import { escapeAlertsFor, incomeCapAlertFor, seasonEndAlertFor } from './alert-detect.js';
@@ -24,13 +24,14 @@ const SENTINEL_USER = '0';
 
 // Boot preserves an overdue timer. During a sweep only a *future* row
 // counts as the successor, even if several old rows are being handled.
-function ensureSweep(ctx: Ctx, now: number, currentId?: number): void {
+function ensureSweep(ctx: Ctx, now: number, currentId?: number, current?: () => boolean): boolean {
   const timers = schema.timers;
   // An armed job needs no writer lock at boot. Recheck under the lock only
   // when a timer might be missing.
   if (currentId === undefined && ctx.db.select({ id: timers.id }).from(timers)
-    .where(and(eq(timers.kind, ALERT_TIMER), isNull(timers.handledAt))).limit(1).get()) return;
-  ctx.db.transaction(() => {
+    .where(and(eq(timers.kind, ALERT_TIMER), isNull(timers.handledAt))).limit(1).get()) return true;
+  return ctx.db.transaction(() => {
+    if (current && !current()) return false;
     const pending = ctx.db.select({ id: timers.id }).from(timers).where(and(
       eq(timers.kind, ALERT_TIMER), isNull(timers.handledAt), currentId === undefined ? undefined : and(ne(timers.id, currentId), gt(timers.firesAt, now)),
     )).limit(1).get();
@@ -38,6 +39,7 @@ function ensureSweep(ctx: Ctx, now: number, currentId?: number): void {
       kind: ALERT_TIMER, userId: SENTINEL_USER, refId: 0,
       originGuildId: null, firesAt: now + SWEEP_MS,
     });
+    return true;
   }, { behavior: 'immediate' });
 }
 
@@ -47,7 +49,7 @@ export function armAlertSweep(ctx: Ctx): void {
 
 export function registerCareSweep(ctx: Ctx, sender: Sender): void {
   // A disabled process must leave any pending row available to an enabled process.
-  if (ctx.config.modules.park) ctx.scheduler.register(ALERT_TIMER, alertSweepHandler(sender, ctx), { serial: true });
+  if (ctx.config.modules.park) ctx.scheduler.register(ALERT_TIMER, alertSweepHandler(sender, ctx), { recurring: 'kind' });
 }
 
 function availableSeasonReminder(context: Ctx, userId: string) {
@@ -61,7 +63,7 @@ function availableSeasonReminder(context: Ctx, userId: string) {
   return { ...alert, claimCommand } as const;
 }
 
-function prepareCareMessage(ctx: Ctx, userId: string, includeSeason: boolean) {
+function prepareCareMessage(ctx: Ctx, userId: string, includeSeason: boolean, current?: () => boolean) {
   // Select the condition and reserve it under the same SQLite writer lock.
   // Release the lock before starting any network operation.
   return ctx.db.transaction(() => {
@@ -95,17 +97,18 @@ function prepareCareMessage(ctx: Ctx, userId: string, includeSeason: boolean) {
     }));
     if (income) keys.push({ kind: 'income_cap', refId: 0, tier: '', firedForMs: income.capAt });
     if (season) keys.push({ kind: 'season_end', refId: 0, tier: '', firedForMs: season.endsAt });
+    if (current && !current()) return null;
     const reserved = reserveCareDm(ctx, userId, keys, now);
     if (!reserved) return null;
     return { now, payload, reserved, season, park };
   }, { behavior: 'immediate' });
 }
 
-async function sendCurrentCare(ctx: Ctx, sender: Sender, userId: string, pendingResults: Set<() => boolean>): Promise<boolean> {
+async function sendCurrentCare(ctx: Ctx, sender: Sender, userId: string, pendingResults: Set<() => boolean>, current?: () => boolean): Promise<boolean> {
   // Refresh a changing season once. If it changes again, give urgent care
   // warnings their own message before the next sweep.
   for (let pass = 0; pass < 3; pass++) {
-    const message = prepareCareMessage(ctx, userId, pass < 2);
+    const message = prepareCareMessage(ctx, userId, pass < 2, current);
     if (!message) return false;
     const { now, payload, reserved, season, park } = message;
     const nonce = createHash('sha256').update(JSON.stringify([userId, message.park, now, reserved])).digest('hex').slice(0, 24);
@@ -130,7 +133,7 @@ async function sendCurrentCare(ctx: Ctx, sender: Sender, userId: string, pending
       // Persist only this known result when SQLite recovers. A process restart
       // leaves the original uncertain reservation in place.
       pendingResults.add(finish);
-      logger.warn('database busy while recording a care alert result');
+      logTimerEvent(() => logger.warn('database busy while recording a care alert result'));
       return true;
     }
     if (outcome !== 'obsolete' || !seasonChanged) return true;
@@ -140,24 +143,24 @@ async function sendCurrentCare(ctx: Ctx, sender: Sender, userId: string, pending
 
 export function alertSweepHandler(sender: Sender, ctx: Ctx) {
   const pendingResults = new Set<() => boolean>();
-  return async (t: Timer): Promise<void> => {
+  return async (t: Timer, current?: () => boolean): Promise<void> => {
     if (!ctx.config.modules.park) return;
     const sweepStart = ctx.now();
 
     // Ensure the next check before any sends. A failed scheduling write is
     // safe to retry because no player or delivery record has been touched.
-    try { ensureSweep(ctx, sweepStart, t.id); }
+    try { if (!ensureSweep(ctx, sweepStart, t.id, current)) return; }
     catch { throw new SuccessorUnavailable(); }
 
     for (const finish of pendingResults) {
       try { finish(); pendingResults.delete(finish); }
       catch (error) {
         if (isSqliteBusy(error)) {
-          logger.warn('database still busy while recording a care alert result');
+          logTimerEvent(() => logger.warn('database still busy while recording a care alert result'));
           continue;
         }
         pendingResults.delete(finish);
-        logger.warn('could not finalize a care alert result; its reservation still prevents duplicates');
+        logTimerEvent(() => logger.warn('could not finalize a care alert result; its reservation still prevents duplicates'));
       }
     }
 
@@ -166,13 +169,14 @@ export function alertSweepHandler(sender: Sender, ctx: Ctx) {
       targets = ctx.db.select().from(schema.users)
         .where(eq(schema.users.alertsEnabled, true)).all();
     } catch (err) {
-      logger.error({ err }, 'alert sweep target query failed');
+      logTimerEvent(() => logger.error({ err }, 'alert sweep target query failed'));
     }
 
     for (const u of targets) {
       // One bad species or player record must not abort the rest of the sweep.
       try {
-        if (!await sendCurrentCare(ctx, sender, u.discordId, pendingResults)) continue;
+        if (current && !current()) return;
+        if (!await sendCurrentCare(ctx, sender, u.discordId, pendingResults, current)) continue;
 
         // Throttle only AFTER the send is fully recorded, never before the first send and
         // never for a skipped user (the `continue`s above never reach this line). This
@@ -186,11 +190,11 @@ export function alertSweepHandler(sender: Sender, ctx: Ctx) {
         // "will any later target also send", which isn't knowable without processing them.
         await ctx.sleep(250);
       } catch (err) {
-        logger.warn({ err, userId: u.discordId }, 'alert sweep failed for user');
+        logTimerEvent(() => logger.warn({ err, userId: u.discordId }, 'alert sweep failed for user'));
       }
     }
 
     try { pruneAlertRecords(ctx); }
-    catch (err) { logger.warn({ err }, 'alert record prune failed'); }
+    catch (err) { logTimerEvent(() => logger.warn({ err }, 'alert record prune failed')); }
   };
 }

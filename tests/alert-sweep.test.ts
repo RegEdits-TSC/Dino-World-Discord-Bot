@@ -269,6 +269,56 @@ describe('alert sweep', () => {
     }
   });
 
+  it('continues past a failed care reservation even when its warning cannot be written', async () => {
+    const ctx = makeCtx({ nowMs: ESCAPE_AT - ESCAPE_WARN_MS });
+    const warn = vi.spyOn(logger, 'warn').mockImplementation(() => { throw new Error('log unavailable'); });
+    try {
+      seedAtRiskPlayer(ctx, 'first');
+      seedAtRiskPlayer(ctx, 'second');
+      ctx.db.$client.exec(`CREATE TRIGGER stop_first BEFORE INSERT ON alerts_sent
+        WHEN NEW.user_id = 'first' BEGIN SELECT RAISE(ABORT, 'fixture'); END;`);
+      const { sender, dms } = capture();
+      await alertSweepHandler(sender, ctx)(timer(ctx.now()));
+      expect(warn).toHaveBeenCalledOnce();
+      expect(dms.map(dm => dm.userId)).toEqual(['second']);
+    } finally {
+      warn.mockRestore();
+      ctx.db.$client.close();
+    }
+  });
+
+  it('keeps a successor on another worker pending until the original care sweep finishes', async () => {
+    const a = makeCtx({ nowMs: ESCAPE_AT - ESCAPE_WARN_MS });
+    const b = makeCtx({ db: a.db, nowMs: a.now() });
+    seedAtRiskPlayer(a);
+    let release!: () => void;
+    const wait = new Promise<void>(resolve => { release = resolve; });
+    const { dms, sender } = capture();
+    registerCareSweep(a, { ...sender, dmSend: async (user, payload) => {
+      dms.push({ userId: user, payload });
+      await wait;
+    } });
+    registerCareSweep(b, sender);
+    armAlertSweep(a);
+    a.setNow(a.now() + SWEEP_MS);
+    const first = a.scheduler.tick(a.now(), 0);
+    try {
+      expect(dms).toHaveLength(1);
+      b.setNow(a.now() + SWEEP_MS);
+      expect(await b.scheduler.tick(b.now(), 0)).toBe(0);
+      expect(b.db.select().from(schema.timers).all().filter(t => t.handledAt === null)).toHaveLength(2);
+      release();
+      expect(await first).toBe(1);
+      expect(await b.scheduler.tick(b.now(), 30_000)).toBe(1);
+      expect(dms).toHaveLength(1);
+      expect(b.db.select().from(schema.timerRuns).all()).toHaveLength(0);
+    } finally {
+      release();
+      await first;
+      a.db.$client.close();
+    }
+  });
+
   it('keeps a successor pending while this worker is still delivering the previous sweep', async () => {
     const ctx = makeCtx({ nowMs: ESCAPE_AT - ESCAPE_WARN_MS });
     seedAtRiskPlayer(ctx);

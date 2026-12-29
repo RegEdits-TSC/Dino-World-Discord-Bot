@@ -63,6 +63,82 @@ describe('alert record', () => {
     expect(alreadySent(ctx, 'u1', 'escape', 7, 'heads_up', instant + 3 * shift)).toBe(false);
   });
 
+  it.each([true, false])('keeps the original retry delay when a shifted last call is uncertain (urgent first: %s)', urgentFirst => {
+    const hour = 3_600_000;
+    const ctx = makeCtx({ nowMs: 11 * hour }); seed(ctx);
+    try {
+      const key = { kind: 'escape' as const, refId: 7, tier: 'heads_up', firedForMs: 14 * hour };
+      const early = reserveCareDm(ctx, 'u1', [key], ctx.now())!;
+      ctx.setNow(11.5 * hour);
+      const urgent = reserveCareDm(ctx, 'u1', [{ ...key, tier: 'last_call', firedForMs: 12.5 * hour }], ctx.now())!;
+      const failed = () => finishCareDm(ctx, 'u1', early, 11 * hour, 'retryable');
+      const unknown = () => finishCareDm(ctx, 'u1', urgent, 11.5 * hour, 'uncertain');
+      for (const finish of urgentFirst ? [unknown, failed] : [failed, unknown]) finish();
+      const later = { ...key, firedForMs: 15 * hour };
+      expect(reserveCareDm(ctx, 'u1', [later], ctx.now())).toBeNull();
+      expect(reserveCareDm(ctx, 'u1', [key], ctx.now() + CARE_RETRY_DELAY_MS)).toBeNull();
+      expect(reserveCareDm(ctx, 'u1', [later], ctx.now() + CARE_RETRY_DELAY_MS)?.[0].attempts).toBe(2);
+      expect(ctx.db.select().from(schema.alertsSent).where(eq(schema.alertsSent.tier, 'last_call')).get()?.deliveryState)
+        .toBe('uncertain');
+    } finally { ctx.db.$client.close(); }
+  });
+
+  it.each([true, false])('keeps a heads-up retry across another uncertain last call (early receipt: %s)', earlyReceipt => {
+    const hour = 3_600_000;
+    const ctx = makeCtx({ nowMs: 11 * hour }); seed(ctx);
+    try {
+      const key = { kind: 'escape' as const, refId: 7, tier: 'heads_up', firedForMs: 14 * hour };
+      const urgent = { ...key, tier: 'last_call', firedForMs: 12.5 * hour };
+      const first = reserveCareDm(ctx, 'u1', [key], ctx.now())!;
+      ctx.setNow(11.5 * hour);
+      const call = reserveCareDm(ctx, 'u1', [urgent], ctx.now())!;
+      finishCareDm(ctx, 'u1', call, ctx.now(), 'retryable');
+      ctx.setNow(ctx.now() + CARE_RETRY_DELAY_MS);
+      const failed = () => finishCareDm(ctx, 'u1', first, 11 * hour, 'retryable');
+      if (earlyReceipt) failed();
+      const retry = reserveCareDm(ctx, 'u1', [urgent], ctx.now())!;
+      expect(retry[0].attempts).toBe(2);
+      if (!earlyReceipt) failed();
+      finishCareDm(ctx, 'u1', retry, ctx.now(), 'uncertain');
+      const later = { ...key, firedForMs: 15 * hour };
+      expect(reserveCareDm(ctx, 'u1', [later], ctx.now())).toBeNull();
+      expect(reserveCareDm(ctx, 'u1', [later], ctx.now() + CARE_RETRY_DELAY_MS)?.[0].attempts).toBe(2);
+    } finally { ctx.db.$client.close(); }
+  });
+
+  it.each([true, false])('anchors a covered heads-up to the shifted last call (urgent first: %s)', urgentFirst => {
+    const hour = 3_600_000;
+    const ctx = makeCtx({ nowMs: 11 * hour }); seed(ctx);
+    try {
+      const key = { kind: 'escape' as const, refId: 7, tier: 'heads_up', firedForMs: 14 * hour };
+      const early = reserveCareDm(ctx, 'u1', [key], ctx.now())!;
+      ctx.setNow(11.5 * hour);
+      const urgent = reserveCareDm(ctx, 'u1', [{ ...key, tier: 'last_call', firedForMs: 12.5 * hour }], ctx.now())!;
+      const failed = () => finishCareDm(ctx, 'u1', early, 11 * hour, 'retryable');
+      const delivered = () => finishCareDm(ctx, 'u1', urgent, 11.5 * hour, 'delivered');
+      for (const finish of urgentFirst ? [delivered, failed] : [failed, delivered]) finish();
+      expect(alreadySent(ctx, 'u1', 'escape', 7, 'heads_up', 14 * hour)).toBe(true);
+      expect(alreadySent(ctx, 'u1', 'escape', 7, 'heads_up', 15 * hour)).toBe(false);
+    } finally { ctx.db.$client.close(); }
+  });
+
+  it('records a delayed heads-up acknowledgement after another worker delivered the last call', () => {
+    const ctx = makeCtx(); seed(ctx);
+    const key = { kind: 'escape' as const, refId: 7, tier: 'heads_up', firedForMs: 3_660_000 };
+    try {
+      const first = reserveCareDm(ctx, 'u1', [key], 0)!;
+      ctx.setNow(90_000);
+      recordSent(ctx, 'u1', 'escape', 7, 'last_call', key.firedForMs);
+      ctx.setNow(95_000);
+      finishCareDm(ctx, 'u1', first, 0, 'delivered');
+      const rows = ctx.db.select().from(schema.alertsSent).all();
+      expect(rows.map(r => [r.tier, r.deliveryState, r.sentAt]).sort()).toEqual([
+        ['heads_up', 'delivered', 95_000], ['last_call', 'delivered', 90_000],
+      ]);
+      expect(reserveCareDm(ctx, 'u1', [key], ctx.now())).toBeNull();
+    } finally { ctx.db.$client.close(); }
+  });
+
   it('keeps a higher tier authoritative if the earlier DM setup fails late', () => {
     const ctx = makeCtx(); seed(ctx);
     const headsUp = { kind: 'escape' as const, refId: 7, tier: 'heads_up', firedForMs: 80_000_000 };

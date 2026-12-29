@@ -762,6 +762,14 @@ A long care sweep can be busy sending messages. Check for Discord errors, storag
 
 The first successful scan with no timers over the threshold for that kind logs `reminder backlog cleared` at info level. A reschedule or cancellation can also clear a delay. Check delivery history separately to determine whether a reminder reached the player. The bot attempts each log entry once because a failed write may already have reached one log destination. A broken log destination can miss a warning or recovery. If the process or scheduler stops entirely, these logs cannot detect the outage.
 
+## Recurring timers during a restart
+
+Keep one bot process per token. Stop all older writers before migration 0060. Older versions ignore recurring job ownership. The migration creates an empty `timer_runs` table and a unique index. It preserves pending timers and existing delivery records. Use the release’s matching schema for restore and rollback.
+
+A running bot renews ownership at each scheduler tick. Care sweeps share one slot across successive runs. Each world-news timer has its own slot so a slow delivery from yesterday cannot block today’s news. After an interruption, a replacement scheduler waits until it has observed the same owner and unchanged heartbeat for 90 seconds. Takeover occurs on an eligible tick after that interval. A restart of the observing process starts a fresh observation period. A responsive process can still be waiting on Discord, so check stalled-reminder logs before intervening.
+
+A resumed old worker can finish an already reserved send. It cannot reserve another recipient or complete the replacement’s timer. Delivery reservations remain in force across a handoff. Never clear them or replay an uncertain send to speed recovery. Egg, expedition and breeding notifications retain their existing individual retry rules.
+
 ## Daily world news after an upgrade or restore
 
 The care sweep and daily world broadcast schedule their next run before attempting delivery. If SQLite cannot schedule it, the current timer stays pending and retries on the next scheduler tick, normally 30 seconds later. Repeated scheduling errors warrant checking free space and database availability. This retry applies only to scheduling failures before sending. Keep uncertain delivery records intact.
