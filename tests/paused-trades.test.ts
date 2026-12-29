@@ -52,6 +52,23 @@ beforeEach(() => {
 });
 
 describe('closing trades during a pause', () => {
+  it('keeps Back to Hub on the original park, including after an offer is closed', async () => {
+    seed();
+    const page = await open('alice');
+    const closed = await click(readId(page, 'cancel'), 'alice');
+    const back = (payload: unknown) => JSON.stringify(payload).match(/hub:refresh:[^"]+/)![0];
+    const id = back(page);
+    expect(back(closed.replies[0])).toBe(id);
+    expect((await click(id, 'alice')).replyKinds).toEqual(['update']);
+    adminReset(ctx, 'alice');
+    const writes = () => ctx.db.$client.prepare('SELECT total_changes()').pluck().get();
+    const before = writes();
+    const stale = await click(id, 'alice');
+    expect(writes()).toBe(before);
+    expect(stale.replyKinds).toEqual(['reply']);
+    expect(stale.replies[0]).toMatchObject({ content: expect.stringContaining('/hub'), flags: MessageFlags.Ephemeral });
+  });
+
   it.each([['alice', 'cancel', 'cancelled'], ['bob', 'decline', 'declined']])(
     '%s can %s only the selected offer, once', async (owner, action, outcome) => {
       const { trade, dino } = seed();

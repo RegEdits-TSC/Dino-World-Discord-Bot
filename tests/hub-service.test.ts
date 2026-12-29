@@ -18,7 +18,7 @@ import { claimQuests } from '../src/modules/daily/service.js';
 import { rollSeason, seasonView } from '../src/modules/daily/season.js';
 import { SEASON_DAYS, seasonIndexFor } from '../src/core/world.js';
 import { recomputeRating } from '../src/modules/park/rating.js';
-import { claimableMilestones, nextMilestone } from '../src/modules/guests/service.js';
+import { claimableMilestones, milestoneClaimId, nextMilestone } from '../src/modules/guests/service.js';
 import { ATTENDANCE_MILESTONES } from '../src/data/attendance.js';
 import { settleEnergy } from '../src/data/battle/energy.js';
 import { energyLine } from '../src/modules/battles/embeds.js';
@@ -454,7 +454,7 @@ describe('hubView — the CLAIM section', () => {
     track(ctx, 'u1', 'eggs_hatched', 60);   // crosses tiers 0 and 1 on one track
     const row = hubView(ctx, 'u1').find((s) => s.id === 'achievements-claimable');
     expect(row, 'no achievements-claimable row').toBeTruthy();
-    expect(row!.control!.customId).toBe('ach:claimall:u1');
+    expect(row!.control!.customId).toBe(`ach:redeem:u1:${parkControlKey(ctx, 'u1')}`);
   });
 
   it("an unlocked, unclaimed season rung yields season-claimable, keyed by the VIEW's own index", () => {
@@ -491,10 +491,10 @@ describe('hubView — the CLAIM section', () => {
     expect(first, 'fixture crossed no milestone').toBeTruthy();
     const row = hubView(ctx, 'u1').find((s) => s.id === 'guests-claimable');
     expect(row, 'no guests-claimable row').toBeTruthy();
-    expect(row!.control!.customId).toBe(`guests:claim:u1:${first.at}`);
+    expect(row!.control!.customId).toBe(milestoneClaimId('u1', parkControlKey(ctx, 'u1')!, first));
   });
 
-  it('uncollected income yields income-pending, with park:collect carrying no uid', () => {
+  it('uncollected income yields income-pending, with Collect bound to the owner and current park', () => {
     const lot = paddockLot('herbivore_paddock', 'Herbivore Paddock');
     const before = toClockDinos(ctx, 'u1');
     ctx.db.insert(schema.dinos).values({
@@ -504,9 +504,7 @@ describe('hubView — the CLAIM section', () => {
     ctx.setNow(before.user.lastCollectAt + 3_600_000);   // 1h — well under the 8h fallback cap
     const row = hubView(ctx, 'u1').find((s) => s.id === 'income-pending');
     expect(row, 'no income-pending row').toBeTruthy();
-    // Exactly 'park:collect' — no uid segment appended. A clicker collects their OWN
-    // income, which is correct on an owner-only ephemeral and is why this needs no proxy.
-    expect(row!.control!.customId).toBe('park:collect');
+    expect(row!.control!.customId).toBe(`park:collect:u1:${parkControlKey(ctx, 'u1')}`);
   });
 
   it('writes nothing to daily_quests, season_progress or achievement_claims — a local rehearsal of the no-write gate', () => {
@@ -816,7 +814,7 @@ describe('hubView — the capped-income deadline rides on the row with the butto
     // rankSignals drops every row without a control BEFORE it sorts, so a deadline sitting
     // on income-capped alone can never influence the ranking at all.
     expect(capped.control, 'income-capped grew a control').toBeUndefined();
-    expect(pending.control!.customId).toBe('park:collect');
+    expect(pending.control!.customId).toBe(`park:collect:u1:${parkControlKey(ctx, 'u1')}`);
     expect(pending.lossAtMs, 'the row carrying Collect must carry the deadline too')
       .toBe(capped.lossAtMs);
     expect(pending.lossAtMs!, 'the cap is already behind us').toBeLessThanOrEqual(ctx.now());

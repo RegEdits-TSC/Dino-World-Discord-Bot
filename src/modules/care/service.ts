@@ -72,7 +72,8 @@ function stockPhrase(stock: { food: FoodDef; qty: number }, diet: Diet): string 
 // every surface able to print only a count.
 export interface FeedSkip { id: number; name: string; diet: Diet; cost: number }
 
-export function feedDino(context: Ctx, userId: string, dinoId: number, foodId?: string):
+export function feedDino(context: Ctx, userId: string, dinoId: number, foodId?: string,
+  prepareAction?: (at: number) => Ctx):
     { species: Species; food: FoodDef; cost: number; name: string; topUp: boolean } {
   return withIncomeChange(context, [userId], now => {
     const ctx = { ...context, now: () => now };
@@ -118,15 +119,51 @@ export function feedDino(context: Ctx, userId: string, dinoId: number, foodId?: 
       throw new CareError(`Your ${species.name} is already at least ${food.fillTo}% full. No ${food.name} spent.`);
     }
     if (topUp && food.tier === 1) throw new CareError(wait);
-    ctx.economy.apply(userId, { foods: { [food.id]: -cost } }, `feed:${species.id}`, ctx.now());
+    const prepared = prepareAction ? { ...prepareAction(now), now: ctx.now } : ctx;
+    prepared.economy.apply(userId, { foods: { [food.id]: -cost } }, `feed:${species.id}`, now);
     ctx.db.update(schema.dinos).set({ hunger: food.fillTo, lastFedAt: now, storedHungerAgeMs: 0, hungerHistory: [], habitatClock: null })
       .where(eq(schema.dinos.id, dinoId)).run();
     // A premium top-up can improve the rating even though it earns no meal credit.
-    if (topUp) preserveIssuedSeason(ctx, userId, now);
-    else trackSeasonAction(ctx, userId, 'dinos_fed', 1, dino.lotId !== null ? 'feed' : undefined);
+    if (topUp) preserveIssuedSeason(prepared, userId, now);
+    else trackSeasonAction(prepared, userId, 'dinos_fed', 1, dino.lotId !== null ? 'feed' : undefined);
     recomputeRating(ctx, userId);
     return { species, food, cost, topUp, name: individualName(dino.nickname, species.name) };
   });
+}
+
+// Both delivery attempts share the same meal. Feeding changes the recorded time
+// or fill even if the first meal happens at the exact instant of rescue.
+function rescueMealKey(park: string, id: number, lastFedAt: number, hunger: number) {
+  return createHash('sha256').update(JSON.stringify([park, id, lastFedAt, hunger])).digest('base64url').slice(0, 22);
+}
+
+// The receipt carries the original, non-reused animal ID. A missing animal must not
+// settle escapes, refresh a profile or prepare a board in the player's replacement park.
+export function feedRescuedDino(ctx: Ctx, userId: string, dinoId: number, key?: string, prepareAction?: (at: number) => Ctx) {
+  return ctx.db.transaction(() => {
+    const now = ctx.now();
+    const dino = ctx.db.select().from(schema.dinos)
+      .where(and(eq(schema.dinos.id, dinoId), eq(schema.dinos.userId, userId))).get();
+    if (!dino) throw new CareError('You do not own that dino.');
+    // Older private receipts predate state keys. The router verifies the exact ID on the source message.
+    if (key !== undefined && key !== rescueMealKey(parkControlKey(ctx, userId)!, dinoId, dino.lastFedAt, dino.hunger)) {
+      throw new CareError('This meal has changed or was already served. Open /feed one to check again.');
+    }
+    if (dino.escapedAt !== null || settleEscapes(ctx, userId, now).includes(dinoId)) {
+      return { error: 'That dino has escaped — rescue it first.' };
+    }
+    const fullness = currentHunger(dino, now);
+    if (fullness > REGULAR_MEAL_MAX) {
+      return { fullness, name: individualName(dino.nickname, getSpecies(dino.speciesId).name) };
+    }
+    try {
+      return feedDino({ ...ctx, now: () => now }, userId, dinoId, undefined, prepareAction);
+    } catch (error) {
+      // The meal savepoint rolled back. Preserve other animals' settled escapes on a food shortage.
+      if (error instanceof CareError) return { error: error.message };
+      throw error;
+    }
+  }, { behavior: 'immediate' });
 }
 
 function planBulkFeed(ctx: Ctx, userId: string, includeStored: boolean, now: number) {
@@ -261,7 +298,7 @@ export function feedSkipReport(ctx: Ctx, userId: string, skipped: FeedSkip[]): s
 
 export interface RescueItem { id: number; escapedAt: number; fee: number; name: string }
 
-function rescueFee(species: Species): number {
+export function rescueFee(species: Species): number {
   return RECAPTURE_FEE_HOURS * RARITY[species.rarity].incomePerHr;
 }
 
@@ -273,7 +310,7 @@ export function escapedRoster(ctx: Ctx, userId: string): RescueItem[] {
     });
 }
 
-function recapture(ctx: Ctx, userId: string, dinoId: number, now: number, quote?: RescueItem) {
+function rescueTerms(ctx: Ctx, userId: string, dinoId: number, quote?: RescueItem) {
   const dino = ctx.db.select().from(schema.dinos)
     .where(and(eq(schema.dinos.id, dinoId), eq(schema.dinos.userId, userId))).get();
   if (!dino) throw new CareError('You do not own that dino.');
@@ -284,35 +321,55 @@ function recapture(ctx: Ctx, userId: string, dinoId: number, now: number, quote?
   // An owner can unassign a dinosaur after it escapes. Keep its usual rescue fee.
   const fit = lot && lot.type === 'paddock' ? paddockFit(species, PADDOCKS[lot.kind], lot.decor) : 0.5;
   const fee = rescueFee(species);
-  if (quote && (quote.escapedAt !== dino.escapedAt || quote.fee !== fee))
+  const name = individualName(dino.nickname, species.name);
+  if (quote && (quote.escapedAt !== dino.escapedAt || quote.fee !== fee || quote.name !== name))
     throw new CareError('A selected rescue changed.');
   const newHunger = Math.min(100, Math.round(50 / fit));   // comfort re-evaluates to ~0.5 (spec §3.4)
-  ctx.economy.apply(userId, { cash: -fee }, `rescue:${species.id}`, ctx.now());
+  return { dinoId, fee, species, newHunger, name, escapedAt: dino.escapedAt };
+}
+
+export function quoteRescue(ctx: Ctx, userId: string, id: number) {
+  const { fee, name, escapedAt } = rescueTerms(ctx, userId, id);
+  const wallet = ctx.db.select({ cash: schema.users.cash }).from(schema.users).where(eq(schema.users.discordId, userId)).get()!;
+  const shortfall = wallet.cash < fee ? new InsufficientFundsError('cash', fee, wallet.cash) : undefined;
+  return { item: { id, fee, name, escapedAt }, shortfall };
+}
+
+function recapture(ctx: Ctx, userId: string, terms: ReturnType<typeof rescueTerms>, now: number) {
+  const { dinoId, fee, species, newHunger, name } = terms;
+  ctx.economy.apply(userId, { cash: -fee }, `rescue:${species.id}`, now);
   ctx.db.update(schema.dinos).set({ hunger: newHunger, lastFedAt: now, storedHungerAgeMs: 0, hungerHistory: [], habitatClock: null, escapedAt: null })
     .where(eq(schema.dinos.id, dinoId)).run();
   track(ctx, userId, 'dinos_rescued', 1);
-  return { fee, species, name: individualName(dino.nickname, species.name) };
+  return { fee, species, name };
 }
 
 export function rescueDino(context: Ctx, userId: string, dinoId: number): { fee: number; species: Species; name: string } {
   return withIncomeChange(context, [userId], now => {
     const ctx = { ...context, now: () => now };
-    const result = recapture(ctx, userId, dinoId, now);
+    const result = recapture(ctx, userId, rescueTerms(ctx, userId, dinoId), now);
     recomputeRating(ctx, userId);
     return result;
   });
 }
 
-export function rescueSelected(context: Ctx, userId: string, parkKey: string, items: RescueItem[]): number {
+export function rescueSelected(context: Ctx, userId: string, parkKey: string, items: RescueItem[], expiresAt: number,
+  prepareAction?: (at: number) => Ctx) {
   return withIncomeChange(context, [userId], now => {
     const ctx = { ...context, now: () => now };
-    if (!items.length || new Set(items.map(d => d.id)).size !== items.length || parkControlKey(ctx, userId) !== parkKey)
+    // Lock acquisition can outlast a quote even after a timely Discord acknowledgement.
+    if (now >= expiresAt || !items.length || new Set(items.map(d => d.id)).size !== items.length
+        || parkControlKey(ctx, userId) !== parkKey)
       throw new CareError('This rescue list expired. Open /rescue again.');
     const total = items.reduce((sum, item) => sum + item.fee, 0);
     const wallet = ctx.db.select({ cash: schema.users.cash }).from(schema.users).where(eq(schema.users.discordId, userId)).get()!;
     if (wallet.cash < total) throw new InsufficientFundsError('cash', total, wallet.cash);
-    for (const item of items) recapture(ctx, userId, item.id, now, item);
+    // Verify every quoted escape and fee under the write lock before preparing daily progress.
+    const terms = items.map(item => rescueTerms(ctx, userId, item.id, item));
+    const prepared = { ...(prepareAction?.(now) ?? ctx), now: ctx.now };
+    for (const term of terms) recapture(prepared, userId, term, now);
     recomputeRating(ctx, userId);
-    return total;
+    const mealKey = terms.length === 1 ? rescueMealKey(parkKey, terms[0].dinoId, now, terms[0].newHunger) : undefined;
+    return { total, mealKey };
   });
 }

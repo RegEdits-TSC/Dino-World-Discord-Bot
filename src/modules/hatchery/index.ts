@@ -4,7 +4,7 @@ import { SlashCommandBuilder, MessageFlags, ActionRow, ActionRowBuilder, ButtonB
 import { eq, and } from 'drizzle-orm';
 import type { CommandDef, ModuleManifest } from '../../core/modules.js';
 import { schema } from '../../core/db/index.js';
-import { parkControlKey } from '../park/control-key.js';
+import { hatchControlKey, parkControlKey } from '../park/control-key.js';
 import { getOrCreateUser } from '../park/service.js';
 import { incubateEgg, hatchEgg, HatcheryError } from './service.js';
 import { MYTHIC_SHARD_COST } from '../../data/sell.js';
@@ -19,8 +19,7 @@ import { rarityEmoji } from '../../core/emojis.js';
 import { traitLines } from '../../core/trait-display.js';
 import { InsufficientFundsError, shortfallLine } from '../../core/economy.js';
 import { matches, respondRanked, emptyRow, eggLabel } from '../../core/autocomplete.js';
-import { eligiblePaddocks } from '../park/dinos.js';
-import { hubReturnRows } from '../hub/embeds.js';
+import { hubReceiptNavigation } from '../hub/embeds.js';
 import { assignRow } from '../park/embeds.js';
 
 const mythicChoices = mythicSpeciesChoices().map((s) => ({ name: s.name, value: s.id }));
@@ -222,7 +221,7 @@ export const hatcheryModule: ModuleManifest = {
         if (action !== 'crack') { await i.deferUpdate(); return; }
         const idStr = a2;
         try {
-          const { species, dinoId, traits, firstDiscovery, starterLot, reservedPaddock } = hatchEgg(ctx, i.user.id, Number(idStr), prepareAction);
+          const { species, dinoId, traits, firstDiscovery, starterLot, reservedPaddock, housing } = hatchEgg(ctx, i.user.id, Number(idStr), prepareAction);
           const payload = revealPayload(species, Number(idStr), firstDiscovery);
           payload.embeds[0].addFields({ name: '🧬 Traits', value: traitLines(traits), inline: false });
           // CROSS-MODULE mint, so it is gated on park being enabled: ModuleRegistry resolves
@@ -234,12 +233,14 @@ export const hatcheryModule: ModuleManifest = {
           if (reservedPaddock) payload.embeds[0].addFields({ name: 'First hatch', value: ctx.config.modules.park
             ? `Your free **${reservedPaddock}** is saved. When a lot opens, use \`/park claim-paddock\`.`
             : `Your free **${reservedPaddock}** is saved until park building is available.` });
-          if (ctx.config.modules.park) {
-            const eligible = eligiblePaddocks(ctx, i.user.id, dinoId);
+          if (housing) {
+            const { park, eligible } = housing;
             // PUSHED, never assigned: revealPayload's empty components array is what this
             // i.update uses to strip the crack button, and an assignment would work by
             // accident today and break the moment revealPayload mints a row of its own.
-            if (eligible.length || !reservedPaddock) payload.components.push(assignRow(i.user.id, dinoId, eligible));
+            if (eligible.length || !reservedPaddock) {
+              payload.components.push(assignRow(i.user.id, dinoId, eligible, hatchControlKey(ctx, park, i.message.id)));
+            }
             // The footer is decided HERE, beside the control, because it is a function of
             // which of assignRow's three shapes was just minted — something revealPayload
             // cannot see. With an Assign control on the card, "Next: /dino assign" was the
@@ -251,9 +252,9 @@ export const hatcheryModule: ModuleManifest = {
               });
             }
           }
-          const back = hubReturnRows(i, ctx.config.modules.hub);
-          payload.components.push(...back);
-          await i.update(back.length ? { ...payload, content: '' } : payload);
+          const back = hubReceiptNavigation(i, ctx.config.modules.hub);
+          payload.components.push(...back.rows);
+          await i.update(back.fromHub ? { ...payload, content: '' } : payload);
         } catch (e) {
           if (e instanceof HatcheryError) await i.reply({ content: e.message, flags: MessageFlags.Ephemeral }); else throw e;
         }

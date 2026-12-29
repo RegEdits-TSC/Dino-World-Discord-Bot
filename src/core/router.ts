@@ -1,7 +1,7 @@
 import { MessageFlags } from 'discord.js';
 import type { Interaction, ChatInputCommandInteraction, ButtonInteraction, StringSelectMenuInteraction, InteractionReplyOptions } from 'discord.js';
 import { retirePausedFight } from '../modules/battles/orders.js';
-import { parkControlKey, retiredDashboardControl } from '../modules/park/control-key.js';
+import { ExpiredParkOpening, parkControlKey, retiredDashboardControl } from '../modules/park/control-key.js';
 import { eq } from 'drizzle-orm';
 import type { Ctx } from './context.js';
 import type { ModuleRegistry } from './modules.js';
@@ -77,9 +77,11 @@ export async function routeInteraction(
   const duelRecord = isCommand && interaction.commandName === 'duel' && interaction.options.getSubcommand(false) === 'record';
   const privateOperation = duelRecord ? 'duel.record' : isLedger ? 'admin.ledger' : isReceipt ? 'hatch.receipts' : accountAction ? 'account.delete' : isClockTool ? 'admin.fast-forward'
     : isReversal ? 'admin.reverse' : isHistory ? 'admin.history' : undefined;
+  const guestClaim = isButton && /^guests:(claim|reward)(:|$)/.test(interaction.customId);
   const guestPurchase = isButton && interaction.customId.startsWith('guests:buy:');
   const bulkFeed = (isCommand && interaction.commandName === 'feed' && interaction.options.getSubcommand(false) === 'all')
     || (isButton && /^(care:bulk|(hub|park|alert):feedall)(:|$)/.test(interaction.customId));
+  const foodPurchase = isCommand && interaction.commandName === 'shop' && interaction.options.getSubcommand(false) === 'food';
   const eggPurchase = isCommand
     ? interaction.commandName === 'shop' && interaction.options.getSubcommand(false) === 'egg'
     : isButton && /^(mythic:|shop:(buy|waitbuy)(:|$))/.test(interaction.customId);
@@ -94,6 +96,9 @@ export async function routeInteraction(
   // Match ModuleRegistry.findComponent even for an ID missing its action.
   // No player preparation until the message and the action are validated.
   const buttonPrefix = isButton ? interaction.customId.split(':', 1)[0] : undefined;
+  const dashboardCollect = isButton && /^park:collect(:|$)/.test(interaction.customId);
+  const reminderAction = buttonPrefix === 'alert' && !bulkFeed;
+  const achievementAction = isCommand ? interaction.commandName === 'achievements' : buttonPrefix === 'ach';
   const seasonAction = isCommand ? interaction.commandName === 'season' : buttonPrefix === 'season';
   const sale = isCommand ? interaction.commandName === 'sell' : buttonPrefix === 'sell';
   const rankedResponse = buttonPrefix === 'duel';
@@ -102,9 +107,19 @@ export async function routeInteraction(
     : isButton && interaction.customId.startsWith('battle:again:');
   // Purchase controls validate the original park and terms before preparing progress.
   const parkPurchase = buttonPrefix === 'replace' || (isButton && /^park:(landmark|construct|upgyes|buildyes|starteryes)(:|$)/.test(interaction.customId));
-  const transactional = parkPurchase || campaignFight || rankedResponse || sale || seasonAction || breeding || spliceAction || dailyClaim || guestPurchase || bulkFeed || eggPurchase || expeditionAction || eggAction;
-  const logOperation = rankedResponse ? 'duel.answer' : breeding ? 'genelab.breed' : spliceAction ? 'genelab.splice' : isButton && interaction.customId.startsWith('hatch:') ? 'hatchery' : expeditionAction ? 'expedition' : eggPurchase ? 'egg.buy'
-    : bulkFeed ? 'care.feed' : guestPurchase ? 'guests.buy' : rescueAction ? 'care.rescue'
+  const housingAnswer = isButton && /^park:(house|assignyes|assignno)(:|$)/.test(interaction.customId);
+  // Only accepted visits prepare progress. Their writer transaction supplies
+  // the same park identity for the card and the delayed progress refresh.
+  // Match whole menu prefixes like findSelect. Even retired actions must
+  // reach the message and value checks before any player preparation.
+  const dashboardVisit = isCommand
+    ? interaction.commandName === 'build' || interaction.commandName === 'hub' || (interaction.commandName === 'park' && interaction.options.getSubcommand(false) === 'view')
+    : isSelect ? /^(replace|park)(:|$)/.test(interaction.customId)
+      : isButton && (/^hub:(open|refresh)(:|$)/.test(interaction.customId)
+        || /^park:(tab|dinos|buildno|upgno|builddino|assign|assignpick|goto:(roster|landmark|guests|lots))(:|$)/.test(interaction.customId));
+  const transactional = dashboardVisit || dashboardCollect || reminderAction || achievementAction || housingAnswer || parkPurchase || campaignFight || rankedResponse || sale || seasonAction || breeding || spliceAction || dailyClaim || guestClaim || guestPurchase || bulkFeed || foodPurchase || eggPurchase || expeditionAction || eggAction;
+  const logOperation = dashboardCollect ? 'park.collect' : reminderAction ? 'park.reminder' : achievementAction ? 'achievement' : housingAnswer ? 'park.housing' : rankedResponse ? 'duel.answer' : breeding ? 'genelab.breed' : spliceAction ? 'genelab.splice' : isButton && interaction.customId.startsWith('hatch:') ? 'hatchery' : expeditionAction ? 'expedition' : eggPurchase ? 'egg.buy'
+    : bulkFeed ? 'care.feed' : guestClaim ? 'guests.claim' : guestPurchase ? 'guests.buy' : rescueAction ? 'care.rescue'
     : isButton && interaction.customId.startsWith('care:') ? 'care.feed'
     : dailyClaim || (isButton && interaction.customId.startsWith('hubdaily:')) ? 'quest.claim'
     : isButton && interaction.customId.startsWith('hubseason:') ? 'season.claim'
@@ -114,6 +129,10 @@ export async function routeInteraction(
     const cmd = isCommand ? registry.findCommand(interaction.commandName) : undefined;
     const comp = isButton ? registry.findComponent(interaction.customId) : undefined;
     const sel = isSelect ? registry.findSelect(interaction.customId) : undefined;
+    // Rescue menus and buttons share one owner-bound selection and revision.
+    // A rescue receipt may outlive the animal or the whole park. Check ownership before daily hooks.
+    const prepareInHandler = transactional || (sel ?? comp)?.prefix === 'rescuelist'
+      || (isButton && interaction.customId.startsWith('care:feed:'));
     if (!cmd && !comp && !sel) {
       // Old command registrations and messages may survive a flag change.
       // Never refresh a player or a quest board for an unavailable action.
@@ -134,6 +153,9 @@ export async function routeInteraction(
       }
       return;
     }
+    // The missing-park check belongs in the creation transaction, even for handlers
+    // that await Discord or acquire a writer after this point.
+    ctx = { ...ctx, parkRequest: { issuedAt: interaction.createdTimestamp } };
     // Permission to prepare a daily board and the board itself must see
     // the same date, even when the host clock changes during dispatch.
     const boardClock = isCommand && interaction.commandName === 'daily' ? ctx.now : undefined;
@@ -154,7 +176,7 @@ export async function routeInteraction(
     const tourInteraction = parkSub === 'tour' || parkSub === 'showcase' || (visitTarget && visitTarget.id !== interaction.user.id)
       || (isButton && /^(park:(tour|tourtab|directtab|vtab)|top:(local|global|visit)):/.test(interaction.customId));
     const retired = (isButton || isSelect) && retiredDashboardControl(interaction);
-    let updatePlayer = !privateOperation && !tourInteraction && !retired && !transactional && canUpdatePlayer();
+    let updatePlayer = !privateOperation && !tourInteraction && !retired && !prepareInHandler && canUpdatePlayer();
     const preparePlayer = () => {
       ctx.db.update(schema.users).set({ displayName: interaction.user.displayName })
         .where(eq(schema.users.discordId, interaction.user.id)).run();
@@ -169,30 +191,31 @@ export async function routeInteraction(
     // Pin previews before invoking the handler. Discord may start an edit
     // before execute returns its promise. First-use previews prepare progress
     // during park creation and have no prior park to refresh afterward.
-    const parkPreview = isCommand
-      ? parkSub === 'landmark' || interaction.commandName === 'build' || interaction.commandName === 'upgrade'
-      : isSelect ? /^(replace|park:(build|upgrade)):/.test(interaction.customId)
-        : /^park:(goto:landmark|buildno|upgno):/.test(interaction.customId);
+    const parkPreview = isCommand && (parkSub === 'landmark' || interaction.commandName === 'upgrade');
     const bindPost = updatePlayer && hooks?.postDispatch && (parkPreview || cmd?.canUpdatePlayer || comp?.canUpdatePlayer);
     let postPark = bindPost && parkPreview ? parkControlKey(ctx, interaction.user.id) : undefined;
+    // A failed identity lookup can suppress optional follow-up, but must
+    // never discard the receipt for a successful food order.
+    const receiptPark = () => {
+      try {
+        return parkControlKey(ctx, interaction.user.id);
+      } catch {
+        logger.warn({ stage: 'postDispatch' }, 'could not identify park for postDispatch');
+        return undefined;
+      }
+    };
     const prepareAction = (at?: number) => {
       const liveClock = ctx.now;
       if (at !== undefined) ctx = { ...ctx, now: () => at };
       preparePlayer();
       // Preparation and debit use one UTC day. After Discord replies, refresh at live time.
       if (at !== undefined) ctx = { ...ctx, now: liveClock };
-      postPark = parkControlKey(ctx, interaction.user.id);
+      postPark = foodPurchase ? receiptPark() : parkControlKey(ctx, interaction.user.id);
       updatePlayer = true;
       return ctx;
     };
     const waitForReply = (response: Promise<void>) => {
-      if (bindPost && !parkPreview) {
-        try {
-          postPark = parkControlKey(ctx, interaction.user.id);
-        } catch {
-          logger.warn({ stage: 'postDispatch' }, 'could not identify park for postDispatch');
-        }
-      }
+      if (bindPost && !parkPreview) postPark = receiptPark();
       return response;
     };
     if (isCommand) {
@@ -239,7 +262,8 @@ export async function routeInteraction(
           await s.deferUpdate();
           return;
         }
-        await sel.execute(ctx, s);
+        if (prepareInHandler) await sel.execute(ctx, s, prepareAction);
+        else await sel.execute(ctx, s);
       }
     } else {
       if (comp) {
@@ -284,14 +308,14 @@ export async function routeInteraction(
           // hintedRung stamps for a message nobody asked for.
           return;
         }
-        if (transactional) await comp.execute(ctx, b, prepareAction);
+        if (prepareInHandler) await comp.execute(ctx, b, prepareAction);
         else await waitForReply(comp.execute(ctx, b));
       }
     }
     if (!updatePlayer) return;
     if (boardClock) ctx = { ...ctx, now: boardClock };
     try {
-      if ((bindPost || transactional) && (!postPark || postPark !== parkControlKey(ctx, interaction.user.id))) return;
+      if ((bindPost || prepareInHandler) && (!postPark || postPark !== parkControlKey(ctx, interaction.user.id))) return;
       const source = isCommand
         ? { command: (interaction as ChatInputCommandInteraction).commandName }
         : { prefix: (interaction as ButtonInteraction | StringSelectMenuInteraction).customId.split(':')[0] };
@@ -302,6 +326,12 @@ export async function routeInteraction(
     }
   } catch (err) {
     const i = interaction as ChatInputCommandInteraction | ButtonInteraction | StringSelectMenuInteraction;
+    if (err instanceof ExpiredParkOpening || (err instanceof InteractionFailure && err.cause instanceof ExpiredParkOpening)) {
+      const expired = { content: 'That request expired. Run the command again to start a new park.', flags: MessageFlags.Ephemeral as const };
+      if (i.deferred || i.replied) await i.followUp(expired).catch(() => {});
+      else await i.reply(expired).catch(() => {});
+      return;
+    }
     let content = accountAction ? 'Open `/account delete` to check your current account status.'
       : duelRecord ? 'Reopen /duel record to check your results.'
       : campaignFight ? 'Check /battle chapters before starting another fight.'
@@ -311,6 +341,11 @@ export async function routeInteraction(
       : isClockTool ? 'Check the park before requesting another clock preview.'
       : breeding ? 'Check /breed status and /eggs before starting another pairing.'
       : splice ? 'Check your balance. Use the same Splice button to retry without paying twice.'
+      : dashboardCollect ? 'Check your balance in /park view before collecting again.'
+      : reminderAction ? 'Check /park view for your balance. To mute reminders, use /park alerts state:off.'
+      : achievementAction ? 'Reopen /achievements to check claimed tiers before trying again.'
+      : housingAnswer ? 'Check /dino list before choosing a paddock again.'
+      : guestClaim ? 'Reopen /guests claim to check your attendance rewards.'
       : guestPurchase ? 'Check /guests view and your balance before confirming another purchase.'
       : dailyClaim ? 'Reopen /daily to check your daily quest rewards.'
       : logOperation === 'quest.claim' ? 'Reopen /hub to check your daily quest rewards.'
@@ -328,6 +363,6 @@ export async function routeInteraction(
     const payload: InteractionReplyOptions = { content, flags: MessageFlags.Ephemeral };
     if (i.deferred || i.replied) await i.followUp(payload).catch(() => {});
     else await i.reply(payload).catch(() => {});
-    logger.error(rankedResponse || breeding || spliceAction || rescueAction || guestPurchase || eggPurchase || expeditionAction || logOperation === 'hatchery' ? { operation: logOperation, stage: 'dispatch' } : privateOperation ? { operation: privateOperation } : { operation, stage: 'dispatch', ...deliveryErrorFields(err) }, 'interaction handling failed');
+    logger.error(dashboardCollect || reminderAction || achievementAction || housingAnswer || rankedResponse || breeding || spliceAction || rescueAction || guestClaim || guestPurchase || eggPurchase || expeditionAction || logOperation === 'hatchery' ? { operation: logOperation, stage: 'dispatch' } : privateOperation ? { operation: privateOperation } : { operation, stage: 'dispatch', ...deliveryErrorFields(err) }, 'interaction handling failed');
   }
 }

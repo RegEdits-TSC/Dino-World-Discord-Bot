@@ -54,7 +54,7 @@ describe('/build offers the next step as a control', () => {
     const i = fakeCommand({ name: 'build', user: 'u1', options: { kind: 'herbivore_paddock' } });
     await buildCmd().execute(ctx, i.asChatInput());
     const result = await confirmLot(ctx, 'u1', i.replies[0]);
-    expect(idsOf(result.replies[1])).toContain('park:builddino:u1:1');
+    expect(idsOf(result.replies[1])).toContain(`park:builddino:u1:1:${parkControlKey(ctx, 'u1')}`);
     expect(replyText(result.replies[0])).toBe('🏗️ Built **Herbivore Paddock** (lot #1).');
   });
 
@@ -111,7 +111,7 @@ describe('park:builddino — the assign menu', () => {
     const customId = `park:builddino:u1:${lotSeg}`;
     // componentIds is STATED, never left to the harness default it happens to equal: these
     // cases must exercise the passing side of the router guard against a real button set.
-    const b = fakeButton({ customId, user, componentIds: [customId] });
+    const b = fakeButton({ customId, user, ephemeral: false, componentIds: [customId] });
     await routeInteraction(ctx, testRegistry, b.asInteraction());
     return b;
   };
@@ -125,7 +125,7 @@ describe('park:builddino — the assign menu', () => {
     const b = await click(lot.id, 'u1');
     expect(b.deferOpts).toHaveLength(0);      // dispatched, not swallowed by the default arm
     expect(b.replies).toHaveLength(1);
-    expect(idsOf(b.replies[0])).toContain(`park:builddinosel:u1:${lot.id}`);
+    expect(idsOf(b.replies[0])).toContain(`park:builddinosel:u1:${lot.id}:${parkControlKey(ctx, 'u1')}`);
     // The whole option list: this is the filtered roster, not a components array, and it is
     // the only assertion that proves the three filters ran.
     expect(optionsOf(b.replies[0])).toEqual([String(a.id), String(c.id)]);
@@ -200,9 +200,9 @@ describe('park:builddino — the assign menu', () => {
 
 describe('park:builddinosel — the pick', () => {
   const pickDino = async (lotId: number, dinoId: number, user: string) => {
-    const customId = `park:builddinosel:u1:${lotId}`;
+    const customId = `park:builddinosel:u1:${lotId}:${parkControlKey(ctx, 'u1')}`;
     const s = fakeSelect({
-      customId, user, values: [String(dinoId)], options: [String(dinoId)], componentIds: [customId],
+      customId, user, ephemeral: true, values: [String(dinoId)], options: [String(dinoId)], componentIds: [customId],
     });
     await routeInteraction(ctx, testRegistry, s.asInteraction());
     return s;
@@ -217,7 +217,7 @@ describe('park:builddinosel — the pick', () => {
     const d = addDino('triceratops');
     const s = await pickDino(lot.id, d.id, 'u1');
     expect(s.deferOpts).toHaveLength(0);
-    expect(replyText(s.replies[0])).toBe(`🦕 Assigned to lot #${lot.id}.`);
+    expect(replyText(s.replies[0])).toBe(`🦕 Assigned to lot #${lot.id} · Herbivore Paddock — **#${d.id} Triceratops**.`);
     expect((s.replies[0] as { flags?: number }).flags).toBe(MessageFlags.Ephemeral);
     expect(dinoOf(d.id).lotId).toBe(lot.id);
   });
@@ -269,7 +269,7 @@ describe('park:construct also mints the assign control', () => {
     // Two payloads: renderTab's i.update of the Lots tab, then the ephemeral follow-up. The
     // control cannot ride on the tab itself — renderTab owns that whole payload and sends it.
     expect(b.replies).toHaveLength(2);
-    expect(idsOf(b.replies[1])).toContain('park:builddino:u1:1');
+    expect(idsOf(b.replies[1])).toContain(`park:builddino:u1:1:${parkControlKey(ctx, 'u1')}`);
     expect((b.replies[1] as { flags?: number }).flags).toBe(MessageFlags.Ephemeral);
   });
 

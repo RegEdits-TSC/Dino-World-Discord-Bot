@@ -1,6 +1,7 @@
 import { AttachmentBuilder, type EmbedBuilder } from 'discord.js';
 import { existsSync } from 'node:fs';
 import { resolve } from 'node:path';
+import { portraitDescription, sceneDescription, shellDescription } from '../data/art-descriptions.js';
 import { hashSeed, mulberry32 } from './rolls.js';
 
 export interface ImageRef { file: AttachmentBuilder; url: string }
@@ -26,6 +27,18 @@ const variantCounts = new Map<string, number>();
 // instead of widening to bare `string` — they feed the same resolve() path, so a
 // widened parameter buys nothing and only lets a typo reach the filesystem.
 type AssetKind = 'eggs' | 'sites' | 'banners' | 'battles' | 'hatch' | 'dinos';
+
+function artDescription(kind: AssetKind, name: string): string | undefined {
+  switch (kind) {
+    case 'dinos': return portraitDescription(name);
+    case 'eggs': return shellDescription(name, false);
+    case 'hatch': {
+      const suffix = '-crack';
+      return name.endsWith(suffix) ? shellDescription(name.slice(0, -suffix.length), true) : undefined;
+    }
+    default: return sceneDescription(kind, name);
+  }
+}
 
 function variantCount(kind: AssetKind, name: string): number {
   const key = `${kind}/${name}`;
@@ -95,7 +108,10 @@ export function assetImage(
   const fileName = `${seed === undefined ? name : pickVariant(kind, name, seed)}.webp`;
   const abs = resolve(process.cwd(), 'assets/images', kind, fileName);
   if (!present(abs)) return null;
-  return { file: new AttachmentBuilder(abs, { name: fileName }), url: `attachment://${fileName}` };
+  const file = new AttachmentBuilder(abs, { name: fileName });
+  const description = artDescription(kind, name);
+  if (description) file.setDescription(description);
+  return { file, url: `attachment://${fileName}` };
 }
 
 // Species art is an OPTIONAL override: a committed assets/images/dinos/<speciesId>.webp

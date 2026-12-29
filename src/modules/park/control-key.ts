@@ -1,9 +1,13 @@
-import { createHash } from 'node:crypto';
+import { createHash, createHmac, hkdfSync } from 'node:crypto';
 import { ComponentType, MessageFlags, type MessageComponentInteraction } from 'discord.js';
 import { FEED_BATCH_REASON } from '../../core/economy.js';
 import { schema } from '../../core/db/index.js';
 import { eq } from 'drizzle-orm';
 import type { Ctx } from '../../core/context.js';
+
+export function dashboardCollectId(owner: string, park: string): string {
+  return `park:collect:${owner}:${park}`;
+}
 
 // Old public dashboards and their Lots confirmations can survive a deployment.
 export function retiredDashboardControl(i: MessageComponentInteraction): boolean {
@@ -12,9 +16,25 @@ export function retiredDashboardControl(i: MessageComponentInteraction): boolean
   // The same Hub shortcut is also on care alerts. Only the dashboard pairs it with Collect.
   if (i.customId.startsWith('hub:open:')) {
     return i.message.components.some(row => row.type === ComponentType.ActionRow
-      && row.components.some(button => 'customId' in button && button.customId === 'park:collect'));
+      && row.components.some(button => 'customId' in button && /^park:collect(:|$)/.test(button.customId ?? '')));
   }
   return /^park:(dinos|tab|feedall|collect|build|upgrade|construct|landmark|upgyes|buildno|upgno|goto:(roster|landmark|guests))(:|$)/.test(i.customId);
+}
+
+export class ExpiredParkOpening extends Error {}
+
+// lastLifecycleAt records the Discord request. The shared order cutoff
+// also covers requests issued while a removal waited for the SQLite writer.
+export function canOpenMissingPark(
+  clock: typeof schema.foodOrderClock.$inferSelect | undefined, issuedAt: number,
+): boolean {
+  if (!clock || !Number.isSafeInteger(issuedAt)) return false;
+  // A row rebuilt by the old removal writer lacked both release stamps
+  // and stored the removal boundary only in latestEggAt. On initialized
+  // installations that field also includes unpaid previews.
+  const legacy = clock.lastLifecycleAt != null && clock.eggReleaseAt == null && clock.digReleaseAt == null;
+  const removed = clock.expiredEggAt ?? (legacy ? clock.latestEggAt : null);
+  return issuedAt > Math.max(clock.lastLifecycleAt ?? -1, removed ?? -1);
 }
 
 // A single anonymous reset/deletion time invalidates older in-flight Hub openings.
@@ -23,10 +43,12 @@ export function recordParkRemoval(ctx: Ctx, issuedAt: number, owner: string): nu
   // Discord may have issued additional orders while the removal waited for
   // the writer. Include the application time, without changing the Hub clock.
   const applied = Math.max(issuedAt, ctx.now());
-  ctx.db.$client.prepare(`INSERT INTO food_order_clock (id, latest_at_ms, last_lifecycle_at_ms, latest_egg_at_ms)
-    VALUES (1, 0, ?, max(?, coalesce((SELECT max(coalesce(egg_orders_after_ms, 0),
-      coalesce(egg_retired_through_ms, 0), coalesce(dig_claim_through_ms, 0))
-      FROM users WHERE discord_id = ?), 0)))
+  ctx.db.$client.prepare(`INSERT INTO food_order_clock (id, latest_at_ms, last_lifecycle_at_ms, expired_egg_at_ms, latest_egg_at_ms)
+    SELECT 1, 0, ?, cutoff, cutoff FROM (
+      SELECT max(?, coalesce((SELECT max(coalesce(egg_orders_after_ms, 0),
+        coalesce(egg_retired_through_ms, 0), coalesce(dig_claim_through_ms, 0))
+        FROM users WHERE discord_id = ?), 0)) AS cutoff
+    ) WHERE true
     ON CONFLICT(id) DO UPDATE SET expired_egg_at_ms = max(coalesce(expired_egg_at_ms, 0), coalesce(latest_egg_at_ms, 0), excluded.latest_egg_at_ms),
     latest_egg_at_ms = max(coalesce(latest_egg_at_ms, 0), excluded.latest_egg_at_ms),
     last_lifecycle_at_ms = max(coalesce(last_lifecycle_at_ms, excluded.last_lifecycle_at_ms), excluded.last_lifecycle_at_ms)`).run(issuedAt, applied, owner);
@@ -74,4 +96,12 @@ export function parkControlKey(ctx: Ctx, userId: string): string | undefined {
   ).get(RESET_MARKER_REASON, userId);
   if (!park) return;
   return createHash('sha256').update(JSON.stringify([park.instance, park.reset])).digest('base64url').slice(0, 22);
+}
+
+// Legacy parks can have a predictable private key. Use a dedicated subkey
+// for the public tag so it reveals no reset history. Rotating the bot
+// credential retires these shortcuts without changing private park keys.
+export function hatchControlKey(ctx: Ctx, park: string, messageId: string): string {
+  const key = hkdfSync('sha256', ctx.config.token, '', 'Dino World/hatch-control/v1', 32);
+  return createHmac('sha256', key).update(JSON.stringify([park, messageId])).digest('base64url').slice(0, 22);
 }

@@ -1,9 +1,11 @@
+import { parkControlKey } from '../src/modules/park/control-key.js';
 import { confirmLot } from './lot-confirm.js';
 import { seedTradeParks } from './trade-park.js';
 import { describe, it, expect } from 'vitest';
 import { eq } from 'drizzle-orm';
 import type { ButtonInteraction } from 'discord.js';
 import { makeCtx, fakeCommand, fakeButton, replyText } from './harness.js';
+import { confirmRescue } from './rescue-confirm.js';
 import { schema } from '../src/core/db/index.js';
 import { getOrCreateUser, toClockDinos } from '../src/modules/park/service.js';
 import { parkModule } from '../src/modules/park/index.js';
@@ -96,7 +98,7 @@ describe('journeys', () => {
     expect(replyText(assign.replies[0])).toContain('Assigned');
     const collectFrom = ctx.db.select().from(schema.users).all().find((u) => u.discordId === 'p1')!.cash;
     ctx.setNow(ctx.now() + 2 * H);
-    const collect = await click(ctx, parkModule, 'park:collect', 'p1');
+    const collect = await click(ctx, parkModule, `park:collect:p1:${parkControlKey(ctx, 'p1')}`, 'p1');
     expect(embedText(collect.replies[0])).toContain('Collected');
     expect(ctx.db.select().from(schema.users).all().find((u) => u.discordId === 'p1')!.cash)
       .toBeGreaterThan(collectFrom);
@@ -114,7 +116,7 @@ describe('journeys', () => {
     const lot = ctx.db.select().from(schema.lots).all()[0];
     await dispatch(ctx, parkModule, 'dino', { name: 'dino', sub: 'assign', user: 'p1', options: { dino: dino.id, lot: lot.id } });
     ctx.setNow(28 * H);
-    await click(ctx, parkModule, 'park:collect', 'p1');
+    await click(ctx, parkModule, `park:collect:p1:${parkControlKey(ctx, 'p1')}`, 'p1');
     const opening = toClockDinos(ctx, 'p1');
     const preFeed = opening.user.pendingParkCash + incomeBetween(opening.clockDinos, 0, 28 * H, 30 * H);
     ctx.setNow(30 * H);
@@ -134,7 +136,7 @@ describe('journeys', () => {
     const expected = Math.floor(preFeed + incomeBetween([clockDino], 0, 30 * H, ctx.now()));
     expect(expected).not.toBe(accruedIncome([clockDino], 0, 8, 28 * H, ctx.now()));
     const before = user.cash;
-    const collect = await click(ctx, parkModule, 'park:collect', 'p1');
+    const collect = await click(ctx, parkModule, `park:collect:p1:${parkControlKey(ctx, 'p1')}`, 'p1');
     expect(embedText(collect.replies[0])).toContain('Collected');
     const after = ctx.db.select().from(schema.users).all().find((u) => u.discordId === 'p1')!.cash;
     expect(after - before).toBe(expected);
@@ -177,14 +179,14 @@ describe('journeys', () => {
     const rescue = await dispatch(ctx, careModule, 'rescue', {
       name: 'rescue', user: 'p1', options: { dino: dino.id },
     });
-    expect(embedText(rescue.replies[0])).toContain('Recaptured');
+    expect(embedText(await confirmRescue(ctx, 'p1', rescue.replies[0]))).toContain('Recaptured');
     const feedOk = await dispatch(ctx, careModule, 'feed', {
       name: 'feed', sub: 'one', user: 'p1', options: { dino: dino.id },
     });
     expect(embedText(feedOk.replies[0])).toContain('Fed');
     ctx.db.update(schema.users).set({ lastCollectAt: ctx.now() }).where(eq(schema.users.discordId, 'p1')).run();
     ctx.setNow(62 * H);
-    const collect = await click(ctx, parkModule, 'park:collect', 'p1');
+    const collect = await click(ctx, parkModule, `park:collect:p1:${parkControlKey(ctx, 'p1')}`, 'p1');
     expect(embedText(collect.replies[0])).toContain('Collected');
   });
 
@@ -600,7 +602,9 @@ describe('journeys', () => {
     const milestone = ATTENDANCE_MILESTONES[0];
     const cashBeforeClaim = users().cash;
     const fernsBeforeClaim = ctx.economy.getFoodInventory('p1').ferns ?? 0;
-    const claim = await click(ctx, guestsModule, `guests:claim:p1:${milestone.at}`, 'p1');
+    const claimCard = await dispatch(ctx, guestsModule, 'guests', { name: 'guests', sub: 'claim', user: 'p1' });
+    const claimId = JSON.parse(JSON.stringify(claimCard.replies[0])).components[0].components[0].custom_id;
+    const claim = await click(ctx, guestsModule, claimId, 'p1');
     expect(JSON.stringify(claim.replies[0])).not.toMatch(/no longer available/i);
     expect(users().cash).toBe(cashBeforeClaim + (milestone.reward.cash ?? 0));
     expect(ctx.economy.getFoodInventory('p1').ferns ?? 0).toBe(fernsBeforeClaim + (milestone.reward.foods?.ferns ?? 0));
@@ -609,7 +613,7 @@ describe('journeys', () => {
     // A second claim of the SAME milestone must be refused and must pay nothing —
     // the idempotency backstop this whole ladder depends on.
     const cashAfterClaim = users().cash;
-    const reclaim = await click(ctx, guestsModule, `guests:claim:p1:${milestone.at}`, 'p1');
+    const reclaim = await click(ctx, guestsModule, claimId, 'p1');
     expect(replyText(reclaim.replies[0])).toMatch(/no longer available/i);
     expect(users().cash).toBe(cashAfterClaim);
     expect(ctx.db.select().from(schema.attendanceClaims).all()).toHaveLength(1);

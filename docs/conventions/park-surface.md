@@ -18,10 +18,10 @@ suites that cover them (`tests/park.test.ts`, `tests/park-tabs.test.ts`,
 - `park:goto:landmark` and `park:goto:guests` reply EPHEMERALLY and never `i.update`: those handlers re-render their own message with no tab row, so updating in place strands the player one click from losing navigation. §goto-surfaces-reply-ephemerally
 - Tabs are a UI win, not a performance win: a tab switch re-pays the whole render's `SELECT`s, and about half of them are exact duplicates from `toClockDinos` running four times — any dedup must preserve the settle-escapes-once ordering. §park-view-select-cost-and-dupes
 - `withParkImage` APPENDS to `files` rather than assigning: it is the one sanctioned hand-touch of that key in `src/`, so `park.png` stacks onto whatever a payload already carries without clobbering it. §withparkimage-appends
-- `dashboardPayload` calls no `attach()` of its own at any of its three call sites; giving it art would break the tab switch's attachment accounting. §dashboardpayload-ships-no-art-of-its-own
-- `animalsPayload` seeds its art on `user.discordId`, the park OWNER, not the viewer — `park:directtab:<targetId>:animals` puts a visitor on someone else's tab, and seeding on the clicker would give one park two faces. §animals-tab-seeds-on-owner
-- `visitPayload` takes `dashboardPayload`'s own `components`, never a hand-built `components: []` — hand-building silently deletes the tab row. §visitpayload-reuses-dashboard-components
-- `visit: true` suppresses `park:collect` at the source and must keep doing so: that button carries no user id, so a viewer clicking it on someone else's park card would collect the CLICKER's own income. §visit-suppresses-park-collect
+- Keep `dashboardPayload` free of attachments. `dashboardSnapshot` builds the card for both `/park view` and the Park tab. Add the map after rendering so a failed render can clear old tab uploads. §dashboardpayload-ships-no-art-of-its-own
+- `animalsPayload` seeds the private Animals banner on the park owner’s `user.discordId`. Old visitor tabs direct players to a fresh showcase. §animals-tab-seeds-on-owner
+- `visitPayload` builds its own components. A showcase can offer **Next park**. Keep all owner controls private. §visitpayload-reuses-dashboard-components
+- `visit: true` suppresses Collect at the source. The private dashboard and Hub use `park:collect:<owner>:<park>` for the original park only. §visit-suppresses-park-collect
 - `/dino list`'s `Math.min(1, d.comfort)` is a legitimate DISPLAY-only clamp precisely because it bounds nothing computed or stored — it is not the clamp `park-progression` rejects, and the two must not be conflated. §display-only-comfort-clamp-is-legitimate
 - A menu option's `value` is an IDENTITY plus a STALENESS ANCHOR and never a price: a stale Upgrade option charges the NEXT rung's price, measured at 90x its own label on `hatchery_lab`. §menu-value-is-identity-plus-anchor
 - The caller must pass the CLIENT-SUPPLIED anchor to `upgradeLot`; passing a level the caller just read makes the comparison a tautology that can never fire, and it compiles, typechecks and passes every test. §caller-passes-client-supplied-anchor
@@ -73,7 +73,30 @@ so `'park feature': ['dino']` lives in `tests/contract.test.ts`'s
 `/park view` renders one of four tabs — `park | animals | lots | prestige`
 (`ParkTab`, `src/modules/park/embeds.ts`) — swapped in place. `dashboardPayload` keeps
 its name and IS the Park tab; `animalsPayload`, `lotsPayload` and `prestigePayload` are
-the others. Owner tabs check `park:tab:<uid>:<tab>` against the clicker. Require the ephemeral flag before handling dashboard tabs, Collect, Feed All and Lots quotes or confirmations. Old `vtab`, `directtab` and `tourtab` controls ask for a fresh showcase. A showcase exposes only the server-scoped Next park control.
+the others. Owner tabs use `park:tab:<uid>:<tab>:<park>`. Check the owner and
+the original park key before preparing progress. Full roster, Guests, Landmark,
+roster pagination, both Lots menus and their Cancel buttons also carry that key.
+Hold the writer through admission and snapshot capture. Release it before Discord
+delivery. Recheck the Park tab after deferral. Reply privately to an expired or
+unkeyed control with a prompt to reopen `/park view`. Leave the source intact.
+Capture the park key and eligible paddocks in the hatch transaction. Bind
+`park:goto:lots:<uid>:<reveal>`, `park:assign:<uid>:<dino>:<lot>:<reveal>`
+and `park:assignpick:<uid>:<dino>:<reveal>` to that key and the reveal message ID.
+Use a keyed tag even for legacy parks with predictable identities. Normal
+restarts preserve the tag. Bot credential rotation expires the reveal shortcuts
+without changing private park keys. Reply privately and leave the reveal intact.
+Its Lots menus and private
+`park:assignsel:<uid>:<dino>:<park>` picker use the original park key.
+Reject expired controls before daily progress. See `tests/hatch-navigation.test.ts`.
+
+Private paddock receipts and the
+assignment picker keep the purchase’s park key. Recheck the park and exact
+owned paddock before sending Assign and on each fallback attempt. Check
+room and eligible dinosaurs before preparing picker progress. An older public `/build` button must still
+match the owner's exact paddock before opening a private picker. See
+`tests/dashboard-navigation.test.ts` and `tests/lot-orders.test.ts`.
+
+Require the ephemeral flag before handling dashboard tabs, Collect, Feed All and Lots quotes or confirmations. Old `vtab`, `directtab` and `tourtab` controls ask for a fresh showcase. A showcase exposes only the server-scoped Next park control.
 
 ## tab-switch-explicit-attachments
 
@@ -155,7 +178,7 @@ The owner dashboard receives its map from `withParkImage`. The visitor showcase 
 
 ## visitpayload-reuses-dashboard-components
 
-Visitor cards have a separate field list. Build the showcase and visitor map with the current server grant, then verify that same grant before delivery. Include only the park identity, grounds, rating and featured animal.
+This historical rule ID predates separate visitor cards. Build the showcase and visitor map with the current server grant, then verify that same grant before delivery. Include only the park identity, grounds, rating and featured animal. `visitPayload` sends `[nextParkRow(guildId, target)]` when the next park’s grant is still current and `[]` otherwise. Never copy `dashboardPayload.components` into a showcase. `postShowcase` disables mentions on the public reply.
 
 ## visit-suppresses-park-collect
 

@@ -1,12 +1,14 @@
 import { describe, it, expect, vi } from 'vitest';
-import { ChannelType, Client, type TextChannel, type MessagePayload } from 'discord.js';
+import { ChannelType, Client, MessageFlags, type TextChannel, type MessagePayload } from 'discord.js';
 import { clientSender } from '../src/core/notify.js';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { eq } from 'drizzle-orm';
 import { createDb } from '../src/core/db/index.js';
-import { makeCtx } from './harness.js';
+import { fakeCommand, makeCtx, testRegistry } from './harness.js';
+import { routeInteraction } from '../src/core/router.js';
+import { dailyRouterHooks } from '../src/modules/daily/hooks.js';
 import { schema } from '../src/core/db/index.js';
 import { armAlertSweep } from '../src/modules/park/alert-sweep.js';
 import { registerWorldBroadcast, worldBroadcastHandler, armWorldBroadcast, WORLD_TIMER } from '../src/modules/world/broadcast.js';
@@ -24,6 +26,46 @@ function fakeSender() {
 }
 
 describe('the world broadcast', () => {
+  it.each([true, false])('keeps manual checks private with scheduled news set to %s', async enabled => {
+    const ctx = makeCtx({ nowMs: 13 * DAY + 12_000 });
+    try {
+      Object.assign(ctx.config.modules, { world: true, daily: true });
+      ctx.db.insert(schema.guildSettings).values({ guildId: 'g', notifyChannelId: 'c', worldBroadcast: enabled }).run();
+      const sender = fakeSender();
+      const tick = worldBroadcastHandler(sender, ctx);
+      const timer = { id: 1, kind: WORLD_TIMER, userId: '0', refId: 0, originGuildId: null, firesAt: 13 * DAY, handledAt: null };
+      const eventCard = (payload: unknown) => (payload as { embeds: { toJSON(): unknown }[] }).embeds[0].toJSON();
+      const read = async (user: string) => {
+        const cmd = fakeCommand({ name: 'world', user, guild: 'g', createdTimestamp: ctx.now() });
+        await routeInteraction(ctx, testRegistry, cmd.asInteraction(), dailyRouterHooks);
+        expect(cmd.deferOpts).toHaveLength(0);
+        expect(cmd.replies).toHaveLength(1);
+        expect(cmd.replies[0]).toMatchObject({
+          flags: MessageFlags.Ephemeral, embeds: [expect.anything()], files: [expect.anything()],
+        });
+        return eventCard(cmd.replies[0]);
+      };
+
+      const event = await read('first');
+      expect(ctx.db.select().from(schema.guildSettings).get()?.worldNewsAttemptDay).toBeNull();
+      await tick(timer);
+      expect(await read('second')).toEqual(event);
+      await tick(timer);
+      expect(await read('third')).toEqual(event);
+      expect(sender.channel).toHaveLength(enabled ? 1 : 0);
+      if (enabled) {
+        const post = sender.channel[0];
+        expect(post).toMatchObject({ channelId: 'c', guildId: 'g', payload: { files: [expect.anything()] } });
+        expect(post.payload).not.toHaveProperty('flags');
+        expect(eventCard(post.payload)).toEqual(event);
+      }
+      expect(sender.dm).toHaveLength(0);
+      expect(ctx.db.select().from(schema.users).all()).toHaveLength(0);
+    } finally {
+      ctx.db.$client.close();
+    }
+  });
+
   it('keeps an opted-in server quiet across a World pause and resumes with only the current day', async () => {
     const ctx = makeCtx();
     const sender = fakeSender();

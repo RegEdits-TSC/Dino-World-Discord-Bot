@@ -6,6 +6,7 @@ import { InteractionFailure } from '../../core/logger.js';
 import type { ComponentDef } from '../../core/modules.js';
 import { TRADE_EXPIRY_MS } from '../../data/trade.js';
 import { parkControlKey } from '../park/control-key.js';
+import { hubRefreshId } from './embeds.js';
 import { summarize } from '../trading/summary.js';
 
 const PAGE_SIZE = 3;
@@ -38,7 +39,7 @@ function offerPage(ctx: Ctx, owner: string, key: string, before: number) {
   const nav = new ActionRowBuilder<ButtonBuilder>();
   if (offers.length > PAGE_SIZE) nav.addComponents(button('list', page[page.length - 1]!.id, 'Older offers'));
   if (before) nav.addComponents(button('list', 0, 'Newest offers'));
-  nav.addComponents(new ButtonBuilder().setCustomId(`hub:refresh:${owner}`).setLabel('Back to Hub').setStyle(ButtonStyle.Secondary));
+  nav.addComponents(new ButtonBuilder().setCustomId(hubRefreshId(owner, key)).setLabel('Back to Hub').setStyle(ButtonStyle.Secondary));
   components.push(nav);
   return { embeds: [embed], components, allowedMentions: { parse: [] } };
 }

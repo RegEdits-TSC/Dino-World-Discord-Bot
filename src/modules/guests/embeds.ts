@@ -2,6 +2,7 @@ import { EmbedBuilder, ActionRowBuilder, ButtonBuilder, ButtonStyle } from 'disc
 import type { AttachmentBuilder } from 'discord.js';
 import type { Ctx } from '../../core/context.js';
 import { attach, assetImage } from '../../core/images.js';
+import { parkControlKey } from '../park/control-key.js';
 import { attendanceOf } from '../park/attendance.js';
 import { levelValue } from '../park/service.js';
 import { FOODS } from '../../data/foods.js';
@@ -10,7 +11,7 @@ import {
   ATTENDANCE_MAX, ATTENDANCE_SPECIES_TARGET, ATTRACTION_DRAW_TARGET,
   type MilestoneDef,
 } from '../../data/attendance.js';
-import { type quoteAttraction, attractionRows, buildableKinds, claimableMilestones, nextMilestone } from './service.js';
+import { type quoteAttraction, attractionRows, buildableKinds, claimableMilestones, milestoneClaimId, nextMilestone } from './service.js';
 
 // Matches dex/embeds.ts's Payload shape, `files` and all. The previous version of this
 // comment said there would never be a files key here because the module shipped no art;
@@ -61,14 +62,17 @@ function rewardLine(m: MilestoneDef): string {
 // shape and there are only six total, but a player who lets several stack up unclaimed
 // can legally have all six ready at once — chunk rather than assume one row covers it,
 // the same reasoning leaderboards' visitRow chunks Visit buttons at five.
-function claimRows(userId: string, milestones: readonly MilestoneDef[]): ActionRowBuilder<ButtonBuilder>[] {
+function claimRows(ctx: Ctx, userId: string, milestones: readonly MilestoneDef[]): ActionRowBuilder<ButtonBuilder>[] {
+  if (!milestones.length) return [];
+  const park = parkControlKey(ctx, userId);
+  if (!park) return [];
   const rows: ActionRowBuilder<ButtonBuilder>[] = [];
   for (let idx = 0; idx < milestones.length; idx += 5) {
     rows.push(new ActionRowBuilder<ButtonBuilder>().addComponents(
       ...milestones.slice(idx, idx + 5).map((m) =>
         // No setEmoji here — a rarity/custom tag resolving to '' throws rather than
         // degrading (the repo-wide setEmoji hazard); the glyph lives in the label text.
-        new ButtonBuilder().setCustomId(`guests:claim:${userId}:${m.at}`)
+        new ButtonBuilder().setCustomId(milestoneClaimId(userId, park, m))
           .setLabel(`Claim: ${m.name}`).setStyle(ButtonStyle.Success)),
     ));
   }
@@ -132,7 +136,7 @@ export function guestsPayload(ctx: Ctx, userId: string): Payload {
       value: claimable.map((m) => `🎁 **${m.name}** — ${rewardLine(m)}`).join('\n'),
     });
   }
-  const payload: Payload = { embeds: [embed], components: claimRows(userId, claimable) };
+  const payload: Payload = { embeds: [embed], components: claimRows(ctx, userId, claimable) };
   attach(embed, payload, 'image', assetImage('banners', 'guests'));
   return payload;
 }
@@ -187,7 +191,7 @@ export function milestonePayload(ctx: Ctx, userId: string): Payload {
       value: next ? `Next: **${next.name}** at ${next.at.toLocaleString()} attendance.` : 'Every milestone is claimed.',
     });
   }
-  const payload: Payload = { embeds: [embed], components: claimRows(userId, claimable) };
+  const payload: Payload = { embeds: [embed], components: claimRows(ctx, userId, claimable) };
   attach(embed, payload, 'image', assetImage('banners', 'guests'));
   return payload;
 }

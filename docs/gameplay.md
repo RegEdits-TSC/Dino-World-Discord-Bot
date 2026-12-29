@@ -10,6 +10,8 @@ what raises your rating. For the commands themselves, see the
 
 Open `/park view` or `/hub` to start your own park. Your park and first-hatch benefit follow you across servers.
 
+**Refresh** and **Back to Hub** return to the park that issued the button. After a reset or account deletion, open `/hub` again. If an older button has expired, the bot tells you privately and leaves the original receipt in place.
+
 Every new park begins with the same starting package:
 
 | Thing | Starting value |
@@ -87,7 +89,9 @@ on both the escaped/at-risk line and the wrong-habitat line. Check the Park
 tab for "is anything wrong," and the Animals tab for "what, exactly, and how
 many separate problems."
 
-Your `/park view` dashboard and its tabs are private. To post a visitor-safe snapshot in the channel, share in this server with `/park tour` and then run `/park showcase`. Stopping sharing or leaving this server closes future visits here. Share again if you rejoin. Snapshots already posted stay visible.
+Your `/park view` dashboard and its tabs are private. After a reset or account deletion, open `/park view` again. Old tabs, roster pages, management shortcuts and Lots menus expire with the original park.
+
+To post a visitor-safe snapshot in the channel, share in this server with `/park tour` and then run `/park showcase`. Stopping sharing or leaving this server closes future visits here. Share again if you rejoin. Snapshots already posted stay visible.
 
 Use `/park view user:<player>` or a leaderboard **Visit** button to open a private showcase shared in this server. It shows the park’s name, motto, rating, grounds and featured dinosaur. **Next park ▶** browses other shared, rated parks here.
 
@@ -187,7 +191,10 @@ Lab is refused outright, naming the facility that's already built.
 
 ### Decor
 
-Decor is bought per paddock with `/decorate`. There are twenty-three items,
+Buy decor in one step with `/decorate`. Your private receipt shows the item,
+paddock, price, how many kinds count and how your live park rating changed.
+
+There are twenty-three items,
 each tagged to a biome — and **every biome is served by at least three
 kinds**, which is what makes the top of the habitat-fit ladder reachable no
 matter what your species is tagged for (see Comfort and habitat fit below):
@@ -293,11 +300,18 @@ out, not a higher payout.
 
 The income window lasts eight hours by default. Upgrading the Visitor Center can extend it. Collect pays whole cash, keeps the fraction toward your next payout and starts a fresh window. The Park tab shows when the window reaches its cap.
 
+**Collect** in your private park or Hub pays the available amount when you
+click, even if the card shows an earlier balance. A reset or account deletion
+expires the old buttons. Older cards without a park identifier expire too.
+Open `/park view` for a fresh card. An expired button cannot start a park.
+
 Feeding, moving, selling or trading a dinosaur preserves what it already earned. A dinosaur starts earning in a paddock when you assign it. A facility upgrade affects future earnings. If the old window has expired with less than one cash waiting, an action that turns a non-earning park into an earning park starts a fresh window automatically. It preserves the fraction and earns no collection points.
 
 ## 5. Eggs and hatching
 
 When a hatch adds a species to your Dex, its portrait takes the spotlight and the reveal says **New Dex entry**. If you have seen the species before, including through a trade, the cracked shell takes the spotlight.
+
+Only you can use the **Assign** or **Build a paddock** shortcut on your hatch. The reply is private and the reveal stays visible. If you reset your park, delete your account or see an expired shortcut on an older reveal, open `/park view` for current options.
 
 The six rarities, from lowest to highest: Common, Uncommon, Rare, Epic,
 Legendary, Mythic.
@@ -334,6 +348,12 @@ A hunger-rate trait gained in storage starts affecting hunger when the dinosaur 
 If one hour of escape grace remains, a move preserves that hour. A comfortable habitat pauses
 its countdown until comfort falls again. A meal starts a fresh care clock.
 You can still spend food to feed a hungry dinosaur in storage.
+
+`/dino assign` and `/dino unassign` give you a private receipt with the animal and its destination.
+For a habitat that halves comfort, check the animal and paddock before pressing **Assign anyway**.
+Only the latest warning for that animal works. It expires after ten minutes and survives normal restarts
+within that time. **Cancel**, moving or renaming the animal, a transfer or an escape closes the warning.
+If an older button expires, open `/dino assign` again.
 
 ## 6. The roster
 
@@ -494,8 +514,11 @@ average behind your rating. It can, however, still be sold.
 
 Open `/rescue` for a private list of escaped dinosaurs. Choose individual dinosaurs or use **Select all** to include every dinosaur on the list.
 You can change the selection on any page. Review the total, then press **Confirm rescue**. If any selected rescue has changed or the
-park can no longer afford the total, the whole selection stays uncharged. A list expires
-after ten minutes. You can still use `/rescue dino` to recapture one dinosaur immediately. Only you see the result, including its nickname and species.
+park can no longer afford the total, the whole selection stays uncharged. For one animal, use `/rescue dino` to see its ID, name, species and exact fee before you pay.
+Choose **Confirm rescue** to pay or **Cancel** to leave it escaped. The private receipt lets you **🍖 Feed it**.
+If you're short on cash, collect income and confirm the same preview. Only the latest rescue preview works.
+It expires after ten minutes or when the bot restarts. A new receipt can serve one meal, even if you see two copies.
+Use `/feed one` for another meal when the dinosaur gets hungry again.
 
 Each rescue costs four hours of that dinosaur's normal income:
 
@@ -520,7 +543,7 @@ dino that hasn't escaped, and if you can't afford the fee, nothing changes.
 
 ## 8. Food
 
-Open your park with `/hub` before placing your first `/shop food` order. If the Hub is turned off, parks already cleared to buy food can keep shopping. New or reset parks must wait until the bot operator enables the Hub. If you delete your park and open a new one, place a fresh order.
+Before your first `/shop food` order, open `/hub` or choose **What now?** on a current private dashboard or care reminder. A reset or account deletion expires those shortcuts. Older buttons without a park identifier also expire. Open `/hub` for a fresh start. If the Hub is turned off, parks already cleared to buy food can keep shopping. New or reset parks must wait until the bot operator enables the Hub. If you delete your park and open a new one, place a fresh order.
 
 Food is six named items — three price tiers for each diet — bought with cash
 from `/shop food` and kept in your pantry, not a single number:
@@ -820,6 +843,12 @@ gate (see Chapters and unlocking, above) — a rating threshold for chapters 2
 through 6, or the 75-star total for the seventh.
 
 ## 11. Shop and selling
+
+Only you see `/shop view` and new Shop purchase receipts. Earlier public
+receipts remain visible in their channels. You can browse
+starter offers with `/shop view` before opening a park. Browsing and
+checking `/shop receipt` leave your quests and season untouched.
+Purchases still count toward progress. The `/hatch` reveal stays public.
 
 ### Buying eggs
 
@@ -1188,6 +1217,12 @@ fresh cap after a later collect) sends a fresh one. Whichever apply arrive
 together in a single combined DM, with buttons to act on the spot: 🍖 Feed
 all, 💰 Collect, and 🔕 Mute alerts.
 
+After a park reset, **Collect** on a previous reminder expires. **Mute alerts**
+still works because your alert preference stays with your account. Deleting
+your account expires both buttons, even if you open a new park. If you have
+an older reminder without these checks, use `/park view` to collect or
+`/park alerts state:off` to mute.
+
 Alerts are on by default. Turn them off with `/park alerts state:off`
 (back on with `state:on`), or press 🔕 Mute on an alert itself — both flip
 the same per-player switch. Muting alerts also silences the season deadline
@@ -1456,7 +1491,7 @@ setup, nothing to opt into.
 
 ### Quests
 
-Only you see the boards opened by `/daily`, `/achievements` and `/season`. Opening another page from an older public achievement card sends the page privately.
+Only you see the boards opened by `/daily`, `/achievements` and `/season`. Reopen `/achievements` if an older card has expired.
 
 The first daily draw gives your park up to three quests from its available activities. The board stays fixed until UTC midnight, even if you gain a dinosaur or another activity opens later that day. Progress starts at the draw. If you get an empty board, open `/daily` that UTC day to protect a current quest streak. The empty day gives no payout, adds no streak day and cannot earn a chest. Your next paid quest continues the streak if every intervening empty day was protected. An ordinary missed day still breaks the streak. If the bot owner pauses a feature, unfinished quests that require it show their saved progress and can resume before UTC midnight. Completed quests can still be claimed. When only the Hub can serve meals for an issued feeding quest, its private Feed all button appears as soon as it can feed hungry housed dinosaurs. Opening `/daily` while every quest is paused protects an active streak under the same rule as opening an empty board. If Daily itself is paused, open or refresh your private `/hub` on each UTC day you want to protect. The Hub confirms the protected date. When the bot receives two first-time Hub visits out of order at midnight, it can credit both dates. A park reset or account deletion anywhere in between can expire the older request under the shared reset safeguard. The visit gives no payout or chest credit. If Daily reopens later that day, you can still draw and complete your normal quests. During the pause, unfinished daily quests keep their progress. If you already completed a quest, choose **Claim dailies** in your private Hub before UTC midnight to receive its usual payout and paid-day credit.
 
@@ -1574,7 +1609,9 @@ achievement shards, like quest and chest shards, are never subject to
 crosses its threshold, whether or not you've opened `/achievements` since;
 the page shows a medal for every tier you've already claimed and a progress
 bar toward the next one you haven't. **Claim all** pays every claimable tier
-across every track in one reply.
+across every track when you click, including tiers earned since opening the
+Hub or achievement board. A new UTC day keeps the button valid. A reset or
+account deletion expires the old park's buttons.
 
 ## 18. The season track
 
@@ -1664,6 +1701,11 @@ most recent one, once you have at least one.
 
 ### The veteran head start
 
+Checking `/world` or `/top`, joining or leaving server rankings, and using
+`/settings` or `/admin` won't start your daily quests or use your one-time
+season head start. These actions still change the selected settings,
+listing or target park when requested.
+
 The very first season you ever play — not necessarily calendar Season 1,
 whichever one your account first has a row for — starts with a head start
 added to your points before you've done anything that season: the number of
@@ -1747,6 +1789,10 @@ season track, above) — but that's a rewards ladder layered on top of the
 cycle, never a multiplier riding inside it.
 
 ### `/world`
+
+Only you see the reply to `/world`. While World is active, servers that
+turn on daily world news and set a notification channel can receive a
+public bulletin there.
 
 `/world` shows today's event by name with its blurb and effects in plain
 language, the current season and day, a countdown to when the event turns

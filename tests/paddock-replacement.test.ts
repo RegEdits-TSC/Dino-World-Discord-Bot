@@ -6,6 +6,8 @@ import { schema } from '../src/core/db/index.js';
 import { routeInteraction } from '../src/core/router.js';
 import { buildLot, breedingSlots, getOrCreateUser, pendingIncome } from '../src/modules/park/service.js';
 import { replacementQuote, replacementOptions } from '../src/modules/park/replacement.js';
+import { SEASON_DAYS } from '../src/core/world.js';
+import { dailyRouterHooks } from '../src/modules/daily/hooks.js';
 import { readStat } from '../src/core/stats.js';
 
 let ctx: ReturnType<typeof makeCtx>;
@@ -28,18 +30,22 @@ function resident(lotId: number, escapedAt: number | null = null) {
   ctx.db.insert(schema.dinos).values({ userId: uid, speciesId: 'triceratops', lotId, escapedAt, hunger: 100, lastFedAt: 0, hatchedAt: 0 }).run();
 }
 
-async function confirmCard(kind = 'gene_lab') {
+async function openMenu(kind = 'gene_lab') {
   const cmd = fakeCommand({ name: 'build', user: uid, options: { kind } });
   await routeInteraction(ctx, testRegistry, cmd.asInteraction());
   const menu = JSON.parse(JSON.stringify(cmd.replies[0]));
   expect(menu.flags).toBe(MessageFlags.Ephemeral);
   const control = menu.components[0].components[0];
   const values = control.options.map((o: { value: string }) => o.value);
-  const picker = fakeSelect({ customId: control.custom_id, user: uid, values: ['10'], options: values });
+  return { customId: control.custom_id as string, values: values as string[] };
+}
+async function confirmCard(kind = 'gene_lab') {
+  const { customId, values } = await openMenu(kind);
+  const picker = fakeSelect({ customId, user: uid, values: ['10'], options: values });
   await routeInteraction(ctx, testRegistry, picker.asInteraction());
   expect(picker.replyKinds).toEqual(['reply']);
   const card = JSON.parse(JSON.stringify(picker.replies[0]));
-  return { button: card.components[0].components[0].custom_id as string, content: card.content as string, values };
+  return { button: card.components[0].components[0].custom_id as string, content: card.content as string, values, customId };
 }
 async function click(id: string, user = uid) {
   const btn = fakeButton({ customId: id, user });
@@ -70,11 +76,101 @@ describe('full-park facility replacement', () => {
     expect(ctx.db.select().from(schema.txLog).all()).toMatchObject([{ cashDelta: -20_000, reason: 'replace-lot:10:carnivore_paddock:3:2:gene_lab' }]);
   });
 
+  it.each(['occupied', 'already replaced', 'wrong player', 'unoffered lot', 'different message', 'multiple lots', 'disabled', 'invalid decor'])(
+    'keeps a rejected %s selection from opening a new board or season', async reason => {
+      ctx.config.modules.daily = true;
+      const rollover = 691 * SEASON_DAYS * 86_400_000;
+      ctx.setNow(rollover - 60_000);
+      const { values, button, customId } = await confirmCard();
+      if (reason === 'occupied') resident(10);
+      if (reason === 'already replaced') await click(button);
+      if (reason === 'wrong player') getOrCreateUser(ctx, 'other', 'Other keeper');
+      if (reason === 'invalid decor') {
+        ctx.db.update(schema.lots).set({ decor: ['invalid item'] }).where(eq(schema.lots.id, 10)).run();
+      }
+
+      ctx.setNow(rollover + 60_000);
+      const picker = fakeSelect({
+        customId, ephemeral: true, options: values,
+        user: reason === 'wrong player' ? 'other' : uid,
+        values: reason === 'unoffered lot' ? ['11'] : reason === 'multiple lots' ? ['10', '9'] : ['10'],
+        componentIds: reason === 'different message' ? ['replace:owner:food_court'] : undefined,
+      });
+      if (reason === 'disabled') Object.assign(picker.asInteraction(), { component: { disabled: true } });
+      const changes = () => ctx.db.$client.prepare('SELECT total_changes() AS n').get();
+      const before = changes();
+      const preDispatch = vi.fn(dailyRouterHooks.preDispatch!);
+      const postDispatch = vi.fn(dailyRouterHooks.postDispatch!);
+      await routeInteraction(ctx, testRegistry, picker.asInteraction(), { preDispatch, postDispatch });
+      expect(preDispatch).not.toHaveBeenCalled();
+      expect(postDispatch).not.toHaveBeenCalled();
+      expect(changes()).toEqual(before);
+      if (['occupied', 'already replaced', 'wrong player', 'invalid decor'].includes(reason)) {
+        expect(picker.replies[0]).toMatchObject({ flags: MessageFlags.Ephemeral });
+        expect(picker.replies[0]).not.toHaveProperty('components');
+      } else {
+        expect(picker.deferOpts).toHaveLength(1);
+        expect(picker.replies).toHaveLength(0);
+      }
+    },
+  );
+
+  it('prepares a new park during its first build command with no pre-existing park to refresh', async () => {
+    ctx.config.modules.daily = true;
+    const cmd = fakeCommand({ name: 'build', user: 'new', options: { kind: 'herbivore_paddock' } });
+    const preDispatch = vi.fn(dailyRouterHooks.preDispatch!);
+    const postDispatch = vi.fn(dailyRouterHooks.postDispatch!);
+    await routeInteraction(ctx, testRegistry, cmd.asInteraction(), { preDispatch, postDispatch });
+    expect(cmd.replies[0]).toMatchObject({ flags: MessageFlags.Ephemeral });
+    expect(preDispatch).toHaveBeenCalledOnce();
+    expect(postDispatch).not.toHaveBeenCalled();
+    expect(ctx.db.select().from(schema.dailyQuests).get()?.userId).toBe('new');
+    expect(ctx.db.select().from(schema.seasonProgress).get()?.userId).toBe('new');
+  });
+
+  it('does not mix a full park snapshot with a replacement menu for a new park', async () => {
+    const cmd = fakeCommand({ name: 'build', user: uid, options: { kind: 'gene_lab' } });
+    // The slash handler reads the kind after its initial lot snapshot. Keep
+    // every lot identical so only the change of park can invalidate the menu.
+    const options = cmd.asChatInput().options;
+    const change = vi.spyOn(options, 'getString').mockImplementationOnce(() => {
+      ctx.db.update(schema.users).set({ parkInstance: 'changed-between-reads' }).run();
+      return 'gene_lab';
+    });
+    ctx.config.modules.daily = true;
+    const preDispatch = vi.fn(dailyRouterHooks.preDispatch!);
+    const postDispatch = vi.fn(dailyRouterHooks.postDispatch!);
+    await routeInteraction(ctx, testRegistry, cmd.asInteraction(), { preDispatch, postDispatch });
+    expect(change).toHaveBeenCalled();
+    expect(preDispatch).not.toHaveBeenCalled();
+    expect(postDispatch).not.toHaveBeenCalled();
+    expect(ctx.db.select().from(schema.dailyQuests).all()).toEqual([]);
+    expect(ctx.db.select().from(schema.seasonProgress).all()).toEqual([]);
+    expect(cmd.replies[0]).toMatchObject({ flags: MessageFlags.Ephemeral, content: expect.stringContaining('/build') });
+    expect(cmd.replies[0]).not.toHaveProperty('components');
+  });
+
+  it.each(['old format', 'park changed', 'price changed'])('asks for a fresh menu before progress when %s', async reason => {
+    ctx.config.modules.daily = true;
+    const { customId, values } = await openMenu();
+    if (reason === 'park changed') ctx.db.update(schema.users).set({ parkInstance: 'other-park' }).run();
+    const id = reason === 'old format' ? 'replace:owner:gene_lab'
+      : reason === 'price changed' ? customId.replace(/:20000$/, ':19000') : customId;
+    const picker = fakeSelect({ customId: id, user: uid, values: ['10'], options: values, ephemeral: true });
+    const before = ctx.db.select().from(schema.users).get();
+    await routeInteraction(ctx, testRegistry, picker.asInteraction(), dailyRouterHooks);
+    expect(picker.replies[0]).toMatchObject({ flags: MessageFlags.Ephemeral, content: expect.stringContaining('/build') });
+    expect(picker.replies[0]).not.toHaveProperty('components');
+    expect(ctx.db.select().from(schema.users).get()).toEqual(before);
+    expect(ctx.db.select().from(schema.seasonProgress).all()).toEqual([]);
+    expect(ctx.db.select().from(schema.dailyQuests).all()).toEqual([]);
+  });
+
   it('keeps a successful receipt when an earlier menu selection arrives late', async () => {
-    const { button, values } = await confirmCard();
+    const { button, values, customId } = await confirmCard();
     const paid = await click(button);
     expect(paid.replyKinds).toEqual(['update']);
-    const late = fakeSelect({ customId: 'replace:owner:gene_lab', user: uid, values: ['10'], options: values });
+    const late = fakeSelect({ customId, user: uid, values: ['10'], options: values });
     await routeInteraction(ctx, testRegistry, late.asInteraction());
     expect(late.replyKinds).toEqual(['reply']);
     expect(late.replies[0]).toMatchObject({ flags: MessageFlags.Ephemeral, content: expect.stringContaining('no longer available') });
@@ -82,8 +178,8 @@ describe('full-park facility replacement', () => {
   });
 
   it('keeps a paid receipt separate from a second preview that finishes sending later', async () => {
-    const { button, values } = await confirmCard();
-    const picker = fakeSelect({ customId: 'replace:owner:gene_lab', user: uid, values: ['10'], options: values });
+    const { button, values, customId } = await confirmCard();
+    const picker = fakeSelect({ customId, user: uid, values: ['10'], options: values });
     const interaction = picker.asInteraction();
     if (!interaction.isStringSelectMenu()) throw new Error('expected a select');
     const send = interaction.reply.bind(interaction);
@@ -124,7 +220,8 @@ describe('full-park facility replacement', () => {
     ['excessive loss list', JSON.stringify(Array.from({ length: 120 }, (_, i) => 'retired_' + i))],
   ])('declines a replacement with %s before issuing a payment button', async (_label, json) => {
     ctx.db.$client.prepare('UPDATE lots SET decor = ? WHERE id = ?').run(json, 10);
-    const picker = fakeSelect({ customId: 'replace:owner:gene_lab', user: uid, values: ['10'], options: ['10'] });
+    const { customId, values } = await openMenu();
+    const picker = fakeSelect({ customId, user: uid, values: ['10'], options: values });
     await routeInteraction(ctx, testRegistry, picker.asInteraction());
     expect(picker.replyKinds).toEqual(['reply']);
     expect(picker.replies[0]).toMatchObject({ flags: MessageFlags.Ephemeral, content: expect.stringContaining('ask the bot owner') });

@@ -9,10 +9,11 @@ export function paginate<T>(all: T[], page: number, perPage = PAGE_SIZE): { item
 }
 
 // customId: `<prefix>:<action>:<userId>:<targetPage>` — the embedded userId locks
-// paging to the list owner (these buttons sit on public messages).
-export function pageRow(prefix: string, action: string, userId: string, page: number, pages: number) {
+// paging to the list owner. Private roster pages also carry the original park key.
+export function pageRow(prefix: string, action: string, userId: string, page: number, pages: number, park?: string) {
+  const suffix = park ? `:${park}` : '';
   return new ActionRowBuilder<ButtonBuilder>().addComponents(
-    new ButtonBuilder().setCustomId(`${prefix}:${action}:${userId}:${page - 1}`).setLabel('◀ Prev').setStyle(ButtonStyle.Secondary).setDisabled(page <= 1),
-    new ButtonBuilder().setCustomId(`${prefix}:${action}:${userId}:${page + 1}`).setLabel('Next ▶').setStyle(ButtonStyle.Secondary).setDisabled(page >= pages),
+    new ButtonBuilder().setCustomId(`${prefix}:${action}:${userId}:${page - 1}${suffix}`).setLabel('◀ Prev').setStyle(ButtonStyle.Secondary).setDisabled(page <= 1),
+    new ButtonBuilder().setCustomId(`${prefix}:${action}:${userId}:${page + 1}${suffix}`).setLabel('Next ▶').setStyle(ButtonStyle.Secondary).setDisabled(page >= pages),
   );
 }

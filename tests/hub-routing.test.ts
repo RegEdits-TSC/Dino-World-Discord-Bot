@@ -1,7 +1,12 @@
+import { beginDeletion, resolveDeletion } from '../src/modules/account/service.js';
+import { dailyRouterHooks } from '../src/modules/daily/hooks.js';
+import { dashboardPayload } from '../src/modules/park/embeds.js';
+import { alertPayload } from '../src/modules/park/alert-embeds.js';
+import { alertAccountKey } from '../src/modules/park/alert-record.js';
 import { parkControlKey } from '../src/modules/park/control-key.js';
 import { describe, it, expect, beforeEach, vi } from 'vitest';
-import { hubReturnRows } from '../src/modules/hub/embeds.js';
-import { ActionRow, MessageFlags, type ButtonInteraction, type MessageActionRowComponent } from 'discord.js';
+import { hubReceiptNavigation } from '../src/modules/hub/embeds.js';
+import { ActionRow, ComponentType, MessageFlags, type ButtonInteraction, type MessageActionRowComponent } from 'discord.js';
 import { eq } from 'drizzle-orm';
 import { makeCtx, fakeButton, fakeCommand, testRegistry } from './harness.js';
 import { routeInteraction } from '../src/core/router.js';
@@ -15,14 +20,68 @@ beforeEach(() => { ctx = makeCtx({ nowMs: 1_000_000 }); getOrCreateUser(ctx, 'u1
 
 describe('Hub discovery cards', () => {
   const uid = 'u1';
-  const refresh = `hub:refresh:${uid}`;
+  const refresh = () => `hub:refresh:${uid}:${parkControlKey(ctx, uid)}`;
   function buttons(payload: unknown) {
     type Button = { custom_id: string; label: string };
     const rows = (payload as { components: { toJSON(): { components: Button[] } }[] }).components;
     return rows.flatMap(row => row.toJSON().components);
   }
 
-  it('returns in place after a real expedition claim and hatch, preserving the next action', async () => {
+  it('expires Refresh and the original receipt return after reset, deletion and recreation', async () => {
+    Object.assign(ctx.config.modules, { hub: true, daily: true, park: true });
+    async function open() {
+      const cmd = fakeCommand({ name: 'hub', user: uid, createdTimestamp: ctx.now() });
+      await routeInteraction(ctx, testRegistry, cmd.asInteraction(), dailyRouterHooks);
+      return buttons(cmd.replies[0]).find(b => b.custom_id.startsWith('hub:refresh:'))!.custom_id;
+    }
+    const writes = () => ctx.db.$client.prepare('SELECT total_changes()').pluck().get();
+    const click = (customId: string) => fakeButton({ customId, user: uid, guild: 'g', ephemeral: true, createdTimestamp: ctx.now() });
+    async function expired(b: ReturnType<typeof fakeButton>) {
+      const before = writes();
+      const hooks = { preDispatch: vi.fn(), postDispatch: vi.fn() };
+      await routeInteraction(ctx, testRegistry, b.asInteraction(), hooks);
+      expect(writes()).toBe(before);
+      expect(hooks.preDispatch).not.toHaveBeenCalled();
+      expect(hooks.postDispatch).not.toHaveBeenCalled();
+      expect(b.replyKinds).toEqual(['reply']);
+      expect(b.replies[0]).toMatchObject({ content: expect.stringContaining('/hub'), flags: MessageFlags.Ephemeral });
+      expect(b.replies[0]).not.toHaveProperty('components');
+    }
+    const id = await open();
+    ctx.setNow(ctx.now() + 10);
+    const valid = click(id);
+    await routeInteraction(ctx, testRegistry, valid.asInteraction(), dailyRouterHooks);
+    expect(valid.replyKinds).toEqual(['update']);
+    expect(buttons(valid.replies[0]).map(b => b.custom_id)).toContain(id);
+    const disabled = click(id);
+    Object.defineProperty(disabled.asInteraction(), 'component', { value: { disabled: true } });
+    await expired(disabled);
+    await expired(click(id + ':extra'));
+    await expired(click('hub:refresh:u1'));
+
+    adminReset(ctx, uid);
+    ctx.setNow(ctx.now() + 10);
+    ctx.db.update(schema.users).set({ pendingParkCash: 325 }).run();
+    // A late discovery receipt may copy only the original ID, never a replacement key.
+    const claim = fakeButton({ user: uid, customId: 'exp:claim:1', componentIds: ['exp:claim:1', id], ephemeral: true });
+    const back = buttons({ components: hubReceiptNavigation(claim.asInteraction() as ButtonInteraction, true).rows });
+    expect(back).toEqual([expect.objectContaining({ custom_id: id, label: 'Back to Hub' })]);
+    await expired(click(back[0].custom_id));
+    expect(ctx.db.select().from(schema.users).get()).toMatchObject({ pendingParkCash: 325, foodOrdersAfter: null });
+    const current = await open();
+    expect(current).not.toBe(id);
+    expect(resolveDeletion(ctx, uid, beginDeletion(ctx, uid)!, true)).toBe('deleted');
+    ctx.setNow(ctx.now() + 10);
+    await expired(click(current));
+    expect(ctx.db.select().from(schema.users).get()).toBeUndefined();
+    getOrCreateUser(ctx, uid, 'Replacement');
+    ctx.setNow(ctx.now() + 10);
+    await expired(click(current));
+    await expired(click(id));
+    expect(await open()).not.toBe(current);
+  });
+
+  it.each(['current', 'legacy', 'disabled'])('handles a real expedition claim and hatch with %s Refresh', async kind => {
     Object.assign(ctx.config.modules, { hub: true, expeditions: true, hatchery: true, park: true });
     const hub = async () => {
       const cmd = fakeCommand({ name: 'hub', user: uid });
@@ -34,15 +93,24 @@ describe('Hub discovery cards', () => {
       const componentIds = card.map(b => b.custom_id);
       const b = fakeButton({ customId: componentIds.find(id => id.startsWith(prefix))!,
         user: uid, componentIds, ephemeral: true });
+      if (prefix === 'hatch:crack:') {
+        const message = (b.asInteraction() as ButtonInteraction).message;
+        Object.assign(message, { content: 'Fed 1 dinosaur.' });
+        if (kind === 'disabled') {
+          const row = message.components[componentIds.indexOf(refresh())];
+          if (row.type !== ComponentType.ActionRow) throw new Error('Expected a Refresh button row');
+          Object.assign(row.components[0], { disabled: true });
+        }
+      }
       await routeInteraction(ctx, testRegistry, b.asInteraction());
       expect(b.replyKinds).toEqual(['update']);
       return b.replies[0];
     };
     const back = async (reply: unknown) => {
-      expect(buttons(reply)).toContainEqual(expect.objectContaining({ custom_id: refresh, label: 'Back to Hub' }));
-      const home = await click(buttons(reply), refresh);
+      expect(buttons(reply)).toContainEqual(expect.objectContaining({ custom_id: refresh(), label: 'Back to Hub' }));
+      const home = await click(buttons(reply), refresh());
       expect(home).toMatchObject({ attachments: [], content: '' });
-      expect(buttons(home).find(b => b.custom_id === refresh)?.label).toContain('Refresh');
+      expect(buttons(home).find(b => b.custom_id === refresh())?.label).toContain('Refresh');
       return buttons(home);
     };
     await hub();
@@ -63,17 +131,25 @@ describe('Hub discovery cards', () => {
     expect(inc.replyKinds).toEqual(['update']);
     expect((await back(inc.replies[0])).map(b => b.custom_id)).not.toContainEqual(expect.stringMatching(/^exp:claim:/));
     ctx.setNow(ctx.db.select().from(schema.eggs).get()!.hatchesAt!);
-    const reveal = await click(await hub(), 'hatch:crack:');
+    const ready = await hub();
+    if (kind === 'legacy') ready.find(b => b.custom_id === refresh())!.custom_id = 'hub:refresh:u1';
+    const reveal = await click(ready, 'hatch:crack:');
     expect(reveal).toMatchObject({ content: '' });
     expect(buttons(reveal).some(b => b.custom_id.startsWith('park:assign:'))).toBe(true);
-    expect((await back(reveal)).map(b => b.custom_id)).not.toContain(`hatch:crack:${egg.id}`);
+    if (kind === 'current') {
+      expect((await back(reveal)).map(b => b.custom_id)).not.toContain(`hatch:crack:${egg.id}`);
+    } else {
+      expect(buttons(reveal).some(b => b.custom_id.startsWith('hub:refresh:'))).toBe(false);
+    }
   });
 
-  it.each(['public', 'wrong owner', 'disabled', 'ordinary'])('omits the return control for %s cards', kind => {
+  it.each(['public', 'wrong owner', 'disabled', 'ordinary', 'legacy', 'extra'])('omits the return control for %s cards', kind => {
     const customId = 'hatch:crack:1';
-    const ids = kind === 'ordinary' ? [customId] : [customId, kind === 'wrong owner' ? 'hub:refresh:u2' : refresh];
+    const id = kind === 'wrong owner' ? refresh().replace(':u1:', ':u2:')
+      : kind === 'legacy' ? 'hub:refresh:u1' : kind === 'extra' ? refresh() + ':extra' : refresh();
+    const ids = kind === 'ordinary' ? [customId] : [customId, id];
     const b = fakeButton({ customId, user: uid, componentIds: ids, ephemeral: kind !== 'public' });
-    expect(hubReturnRows(b.asInteraction() as ButtonInteraction, kind !== 'disabled')).toEqual([]);
+    expect(hubReceiptNavigation(b.asInteraction() as ButtonInteraction, kind !== 'disabled').rows).toEqual([]);
   });
 });
 
@@ -132,11 +208,115 @@ const seedAtRiskDino = () => {
   return dino;
 };
 
+describe('What now? shortcut lifetime', () => {
+  const user = 'u1';
+  function account() {
+    return ctx.db.select().from(schema.users).where(eq(schema.users.discordId, user)).get();
+  }
+  function shortcut(source: 'dashboard' | 'DM') {
+    const park = parkControlKey(ctx, user)!;
+    const player = account()!;
+    const card = source === 'dashboard'
+      ? dashboardPayload(player, 0, { park, hub: true })
+      : alertPayload(user, [], { pending: 10, capHours: 8, capAt: ctx.now() }, null, ctx.now(), true,
+        park, alertAccountKey(user, player.parkInstance))!;
+    const id = card.components.flatMap(row => row.toJSON().components)
+      .find(button => 'custom_id' in button && button.custom_id?.startsWith('hub:open:'));
+    if (!id || !('custom_id' in id)) throw new Error('No What now? shortcut');
+    return id.custom_id;
+  }
+  const changes = () => ctx.db.$client.prepare('SELECT total_changes()').pluck().get();
+  const click = (customId: string, dm = false) => fakeButton({
+    customId, user, createdTimestamp: ctx.now(), ...(dm ? {} : { guild: 'g', ephemeral: true }),
+  });
+  async function expired(b: ReturnType<typeof fakeButton>) {
+    const before = changes();
+    const hooks = { preDispatch: vi.fn(), postDispatch: vi.fn() };
+    await routeInteraction(ctx, testRegistry, b.asInteraction(), hooks);
+    expect(changes()).toBe(before);
+    expect(hooks.preDispatch).not.toHaveBeenCalled();
+    expect(hooks.postDispatch).not.toHaveBeenCalled();
+    expect(b.replyKinds).toEqual(['reply']);
+    expect(b.replies[0]).toMatchObject({ content: expect.stringContaining('/hub'), flags: MessageFlags.Ephemeral });
+    expect(b.replies[0]).not.toHaveProperty('components');
+  }
+  beforeEach(() => {
+    Object.assign(ctx.config.modules, { hub: true, daily: true });
+  });
+
+  it.each(['dashboard', 'DM'] as const)('retires %s shortcuts on repeated reset, deletion and recreation', async source => {
+    const id = shortcut(source);
+    const press = (key: string) => click(key, source === 'DM');
+    adminReset(ctx, user);
+    const afterReset = shortcut(source);
+    adminReset(ctx, user);
+    ctx.setNow(ctx.now() + 10);
+    await expired(press(id));
+    await expired(press(afterReset));
+    expect(account()!.foodOrdersAfter).toBeNull();
+    const fresh = press(shortcut(source));
+    await routeInteraction(ctx, testRegistry, fresh.asInteraction(), dailyRouterHooks);
+    expect(fresh.replyKinds).toEqual(['reply']);
+    expect(fresh.replies[0]).toMatchObject({ flags: MessageFlags.Ephemeral, embeds: expect.any(Array) });
+    expect(account()!.foodOrdersAfter).toBe(ctx.now());
+    ctx.setNow(ctx.now() + 1);
+    const order = fakeCommand({ name: 'shop', sub: 'food', user, createdTimestamp: ctx.now(), options: { item: 'ferns', units: 1 } });
+    await routeInteraction(ctx, testRegistry, order.asInteraction(), dailyRouterHooks);
+    expect(account()!.cash).toBeLessThan(500);
+    const previous = shortcut(source);
+    expect(resolveDeletion(ctx, user, beginDeletion(ctx, user)!, true)).toBe('deleted');
+    ctx.setNow(ctx.now() + 10);
+    await expired(press(previous));
+    expect(account()).toBeUndefined();
+    getOrCreateUser(ctx, user, 'Replacement');
+    await expired(press(previous));
+    expect(account()!.foodOrdersAfter).toBeNull();
+  });
+
+  it('keeps another player and a missing source button from opening the Hub', async () => {
+    const id = shortcut('dashboard');
+    getOrCreateUser(ctx, 'other', 'Visitor');
+    const before = changes();
+    for (const b of [
+      fakeButton({ customId: id, user: 'other', guild: 'g', ephemeral: true }),
+      fakeButton({ customId: id, user, guild: 'g', ephemeral: true, componentIds: [] }),
+    ]) {
+      await routeInteraction(ctx, testRegistry, b.asInteraction(), dailyRouterHooks);
+      expect(changes()).toBe(before);
+      expect(b.replies.some(reply => Object.hasOwn(reply as object, 'components'))).toBe(false);
+    }
+  });
+
+  it('rejects legacy, extra, disabled and public shortcuts before opening a park', async () => {
+    const id = shortcut('dashboard');
+    const disabled = click(id);
+    Object.defineProperty(disabled.asInteraction(), 'component', { value: { disabled: true } });
+    for (const b of [click('hub:open:u1'), click('hub:open:u1:', true), click(id + ':extra'), disabled,
+      fakeButton({ customId: id, user, guild: 'g', ephemeral: false })]) await expired(b);
+  });
+
+  it('skips paused streak protection for an expired shortcut and allows a fresh /hub after deletion', async () => {
+    ctx.config.modules.daily = false;
+    const id = shortcut('DM');
+    adminReset(ctx, user);
+    ctx.setNow(ctx.now() + 10);
+    await expired(click(id, true));
+    expect(ctx.db.select().from(schema.dailyQuests).all()).toHaveLength(0);
+    resolveDeletion(ctx, user, beginDeletion(ctx, user)!, true);
+    ctx.setNow(ctx.now() + 10);
+    await expired(click(id, true));
+    const cmd = fakeCommand({ name: 'hub', user, createdTimestamp: ctx.now() });
+    await routeInteraction(ctx, testRegistry, cmd.asInteraction());
+    expect(cmd.replies[0]).toMatchObject({ flags: MessageFlags.Ephemeral, embeds: expect.any(Array) });
+    expect(account()!.foodOrdersAfter).toBe(ctx.now());
+  });
+});
+
 describe('the hub component', () => {
   it('hub:open REPLIES a fresh ephemeral and never updates the clicked message', async () => {
     // It is clicked on the park card and on an alert DM. An i.update there would destroy
     // the surface the player came from.
-    const b = fakeButton({ customId: 'hub:open:u1', user: 'u1' });
+    const b = fakeButton({ customId: `hub:open:u1:${parkControlKey(ctx, 'u1')}`, user: 'u1' });
     await routeInteraction(ctx, testRegistry, b.asInteraction());
     expect(b.replies, 'hub:open answered nothing').toHaveLength(1);
     // harness.ts has no `updates` accessor — reply vs update is discriminated through the
@@ -149,7 +329,7 @@ describe('the hub component', () => {
     ctx.config.modules.hub = true;
     await routeInteraction(ctx, testRegistry, fakeCommand({ name: 'park', sub: 'view', user: 'u1' }).asInteraction());
     expect(ctx.db.select().from(schema.users).get()?.foodOrdersAfter).toBeNull();
-    const open = fakeButton({ customId: 'hub:open:u1', user: 'u1' });
+    const open = fakeButton({ customId: `hub:open:u1:${parkControlKey(ctx, 'u1')}`, user: 'u1' });
     await routeInteraction(ctx, testRegistry, open.asInteraction());
     const order = fakeCommand({ name: 'shop', sub: 'food', user: 'u1', options: { item: 'ferns', units: 1 } });
     await routeInteraction(ctx, testRegistry, order.asInteraction());
@@ -185,7 +365,7 @@ describe('the hub component', () => {
   });
 
   it('hub:refresh UPDATES in place, shedding the previous render', async () => {
-    const b = fakeButton({ customId: 'hub:refresh:u1', user: 'u1' });
+    const b = fakeButton({ customId: `hub:refresh:u1:${parkControlKey(ctx, 'u1')}`, user: 'u1' });
     await routeInteraction(ctx, testRegistry, b.asInteraction());
     expect(b.replyKinds).toEqual(['update']);
     // attachments: [] sheds the previous render's uploads; content: '' clears any result
@@ -194,7 +374,7 @@ describe('the hub component', () => {
   });
 
   it('refuses a click by someone who is not the owner', async () => {
-    const b = fakeButton({ customId: 'hub:refresh:u1', user: 'intruder' });
+    const b = fakeButton({ customId: `hub:refresh:u1:${parkControlKey(ctx, 'u1')}`, user: 'intruder' });
     await routeInteraction(ctx, testRegistry, b.asInteraction());
     expect(b.replyKinds ?? []).not.toContain('update');
     // Indexing [0] with nothing recorded reads `undefined`, and `undefined.flags` throws a
@@ -222,6 +402,7 @@ describe('hub:feedall — the one proxy', () => {
     expect(b.replyKinds, 'hub:feedall must edit the acknowledged message').toEqual(['editReply']);
     const payload = b.replies[0] as { content?: string; embeds?: Array<{ data: { title?: string } }> };
     expect(payload.content).toMatch(/Fed 1 dino/);
+    expect(JSON.stringify(payload)).toContain(`hub:refresh:u1:${parkControlKey(ctx, 'u1')}`);
     // '🧭 What now?' is the hub's own fixed title (src/modules/hub/embeds.ts); the Animals
     // tab park:feedall would otherwise render carries `${parkName} — Animals` instead. This
     // is the proof the re-render is the hub card and not a park tab wearing the hub's frame.

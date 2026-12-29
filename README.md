@@ -129,8 +129,8 @@ other and every command fails.
 | [Operations runbook](docs/ops.md) | Deploying to a VPS, running as a service, backups, release checks |
 | [Contributing](CONTRIBUTING.md) | Setup, repository conventions, and how to send a change |
 
-In Discord, `/help` is the in-game version: run it with no topic for a
-first-ten-minutes walkthrough, or pass one of its thirteen topics for a focused guide.
+In Discord, run `/help` for a walkthrough of your first ten minutes or choose
+one of thirteen topics for a focused guide. Only you see the reply.
 
 ## 🧪 Development
 

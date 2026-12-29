@@ -1,5 +1,8 @@
+import { MessageFlags } from 'discord.js';
 import { describe, it, expect, beforeEach } from 'vitest';
-import { makeCtx, fakeCommand, fakeAutocomplete, fakeButton, replyText } from './harness.js';
+import { makeCtx, fakeCommand, fakeAutocomplete, fakeButton, replyText, testRegistry } from './harness.js';
+import { routeInteraction } from '../src/core/router.js';
+import { dailyRouterHooks } from '../src/modules/daily/hooks.js';
 import { getOrCreateUser } from '../src/modules/park/service.js';
 import { recordSpeciesSeen } from '../src/core/species-seen.js';
 import { dexRows, dexEntry, dexProgress, parseDexFilters, RARITIES, DIETS, ARCHETYPES } from '../src/modules/dex/service.js';
@@ -149,6 +152,45 @@ describe('dexViewPayload', () => {
 });
 
 describe('dex module', () => {
+  it.each(['list', 'view'])('keeps /dex %s collection records private in a guild', async sub => {
+    Object.assign(ctx.config.modules, { dex: true, daily: true });
+    recordSpeciesSeen(ctx, 'u1', 'triceratops');
+    const i = fakeCommand({ name: 'dex', sub, user: 'u1', guild: 'g',
+      options: sub === 'view' ? { species: 'triceratops' } : {} });
+    await routeInteraction(ctx, testRegistry, i.asInteraction(), dailyRouterHooks);
+    expect(JSON.stringify(i.replies[0])).toContain(sub === 'view' ? 'First owned' : '1/52 seen');
+    for (const reply of i.replies) expect(reply).toMatchObject({ flags: MessageFlags.Ephemeral });
+  });
+
+  it('refreshes a non-ephemeral one-to-one bot DM in place', async () => {
+    Object.assign(ctx.config.modules, { dex: true, daily: true });
+    const btn = fakeButton({ customId: 'dex:page:u1:2:-:-:-', user: 'u1', ephemeral: false });
+    await routeInteraction(ctx, testRegistry, btn.asInteraction(), dailyRouterHooks);
+    expect(btn.replyKinds?.[0]).toBe('update');
+    expect(JSON.stringify(btn.replies[0])).toContain('Page 2/6');
+  });
+
+  it('continues an old public Dex in private, then refreshes that private page in place', async () => {
+    Object.assign(ctx.config.modules, { dex: true, daily: true });
+    const first = dexListPayload(ctx, 'u1', { diet: 'herbivore' }, 1);
+    const button = first.components![0].toJSON().components[1];
+    if (!('custom_id' in button)) throw new Error('Expected a Dex page button');
+    const next = button.custom_id;
+    const channel = fakeButton({ customId: next, user: 'u1', guild: 'g', ephemeral: false });
+    await routeInteraction(ctx, testRegistry, channel.asInteraction(), dailyRouterHooks);
+    expect(channel.replyKinds?.[0]).toBe('reply');
+    for (const reply of channel.replies) expect(reply).toMatchObject({ flags: MessageFlags.Ephemeral });
+    const second = JSON.parse(JSON.stringify(channel.replies[0]));
+    expect(second.embeds[0].footer.text).toContain('Page 2/3');
+    expect(second.embeds[0].title).toContain('Herbivore');
+    expect(second.components[0].components[0].custom_id).toBe('dex:page:u1:1:-:herbivore:-');
+    const back = fakeButton({ customId: second.components[0].components[0].custom_id,
+      user: 'u1', guild: 'g', ephemeral: true });
+    await routeInteraction(ctx, testRegistry, back.asInteraction(), dailyRouterHooks);
+    expect(back.replyKinds?.[0]).toBe('update');
+    expect(JSON.stringify(back.replies[0])).toContain('Page 1/3');
+  });
+
   it('/dex list replies with the first page', async () => {
     const i = fakeCommand({ name: 'dex', sub: 'list', user: 'u1' });
     await dexModule.commands[0].execute(ctx, i.asChatInput());
@@ -179,6 +221,32 @@ describe('dex module', () => {
     expect(rows.some((r) => r.value === 'triceratops')).toBe(true);
     expect(ctx.db.select().from(schema.users).all()).toHaveLength(1);   // only the beforeEach u1
   });
+  it.each([
+    { action: 'page', user: 'u2', present: true },
+    { action: 'sort', user: 'u1', present: true },
+    { action: 'page', user: 'u1', present: false },
+  ])('leaves player progress unchanged on a rejected click %o', async ({ action, user, present }) => {
+    Object.assign(ctx.config.modules, { dex: true, daily: true });
+    getOrCreateUser(ctx, 'u2', 'Another keeper');
+    const customId = `dex:${action}:u1:2:-:-:-`;
+    const i = fakeButton({ customId, user, guild: 'g', componentIds: present ? [customId] : [] });
+    const writes = () => ctx.db.$client.prepare('SELECT total_changes()').pluck().get();
+    const before = writes();
+    await routeInteraction(ctx, testRegistry, i.asInteraction(), dailyRouterHooks);
+    expect(writes()).toBe(before);
+    if (user === 'u2') expect(replyText(i.replies[0])).toContain('Not your dex');
+    else expect(i.deferOpts).toHaveLength(1);
+  });
+
+  it('still prepares the owner’s daily board for a valid page click', async () => {
+    Object.assign(ctx.config.modules, { dex: true, daily: true });
+    const i = fakeButton({ customId: 'dex:page:u1:2:-:-:-', user: 'u1', guild: 'g', ephemeral: true });
+    await routeInteraction(ctx, testRegistry, i.asInteraction(), dailyRouterHooks);
+    expect(i.replyKinds?.[0]).toBe('update');
+    expect(JSON.stringify(i.replies[0])).toContain('Page 2/6');
+    expect(ctx.db.select().from(schema.dailyQuests).all().length).toBeGreaterThan(0);
+  });
+
   it('the page button rejects a click from another player', async () => {
     const i = fakeButton({ customId: 'dex:page:u1:2:-:-:-', user: 'u2' });
     await dexModule.components[0].execute(ctx, i.asInteraction() as never);
@@ -197,7 +265,7 @@ describe('dex module', () => {
   // fresh upload re-establishes it. Both halves are asserted, because dropping either
   // one leaves a dangling attachment:// URL with no error anywhere.
   it('the page button re-attaches the banner alongside its explicit empty attachments', async () => {
-    const i = fakeButton({ customId: 'dex:page:u1:2:-:-:-', user: 'u1' });
+    const i = fakeButton({ customId: 'dex:page:u1:2:-:-:-', user: 'u1', ephemeral: true });
     await dexModule.components[0].execute(ctx, i.asInteraction() as never);
     const update = i.replies[0] as {
       embeds: Array<{ toJSON(): { image?: { url: string } } }>;

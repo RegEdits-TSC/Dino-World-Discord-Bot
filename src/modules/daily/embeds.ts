@@ -10,7 +10,7 @@ import { FOODS, type FoodId } from '../../data/foods.js';
 import { nextChestAt } from '../../data/quests.js';
 import { ACHIEVEMENTS, TIER_NAMES } from '../../data/achievements.js';
 import { parkControlKey } from '../park/control-key.js';
-import { dailyBoardQuests, questClaimId, achievementsView, claimAchievements, type ClaimResult, type TrackView } from './service.js';
+import { dailyBoardQuests, questClaimId, achievementClaimId, achievementsView, claimAchievements, type ClaimResult, type TrackView } from './service.js';
 
 export interface Payload { embeds: EmbedBuilder[]; components?: ActionRowBuilder<ButtonBuilder>[]; files?: AttachmentBuilder[] }
 
@@ -106,6 +106,7 @@ export function claimPayload(result: ClaimResult, userId: string): Payload {
 // dinoListPayload): the payload builder calls the read service itself, paginate()
 // clamps the page, and the page row only renders once there's more than one page.
 export function achievementsPayload(ctx: Ctx, userId: string, page: number): Payload {
+  const park = parkControlKey(ctx, userId);
   const all = achievementsView(ctx, userId);
   const { items, page: p, pages } = paginate(all, page);
   const embed = new EmbedBuilder().setColor(0xf1c40f)
@@ -114,10 +115,10 @@ export function achievementsPayload(ctx: Ctx, userId: string, page: number): Pay
     .setFooter({ text: `Page ${p}/${pages}` });
   const payload: Payload = {
     embeds: [embed],
-    components: [
-      ...(pages > 1 ? [pageRow('ach', 'page', userId, p, pages)] : []),
+    components: !park ? [] : [
+      ...(pages > 1 ? [pageRow('ach', 'browse', `${userId}:${park}`, p, pages)] : []),
       new ActionRowBuilder<ButtonBuilder>().addComponents(
-        new ButtonBuilder().setCustomId(`ach:claimall:${userId}`).setLabel('Claim all').setStyle(ButtonStyle.Success),
+        new ButtonBuilder().setCustomId(achievementClaimId(userId, park)).setLabel('Claim all').setStyle(ButtonStyle.Success),
       ),
     ],
   };
@@ -125,7 +126,7 @@ export function achievementsPayload(ctx: Ctx, userId: string, page: number): Pay
   return payload;
 }
 
-export function claimAllPayload(result: ReturnType<typeof claimAchievements>): Payload {
+export function claimAllPayload(result: NonNullable<ReturnType<typeof claimAchievements>>): Payload {
   const lines = result.claimed.map((c) => {
     const def = ACHIEVEMENTS.find((a) => a.id === c.trackId)!;
     return `✅ ${def.name} — ${TIER_NAMES[c.tier]}`;

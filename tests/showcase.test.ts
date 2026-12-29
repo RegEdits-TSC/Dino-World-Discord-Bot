@@ -1,3 +1,4 @@
+import { parkControlKey } from '../src/modules/park/control-key.js';
 import { describe, it, expect, beforeEach } from 'vitest';
 import { MessageFlags } from 'discord.js';
 import { eq } from 'drizzle-orm';
@@ -238,7 +239,7 @@ describe('the owner sees their own showcase', () => {
   it('renders the featured dino and its art on the Animals tab', async () => {
     const d = addDino();
     setFeaturedDino(ctx, 'u1', d.id);
-    const b = fakeButton({ customId: 'park:tab:u1:animals', user: 'u1' });
+    const b = fakeButton({ customId: `park:tab:u1:animals:${parkControlKey(ctx, 'u1')}`, user: 'u1' });
     await parkModule.components.find((c) => c.prefix === 'park')!.execute(ctx, b.asInteraction() as never);
     const p = b.replies[0] as {
       embeds: Array<{ toJSON(): { fields?: Array<{ name: string; value: string }>; thumbnail?: { url: string } } }>;

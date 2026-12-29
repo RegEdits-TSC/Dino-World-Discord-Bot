@@ -138,7 +138,13 @@ it.each(['reset', 'delete'])('retires a paid command and an outstanding preview 
   for (const i of [send('paid', t + 3), click(preview), send('preview')]) await run(i);
   expect(totals()).toEqual(before);
   expect(before[0]).toBe(action === 'reset' ? 500 : undefined);
-  openParkFromHub(ctx, uid, 'Digger', t + 1);
+  // A missing park must wait until after the retired departure, even if
+  // the host clock was behind Discord. Reset retains its existing park.
+  if (action === 'delete') {
+    expect(openParkFromHub(ctx, uid, 'Digger', t + 1)).toBe(false);
+    expect(totals()).toEqual(before);
+  }
+  expect(openParkFromHub(ctx, uid, 'Digger', action === 'delete' ? t + 4 : t + 1)).toBe(true);
   await run(send('paid', t + 3));
   expect(totals()).toEqual([500, 0, 0]);
 });

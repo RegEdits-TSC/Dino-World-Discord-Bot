@@ -521,12 +521,12 @@ describe('full-incubator shop warning', () => {
     } finally { ctx.db.$client.close(); }
   });
 
-  it('keeps the first purchase one step with a free slot, including a lab upgrade', async () => {
+  it('keeps the first purchase private and one step with a free slot, including a lab upgrade', async () => {
     const ctx = park();
     try {
-      expect((await order(ctx, 'u2')).flags).toBeUndefined();
+      expect((await order(ctx, 'u2')).flags).toBe(MessageFlags.Ephemeral);
       ctx.db.insert(schema.lots).values({ userId: 'u1', type: 'facility', kind: 'hatchery_lab', name: 'Lab', level: 2 }).run();
-      expect((await order(ctx)).flags).toBeUndefined();
+      expect((await order(ctx)).flags).toBe(MessageFlags.Ephemeral);
       expect(ctx.db.select().from(schema.users).all().map(p => p.cash)).toEqual([4500, 4500]);
     } finally { ctx.db.$client.close(); }
   });

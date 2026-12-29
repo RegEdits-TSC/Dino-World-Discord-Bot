@@ -18,11 +18,11 @@ import { wildHatchBonus } from '../world/embeds.js';
 import { eventMods, seasonIndexFor, SEASON_DAYS } from '../../core/world.js';
 import { TRADE_EXPIRY_MS } from '../../data/trade.js';
 import { previewStoredMeals } from '../care/service.js';
-import { questClaimId, questClockBehind, questProgress, achievementsView } from '../daily/service.js';
-import { parkControlKey } from '../park/control-key.js';
+import { achievementClaimId, questClaimId, questClockBehind, questProgress, achievementsView } from '../daily/service.js';
+import { dashboardCollectId, parkControlKey } from '../park/control-key.js';
 import { hasNewerSeason } from '../daily/keeper.js';
 import { seasonView } from '../daily/season.js';
-import { claimableMilestones, nextMilestone } from '../guests/service.js';
+import { claimableMilestones, milestoneClaimId, nextMilestone } from '../guests/service.js';
 import { nextRatingGate } from './gates.js';
 import { settleEnergy } from '../../data/battle/energy.js';
 import { energyLine } from '../battles/embeds.js';
@@ -51,6 +51,12 @@ import type { HubSignal } from './types.js';
  * own ids and need no gate.
  */
 export function hubView(ctx: Ctx, userId: string, issuedAt?: number): HubSignal[] {
+  // A concurrent reset must not put new earnings behind the old park's key.
+  // Take a read snapshot only. Rendering and Discord delivery stay outside it.
+  return ctx.db.transaction(() => readHubSnapshot(ctx, userId, issuedAt), { behavior: 'deferred' });
+}
+
+function readHubSnapshot(ctx: Ctx, userId: string, issuedAt?: number): HubSignal[] {
   const park = parkControlKey(ctx, userId);
   const now = ctx.now();
   const locks = locksFor(ctx, userId);
@@ -325,9 +331,9 @@ export function hubView(ctx: Ctx, userId: string, issuedAt?: number): HubSignal[
   }
 
   // CLAIM. Every control below is reused verbatim from its owning command, never proxied.
-  // daily:claim, ach:claimall, season:claim and park:collect all reply ephemerally, so
+  // daily:claim, ach:redeem, season:claim and park:collect all reply ephemerally, so
   // clicking any of them leaves the hub card standing — with a now-stale label, which is
-  // what the Refresh button is for. guests:claim is the odd one out: its handler calls
+  // what the Refresh button is for. The guests:reward handler calls
   // i.update with a fresh guestsPayload, so clicking it replaces the hub card with the
   // guests card instead of leaving it up.
   const quests = issuedAt !== undefined && questClockBehind(issuedAt, now)
@@ -365,11 +371,11 @@ export function hubView(ctx: Ctx, userId: string, issuedAt?: number): HubSignal[
       text: `🏆 ${claimableTiers.length} achievement tier${claimableTiers.length === 1 ? '' : 's'}`
         + (ctx.config.modules.daily ? ' ready' : ' · Achievement claims paused.'),
       lossAtMs: null,
-      // ach:claimall is registered under the `ach` prefix by the DAILY module, not one of
+      // ach:redeem is registered under the `ach` prefix by the DAILY module, not one of
       // its own — the prefix and the owner do not have to match, and the flag follows the
       // owner.
-      ...(ctx.config.modules.daily
-        ? { control: { customId: `ach:claimall:${userId}`, label: '🏆 Claim all', style: ButtonStyle.Success } }
+      ...(park && ctx.config.modules.daily
+        ? { control: { customId: achievementClaimId(userId, park), label: '🏆 Claim all', style: ButtonStyle.Success } }
         : {}),
     });
   }
@@ -415,10 +421,10 @@ export function hubView(ctx: Ctx, userId: string, issuedAt?: number): HubSignal[
       section: ctx.config.modules.guests ? 'claim' : 'waiting',
       text: `🎁 ${first.name} milestone` + (ctx.config.modules.guests ? ' ready to claim' : ' · Claims paused.'),
       lossAtMs: null,
-      ...(ctx.config.modules.guests
+      ...(ctx.config.modules.guests && park
         ? {
           control: {
-            customId: `guests:claim:${userId}:${first.at}`,
+            customId: milestoneClaimId(userId, park, first),
             label: '🎁 Claim milestone',
             style: ButtonStyle.Success,
           },
@@ -439,12 +445,10 @@ export function hubView(ctx: Ctx, userId: string, issuedAt?: number): HubSignal[
       // buttons competed. Until the cap is reached there is no deadline: idle earnings
       // accrue and wait.
       lossAtMs: capped ? cappedAtMs : null,
-      // park:collect carries NO owner segment by design — a clicker collects their OWN
-      // income. On an owner-only ephemeral that is exactly right, which is why this row
-      // needs no hub proxy. Its label goes stale after the click; Refresh is the answer,
-      // not a proxy handler.
-      ...(ctx.config.modules.park
-        ? { control: { customId: 'park:collect', label: '💰 Collect', style: ButtonStyle.Success } }
+      // Use the same owner and park as the private dashboard. Earnings
+      // continue to accrue after this preview.
+      ...(park && ctx.config.modules.park
+        ? { control: { customId: dashboardCollectId(userId, park), label: '💰 Collect', style: ButtonStyle.Success } }
         : {}),
     });
   }

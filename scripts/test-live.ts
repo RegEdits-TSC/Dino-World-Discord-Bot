@@ -1,4 +1,5 @@
 import 'dotenv/config';
+import { parkControlKey } from '../src/modules/park/control-key.js';
 import { REST, Routes, MessageFlags } from 'discord.js';
 import { eq, and } from 'drizzle-orm';
 import { readFileSync } from 'node:fs';
@@ -387,20 +388,20 @@ const cases: Case[] = [
   { title: '/top legacy — widened metric, Visit buttons on the board', run: () => slash('leaderboards', 'top', { name: 'top', user: P1, options: { metric: 'legacy', scope: 'global' } }) },
   { title: 'top:visit — P2 opens P1\'s park via the board button: check motto present, no Collect, Next park present (the featured thumbnail now lives on the Animals tab, not this one)', run: () => button('leaderboards', `top:visit:${P1}`, P2) },
   { title: '/park view user:P1 (as P2) — visiting via the command: check motto present, no Collect, Next park present (featured thumbnail moved to the Animals tab)', run: () => slash('park', 'park', { name: 'park', sub: 'view', user: P2, options: { user: P1 } }) },
-  { title: 'park:tab:park — the Park tab reached via a tab click rather than /park view: same dashboard + park map, exercising renderTab\'s own code path', run: () => button('park', `park:tab:${P1}:park`, P1) },
-  { title: 'park:tab:animals — Animals tab: dino_roster banner + hero-portrait featured-dino thumbnail', run: () => button('park', `park:tab:${P1}:animals`, P1) },
-  { title: 'park:tab:lots — Lots tab: lots banner (new asset), built lots and slot usage, and the Build/Upgrade dropdowns', run: () => button('park', `park:tab:${P1}:lots`, P1) },
+  { title: 'park:tab:park — the Park tab reached via a tab click rather than /park view: same dashboard + park map, exercising renderTab\'s own code path', run: () => button('park', `park:tab:${P1}:park:${parkControlKey(ctx, P1)}`, P1) },
+  { title: 'park:tab:animals — Animals tab: dino_roster banner + hero-portrait featured-dino thumbnail', run: () => button('park', `park:tab:${P1}:animals:${parkControlKey(ctx, P1)}`, P1) },
+  { title: 'park:tab:lots — Lots tab: lots banner (new asset), built lots and slot usage, and the Build/Upgrade dropdowns', run: () => button('park', `park:tab:${P1}:lots:${parkControlKey(ctx, P1)}`, P1) },
   // visitor_center, NOT gene_lab: the seed above builds P1 a Gene Lab, and renderTab
   // filters owned facilities out of `buildable`, so a gene_lab confirm renders a state no
   // player can actually reach from the menu. P1 owns one paddock and that Gene Lab, well
   // under lotSlots at ratingHighWater 1000, so visitor_center is genuinely on offer.
-  { title: 'park:build select — picking Visitor Center swaps the card into its confirm state: the tab row survives, the price is re-derived by buildLot at execution, and the option value carries the kind alone', run: () => select('park', `park:build:${P1}`, P1, ['visitor_center']) },
+  { title: 'park:build select — picking Visitor Center swaps the card into its confirm state: the tab row survives, the price is re-derived by buildLot at execution, and the option value carries the kind alone', run: () => select('park', `park:build:${P1}:${parkControlKey(ctx, P1)}`, P1, ['visitor_center']) },
   { title: 'park:upgrade select — the confirm names the exact rung being bought. The option value is <lotId>:<expectedLevel>, so the label and the charge cannot disagree', run: async () => {
       const lot = ctx.db.select().from(schema.lots).where(eq(schema.lots.userId, P1)).all()[0]!;
-      return select('park', `park:upgrade:${P1}`, P1, [`${lot.id}:${lot.level}`]);
+      return select('park', `park:upgrade:${P1}:${parkControlKey(ctx, P1)}`, P1, [`${lot.id}:${lot.level}`]);
     } },
-  { title: 'park:buildno — Cancel returns to a freshly rendered Lots tab with both dropdowns, not to a blank card', run: () => button('park', `park:buildno:${P1}`, P1) },
-  { title: 'park:tab:prestige — P5, Legacy rank Keeper at 35 of 52 species discovered: landmark banner', run: () => button('park', `park:tab:${P5}:prestige`, P5) },
+  { title: 'park:buildno — Cancel returns to a freshly rendered Lots tab with both dropdowns, not to a blank card', run: () => button('park', `park:buildno:${P1}:${parkControlKey(ctx, P1)}`, P1) },
+  { title: 'park:tab:prestige — P5, Legacy rank Keeper at 35 of 52 species discovered: landmark banner', run: () => button('park', `park:tab:${P5}:prestige:${parkControlKey(ctx, P5)}`, P5) },
   { title: '/eggs — list', run: () => slash('hatchery', 'eggs', { name: 'eggs', user: P1 }) },
   { title: '/hatch — pre-hatch embed', run: () => slash('hatchery', 'hatch', { name: 'hatch', user: P1, options: { egg: readyEgg.id } }) },
   { title: 'hatch:crack — reveal', run: () => button('hatchery', `hatch:crack:${readyEgg.id}`, P1) },
@@ -538,7 +539,14 @@ const cases: Case[] = [
       return slash('battles', 'battle', { name: 'battle', sub: 'fight', user: P1, options: { stage: 'founders_park_boss', dino1: b1.id, dino2: b2.id, dino3: b3.id } });
     } },
   { title: 'park:collect — income embed (ephemeral in production)', run: () => button('park', 'park:collect', P1) },
-  { title: '/rescue — recapture embed', run: () => slash('care', 'rescue', { name: 'rescue', user: P1, options: { dino: escapedDino.id } }) },
+  { title: '/rescue — private preview and recapture embed', run: async () => {
+      const preview = await slash('care', 'rescue', { name: 'rescue', user: P1, options: { dino: escapedDino.id } });
+      const card = preview.replies[0] as { components: Array<{ toJSON(): { components: Array<{ custom_id: string }> } }> };
+      const customId = card.components[0].toJSON().components[0].custom_id;
+      const confirm = fakeButton({ customId, user: P1, ephemeral: true });
+      await compOf('care', 'rescuelist').execute(ctx as Ctx, confirm.asInteraction() as unknown as ButtonInteraction);
+      return { replies: [...preview.replies, ...confirm.replies] };
+    } },
   { title: '/breed start — confirm pairing', run: async () => {
       const preview = await slash('genelab', 'breed', { name: 'breed', sub: 'start', user: P1,
         options: { 'parent-a': dino.id, 'parent-b': mate.id } });

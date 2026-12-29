@@ -13,7 +13,7 @@ drive, and `/help` walks you through your first ten minutes in Discord.
 
 Your park follows your Discord account across servers. The game can store your Discord ID and display name alongside your park name, motto, dinosaur nicknames, inventory, trades and battle history. Server-specific records include sharing and leaderboard choices. Keep personal details out of names and mottos that other players might see.
 
-Run `/account delete` for a private review. Choose **Permanently delete my account** within five minutes to erase your active game data across all servers. **Keep my park** cancels. Opening a second request replaces the first. Other players keep their own assets, balances and duel results. Your identity and shared trade terms are removed from those game records. You may start a fresh park later.
+Run `/account delete` for a private review. Choose **Permanently delete my account** within five minutes to erase your active game data across all servers. **Keep my park** cancels. Opening a second request replaces the first. Other players keep their own assets, balances and duel results. Your identity and shared trade terms are removed from those game records. You can start fresh with any command that normally opens a park. If a request expires during a reset or deletion, run the command again. You still need to open `/hub` before your first food purchase.
 
 Deleting your account leaves earlier Discord messages in place. A reminder the bot already sent may still arrive after you confirm deletion. Older backups and logs may retain information separately. See [account deletion and restores](ops.md#account-deletion-and-restores).
 
@@ -36,10 +36,10 @@ New roster replies and confirmations for changing a name, motto or featured dino
 | `/park feature` | Feature one dinosaur on your Animals tab and shared showcase | Autocomplete: dino. Shows its name and art to anyone visiting. Leave the option blank to clear it. An escaped dino is still a valid choice |
 | `/build` | Privately review the building and price before you confirm | Also available in the Lots tab. The final slot offers your saved free paddock as an alternative. After a paddock build, choose **Assign a dino**. At ten occupied lots, use this command to preview replacing an empty paddock with a missing facility. |
 | `/upgrade` | Privately review a lot’s next level and price before you confirm | Pick a lot with autocomplete or the Lots tab. Request a fresh quote if the park, level or price changes. |
-| `/decorate` | Add decor to a paddock | Choose the lot first to see the cost and rating limit. Up to five kinds per paddock count. Duplicates cost nothing and are skipped. Extra kinds can still improve habitat fit |
+| `/decorate` | Add decor to a paddock | Choose the lot first to see the cost and rating limit. A private receipt shows the item, paddock, cost and live rating change. Up to five kinds per paddock count. Duplicates cost nothing and are skipped. Extra kinds can still improve habitat fit |
 | `/dino list` | List every dino you own, with nickname and trait line | Paginated, 10 per page |
-| `/dino assign` | Put a dino in a paddock so it starts earning | Autocomplete: dino, lot. The hatch reveal and `/build` offer this as a button instead. This command is still how you MOVE a dino that already has a paddock, and the only way to put a dino in a paddock that halves its comfort — it asks you to confirm first |
-| `/dino unassign` | Take a dino out of its paddock | Autocomplete: dino |
+| `/dino assign` | Put a dino in a paddock and see a private receipt with the animal and destination | Autocomplete: dino, lot. The hatch reveal and `/build` offer this as a button instead. This command is still how you MOVE a dino that already has a paddock, and the only way to put a dino in a paddock that halves its comfort — it asks you to confirm privately first. Only the latest warning for that animal works, for up to ten minutes |
+| `/dino unassign` | Move a dinosaur into storage and see a private receipt | Autocomplete: dino. Hunger pauses in storage |
 | `/dino rename` | Give a dino a nickname | Autocomplete: dino. Up to 32 characters; leave the nickname blank to clear it |
 
 If expeditions, hatching or breeding is paused, you can check its status in your private Hub if the Hub is enabled. Work already started keeps its finish time. Your result stays saved until the feature reopens, and its reminders stop during the pause.
@@ -63,7 +63,7 @@ When a server has a reminder channel, an egg-ready post can show your egg's rari
 | --- | --- | --- |
 | `/feed one` | Feed a single dino privately | Search by nickname, species or ID. Regular meals start at 95% fullness or lower. Choose a matching premium food for an earlier top-up without feeding credit |
 | `/feed all` | Privately feed housed dinosaurs at 95% fullness or lower, hungriest first | Open your park first. Choose `include_stored` to review the extra cost and confirm. Only you see any shortages. |
-| `/rescue` | Choose escaped dinosaurs privately, review their total fee and confirm once | With the optional `dino` argument, immediately rescue that one dinosaur. Its private reply carries a **🍖 Feed it** button — a recaptured dino comes back hungry. Feeding spends food rather than cash, so that button takes effect on the first click, the same as **Feed all** on `/park view` |
+| `/rescue` | Choose escaped dinosaurs privately, review their total fee and confirm once | With `dino`, check the dinosaur and fee, then choose **Confirm rescue** or **Cancel**. The private receipt carries a **🍖 Feed it** button — a recaptured dino comes back hungry. Feeding spends food rather than cash, so that button takes effect on the first click, the same as **Feed all** on `/park view` |
 
 ## 🧬 Gene Lab
 
@@ -95,10 +95,10 @@ A return reminder can name the dig site and mention you in the server's configur
 
 | Command | What it does | Notes |
 | --- | --- | --- |
-| `/shop view` | Today's eggs, food, decor, and the Daily Deal | The egg set is stable below a 4.0★ best-ever rating — the Daily Deal is what actually changes day to day |
-| `/shop egg` | Buy an egg | Choose an offered rarity. Confirm the private price if the park needs verification or all slots are occupied. A fresh order with a verified park and a free slot buys immediately. **🥚 Buy another** opens a separate quote. |
-| `/shop food` | Buy food by item and quantity in one step | Open your park with `/hub` first. If the Hub is off, new and reset parks must wait for the bot operator to enable it. Each new command places an order |
-| `/shop receipt` | Privately check your latest food purchase | Shows item, quantity, original charge and purchase time |
+| `/shop view` | Privately browse today's offers without starting a park | The egg set is stable below a 4.0★ best-ever rating — the Daily Deal is what actually changes day to day |
+| `/shop egg` | Buy an egg and get a private receipt | Choose an offered rarity. Confirm the private price if the park needs verification or all slots are occupied. A fresh order with a verified park and a free slot buys immediately. **🥚 Buy another** opens a separate quote. |
+| `/shop food` | Buy food in one step and get a private receipt | Open your park with `/hub` first. If the Hub is off, new and reset parks must wait for the bot operator to enable it. Each new command places an order |
+| `/shop receipt` | Privately check your latest food purchase | Shows item, quantity, original charge and purchase time without starting quests or a season |
 | `/sell` | Sell a dino for cash and shards | Choose a dinosaur and confirm the private quote. If the park clock is behind your saved date, nothing is sold. Reopen `/sell` once the clock catches up. |
 
 ## 🤝 Trading
@@ -117,7 +117,7 @@ A return reminder can name the dig site and mention you in the server's configur
 | Command | What it does | Notes |
 | --- | --- | --- |
 | `/daily` | Your private daily quest board, streak, and Claim button | Offers up to three quests on a fixed daily board. Open an empty or fully paused board to protect an active streak. During a Daily pause, claim previously completed quests in your private `/hub`. Unfinished progress resumes if Daily reopens that day. Unclaimed quests expire at UTC midnight. Claim works only on the original board. If a button has expired, reopen `/daily` |
-| `/achievements` | Your private lifetime achievement tracks, with a Claim all button | Paginated, 10 per page |
+| `/achievements` | Private lifetime tracks. Claim all pays every tier ready when you click | Paginated, 10 per page |
 
 ## 🎖️ Season track
 
@@ -129,14 +129,14 @@ A return reminder can name the dig site and mention you in the server's configur
 
 | Command | What it does | Notes |
 | --- | --- | --- |
-| `/world` | Today's world event, the season, and what changes | Also names tomorrow's event, by name only |
+| `/world` | Privately check today's event, season and effects | Also names tomorrow's event. Scheduled server bulletins stay public. |
 
 ## 📖 Dex
 
 | Command | What it does | Notes |
 | --- | --- | --- |
-| `/dex list` | Browse every species | Optional filters: rarity, diet, archetype, page. Paginated |
-| `/dex view` | One species in detail | Autocomplete: species |
+| `/dex list` | Browse species and your discovery progress privately | Filter by rarity, diet or archetype, or choose a page. Older public buttons continue in private. |
+| `/dex view` | Privately check species details and your first ownership date | Type a species name to search. |
 
 ## ⚔️ Duels
 
@@ -151,17 +151,22 @@ A return reminder can name the dig site and mention you in the server's configur
 
 | Command | What it does | Notes |
 | --- | --- | --- |
-| `/guests view` | Your attendance, its three terms (species variety, attraction draw, Visitor Center level), the attractions you own, and any milestone ready to claim | Attendance is derived fresh every time, never stored. Also reachable from the Prestige tab of `/park view` |
+| `/guests view` | Privately check your attendance, its three terms (species variety, attraction draw, Visitor Center level), the attractions you own, and any milestone ready to claim | Attendance is derived fresh every time, never stored. Also reachable from the Prestige tab of `/park view` |
 | `/guests build` | Build a new attraction, or upgrade one you already own to its next level | Review the attraction, target level and cash price privately. Confirm to pay once. Each of six kinds unlocks at its own attendance high-water threshold |
-| `/guests claim` | Claim any attendance milestone your high-water has crossed | Pays cash, food, shards, or an egg — each milestone once, permanently |
+| `/guests claim` | Privately check and claim milestones earned from your best attendance | Each milestone pays once per park. Results are private even when you click an older public button. If a button expires, reopen `/guests claim` for any outstanding cash, food, shards or eggs. |
 
 ## 🏆 Progress
+
+Checking `/world` and `/top` or changing your leaderboard listing leaves
+your quests and season untouched. Server settings and admin tools also
+skip automatic progress for the operator. An admin action still applies
+to its chosen park, even when it's your own.
 
 | Command | What it does | Notes |
 | --- | --- | --- |
 | `/hub` | What to do right now — everything ready to claim, everything that needs you, what's still cooking, and what you're working toward, on one ephemeral card | Rows you can act on get a button where one exists (crack an egg, claim a dig, feed a hungry paddock, and more). They share a single row of buttons, so when more rows compete than fit, the ones you stand to lose something by ignoring come first; some rows are a heads-up with no button at all, and point at the command instead. When a feature is paused, the Hub keeps your park status visible. Earnings, achievement tiers and attendance milestones that cannot be claimed move to **Waiting on**. Use 🔄 Refresh to update the card. While Daily is paused, opening or refreshing your private Hub protects an active quest streak for that UTC day. After claiming a dig or cracking an egg here, **Back to Hub** shows your remaining actions in the same private message. Also reachable via a **🧭 What now?** button on your park card and on park alert DMs |
 | `/top` | Leaderboards by rating, cash, collection, legacy standing, battle stars, duel rating, season points, or attendance | In a server, choose **Join server rankings** to list your park or **Leave server rankings** to withdraw from future boards there. Leaving Discord hides your park from future rankings in that server. If you return, click Join again. Players who joined before migration 0026 also need to click Join again in each server. Global scope shows parks across the game. Up to five **Visit** buttons open ranked parks |
-| `/help` | How to play, across **thirteen** topics | Run with no topic for a first-ten-minutes walkthrough. `/help topic:park` opens privately and includes your own map if you have a park. |
+| `/help` | How to play, across **thirteen** topics | Only you see the replies. Browse without starting daily quests or using your first-season bonus. Run `/help` for a first-ten-minutes walkthrough. `/help topic:park` includes your current map if you have a park. |
 
 ## ⚙️ Server settings and admin
 

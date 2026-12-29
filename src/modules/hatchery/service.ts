@@ -9,6 +9,8 @@ import { rollSpeciesInRarity } from '../../core/rolls.js';
 import { rollTraits } from '../../data/traits.js';
 import { locksFor } from '../../core/locks.js';
 import { eventMods } from '../../core/world.js';
+import { parkControlKey } from '../park/control-key.js';
+import { eligiblePaddocks } from '../park/dinos.js';
 import { recomputeRating } from '../park/rating.js';
 import { buildLot, LotLimitError, facilityLevel, levelValue, type Lot } from '../park/service.js';
 import { track } from '../../core/stats.js';
@@ -108,7 +110,11 @@ export function hatchEgg(context: Ctx, userId: string, eggId: number, prepareAct
       catch (error) { if (!(error instanceof LotLimitError)) throw error; }
     }
     recordHatch(ctx, egg, dino);
-    return { species, dinoId: dino.id, traits, firstDiscovery, starterLot,
+    // A later reset must never supply this reveal's park or eligible lots.
+    const housing = ctx.config.modules.park
+      ? { park: parkControlKey(ctx, userId)!, eligible: eligiblePaddocks(ctx, userId, dino.id) }
+      : undefined;
+    return { species, dinoId: dino.id, traits, firstDiscovery, starterLot, housing,
       reservedPaddock: reserved.changes && !starterLot ? PADDOCKS[kind].name : undefined };
   }, { behavior: 'immediate' });
 }

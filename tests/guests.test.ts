@@ -6,6 +6,7 @@ import { routeInteraction } from '../src/core/router.js';
 import { dailyRouterHooks } from '../src/modules/daily/hooks.js';
 import { makeCtx, fakeCommand, fakeButton, replyText, testRegistry } from './harness.js';
 import { schema } from '../src/core/db/index.js';
+import { parkControlKey } from '../src/modules/park/control-key.js';
 import { getOrCreateUser, buildLot } from '../src/modules/park/service.js';
 import { recomputeRating } from '../src/modules/park/rating.js';
 import { attendanceOf } from '../src/modules/park/attendance.js';
@@ -15,7 +16,7 @@ import {
   buildAttraction, upgradeAttraction,
   UnknownAttractionError, AttractionLockedError,
   DuplicateAttractionError, AttractionMaxedError,
-  claimableMilestones, claimMilestone, MilestoneUnavailableError, nextMilestone,
+  claimableMilestones, claimMilestone, milestoneClaimId, MilestoneUnavailableError, nextMilestone,
 } from '../src/modules/guests/service.js';
 import { guestsModule } from '../src/modules/guests/index.js';
 import { ATTRACTIONS } from '../src/data/attractions.js';
@@ -23,6 +24,10 @@ import { ATTENDANCE_MILESTONES, ATTENDANCE_SPECIES_TARGET, ATTRACTION_DRAW_TARGE
 
 let ctx: ReturnType<typeof makeCtx>;
 beforeEach(() => { ctx = makeCtx(); });
+
+function claimId(m = ATTENDANCE_MILESTONES[0]) {
+  return milestoneClaimId('u1', parkControlKey(ctx, 'u1')!, m);
+}
 
 function rich(highWater = 0) {
   getOrCreateUser(ctx, 'u1', 'Reg');
@@ -153,7 +158,7 @@ describe('milestones', () => {
     expect(claimableMilestones(ctx, 'u1').map((m) => m.at)).toEqual([first.at]);
     const before = ctx.db.select().from(schema.users).all()[0].cash;
 
-    claimMilestone(ctx, 'u1', first.at);
+    claimMilestone(ctx, 'u1', claimId(first));
 
     expect(ctx.db.select().from(schema.users).all()[0].cash).toBe(before + (first.reward.cash ?? 0));
     expect(ctx.db.select().from(schema.attendanceClaims).all()).toHaveLength(1);
@@ -162,27 +167,27 @@ describe('milestones', () => {
 
   it('is idempotent — a second claim of the same milestone pays nothing', () => {
     rich(first.at);
-    claimMilestone(ctx, 'u1', first.at);
+    claimMilestone(ctx, 'u1', claimId(first));
     const after = ctx.db.select().from(schema.users).all()[0].cash;
-    expect(() => claimMilestone(ctx, 'u1', first.at)).toThrow(MilestoneUnavailableError);
+    expect(() => claimMilestone(ctx, 'u1', claimId(first))).toThrow(MilestoneUnavailableError);
     expect(ctx.db.select().from(schema.users).all()[0].cash).toBe(after);
     expect(ctx.db.select().from(schema.attendanceClaims).all()).toHaveLength(1);
   });
 
   it('refuses a milestone the high-water has not reached', () => {
     rich(first.at - 1);
-    expect(() => claimMilestone(ctx, 'u1', first.at)).toThrow(MilestoneUnavailableError);
+    expect(() => claimMilestone(ctx, 'u1', claimId(first))).toThrow(MilestoneUnavailableError);
   });
 
   it('refuses a threshold that is not a milestone at all', () => {
     rich(999_999);
-    expect(() => claimMilestone(ctx, 'u1', 12_345)).toThrow(MilestoneUnavailableError);
+    expect(() => claimMilestone(ctx, 'u1', claimId({ ...first, at: 12_345 }))).toThrow(MilestoneUnavailableError);
   });
 
   it('grants an egg when the milestone carries one', () => {
     const withEgg = ATTENDANCE_MILESTONES.find((m) => m.reward.egg)!;
     rich(withEgg.at);
-    claimMilestone(ctx, 'u1', withEgg.at);
+    claimMilestone(ctx, 'u1', claimId(withEgg));
     const eggs = ctx.db.select().from(schema.eggs).all();
     expect(eggs).toHaveLength(1);
     expect(eggs[0].rarity).toBe(withEgg.reward.egg);
@@ -192,7 +197,7 @@ describe('milestones', () => {
   it('nextMilestone names the next genuinely-unclaimed rung even after live attendance falls below every already-claimed one', () => {
     // High-water 700 clears the first three milestones (200/400/700); claim all of them.
     rich(ATTENDANCE_MILESTONES[2].at);
-    for (const m of ATTENDANCE_MILESTONES.slice(0, 3)) claimMilestone(ctx, 'u1', m.at);
+    for (const m of ATTENDANCE_MILESTONES.slice(0, 3)) claimMilestone(ctx, 'u1', claimId(m));
     expect(claimableMilestones(ctx, 'u1')).toEqual([]);
     // No park at all was ever built — live attendance is 0, well below every claimed
     // rung. A next-milestone hint keyed on live attendance (att.attendance) rather than
@@ -283,7 +288,7 @@ describe('/guests', () => {
 
   it('refuses a claim button belonging to another player', async () => {
     rich(ATTENDANCE_MILESTONES[0].at);
-    const i = fakeButton({ customId: `guests:claim:u1:${ATTENDANCE_MILESTONES[0].at}`, user: 'u2' });
+    const i = fakeButton({ customId: claimId(), user: 'u2' });
     await comp().execute(ctx, i.asInteraction() as unknown as ButtonInteraction);
     expect(replyText(i.replies[0])).toMatch(/not your/i);
     expect(ctx.db.select().from(schema.attendanceClaims).all()).toHaveLength(0);
@@ -291,9 +296,9 @@ describe('/guests', () => {
 
   it('refuses a stale claim button whose milestone is already claimed', async () => {
     rich(ATTENDANCE_MILESTONES[0].at);
-    claimMilestone(ctx, 'u1', ATTENDANCE_MILESTONES[0].at);
+    claimMilestone(ctx, 'u1', claimId());
     const cashAfterFirstClaim = ctx.db.select().from(schema.users).all()[0].cash;
-    const i = fakeButton({ customId: `guests:claim:u1:${ATTENDANCE_MILESTONES[0].at}`, user: 'u1' });
+    const i = fakeButton({ customId: claimId(), user: 'u1' });
     await comp().execute(ctx, i.asInteraction() as unknown as ButtonInteraction);
     expect(ctx.db.select().from(schema.attendanceClaims).all()).toHaveLength(1);
     expect(replyText(i.replies[0])).toMatch(/no longer available/i);
@@ -323,7 +328,7 @@ describe('/guests', () => {
     expect(JSON.stringify(reply.embeds[0].toJSON())).toContain(ATTENDANCE_MILESTONES[0].name);
     expect(reply.components).toHaveLength(1);
     expect(reply.components![0].toJSON().components[0].custom_id)
-      .toBe(`guests:claim:u1:${ATTENDANCE_MILESTONES[0].at}`);
+      .toBe(claimId());
   });
 
   it('view produces a claim button once a milestone is reached', async () => {
@@ -333,13 +338,13 @@ describe('/guests', () => {
     const reply = i.replies[0] as { components?: Array<{ toJSON(): { components: Array<{ custom_id: string }> } }> };
     expect(reply.components).toHaveLength(1);
     expect(reply.components![0].toJSON().components[0].custom_id)
-      .toBe(`guests:claim:u1:${ATTENDANCE_MILESTONES[0].at}`);
+      .toBe(claimId());
   });
 
   it('a successful claim pays the reward, records the claim and re-renders the message', async () => {
     rich(ATTENDANCE_MILESTONES[0].at);
     const before = ctx.db.select().from(schema.users).all()[0].cash;
-    const i = fakeButton({ customId: `guests:claim:u1:${ATTENDANCE_MILESTONES[0].at}`, user: 'u1' });
+    const i = fakeButton({ customId: claimId(), user: 'u1', ephemeral: true });
     await comp().execute(ctx, i.asInteraction() as unknown as ButtonInteraction);
 
     const claims = ctx.db.select().from(schema.attendanceClaims).all();
@@ -347,7 +352,7 @@ describe('/guests', () => {
     expect(claims[0].milestone).toBe(ATTENDANCE_MILESTONES[0].at);
     expect(ctx.db.select().from(schema.users).all()[0].cash)
       .toBe(before + (ATTENDANCE_MILESTONES[0].reward.cash ?? 0));
-    // i.update, not i.reply — the message the button was on advances in place.
+    expect(i.replyKinds).toEqual(['update']);
     expect(i.replies).toHaveLength(1);
     const embed = (i.replies[0] as { embeds: EmbedBuilder[] }).embeds[0].toJSON();
     expect(JSON.stringify(embed)).toMatch(/attendance/i);
@@ -423,7 +428,7 @@ describe('/guests', () => {
     const reply = i.replies[0] as { embeds: EmbedBuilder[]; components?: Array<{ toJSON(): { components: Array<{ custom_id: string }> } }> };
     expect(reply.components).toHaveLength(1);
     expect(reply.components![0].toJSON().components[0].custom_id)
-      .toBe(`guests:claim:u1:${ATTENDANCE_MILESTONES[0].at}`);
+      .toBe(claimId());
   });
 
   it('every /guests surface ships the guests banner and its file together', async () => {
@@ -449,8 +454,9 @@ describe('/guests', () => {
   // this module shipped no art before and nothing asserted files/attachments on this path.
   it('the claim re-render carries the banner again rather than blanking the message art', async () => {
     rich(ATTENDANCE_MILESTONES[0].at);
-    const i = fakeButton({ customId: `guests:claim:u1:${ATTENDANCE_MILESTONES[0].at}`, user: 'u1' });
+    const i = fakeButton({ customId: claimId(), user: 'u1', ephemeral: true });
     await comp().execute(ctx, i.asInteraction() as unknown as ButtonInteraction);
+    expect(i.replyKinds).toEqual(['update']);
     const update = i.replies[0] as { embeds: EmbedBuilder[]; files?: Array<{ name?: string | null }> };
     expect(update.embeds[0].toJSON().image?.url).toBe('attachment://guests.webp');
     expect(update.files!.map((f) => f.name)).toEqual(['guests.webp']);
@@ -491,7 +497,10 @@ describe('private guest purchase quotes', () => {
 
     const lost = fakeButton({ user: 'u1', customId: id, ephemeral: true });
     Object.assign(lost.asInteraction(), { update: async () => { throw new Error('reply lost'); } });
-    await expect(comp().execute(ctx, lost.asInteraction() as ButtonInteraction)).rejects.toThrow('reply lost');
+    await dispatch(lost);
+    expect(lost.replies[0]).toMatchObject({
+      flags: MessageFlags.Ephemeral, content: 'Picnic Lawn reached level 1. Paid **250,000 cash**.',
+    });
     const committed = writes();
     expect(replyText(await click(id))).toContain('no longer current');
     const next = await preview();
@@ -503,6 +512,33 @@ describe('private guest purchase quotes', () => {
     const upgraded = writes();
     await click(confirmId(next));
     expect(writes()).toEqual(upgraded);
+    expect(ctx.db.select().from(schema.attractions).get()!.level).toBe(2);
+  });
+
+  it.each([true, false])('keeps an upgrade final after a lost edit (fallback available: %s)', async available => {
+    rich();
+    await click(confirmId(await preview()));
+    const id = confirmId(await preview());
+    const before = ctx.db.select().from(schema.users).get()!.cash;
+    const upgrade = fakeButton({ user: 'u1', customId: id, ephemeral: true });
+    const fail = async () => { throw new Error('receipt unavailable'); };
+    const interaction = upgrade.asInteraction();
+    Object.assign(interaction, { update: async () => {
+      Object.assign(interaction, { replied: true });
+      throw new Error('acknowledged edit lost');
+    } });
+    if (!available) Object.assign(interaction, { followUp: fail });
+    await dispatch(upgrade);
+    if (available) {
+      expect(upgrade.replyKinds?.[0]).toBe('followUp');
+      expect(upgrade.replies[0]).toMatchObject({
+        flags: MessageFlags.Ephemeral, content: 'Picnic Lawn reached level 2. Paid **750,000 cash**.',
+      });
+    } else expect(upgrade.replies).toHaveLength(0);
+    const committed = writes();
+    expect(replyText(await click(id))).toContain('no longer current');
+    expect(writes()).toEqual(committed);
+    expect(ctx.db.select().from(schema.users).get()!.cash).toBe(before - 750_000);
     expect(ctx.db.select().from(schema.attractions).get()!.level).toBe(2);
   });
 

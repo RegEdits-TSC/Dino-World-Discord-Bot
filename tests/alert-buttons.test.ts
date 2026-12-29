@@ -1,3 +1,4 @@
+import { alertAccountKey } from '../src/modules/park/alert-record.js';
 import { parkControlKey } from '../src/modules/park/control-key.js';
 import { describe, it, expect } from 'vitest';
 import { eq } from 'drizzle-orm';
@@ -30,7 +31,7 @@ describe('alert buttons', () => {
 
   it('mute sets the flag off and updates the alert in place', async () => {
     const ctx = makeCtx(); seed(ctx);
-    const b = fakeButton({ customId: 'alert:mute:u1', user: 'u1' });
+    const b = fakeButton({ customId: `alert:silence:u1:${parkControlKey(ctx, 'u1')}:${alertAccountKey('u1', null)}`, user: 'u1' });
     await alertComp().execute(ctx, b.asInteraction() as unknown as ButtonInteraction);
     expect(ctx.db.select().from(schema.users).where(eq(schema.users.discordId, 'u1')).get()!.alertsEnabled).toBe(false);
     const p = b.replies[0] as { components?: unknown[]; attachments?: unknown[] };
@@ -40,7 +41,7 @@ describe('alert buttons', () => {
 
   it('collect on an empty park reports nothing to collect rather than throwing', async () => {
     const ctx = makeCtx(); seed(ctx);
-    const b = fakeButton({ customId: 'alert:collect:u1', user: 'u1' });
+    const b = fakeButton({ customId: `alert:bank:u1:${parkControlKey(ctx, 'u1')}`, user: 'u1' });
     await alertComp().execute(ctx, b.asInteraction() as unknown as ButtonInteraction);
     expect(JSON.stringify(b.replies[0]).toLowerCase()).toContain('nothing to collect');
     const p = b.replies[0] as { attachments?: unknown[] };
@@ -90,14 +91,15 @@ describe('alert buttons', () => {
   });
 
   it('the hub:open button minted on the alert DM replies rather than updating', async () => {
-    // The alert DM mints hub:open:<uid> as a raw string (park does not import the hub
+    // The alert DM mints hub:open:<uid>:<park> as a raw string (park does not import the hub
     // module), so this dispatches through the REAL router against testRegistry, exactly
     // like a click on the DM itself would, rather than through alertComp() which owns
     // only the 'alert' prefix.
     const ctx = makeCtx(); seed(ctx);
-    const b = fakeButton({ customId: 'hub:open:u1', user: 'u1' });
+    const b = fakeButton({ customId: `hub:open:u1:${parkControlKey(ctx, 'u1')}`, user: 'u1' });
     await routeInteraction(ctx, testRegistry, b.asInteraction());
     expect(b.replies, 'hub:open answered nothing').toHaveLength(1);
+    expect(b.replies[0]).toMatchObject({ embeds: expect.any(Array) });
     // An alert DM is a message the player may still need — an i.update() there would
     // destroy the alert itself. replyKinds is the accessor that discriminates reply from
     // update (all four ack methods push into the same `replies` array).

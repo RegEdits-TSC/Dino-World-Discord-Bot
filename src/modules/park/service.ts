@@ -1,7 +1,8 @@
+import { InsufficientFundsError } from '../../core/economy.js';
 import { logger } from '../../core/logger.js';
 import { randomUUID } from 'node:crypto';
 import { replacementQuote, ReplacementError } from './replacement.js';
-import { parkControlKey } from './control-key.js';
+import { canOpenMissingPark, ExpiredParkOpening, parkControlKey } from './control-key.js';
 import { eq, and, isNull } from 'drizzle-orm';
 import { schema } from '../../core/db/index.js';
 import type { Ctx } from '../../core/context.js';
@@ -51,8 +52,12 @@ export function getOrCreateUser(ctx: Ctx, userId: string, displayName: string): 
     .where(eq(schema.users.discordId, userId)).get();
   if (existing) return existing;
   return ctx.db.transaction(() => {
-    ctx.db.delete(schema.accountDeletionRequests).where(eq(schema.accountDeletionRequests.userId, userId)).run();
     const clock = ctx.db.select().from(schema.foodOrderClock).where(eq(schema.foodOrderClock.id, 1)).get();
+    const request = ctx.parkRequest;
+    if (request && !canOpenMissingPark(clock, request.issuedAt)) {
+      throw new ExpiredParkOpening();
+    }
+    ctx.db.delete(schema.accountDeletionRequests).where(eq(schema.accountDeletionRequests.userId, userId)).run();
     const u = ctx.db.insert(schema.users).values({
       // A delayed Hub opening may have been issued before a private first-egg quote.
       eggRetiredThrough: clock?.latestEggAt,
@@ -64,7 +69,7 @@ export function getOrCreateUser(ctx: Ctx, userId: string, displayName: string): 
     }
     ctx.preparePlayerProgress?.(ctx, userId);
     return u;
-  });
+  }, { behavior: 'immediate' });
 }
 
 export function currentHubRequest(ctx: Ctx, userId: string, issuedAt: number, opening: boolean): boolean {
@@ -76,6 +81,7 @@ export function currentHubRequest(ctx: Ctx, userId: string, issuedAt: number, op
   }
   if (!opening && !park) return false;
   const clock = ctx.db.select().from(schema.foodOrderClock).where(eq(schema.foodOrderClock.id, 1)).get();
+  if (!park) return canOpenMissingPark(clock, issuedAt);
   return clock?.lastLifecycleAt == null || issuedAt > clock.lastLifecycleAt;
 }
 
@@ -102,13 +108,14 @@ export function openParkFromHub(ctx: Ctx, userId: string, displayName: string, i
 
 // The Hub may be nested inside a visit transaction. Only a committed
 // opening proves that a later command was issued against this park.
-export function verifyHubOpening(ctx: Ctx, userId: string) {
+export function verifyHubOpening(ctx: Ctx, userId: string, expectedPark?: string) {
   if (ctx.db.$client.inTransaction) return;
   const u = schema.users;
   try {
     // A delayed reset can reuse the Hub interaction time. Prevent another
     // writer from replacing this opening between the read and the stamp.
     ctx.db.transaction(() => {
+      if (expectedPark !== undefined && expectedPark !== parkControlKey(ctx, userId)) return;
       const pending = ctx.db.select({ stamp: u.hubOpenedAt }).from(u)
         .where(and(eq(u.discordId, userId), isNull(u.hubVerifiedAt))).get();
       if (pending?.stamp == null) return;
@@ -181,6 +188,9 @@ export function buildLot(ctx: Ctx, userId: string, kind: string, options: BuildO
         throw new BuildQuoteError('Your free paddock options changed. Open the Lots tab for a fresh quote.');
       }
     }
+    // The writer holds this balance through the debit. A refused charge must
+    // not arm the router's progress refresh after the transaction rolls back.
+    if (user.cash < cost) throw new InsufficientFundsError('cash', cost, user.cash);
     // Keep the prepared context so track can retry an interrupted board draw before counting.
     const progress = options.prepareAction?.(now) ?? ctx;
     // Charge + insert must be atomic: EconomyService.apply commits its own transaction,
@@ -246,6 +256,9 @@ export function upgradeLot(ctx: Ctx, userId: string, lotId: number, expectedLeve
     if (quote && (quote.price !== cost || quote.parkKey !== parkControlKey(ctx, userId))) {
       throw new BuildQuoteError('The price or park changed. Open the Lots tab for a fresh quote.');
     }
+    const user = ctx.db.select({ cash: schema.users.cash }).from(schema.users).where(eq(schema.users.discordId, userId)).get();
+    if (!user) throw new BuildQuoteError('This park is no longer available.');
+    if (user.cash < cost) throw new InsufficientFundsError('cash', cost, user.cash);
     const progress = prepareAction?.(now) ?? ctx;
     // See buildLot: charge + level bump must be atomic against a failed update.
     ctx.economy.apply(userId, { cash: -cost }, `upgrade:${lot.kind}:${lot.level + 1}`, now);

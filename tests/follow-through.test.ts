@@ -1,13 +1,14 @@
 import { confirmLot } from './lot-confirm.js';
-import { parkControlKey } from '../src/modules/park/control-key.js';
+import { hatchControlKey, parkControlKey } from '../src/modules/park/control-key.js';
 import { describe, it, expect } from 'vitest';
-import { ActionRow, ComponentType } from 'discord.js';
+import { ActionRow, ComponentType, MessageFlags } from 'discord.js';
 import type { APIActionRowComponent, APIComponentInMessageActionRow, MessageActionRowComponent } from 'discord.js';
 import { eq } from 'drizzle-orm';
 import {
   makeCtx, fakeCommand, fakeButton, fakeSelect, replyText, testRegistry,
   type FakeInteraction,
 } from './harness.js';
+import { confirmRescue } from './rescue-confirm.js';
 import { routeInteraction } from '../src/core/router.js';
 import { schema } from '../src/core/db/index.js';
 import { getOrCreateUser, buildLot, openParkFromHub } from '../src/modules/park/service.js';
@@ -399,7 +400,16 @@ const GRAPH: GraphRow[] = [
         // /expedition claim above: clicking Incubate replaced components with [], deleting
         // Buy another along with the spent button.
         siblingSurvivesClick: `shop:again:${OWNER}:common`,
-        effect: startedIncubating(ctx, egg.id),
+        async effect(click) {
+          await startedIncubating(ctx, egg.id)();
+          expect(cmd.replies[0]).toMatchObject({ flags: MessageFlags.Ephemeral });
+          expect(click.replyKinds).toEqual(['update']);
+          expect(click.replies[0]).toMatchObject({ content: expect.stringContaining('is incubating') });
+          expect(click.replies[0]).not.toHaveProperty('embeds');
+          expect(click.replies[0]).not.toHaveProperty('attachments');
+          expect(controlsOf(click.replies[0], 'private egg receipt').map(c => c.custom_id))
+            .toEqual([`shop:again:${OWNER}:common`]);
+        },
       };
     },
   },
@@ -479,9 +489,9 @@ const GRAPH: GraphRow[] = [
       const dino = onlyDino(ctx);
       return {
         payload: b.replies[0],
-        required: [`park:assign:${OWNER}:${dino.id}:${lot.id}`],
-        exactly: [`park:assign:${OWNER}:${dino.id}:${lot.id}`],
-        follow: `park:assign:${OWNER}:${dino.id}:${lot.id}`,
+        required: [`park:assign:${OWNER}:${dino.id}:${lot.id}:${hatchControlKey(ctx, parkControlKey(ctx, OWNER)!, 'fake-message')}`],
+        exactly: [`park:assign:${OWNER}:${dino.id}:${lot.id}:${hatchControlKey(ctx, parkControlKey(ctx, OWNER)!, 'fake-message')}`],
+        follow: `park:assign:${OWNER}:${dino.id}:${lot.id}:${hatchControlKey(ctx, parkControlKey(ctx, OWNER)!, 'fake-message')}`,
         async effect() {
           expect(dinoRow(ctx, dino.id).lotId,
             'the Assign button did not put the dino in the paddock it named').toBe(lot.id);
@@ -501,12 +511,12 @@ const GRAPH: GraphRow[] = [
       const dino = onlyDino(ctx);
       return {
         payload: b.replies[0],
-        required: [`park:assignpick:${OWNER}:${dino.id}`],
-        exactly: [`park:assignpick:${OWNER}:${dino.id}`],
-        follow: `park:assignpick:${OWNER}:${dino.id}`,
+        required: [`park:assignpick:${OWNER}:${dino.id}:${hatchControlKey(ctx, parkControlKey(ctx, OWNER)!, 'fake-message')}`],
+        exactly: [`park:assignpick:${OWNER}:${dino.id}:${hatchControlKey(ctx, parkControlKey(ctx, OWNER)!, 'fake-message')}`],
+        follow: `park:assignpick:${OWNER}:${dino.id}:${hatchControlKey(ctx, parkControlKey(ctx, OWNER)!, 'fake-message')}`,
         async effect(followed) {
           const picked = await submitFirstOptionOfTheOnlyMenu(
-            ctx, followed.replies[0], 'the assign picker', `park:assignsel:${OWNER}:${dino.id}`);
+            ctx, followed.replies[0], 'the assign picker', `park:assignsel:${OWNER}:${dino.id}:${parkControlKey(ctx, OWNER)}`);
           // Against the SUBMITTED value, not merely against the eligible set. The router's
           // submittedValuesAreOnMessage proves only that the value was OFFERED; a handler
           // that ignored i.values entirely and assigned to whichever eligible paddock it
@@ -544,16 +554,16 @@ const GRAPH: GraphRow[] = [
         // the owner's Lots card in a public channel. park:goto replies EPHEMERALLY, which
         // is what the landmark/guests/roster targets beside it already do, for that reason.
         // Note the owner id sits at parts index 3 in a goto id, not index 2.
-        required: [`park:goto:lots:${OWNER}`],
-        exactly: [`park:goto:lots:${OWNER}`],
-        follow: `park:goto:lots:${OWNER}`,
+        required: [`park:goto:lots:${OWNER}:${hatchControlKey(ctx, parkControlKey(ctx, OWNER)!, 'fake-message')}`],
+        exactly: [`park:goto:lots:${OWNER}:${hatchControlKey(ctx, parkControlKey(ctx, OWNER)!, 'fake-message')}`],
+        follow: `park:goto:lots:${OWNER}:${hatchControlKey(ctx, parkControlKey(ctx, OWNER)!, 'fake-message')}`,
         async effect(followed) {
           const ids = controlsOf(followed.replies[0], 'the Lots card').map((c) => c.custom_id);
           // The Build select, not merely a reply: this pins that the goto arm hands back a
           // real Lots payload with `buildable` computed, rather than an empty card the
           // player cannot act on.
           expect(ids, 'Build a paddock did not open a Lots card carrying the Build menu')
-            .toContain(`park:build:${OWNER}`);
+            .toContain(`park:build:${OWNER}:${parkControlKey(ctx, OWNER)}`);
           // lotsPayload appends a tab row on EVERY call, unlike its landmark/guests/roster
           // neighbours, so Task 15 (G5-E) strips it here. Owned by this table too, and not only
           // by that task's own file: without the strip, one tab click on this ephemeral
@@ -581,13 +591,13 @@ const GRAPH: GraphRow[] = [
       const lot = lots[0]!;
       return {
         payload: built.replies[1],
-        required: [`park:builddino:${OWNER}:${lot.id}`],
-        exactly: [`park:builddino:${OWNER}:${lot.id}`],
-        follow: `park:builddino:${OWNER}:${lot.id}`,
+        required: [`park:builddino:${OWNER}:${lot.id}:${parkControlKey(ctx, OWNER)}`],
+        exactly: [`park:builddino:${OWNER}:${lot.id}:${parkControlKey(ctx, OWNER)}`],
+        follow: `park:builddino:${OWNER}:${lot.id}:${parkControlKey(ctx, OWNER)}`,
         async effect(followed) {
           const picked = await submitFirstOptionOfTheOnlyMenu(
             ctx, followed.replies[0], 'the Assign a dino picker',
-            `park:builddinosel:${OWNER}:${lot.id}`);
+            `park:builddinosel:${OWNER}:${lot.id}:${parkControlKey(ctx, OWNER)}`);
           // This menu runs the assign machinery backwards: the LOT is fixed by the customId
           // and the values are the player's unassigned diet-matching dinos, so a value here
           // is a DINO id. Pinned, because the minting task and this row would otherwise be
@@ -622,14 +632,14 @@ const GRAPH: GraphRow[] = [
       expect(b.replies, 'the confirm sent no follow-up beside the Lots tab').toHaveLength(2);
       return {
         payload: b.replies[1],
-        required: [`park:builddino:${OWNER}:${lot.id}`],
-        exactly: [`park:builddino:${OWNER}:${lot.id}`],
-        follow: `park:builddino:${OWNER}:${lot.id}`,
+        required: [`park:builddino:${OWNER}:${lot.id}:${parkControlKey(ctx, OWNER)}`],
+        exactly: [`park:builddino:${OWNER}:${lot.id}:${parkControlKey(ctx, OWNER)}`],
+        follow: `park:builddino:${OWNER}:${lot.id}:${parkControlKey(ctx, OWNER)}`,
         async effect(followed) {
           const ids = controlsOf(followed.replies[0], 'the Assign a dino picker')
             .map((c) => c.custom_id);
           expect(ids, 'the confirm path minted an Assign button that opens no menu')
-            .toContain(`park:builddinosel:${OWNER}:${lot.id}`);
+            .toContain(`park:builddinosel:${OWNER}:${lot.id}:${parkControlKey(ctx, OWNER)}`);
         },
       };
     },
@@ -645,17 +655,20 @@ const GRAPH: GraphRow[] = [
       }).returning().get();
       const cmd = fakeCommand({ name: 'rescue', user: OWNER, options: { dino: dino.id } });
       await routeInteraction(ctx, testRegistry, cmd.asInteraction());
-      // The dino MUST be in a matching paddock: rescueDino sets hunger to
+      const receipt = await confirmRescue(ctx, OWNER, cmd.replies[0]);
+      const feedId = controlsOf(receipt, 'rescue receipt')[0].custom_id;
+      expect(feedId).toMatch(new RegExp(`^care:feed:${OWNER}:${dino.id}:[A-Za-z0-9_-]{22}$`));
+      // The dino MUST be in a matching paddock: recapture sets hunger to
       // round(50 / paddockFit), and the lotId-less fallback fit of 0.5 would put it back at
       // 100 — full — so the Feed it click would legitimately spend nothing and this row
       // would assert against a no-op. A herbivore in an undecorated herbivore paddock is
       // fit 0.75, so it comes back hungry.
       const fernsBefore = ctx.economy.getFoodInventory(OWNER).ferns ?? 0;
       return {
-        payload: cmd.replies[0],
-        required: [`care:feed:${OWNER}:${dino.id}`],
-        exactly: [`care:feed:${OWNER}:${dino.id}`],
-        follow: `care:feed:${OWNER}:${dino.id}`,
+        payload: receipt,
+        required: [feedId],
+        exactly: [feedId],
+        follow: feedId,
         async effect() {
           // Ferns is the tier-1 herbivore food and the pantry holds far more than one meal,
           // so feedDino's auto-pick lands on it. Feeding is a food spend, never cash, which
@@ -753,7 +766,8 @@ describe('the follow-through graph', () => {
           `${row.surface} minted a ${prefix}… control it must not offer in this state`).toEqual([]);
       }
       expect(step.required, 'this row dispatches an id it never required').toContain(step.follow);
-      const click = fakeButton({ customId: step.follow, user: OWNER, componentIds: minted });
+      const click = fakeButton({ customId: step.follow, user: OWNER, componentIds: minted,
+        ephemeral: step.siblingSurvivesClick ? (step.payload as { flags?: number }).flags === MessageFlags.Ephemeral : undefined });
       if (step.siblingSurvivesClick) {
         // The default id-only placeholder cannot exercise this assertion — see
         // realMessageComponents for why — so this row's click gets the card's REAL rendered

@@ -6,7 +6,13 @@ Migration 0030 adds deletion confirmations, individual duel results, outgoing of
 
 A snapshot carries the accounts, shared records and unexpired confirmations that existed when it was taken. Before reopening a restored game, discard outstanding deletion confirmations and verify that deletions since the recovery point have been reapplied. If the erased accounts cannot be reliably identified, use a verified post-deletion recovery point or keep the restored game offline. The live database retains no identity list of former players. A send already submitted to Discord may arrive after confirmation. Earlier messages and historical logs have separate retention.
 
+New park creation checks the original Discord interaction time against the existing anonymous reset and deletion cutoff. A late request cannot recreate a missing park at or before that cutoff. An unrelated new player may also need to retry during a removal. Existing parks keep their usual access. Keep the host clock synchronized with Discord. If it runs ahead during removal, new park openings can remain unavailable until Discord time passes the saved cutoff. Check the clock before investigating repeated expiry messages. Do not clear the cutoff to force an opening.
+
 This guide covers deploying Dino World to production, running it as a system service, managing backups, and the release smoke test checklist.
+
+## Attendance claim compatibility
+
+Old attendance buttons remain in Discord. Current builds refuse unbound claims and direct the owner to `/guests claim`. For a rollback, keep the entire claim path together. Retain `milestoneClaimId` and `claimMilestone` in `src/modules/guests/service.ts`, both card issuers in `src/modules/guests/embeds.ts` and `src/modules/hub/service.ts`, the handler in `src/modules/guests/index.ts` and the checks in `src/core/router.ts`. A build from before this change may honor original cards against a replacement park. If a compatible rollback is unavailable, pause Guests on the older build until the checks are restored. Pausing Guests also pauses attraction purchases. Before enabling Guests, verify in disposable parks that an old card pays nothing and that fresh cards from both Guests and the Hub each pay once for an eligible milestone. Retry each to confirm no duplicate payout.
 
 ## Deploying to a VPS
 
@@ -595,7 +601,8 @@ A ~5-minute manual test to run in a development Discord server after each releas
    - `/sell dino:<id>` — should show a confirm button; confirming should pay out cash and shards (watch the 60-shard/day cap; sales past the cap still pay cash but no more shards for the day).
 
    **l) `/decorate lot:<id> item:Palm Tree`**
-   - Should add the decoration to the paddock and raise its comfort/rating.
+   - For a paddock without a Palm Tree, check the private receipt for the item, lot, 500 cash charge, decor count and live star rating. Stars can stay unchanged.
+   - Repeat on the same paddock. Expect a private refusal and no second charge. Neither purchase should post in the channel.
 
    **m) `/settings channel channel:#some-channel`** (run as a user with Manage Guild permission)
    - Should confirm the notification channel was set.
