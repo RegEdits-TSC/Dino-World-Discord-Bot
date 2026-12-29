@@ -32,7 +32,10 @@ function artDescription(kind: AssetKind, name: string): string | undefined {
   switch (kind) {
     case 'dinos': return portraitDescription(name);
     case 'eggs': return shellDescription(name, false);
-    case 'hatch': return shellDescription(name.replace(/-crack$/, ''), true);
+    case 'hatch': {
+      const suffix = '-crack';
+      return name.endsWith(suffix) ? shellDescription(name.slice(0, -suffix.length), true) : undefined;
+    }
     default: return sceneDescription(kind, name);
   }
 }
