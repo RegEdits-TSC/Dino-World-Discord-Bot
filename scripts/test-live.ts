@@ -18,9 +18,8 @@ import { assignDino, decorateLot } from '../src/modules/park/dinos.js';
 import { alertSweepHandler, ALERT_TIMER } from '../src/modules/park/alert-sweep.js';
 import { incubateEgg } from '../src/modules/hatchery/service.js';
 import { startExpedition } from '../src/modules/expeditions/service.js';
-import { createTrade } from '../src/modules/trading/service.js';
+import { makeTradeGallery } from './gallery-trades.js';
 import { locksFor } from '../src/core/locks.js';
-import { TRADE_MIN_RATING } from '../src/data/trade.js';
 import { ENERGY_CAP } from '../src/data/battle/constants.js';
 import { rollDailyQuests } from '../src/modules/daily/service.js';
 import { rollSeason, claimSeason, stampSeasonBadge } from '../src/modules/daily/season.js';
@@ -85,11 +84,10 @@ ctx.setNow(Date.now());   // real wall time so <t:...> timestamps render sensibl
 const P1 = 'live-p1', P2 = 'live-p2';
 getOrCreateUser(ctx, P1, 'LiveTester');
 getOrCreateUser(ctx, P2, 'Counterparty');
-// P2 owns no dinos otherwise (their only one sits in a pending trade offer), and a
-// duel opponent needs at least one battle-ready dino.
+// A duel opponent needs at least one battle-ready dino.
 ctx.db.insert(schema.dinos)
   .values({ userId: P2, speciesId: 'triceratops', hunger: 100, lastFedAt: ctx.now(), hatchedAt: ctx.now(), battleXp: 700 }).run();
-ctx.db.update(schema.users).set({ cash: 500_000, parkRating: TRADE_MIN_RATING, ratingHighWater: 1000, shards: 600 }).run();
+ctx.db.update(schema.users).set({ cash: 500_000, ratingHighWater: 1000, shards: 600 }).run();
 const herb = Object.keys(PADDOCKS).find((k) => PADDOCKS[k].diet === 'herbivore')!;
 const lot = buildLot(ctx, P1, herb);
 ctx.db.insert(schema.dinos).values({ userId: P1, speciesId: 'triceratops', hunger: 100, lastFedAt: ctx.now(), hatchedAt: ctx.now() }).run();
@@ -104,8 +102,6 @@ ctx.db.update(schema.eggs).set({ hatchesAt: ctx.now() - 1 }).run();   // force-r
 // Inserted AFTER the force-ready update above so this one stays un-incubated for
 // the /incubate case, which runs after hatch:crack frees the single incubator slot.
 const spareEgg = ctx.db.insert(schema.eggs).values({ userId: P1, rarity: 'epic', source: 'shop', obtainedAt: ctx.now() }).returning().get();
-// Same fix as `dino` above: P1's dinos only, so index 1 is still the velociraptor.
-const spareDino = ctx.db.select().from(schema.dinos).all().filter((d) => d.userId === P1)[1];
 // Gene Lab seed: build the facility, and a second Common/herbivore dino sharing
 // `dino` (triceratops)'s paddock to pair with it — same rarity, same diet, both
 // assigned, capacity 2 at level 1 so the pair fits without a second paddock. The
@@ -119,9 +115,7 @@ assignDino(ctx, P1, mate.id, lot.id);
 // preview shows something to re-roll instead of "_No traits_".
 ctx.db.insert(schema.dinos).values({ userId: P1, speciesId: 'allosaurus', hunger: 100, lastFedAt: ctx.now(), hatchedAt: ctx.now(), traits: ['savage'] }).run();
 const spliceTarget = ctx.db.select().from(schema.dinos).all().find((d) => d.speciesId === 'allosaurus')!;
-// buildLot/assignDino above ran recomputeRating, which unconditionally overwrote parkRating below TRADE_MIN_RATING — restore it so createTrade's rating gate passes.
-ctx.db.update(schema.users).set({ parkRating: TRADE_MIN_RATING }).run();
-createTrade(ctx, P1, P2, { dinoIds: [spareDino.id], eggIds: [], cash: 0, foods: {} }, { dinoIds: [], eggIds: [], cash: 1000, foods: {} });
+const trades = makeTradeGallery(ctx.now());
 startExpedition(ctx, P1, 'coastal_dig', devGuildId);
 
 // Battles seed: max-level squad + chapter 1 cleared to (not including) the boss,
@@ -134,7 +128,7 @@ startExpedition(ctx, P1, 'coastal_dig', devGuildId);
 ctx.db.insert(schema.dinos).values({ userId: P1, speciesId: 'tyrannosaurus', hunger: 100, lastFedAt: ctx.now(), hatchedAt: ctx.now() }).run();
 ctx.db.insert(schema.dinos).values({ userId: P1, speciesId: 'spinosaurus', hunger: 100, lastFedAt: ctx.now(), hatchedAt: ctx.now() }).run();
 ctx.db.update(schema.dinos).set({ battleXp: 10_000 }).where(eq(schema.dinos.userId, P1)).run();
-const p1Locks = locksFor(ctx, P1).dinos;   // spareDino is escrowed by the trade seeded above
+const p1Locks = locksFor(ctx, P1).dinos;
 const squad = ctx.db.select().from(schema.dinos).all().filter((d) => d.userId === P1 && !p1Locks.has(d.id));
 const [b1, b2, b3] = [squad[0], squad[squad.length - 2], squad[squad.length - 1]];
 // amber_ridge_1..4 are seeded so the amber boss case has a stage gate to pass;
@@ -200,9 +194,7 @@ ctx.db.update(schema.users).set({ landmarkTier: 3 }).where(eq(schema.users.disco
 
 // Attraction seed: all six ATTRACTIONS kinds inserted DIRECTLY on the row, the same
 // bypass-the-service move landmarkTier makes just above — buildAttraction's cash charge
-// and unlockAt gate are irrelevant to a render fixture, and going through it would also
-// call recomputeRating, disturbing the parkRating-vs-TRADE_MIN_RATING restores several
-// later cases depend on (see /trade offer's own comment). This is what puts every one of
+// and unlockAt gate are irrelevant to a render fixture. This puts every one of
 // the six new 270×150 attraction-*.webp bands on the park map in the SAME render as the
 // landmark band and the lot plates, which is exactly what step 8's "read against the lot
 // plates" check needs side by side. It also changes the geometry again: P1 was already at
@@ -441,18 +433,9 @@ const cases: Case[] = [
   { title: '/dino list — enriched paddock: clamped "100% comfort · enriched +5%" row', run: () => slash('park', 'dino', { name: 'dino', sub: 'list', user: P4 }) },
   { title: '/dex list — page 1, no filter: seen marks + progress footer + page row', run: async () => ({ replies: [dexListPayload(ctx, P3, {}, 1)] }) },
   { title: '/dex view — nanuqsaurus: three enriching kinds + archetype thumb', run: async () => ({ replies: [dexViewPayload(ctx, P3, 'nanuqsaurus')] }) },
-  { title: '/trade list — pending trades', run: () => slash('trading', 'trade', { name: 'trade', sub: 'list', user: P1 }) },
-  { title: '/trade offer — new offer', run: () => {
-      // hatchEgg/claimExpedition above run recomputeRating, which can drop parkRating
-      // below TRADE_MIN_RATING — same restore the seed does at the top of this file.
-      ctx.db.update(schema.users).set({ parkRating: TRADE_MIN_RATING }).run();
-      return slash('trading', 'trade', { name: 'trade', sub: 'offer', user: P1, options: { user: P2, 'give-cash': 250, 'want-cash': 100 } });
-    } },
-  { title: '/trade accept — completed', run: () => {
-      const pending = ctx.db.select().from(schema.trades).all()
-        .filter((t) => t.toUser === P2 && t.status === 'pending').sort((x, y) => y.id - x.id);
-      return slash('trading', 'trade', { name: 'trade', sub: 'accept', user: P2, options: { id: pending[0].id } });
-    } },
+  { title: '/trade list — pending trades', run: trades.list },
+  { title: '/trade offer — new offer', run: trades.offer },
+  { title: '/trade accept — completed', run: trades.accept },
   { title: '/top — leaderboard', run: () => slash('leaderboards', 'top', { name: 'top', user: P1, guild: devGuildId, options: { metric: 'rating' } }) },
   { title: '/world — Blood Moon: header + banner, three effect lines', run: async () => {
       // makeCtx's day 0 is deliberately calm (src/core/world.ts's comment on
@@ -478,8 +461,7 @@ const cases: Case[] = [
   { title: '/battle fight — coastal_dig_1 win: swift-carnivore archetype thumb on all 4 frames', run: () => slash('battles', 'battle', { name: 'battle', sub: 'fight', user: P1, options: { stage: 'coastal_dig_1', dino1: b1.id, dino2: b2.id } }) },
   { title: '/battle fight — coastal_dig_3: a DIFFERENT archetype thumb (support-herbivore)', run: () => {
       // Five fights cost 11 energy against a cap of 10, and the DEFEAT case at the
-      // bottom needs 3 of them — top up in place, same precedent as /trade offer's
-      // parkRating restore. coastal_dig_3 is already 3-starred by the seed, so this
+      // bottom needs 3 of them — top up in place. coastal_dig_3 is already 3-starred by the seed, so this
       // is a repeat clear (no first-clear egg) and its roster leads with
       // microceratus -> support-herbivore.
       ctx.db.update(schema.users).set({ energy: ENERGY_CAP, energyUpdatedAt: ctx.now() })
@@ -569,7 +551,7 @@ const cases: Case[] = [
   // anything, so the two do not trip the 6-hour pair cooldown on each other.
   { title: '/duel ghost — resolved duel result', run: () => slash('duels', 'duel', { name: 'duel', sub: 'ghost', user: P1, options: { opponent: P2 } }) },
   { title: '/duel challenge — challenge card with Accept/Decline', run: () => slash('duels', 'duel', { name: 'duel', sub: 'challenge', user: P1, options: { opponent: P2 } }) },
-  // Run last so every stat this sweep can move (hatch, expedition claim, trade,
+  // Run last so every stat this sweep can move (hatch, expedition claim,
   // battles, breeding claim) has already been tracked by the real service calls
   // above — page 1 shows real, non-zero progress on several tracks rather than a
   // freshly-seeded zero board.
