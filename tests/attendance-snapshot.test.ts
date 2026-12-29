@@ -55,7 +55,9 @@ it.each(['view', 'claim'])('keeps /guests %s tied to the park that earned the di
     expect(stale).toBe(guests.milestoneClaimId(user, old, ATTENDANCE_MILESTONES[0]));
     const current = await issue();
     await click(current);
-    await click(current);
+    expect(cash()).toBe(before + 250_000);
+    expect(ctx.db.select().from(schema.attendanceClaims).all()).toHaveLength(1);
+    expect(await click(current)).toContain('/guests claim');
     expect(cash()).toBe(before + 250_000);
     expect(ctx.db.select().from(schema.attendanceClaims).all()).toHaveLength(1);
   } finally {

@@ -73,7 +73,9 @@ it.each(['daily_quests', 'season_progress'])('rolls back a first Hub opening whe
   ctx.db.$client.exec('DROP TRIGGER fail_setup');
   ctx.setNow(ctx.now() + 1);
   expect(await open()).toMatchObject({ flags: MessageFlags.Ephemeral, embeds: [expect.anything()] });
-  expect(ctx.db.select().from(schema.users).all()).toMatchObject([{ discordId: user, cash: 500 }]);
+  const parks = ctx.db.select().from(schema.users).all();
+  expect(parks).toMatchObject([{ discordId: user, cash: 500, hubOpenedAt: ctx.now() }]);
+  expect(parks[0].foodOrdersAfter).toBeGreaterThanOrEqual(ctx.now());
   expect(ctx.db.select().from(schema.foodInventory).all()).toHaveLength(2);
   expect(ctx.db.select().from(schema.dailyQuests).all()).toHaveLength(1);
   expect(ctx.db.select().from(schema.seasonProgress).all()).toHaveLength(1);
