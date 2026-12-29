@@ -92,6 +92,11 @@ function claimRows(ctx: Ctx, userId: string, milestones: readonly MilestoneDef[]
  * sorting by it is sorting by "what unlocks next".
  */
 export function guestsPayload(ctx: Ctx, userId: string): Payload {
+  // A concurrent reset must not bind the displayed rewards to a different park.
+  return ctx.db.transaction(() => buildGuestsPayload(ctx, userId), { behavior: 'deferred' });
+}
+
+function buildGuestsPayload(ctx: Ctx, userId: string): Payload {
   const att = attendanceOf(ctx, userId);
   const owned = attractionRows(ctx, userId);
   const ownedSet = new Set(owned.map((r) => r.kind));
@@ -172,6 +177,11 @@ export function builtPayload(ctx: Ctx, userId: string, def: AttractionDef, level
  * unclaimed one.
  */
 export function milestonePayload(ctx: Ctx, userId: string): Payload {
+  // A concurrent reset must not bind the displayed rewards to a different park.
+  return ctx.db.transaction(() => buildMilestonePayload(ctx, userId), { behavior: 'deferred' });
+}
+
+function buildMilestonePayload(ctx: Ctx, userId: string): Payload {
   const claimable = claimableMilestones(ctx, userId);
   const att = attendanceOf(ctx, userId);
   const embed = new EmbedBuilder()
