@@ -168,6 +168,23 @@ it('reports the current home even if the original hatch paddock is gone', async 
   await rejected(click(id), 'Already assigned to lot #' + home.id);
 });
 
+it.each(['old menu', 'missing menu', 'unlisted option'])('keeps an existing park unchanged for a rejected %s', async reason => {
+  const customId = 'park:legacy:' + user;
+  const menu = fakeSelect({ user, customId, ephemeral: true, values: ['1'],
+    componentIds: reason === 'missing menu' ? [] : [customId],
+    options: reason === 'unlisted option' ? ['2'] : ['1'] });
+  const hooks = { preDispatch: vi.fn(dailyRouterHooks.preDispatch!), postDispatch: vi.fn(dailyRouterHooks.postDispatch!) };
+  const changes = () => ctx.db.$client.prepare('SELECT total_changes()').pluck().get();
+  const before = changes();
+  await routeInteraction(ctx, testRegistry, menu.asInteraction(), hooks);
+  expect(menu.deferOpts).toHaveLength(1);
+  expect(hooks.preDispatch).not.toHaveBeenCalled();
+  expect(hooks.postDispatch).not.toHaveBeenCalled();
+  expect(changes()).toBe(before);
+  expect(ctx.db.select().from(schema.users).get()?.displayName).toBe('Keeper');
+  expect(ctx.db.select().from(schema.seasonProgress).all()).toHaveLength(0);
+});
+
 it('keeps the private missing-park reply on an unknown legacy menu', async () => {
   resolveDeletion(ctx, user, beginDeletion(ctx, user)!, true);
   const menu = fakeSelect({ user, customId: 'park:legacy:' + user, ephemeral: true, values: ['1'], options: ['1'] });
