@@ -24,13 +24,14 @@ const SENTINEL_USER = '0';
 
 // Boot preserves an overdue timer. During a sweep only a *future* row
 // counts as the successor, even if several old rows are being handled.
-function ensureSweep(ctx: Ctx, now: number, currentId?: number): void {
+function ensureSweep(ctx: Ctx, now: number, currentId?: number, current?: () => boolean): boolean {
   const timers = schema.timers;
   // An armed job needs no writer lock at boot. Recheck under the lock only
   // when a timer might be missing.
   if (currentId === undefined && ctx.db.select({ id: timers.id }).from(timers)
-    .where(and(eq(timers.kind, ALERT_TIMER), isNull(timers.handledAt))).limit(1).get()) return;
-  ctx.db.transaction(() => {
+    .where(and(eq(timers.kind, ALERT_TIMER), isNull(timers.handledAt))).limit(1).get()) return true;
+  return ctx.db.transaction(() => {
+    if (current && !current()) return false;
     const pending = ctx.db.select({ id: timers.id }).from(timers).where(and(
       eq(timers.kind, ALERT_TIMER), isNull(timers.handledAt), currentId === undefined ? undefined : and(ne(timers.id, currentId), gt(timers.firesAt, now)),
     )).limit(1).get();
@@ -38,6 +39,7 @@ function ensureSweep(ctx: Ctx, now: number, currentId?: number): void {
       kind: ALERT_TIMER, userId: SENTINEL_USER, refId: 0,
       originGuildId: null, firesAt: now + SWEEP_MS,
     });
+    return true;
   }, { behavior: 'immediate' });
 }
 
@@ -147,7 +149,7 @@ export function alertSweepHandler(sender: Sender, ctx: Ctx) {
 
     // Ensure the next check before any sends. A failed scheduling write is
     // safe to retry because no player or delivery record has been touched.
-    try { ensureSweep(ctx, sweepStart, t.id); }
+    try { if (!ensureSweep(ctx, sweepStart, t.id, current)) return; }
     catch { throw new SuccessorUnavailable(); }
 
     for (const finish of pendingResults) {

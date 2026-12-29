@@ -130,15 +130,19 @@ export function finishCareDm(ctx: Ctx, userId: string, keys: Array<CareAlertKey 
   return ctx.db.transaction(() => {
     if (expectedPark !== undefined && parkControlKey(ctx, userId) !== expectedPark) return false;
     for (const key of keys) {
+      let firedForMs = key.firedForMs;
       let deliveryState: typeof schema.alertsSent.$inferSelect.deliveryState =
         outcome === 'retryable' && key.attempts >= MAX_ATTEMPTS ? 'exhausted' : outcome;
       if (deliveryState === 'retryable' && key.kind === 'escape' && key.tier === 'heads_up') {
         // A last call may have finished first. Preserve the same retry
         // suppression whichever of the two acknowledgements arrives last.
         const urgent = matchingRecord(ctx, userId, { ...key, tier: 'last_call' });
-        if (urgent && !['uncertain', 'muted', 'obsolete'].includes(urgent.deliveryState)) deliveryState = 'covered';
+        if (urgent && !['uncertain', 'muted', 'obsolete'].includes(urgent.deliveryState)) {
+          deliveryState = 'covered';
+          firedForMs = urgent.firedForMs;
+        }
       }
-      const updated = ctx.db.update(schema.alertsSent).set({ deliveryState, sentAt: ctx.now() }).where(and(
+      const updated = ctx.db.update(schema.alertsSent).set({ deliveryState, firedForMs, sentAt: ctx.now() }).where(and(
         keyWhere(userId, key.kind, key.refId, key.tier), eq(schema.alertsSent.firedForMs, key.firedForMs),
         eq(schema.alertsSent.sentAt, now), eq(schema.alertsSent.attempts, key.attempts), eq(schema.alertsSent.deliveryState, 'uncertain'),
       )).run();

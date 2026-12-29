@@ -235,6 +235,36 @@ describe('the world broadcast', () => {
     }
   });
 
+  it('does not arm the prior day’s successor if ownership changed across midnight', async () => {
+    const a = makeCtx({ nowMs: 6 * DAY - 1 });
+    const b = makeCtx({ db: a.db, nowMs: 6 * DAY + 90_000 });
+    const sender = fakeSender();
+    for (const ctx of [a, b]) {
+      ctx.config.modules.world = true;
+      registerWorldBroadcast(ctx, sender);
+    }
+    const ticks: Promise<number>[] = [];
+    a.scheduler.enqueue({ kind: WORLD_TIMER, userId: '0', refId: 0, originGuildId: null, firesAt: 5 * DAY });
+    // Pause A after its day sample. B can observe and replace the run before A enters the writer.
+    const clock = vi.spyOn(a, 'now').mockImplementationOnce(() => {
+      ticks.push(b.scheduler.tick(6 * DAY, 0), b.scheduler.tick(b.now(), 90_000));
+      return 6 * DAY - 1;
+    });
+    try {
+      expect(await a.scheduler.tick(6 * DAY - 1, 0)).toBe(0);
+      expect(await Promise.all(ticks)).toEqual([0, 1]);
+      expect(a.db.select().from(schema.timers).all().filter(t => t.handledAt === null).map(t => t.firesAt))
+        .toEqual([7 * DAY]);
+      a.db.insert(schema.guildSettings).values({ guildId: 'late', notifyChannelId: 'c', worldBroadcast: true }).run();
+      expect(await b.scheduler.tick(b.now(), 120_000)).toBe(0);
+      expect(sender.channel).toHaveLength(0);
+    } finally {
+      clock.mockRestore();
+      await Promise.all(ticks);
+      a.db.$client.close();
+    }
+  });
+
   it('recovers an abandoned run after restart without waiting for the wall clock to catch up', async () => {
     const dir = mkdtempSync(join(tmpdir(), 'dw-news-restart-'));
     const file = join(dir, 'game.db');

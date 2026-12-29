@@ -14,13 +14,14 @@ export const WORLD_TIMER = 'world_broadcast';
 // Timers are keyed by player. This global event uses an ID outside Discord's user ID space.
 const SENTINEL_USER = '0';
 
-function ensureTimer(ctx: Ctx, firesAt: number, boot: boolean): void {
+function ensureTimer(ctx: Ctx, firesAt: number, boot: boolean, current?: () => boolean): boolean {
   const timers = schema.timers;
   // An armed job needs no writer lock at boot. Recheck under the lock only
   // when a timer might be missing.
   if (boot && ctx.db.select({ id: timers.id }).from(timers)
-    .where(and(eq(timers.kind, WORLD_TIMER), isNull(timers.handledAt))).limit(1).get()) return;
-  ctx.db.transaction(() => {
+    .where(and(eq(timers.kind, WORLD_TIMER), isNull(timers.handledAt))).limit(1).get()) return true;
+  return ctx.db.transaction(() => {
+    if (current && !current()) return false;
     // At boot an overdue timer can deliver today's news. During dispatch, ensure the
     // successor exists even when other overdue timers are still being handled.
     const pending = ctx.db.select({ id: timers.id }).from(timers).where(and(
@@ -29,6 +30,7 @@ function ensureTimer(ctx: Ctx, firesAt: number, boot: boolean): void {
     if (!pending) ctx.scheduler.enqueue({
       kind: WORLD_TIMER, userId: SENTINEL_USER, refId: 0, originGuildId: null, firesAt,
     });
+    return true;
   }, { behavior: 'immediate' });
 }
 
@@ -44,7 +46,7 @@ export function worldBroadcastHandler(sender: Sender, ctx: Ctx) {
   return async (_timer: Timer, current?: () => boolean): Promise<void> => {
     const now = ctx.now();
     const day = dayIndex(now);
-    try { ensureTimer(ctx, (day + 1) * DAY_MS, false); }
+    try { if (!ensureTimer(ctx, (day + 1) * DAY_MS, false, current)) return; }
     catch { throw new SuccessorUnavailable(); }
     const guild = schema.guildSettings;
     const targets = ctx.db.select({ id: guild.guildId, channel: guild.notifyChannelId }).from(guild)

@@ -63,6 +63,22 @@ describe('alert record', () => {
     expect(alreadySent(ctx, 'u1', 'escape', 7, 'heads_up', instant + 3 * shift)).toBe(false);
   });
 
+  it.each([true, false])('anchors a covered heads-up to the shifted last call (urgent first: %s)', urgentFirst => {
+    const hour = 3_600_000;
+    const ctx = makeCtx({ nowMs: 11 * hour }); seed(ctx);
+    try {
+      const key = { kind: 'escape' as const, refId: 7, tier: 'heads_up', firedForMs: 14 * hour };
+      const early = reserveCareDm(ctx, 'u1', [key], ctx.now())!;
+      ctx.setNow(11.5 * hour);
+      const urgent = reserveCareDm(ctx, 'u1', [{ ...key, tier: 'last_call', firedForMs: 12.5 * hour }], ctx.now())!;
+      const failed = () => finishCareDm(ctx, 'u1', early, 11 * hour, 'retryable');
+      const delivered = () => finishCareDm(ctx, 'u1', urgent, 11.5 * hour, 'delivered');
+      for (const finish of urgentFirst ? [delivered, failed] : [failed, delivered]) finish();
+      expect(alreadySent(ctx, 'u1', 'escape', 7, 'heads_up', 14 * hour)).toBe(true);
+      expect(alreadySent(ctx, 'u1', 'escape', 7, 'heads_up', 15 * hour)).toBe(false);
+    } finally { ctx.db.$client.close(); }
+  });
+
   it('records a delayed heads-up acknowledgement after another worker delivered the last call', () => {
     const ctx = makeCtx(); seed(ctx);
     const key = { kind: 'escape' as const, refId: 7, tier: 'heads_up', firedForMs: 3_660_000 };
