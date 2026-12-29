@@ -59,6 +59,28 @@ it.each(openings)('only a fresh /%s can start a park after deletion', async rout
   expect(ctx.db.select().from(schema.seasonProgress).all()).toHaveLength(1);
 });
 
+it.each(['daily_quests', 'season_progress'])('rolls back a first Hub opening when %s fails and permits retry', async table => {
+  remove();
+  const open = async () => {
+    const cmd = fakeCommand({ name: 'hub', user, createdTimestamp: ctx.now() });
+    await routeInteraction(ctx, testRegistry, cmd.asInteraction(), dailyRouterHooks);
+    return cmd.replies[0];
+  };
+  ctx.db.$client.exec(`CREATE TRIGGER fail_setup BEFORE INSERT ON ${table}
+    BEGIN SELECT RAISE(ABORT, 'synthetic setup failure'); END;`);
+  expect(await open()).toMatchObject({ flags: MessageFlags.Ephemeral });
+  expectEmpty();
+  ctx.db.$client.exec('DROP TRIGGER fail_setup');
+  ctx.setNow(ctx.now() + 1);
+  expect(await open()).toMatchObject({ flags: MessageFlags.Ephemeral, embeds: [expect.anything()] });
+  const parks = ctx.db.select().from(schema.users).all();
+  expect(parks).toMatchObject([{ discordId: user, cash: 500, hubOpenedAt: ctx.now() }]);
+  expect(parks[0].foodOrdersAfter).toBeGreaterThanOrEqual(ctx.now());
+  expect(ctx.db.select().from(schema.foodInventory).all()).toHaveLength(2);
+  expect(ctx.db.select().from(schema.dailyQuests).all()).toHaveLength(1);
+  expect(ctx.db.select().from(schema.seasonProgress).all()).toHaveLength(1);
+});
+
 it('keeps a deleted park closed when browsing Shop offers, even on a fresh request', async () => {
   remove();
   ctx.config.modules.shop = true;
