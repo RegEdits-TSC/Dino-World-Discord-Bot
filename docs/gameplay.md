@@ -1753,6 +1753,9 @@ cycle, never a multiplier riding inside it.
 
 ### `/world`
 
+Only you see the reply to `/world`. If your server has daily world news on,
+the scheduled bulletin still appears in the notification channel.
+
 `/world` shows today's event by name with its blurb and effects in plain
 language, the current season and day, a countdown to when the event turns
 over (UTC midnight), and tomorrow's event — by name only, so you know
