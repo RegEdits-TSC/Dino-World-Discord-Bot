@@ -15,7 +15,7 @@ export class RecurringRuns {
 
   constructor(private db: Db) {}
 
-  tick(hasRecurring: boolean, elapsed: number): void {
+  tick(hasRecurring: boolean, elapsedMs?: number): number | undefined {
     if (this.active.size) {
       this.db.update(timerRuns).set({ heartbeat: sql`${timerRuns.heartbeat} + 1` })
         .where(inArray(timerRuns.id, [...this.active])).run();
@@ -25,14 +25,22 @@ export class RecurringRuns {
     const previous = this.observed;
     this.observed = new Map();
     if (!hasRecurring) return;
-    for (const { slot, id, heartbeat } of this.db.select().from(timerRuns).all()) {
+    const rows = this.db.select().from(timerRuns).all();
+    // A busy database or a slow log sink can consume part of a tick.
+    const elapsed = elapsedMs ?? performance.now();
+    for (const { slot, id, heartbeat } of rows) {
       const seen = previous.get(slot);
       this.observed.set(slot, seen?.id === id && seen.heartbeat === heartbeat
         ? seen : { id, heartbeat, since: elapsed });
     }
+    return elapsed;
   }
 
   claim(slot: string, timerId: number, now: number, elapsed: number) {
+    // A previous invocation can still be awaiting a send after a takeover.
+    // Only the exact run ID in SQLite is authoritative, even on this worker.
+    const known = this.observed.get(slot);
+    if (known && this.active.has(known.id)) return;
     const run = this.db.transaction(() => {
       const timer = this.db.select().from(timers).where(and(
         eq(timers.id, timerId), isNull(timers.handledAt), lte(timers.firesAt, now),
