@@ -209,7 +209,8 @@ export const shopModule: ModuleManifest = {
           } else {
             const units = i.options.getInteger('units', true);
             if (!i.id) throw new ShopError('Could not identify this order. Open a fresh food command.');
-            const { food, total, receiptId, replay } = buyFood(ctx, i.user.id, i.options.getString('item', true), units, { id: i.id, createdAt: i.createdTimestamp });
+            const { food, total, receiptId, replay } = buyFood(ctx, i.user.id, i.options.getString('item', true), units,
+              { id: i.id, createdAt: i.createdTimestamp }, prepareAction);
             const notice = replay
               ? 'This food order was already processed. You can check your latest purchase with `/shop receipt`.'
               : `Food order #${receiptId} was recorded for ${total.toLocaleString()} cash. Check your park and balance, or open \`/shop receipt\` for your latest purchase.`;
