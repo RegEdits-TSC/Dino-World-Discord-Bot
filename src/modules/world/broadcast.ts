@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { and, eq, isNull, isNotNull, lt, or } from 'drizzle-orm';
+import { and, eq, gte, isNull, isNotNull, lt, or } from 'drizzle-orm';
 import { schema } from '../../core/db/index.js';
 import { logger } from '../../core/logger.js';
 import type { Sender } from '../../core/notify.js';
@@ -24,13 +24,19 @@ function ensureTimer(ctx: Ctx, firesAt: number, boot: boolean, current?: () => b
     if (current && !current()) return false;
     // At boot an overdue timer can deliver today's news. During dispatch, ensure the
     // successor exists even when other overdue timers are still being handled.
+    // If midnight passed while waiting for the writer, another timer may
+    // already have delivered today's news and armed tomorrow. Queue a
+    // catch-up only if neither is pending, then retire this stale dispatch.
+    const today = dayIndex(ctx.now()) * DAY_MS;
+    const crossedMidnight = !boot && firesAt <= today;
     const pending = ctx.db.select({ id: timers.id }).from(timers).where(and(
-      eq(timers.kind, WORLD_TIMER), isNull(timers.handledAt), boot ? undefined : eq(timers.firesAt, firesAt),
+      eq(timers.kind, WORLD_TIMER), isNull(timers.handledAt),
+      boot ? undefined : crossedMidnight ? gte(timers.firesAt, today) : eq(timers.firesAt, firesAt),
     )).limit(1).get();
     if (!pending) ctx.scheduler.enqueue({
-      kind: WORLD_TIMER, userId: SENTINEL_USER, refId: 0, originGuildId: null, firesAt,
+      kind: WORLD_TIMER, userId: SENTINEL_USER, refId: 0, originGuildId: null, firesAt: crossedMidnight ? today : firesAt,
     });
-    return true;
+    return !crossedMidnight;
   }, { behavior: 'immediate' });
 }
 
@@ -43,8 +49,11 @@ export function registerWorldBroadcast(ctx: Ctx, sender: Sender): void {
 }
 
 export function worldBroadcastHandler(sender: Sender, ctx: Ctx) {
-  return async (_timer: Timer, current?: () => boolean): Promise<void> => {
+  return async (timer: Timer, current?: () => boolean): Promise<void> => {
     const now = ctx.now();
+    // A backward clock step after due selection can make this very timer
+    // look like tomorrow's successor. Keep it pending until it is due.
+    if (timer.firesAt > now) throw new SuccessorUnavailable();
     const day = dayIndex(now);
     try { if (!ensureTimer(ctx, (day + 1) * DAY_MS, false, current)) return; }
     catch { throw new SuccessorUnavailable(); }

@@ -11,6 +11,7 @@ export type RecurringScope = 'timer' | 'kind';
 // Only a contender's own monotonic elapsed time measures the silence.
 export class RecurringRuns {
   private active = new Set<number>();
+  private pendingRelease = new Set<number>();
   private observed = new Map<string, { id: number; heartbeat: number; since: number }>();
 
   constructor(private db: Db) {}
@@ -19,6 +20,12 @@ export class RecurringRuns {
     if (this.active.size) {
       this.db.update(timerRuns).set({ heartbeat: sql`${timerRuns.heartbeat} + 1` })
         .where(inArray(timerRuns.id, [...this.active])).run();
+    }
+    // A blocked writer may also have blocked cleanup. Retry only our own
+    // finished run IDs, never the slot a different worker may now own.
+    if (this.pendingRelease.size) {
+      this.db.delete(timerRuns).where(inArray(timerRuns.id, [...this.pendingRelease])).run();
+      this.pendingRelease.clear();
     }
     // Sample before the first await. A delayed tick must never backdate its
     // first observation of a worker that started while that tick was waiting.
@@ -66,11 +73,14 @@ export class RecurringRuns {
       current: () => !!this.db.select({ id: timerRuns.id }).from(timerRuns).where(match).get(),
       finish: (complete?: () => void) => {
         this.active.delete(run.id);
-        return this.db.transaction(() => {
+        this.pendingRelease.add(run.id);
+        const owned = this.db.transaction(() => {
           if (!this.db.delete(timerRuns).where(match).run().changes) return false;
           complete?.();
           return true;
         }, { behavior: 'immediate' });
+        this.pendingRelease.delete(run.id);
+        return owned;
       },
     };
   }

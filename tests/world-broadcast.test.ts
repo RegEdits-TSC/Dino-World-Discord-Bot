@@ -114,22 +114,25 @@ describe('the world broadcast', () => {
     }
   });
 
-  it('recovers a blocked successor on the next tick without reclaiming a delivery', async () => {
+  it.each([false, true])('recovers a blocked successor on the next tick without reclaiming a delivery (blocked release: %s)', async blocked => {
     const ctx = makeCtx({ nowMs: 5 * DAY });
     const sender = fakeSender();
     ctx.db.insert(schema.guildSettings).values({ guildId: 'g1', notifyChannelId: 'c1', worldBroadcast: true }).run();
-    ctx.scheduler.register(WORLD_TIMER, worldBroadcastHandler(sender, ctx));
     ctx.config.modules.world = true;
+    registerWorldBroadcast(ctx, sender);
     armWorldBroadcast(ctx);
     ctx.setNow(6 * DAY);
     ctx.db.$client.exec("CREATE TRIGGER unavailable BEFORE INSERT ON timers BEGIN SELECT RAISE(ABORT, 'simulated'); END");
-    for (let n = 0; n < 2; n++) {
+    if (blocked) ctx.db.$client.exec("CREATE TRIGGER stuck BEFORE DELETE ON timer_runs BEGIN SELECT RAISE(ABORT, 'busy'); END");
+    for (let n = 0; n < (blocked ? 1 : 2); n++) {
       expect(await ctx.scheduler.tick(ctx.now())).toBe(0);
       expect(sender.channel).toHaveLength(0);
       ctx.setNow(ctx.now() + 30000);
     }
     ctx.db.$client.exec('DROP TRIGGER unavailable');
+    if (blocked) ctx.db.$client.exec('DROP TRIGGER stuck');
     expect(await ctx.scheduler.tick(ctx.now())).toBe(1);
+    expect(ctx.db.select().from(schema.timerRuns).all()).toEqual([]);
     expect(await ctx.scheduler.tick(ctx.now())).toBe(0);
     expect(sender.channel).toHaveLength(1);
     expect(ctx.db.select().from(schema.timers).all().filter(row => row.handledAt === null).map(row => row.firesAt)).toEqual([7 * DAY]);
@@ -233,6 +236,74 @@ describe('the world broadcast', () => {
       await Promise.all(pending);
       a.db.$client.close();
     }
+  });
+
+  it('keeps a failed completion visible without repeating news or blocking tomorrow', async () => {
+    const ctx = makeCtx({ nowMs: 5 * DAY });
+    const sender = fakeSender();
+    try {
+      ctx.config.modules.world = true;
+      registerWorldBroadcast(ctx, sender);
+      armWorldBroadcast(ctx);
+      ctx.db.insert(schema.guildSettings).values({ guildId: 'g', notifyChannelId: 'c', worldBroadcast: true }).run();
+      ctx.setNow(6 * DAY);
+      ctx.db.$client.exec("CREATE TRIGGER busy BEFORE UPDATE OF handled_at_ms ON timers BEGIN SELECT RAISE(ABORT, 'busy'); END");
+      expect(await ctx.scheduler.tick(ctx.now())).toBe(0);
+      expect(sender.channel).toHaveLength(1);
+      ctx.db.$client.exec('DROP TRIGGER busy');
+      expect(await ctx.scheduler.tick(ctx.now() + 30_000)).toBe(0);
+      expect(sender.channel).toHaveLength(1);
+      expect(ctx.db.select().from(schema.timerRuns).all()).toEqual([]);
+      expect(ctx.db.select().from(schema.timers).all().filter(t => t.handledAt === null).map(t => t.firesAt))
+        .toEqual([6 * DAY, 7 * DAY]);
+      ctx.setNow(7 * DAY);
+      expect(await ctx.scheduler.tick(ctx.now())).toBe(1);
+      expect(sender.channel).toHaveLength(2);
+    } finally { ctx.db.$client.close(); }
+  });
+
+  it('keeps midnight pending when the clock moves back between selection and dispatch', async () => {
+    const ctx = makeCtx({ nowMs: 6 * DAY - 1 });
+    const sender = fakeSender();
+    try {
+      ctx.config.modules.world = true;
+      registerWorldBroadcast(ctx, sender);
+      armWorldBroadcast(ctx);
+      ctx.db.insert(schema.guildSettings).values({ guildId: 'g', notifyChannelId: 'c', worldBroadcast: true }).run();
+      expect(await ctx.scheduler.tick(6 * DAY)).toBe(0);
+      expect(sender.channel).toHaveLength(0);
+      ctx.setNow(6 * DAY);
+      expect(await ctx.scheduler.tick(ctx.now())).toBe(1);
+      expect(sender.channel).toHaveLength(1);
+      expect(ctx.db.select().from(schema.timers).all().filter(t => t.handledAt === null).map(t => t.firesAt))
+        .toEqual([7 * DAY]);
+    } finally { ctx.db.$client.close(); }
+  });
+
+  it('does not recreate midnight if a different news timer completed it during a pause', async () => {
+    const ctx = makeCtx({ nowMs: 6 * DAY + 1 });
+    const sender = fakeSender();
+    ctx.config.modules.world = true;
+    registerWorldBroadcast(ctx, sender);
+    for (const day of [5, 6]) {
+      ctx.scheduler.enqueue({ kind: WORLD_TIMER, userId: '0', refId: 0, originGuildId: null, firesAt: day * DAY });
+    }
+    const [prior, midnight] = ctx.db.select().from(schema.timers).all();
+    try {
+      // The earlier handler still owns its separate timer. The other run
+      // finished while it waited for the writer and armed tomorrow's news.
+      await worldBroadcastHandler(sender, ctx)(midnight);
+      ctx.db.update(schema.timers).set({ handledAt: ctx.now() }).where(eq(schema.timers.id, midnight.id)).run();
+      ctx.db.insert(schema.guildSettings).values({ guildId: 'new', notifyChannelId: 'c', worldBroadcast: true }).run();
+      const clock = vi.spyOn(ctx, 'now').mockReturnValueOnce(6 * DAY - 1);
+      try { expect(await ctx.scheduler.tick(6 * DAY - 1)).toBe(1); }
+      finally { clock.mockRestore(); }
+      expect(ctx.db.select().from(schema.timers).where(eq(schema.timers.id, prior.id)).get()?.handledAt).toBe(6 * DAY - 1);
+      expect(await ctx.scheduler.tick(ctx.now())).toBe(0);
+      expect(sender.channel).toHaveLength(0);
+      expect(ctx.db.select().from(schema.timers).all().filter(t => t.handledAt === null).map(t => t.firesAt))
+        .toEqual([7 * DAY]);
+    } finally { ctx.db.$client.close(); }
   });
 
   it('does not arm the prior day’s successor if ownership changed across midnight', async () => {

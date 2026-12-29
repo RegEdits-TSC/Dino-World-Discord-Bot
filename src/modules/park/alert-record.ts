@@ -146,7 +146,11 @@ export function finishCareDm(ctx: Ctx, userId: string, keys: Array<CareAlertKey 
         keyWhere(userId, key.kind, key.refId, key.tier), eq(schema.alertsSent.firedForMs, key.firedForMs),
         eq(schema.alertsSent.sentAt, now), eq(schema.alertsSent.attempts, key.attempts), eq(schema.alertsSent.deliveryState, 'uncertain'),
       )).run();
-      if (updated.changes && outcome !== 'muted' && outcome !== 'obsolete') coverLowerTiers(ctx, userId, key, now, true);
+      // An unknown last call already suppresses matching reminders. Preserve
+      // any earlier retry budget and delay if the escape time shifts again.
+      if (updated.changes && !['uncertain', 'muted', 'obsolete'].includes(outcome)) {
+        coverLowerTiers(ctx, userId, key, now, true);
+      }
     }
     return true;
   }, { behavior: 'immediate' });
