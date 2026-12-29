@@ -129,7 +129,7 @@ A return reminder can name the dig site and mention you in the server's configur
 
 | Command | What it does | Notes |
 | --- | --- | --- |
-| `/world` | Today's world event, the season, and what changes | Also names tomorrow's event, by name only |
+| `/world` | Privately check today's event, season and effects | Also names tomorrow's event. Scheduled server bulletins stay public. |
 
 ## 📖 Dex
 

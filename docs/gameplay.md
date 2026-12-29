@@ -1784,6 +1784,10 @@ cycle, never a multiplier riding inside it.
 
 ### `/world`
 
+Only you see the reply to `/world`. While World is active, servers that
+turn on daily world news and set a notification channel can receive a
+public bulletin there.
+
 `/world` shows today's event by name with its blurb and effects in plain
 language, the current season and day, a countdown to when the event turns
 over (UTC midnight), and tomorrow's event — by name only, so you know
