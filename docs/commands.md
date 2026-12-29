@@ -95,10 +95,10 @@ A return reminder can name the dig site and mention you in the server's configur
 
 | Command | What it does | Notes |
 | --- | --- | --- |
-| `/shop view` | Today's eggs, food, decor, and the Daily Deal | The egg set is stable below a 4.0★ best-ever rating — the Daily Deal is what actually changes day to day |
-| `/shop egg` | Buy an egg | Choose an offered rarity. Confirm the private price if the park needs verification or all slots are occupied. A fresh order with a verified park and a free slot buys immediately. **🥚 Buy another** opens a separate quote. |
-| `/shop food` | Buy food by item and quantity in one step | Open your park with `/hub` first. If the Hub is off, new and reset parks must wait for the bot operator to enable it. Each new command places an order |
-| `/shop receipt` | Privately check your latest food purchase | Shows item, quantity, original charge and purchase time |
+| `/shop view` | Privately browse today's offers without starting a park | The egg set is stable below a 4.0★ best-ever rating — the Daily Deal is what actually changes day to day |
+| `/shop egg` | Buy an egg and get a private receipt | Choose an offered rarity. Confirm the private price if the park needs verification or all slots are occupied. A fresh order with a verified park and a free slot buys immediately. **🥚 Buy another** opens a separate quote. |
+| `/shop food` | Buy food in one step and get a private receipt | Open your park with `/hub` first. If the Hub is off, new and reset parks must wait for the bot operator to enable it. Each new command places an order |
+| `/shop receipt` | Privately check your latest food purchase | Shows item, quantity, original charge and purchase time without starting quests or a season |
 | `/sell` | Sell a dino for cash and shards | Choose a dinosaur and confirm the private quote. If the park clock is behind your saved date, nothing is sold. Reopen `/sell` once the clock catches up. |
 
 ## 🤝 Trading
