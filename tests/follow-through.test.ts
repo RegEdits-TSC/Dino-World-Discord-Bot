@@ -1,7 +1,7 @@
 import { confirmLot } from './lot-confirm.js';
 import { parkControlKey } from '../src/modules/park/control-key.js';
 import { describe, it, expect } from 'vitest';
-import { ActionRow, ComponentType } from 'discord.js';
+import { ActionRow, ComponentType, MessageFlags } from 'discord.js';
 import type { APIActionRowComponent, APIComponentInMessageActionRow, MessageActionRowComponent } from 'discord.js';
 import { eq } from 'drizzle-orm';
 import {
@@ -399,7 +399,16 @@ const GRAPH: GraphRow[] = [
         // /expedition claim above: clicking Incubate replaced components with [], deleting
         // Buy another along with the spent button.
         siblingSurvivesClick: `shop:again:${OWNER}:common`,
-        effect: startedIncubating(ctx, egg.id),
+        async effect(click) {
+          await startedIncubating(ctx, egg.id)();
+          expect(cmd.replies[0]).toMatchObject({ flags: MessageFlags.Ephemeral });
+          expect(click.replyKinds).toEqual(['update']);
+          expect(click.replies[0]).toMatchObject({ content: expect.stringContaining('is incubating') });
+          expect(click.replies[0]).not.toHaveProperty('embeds');
+          expect(click.replies[0]).not.toHaveProperty('attachments');
+          expect(controlsOf(click.replies[0], 'private egg receipt').map(c => c.custom_id))
+            .toEqual([`shop:again:${OWNER}:common`]);
+        },
       };
     },
   },
@@ -753,7 +762,8 @@ describe('the follow-through graph', () => {
           `${row.surface} minted a ${prefix}… control it must not offer in this state`).toEqual([]);
       }
       expect(step.required, 'this row dispatches an id it never required').toContain(step.follow);
-      const click = fakeButton({ customId: step.follow, user: OWNER, componentIds: minted });
+      const click = fakeButton({ customId: step.follow, user: OWNER, componentIds: minted,
+        ephemeral: step.siblingSurvivesClick ? (step.payload as { flags?: number }).flags === MessageFlags.Ephemeral : undefined });
       if (step.siblingSurvivesClick) {
         // The default id-only placeholder cannot exercise this assertion — see
         // realMessageComponents for why — so this row's click gets the card's REAL rendered

@@ -821,7 +821,8 @@ through 6, or the 75-star total for the seventh.
 
 ## 11. Shop and selling
 
-Only you see your Shop window and purchase receipts. You can browse
+Only you see `/shop view` and new Shop purchase receipts. Earlier public
+receipts remain visible in their channels. You can browse
 starter offers with `/shop view` before opening a park. Browsing and
 checking `/shop receipt` leave your quests and season untouched.
 Purchases still count toward progress. The `/hatch` reveal stays public.
